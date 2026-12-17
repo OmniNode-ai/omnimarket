@@ -48,8 +48,8 @@ dod_evidence:
     source: "manual"
     binds_ac: ["AC4"]
     checks:
-      - check_type: "command"
-        check_value: "grep -n not_before src/omnimarket/nodes/node_floor_fill_orchestrator/contract.yaml"
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_work_queue_not_before.py -k contract_names -q --no-cov -p no:randomly"
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_plan_compute/test_lab_fill_outcome_parity.py -q --no-cov -p no:randomly"

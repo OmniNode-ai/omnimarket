@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -95,3 +96,8 @@ def test_floor_fill_not_before_requires_utc() -> None:
     offset_dt = datetime(2026, 12, 14, 23, 0, tzinfo=timezone(timedelta(hours=5)))
     queue.enqueue_documents({"lane-a": "brief"}, not_before=offset_dt)
     assert _row(queue, "lane-a")["not_before"] == T0.isoformat()
+
+
+def test_floor_fill_not_before_contract_names_the_input() -> None:
+    contract = Path(__file__).resolve().parents[1] / "contract.yaml"
+    assert "not_before" in contract.read_text(encoding="utf-8")
