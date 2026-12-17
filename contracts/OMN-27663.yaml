@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27663"
 title: "Every ticketing node operation returns a compact typed result and refuses a write to a ticket assigned to someone else, so workers reach Linear only through the node"
 summary: "Binds part 1 in omnimarket: compact typed results with description hashes and added lines, the assignee refusal, the admitted comment and the read that still returns the description. AC5 (the hook named in the lane TERMINAL) and AC6 (dev-lane run) are not claimed here."
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC7"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -18,6 +18,8 @@ requirements:
         statement: "AC3: a comment on a ticket assigned to someone else is still admitted by the handler -- falsifier: uv run pytest src/omnimarket/nodes/node_create_ticket/tests -k assignee_comment_admitted -q"
       - id: "AC4"
         statement: "AC4: a read still returns the full description when asked, and a test over every operation shows no other operation echoes it -- falsifier: uv run pytest src/omnimarket/nodes/node_create_ticket/tests -k read_returns_description -q"
+      - id: "AC7"
+        statement: "AC7: onex ticket append-criteria sends operation=append_criteria with the label and line and prints the node's typed terminal -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py -k append_criteria_verb -q, red-first at the merge base"
 evidence_requirements:
   - kind: "tests"
     description: "The compact-result and assignee tests over the ticket node pass."
@@ -75,4 +77,36 @@ dod_evidence:
       - check_type: "command"
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_ticket_io.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "requesting_principal: str" > /dev/null'
+        cwd: "."
+  - id: "dod-omn27663-assignee-admitted-set"
+    description: "Binds AC2: the admitted-assignee set tests pass at the head; a ticket whose assignee is in the set is admitted without a requesting principal, and one outside it stays refused."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_create_ticket/test_compact_result.py -k assignee_admitted_set -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27663-admitted-set-consumer-path"
+    description: "Binds AC2 through the consumer: append_criteria sent to node_linear_ticket_write_effect with no requesting principal is admitted for an assignee in the admitted set, and refused as assigned_to_other_principal for an assignee outside it or an empty set; a comment stays admitted."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_admitted_assignees_consumer_path.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27663-append-criteria-verb"
+    description: "Binds AC7: the onex ticket append-criteria verb sends operation=append_criteria with the label and line and prints the node's typed terminal; red-first at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py -k append_criteria_verb -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27663-admitted-assignees-from-store"
+    description: "The admitted-assignee set is a settable setting of node_ticket_write_admission: a store record naming an assignee admits it, the environment variable wins over the store, no record gives the empty set, a store that does not answer refuses, and the setter contract row and its document model exist (a list validates, a non-list is refused). Red at the merge base, where the key is no declared setting."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_create_ticket/test_admitted_assignees_store.py -q --no-cov -p no:randomly"
         cwd: "."

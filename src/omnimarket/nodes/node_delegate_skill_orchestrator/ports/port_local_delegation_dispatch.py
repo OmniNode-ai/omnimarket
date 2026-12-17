@@ -57,7 +57,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypedDict, cast
+from typing import Any, ClassVar, Literal, Protocol, TypedDict, cast
 from uuid import UUID
 
 import yaml
@@ -129,6 +129,7 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
+from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.events.provider_quota import ModelProviderQuotaObserved
@@ -158,6 +159,7 @@ from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.local_snapshot_publisher import (
     LocalEvidenceNoRepublishPublisher as _LocalEvidenceNoRepublishPublisher,
 )
+from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
     byok_backend_max_retries,
@@ -260,6 +262,12 @@ from omnimarket.models.delegation.delegation_ticket_id import (
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
 )
+
+# Import the canonical effect via its public package surface (not its internal
+# models package) so this composition stays on the node boundary (OMN-13160).
+from omnimarket.models.delegation.model_delegation_routing_overlay import (
+    ModelDelegationRoutingOverlay,
+)
 from omnimarket.models.delegation.model_earlier_model_attempt import (
     ModelEarlierModelAttempt,
 )
@@ -327,6 +335,10 @@ from omnimarket.models.model_delegation_split_recombine import (
     EnumDelegationSizeBand,
     ModelDelegationSplitUnit,
 )
+from omnimarket.models.model_harness_backend_call import (
+    ModelHarnessBackendCallRequest,
+    ModelHarnessBackendCallResult,
+)
 from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
@@ -347,6 +359,11 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_d
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
     resolve_local_delegation_evidence_db,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
+    declares_harness,
+    harness_call_request,
+    terminal_from_result,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_routing_answer_judge import (
     routing_answer_judge,
@@ -406,6 +423,9 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     resolve_required_bar_authority,
     with_executed_check_verdict,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+    ECHO_ONLY_GATE_FAILURE_REASON,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     delta as evaluate_quality_gate,
 )
@@ -435,9 +455,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 from omnimarket.nodes.node_delegation_shrink_retry_compute.handlers.handler_shrink_retry_policy import (
     next_best_configuration,
 )
-
-# Import the canonical effect via its public package surface (not its internal
-# models package) so this composition stays on the node boundary (OMN-13160).
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     HandlerLlmDelegationCall,
     ModelLlmDelegationCallObservation,
@@ -446,6 +463,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     current_call_observer,
     current_local_model_entry,
     slot_receipt_fields,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
+    HandlerHarnessDelegation,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -483,6 +503,14 @@ from omnimarket.routing.roi_overlay import (
     ModelRoutingRoiOverlay,
     resolve_roi_overlay,
 )
+
+
+class _HarnessHandler(Protocol):
+    """The harness handler the in-process port hands a ``kind: harness`` pin to (OMN-27099)."""
+
+    async def handle(
+        self, request: ModelHarnessBackendCallRequest
+    ) -> ModelHarnessBackendCallResult: ...
 
 
 class _ByokRoutingKwargs(TypedDict, total=False):
@@ -1878,7 +1906,13 @@ class LocalDelegationDispatchPort:
         capability_cell_reader: ProtocolCapabilityCellReader | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         input_token_meter: ProtocolInputTokenMeter | None = None,
+        harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        harness_handler: _HarnessHandler | None = None,
     ) -> None:
+        # OMN-27099: a pin the routing overlay declares ``kind: harness`` runs through the harness handler in this
+        # process (an in-memory bus has no harness consumer); both are injected by tests, else read per call.
+        self._harness_overlay = harness_overlay
+        self._harness_handler = harness_handler
         # OMN-26640: counts a request's input in the served model's own tokens, so a backend the code budget
         # overlay names in ``output_budgets`` is sent the window less that count less the declared margin.
         self._input_token_meter: ProtocolInputTokenMeter = (
@@ -2047,6 +2081,43 @@ class LocalDelegationDispatchPort:
             return self._injected_clock()
         return _ladder_clock()
 
+    async def _harness_pin(
+        self,
+        *,
+        prompt: str,
+        task_type: str,
+        correlation_id: UUID,
+        execution_timeout_seconds: int,
+        tenant_id: str | None,
+        backend_id: str,
+        attribution: Mapping[str, str] | None,
+    ) -> dict[str, object] | None:
+        """The terminal of a ``kind: harness`` pin run in this process, or ``None`` for any other pin (OMN-27099).
+
+        Measured 2026-12-16T02:45Z: the pin went down the generic path and was refused for a missing endpoint_url,
+        since an in-memory bus has no harness handler consuming the harness command. The harness handler runs here.
+        """
+        overlay = (
+            self._harness_overlay
+            if self._harness_overlay is not None
+            else rtp.load_delegation_routing_overlay()
+        )
+        if not declares_harness(overlay, backend_id):
+            return None
+        handler = self._harness_handler or HandlerHarnessDelegation()
+        result = await handler.handle(
+            harness_call_request(
+                prompt=prompt,
+                task_type=task_type,
+                correlation_id=correlation_id,
+                execution_timeout_seconds=execution_timeout_seconds,
+                tenant_id=tenant_id,
+                backend_id=backend_id,
+                attribution=attribution,
+            )
+        )
+        return terminal_from_result(result)
+
     async def dispatch(
         self,
         *,
@@ -2091,6 +2162,18 @@ class LocalDelegationDispatchPort:
         faults name answers its transport fault, so the order the run walks is
         the one production resolves.
         """
+        if probe_ladder is None and backend_id is not None:
+            pinned_harness = await self._harness_pin(
+                prompt=prompt,
+                task_type=task_type,
+                correlation_id=correlation_id,
+                execution_timeout_seconds=execution_timeout_seconds,
+                tenant_id=tenant_id,
+                backend_id=backend_id,
+                attribution=attribution,
+            )
+            if pinned_harness is not None:
+                return pinned_harness
         if probe_ladder is None:
             return await self._dispatch_rungs_naming_skips(
                 prompt=prompt,
@@ -2926,6 +3009,10 @@ class LocalDelegationDispatchPort:
                 "provenance": None,
             }
 
+        # OMN-26044: once a reply held nothing but the request's own rules
+        # repeated, every later attempt is sent without them, so the retry or
+        # the next rung answers the prompt instead of the rules.
+        state_acceptance_directives = True
         while True:
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
             if swapped_configuration is not None and swapped_key == (
@@ -3379,7 +3466,14 @@ class LocalDelegationDispatchPort:
                 run_steps=run_steps,
                 # OMN-21077: every rung's answer is tested, not only the first.
                 named_tests=named_tests,
+                state_acceptance_directives=state_acceptance_directives,
             )
+            if (
+                attempt_outcome.gate_result is not None
+                and ECHO_ONLY_GATE_FAILURE_REASON
+                in attempt_outcome.gate_result.failure_reasons
+            ):
+                state_acceptance_directives = False
             _settle_in_flight_attempt(progress, attempt_outcome)
             backend = attempt_outcome.recorded_backend(backend)
             last_attempt_seconds = self._clock() - attempt_started
@@ -5415,8 +5509,13 @@ class LocalDelegationDispatchPort:
         named_tests: ModelNamedTestSpec | None = None,
         attempt_budget_seconds: float | None = None,
         deadline_at: float | None = None,
+        state_acceptance_directives: bool = True,
     ) -> _AttemptOutcome:
         """Run one resolve->effect->gate attempt for ``backend``.
+
+        OMN-26044: ``state_acceptance_directives=False`` sends the user turn
+        without the acceptance-rules block, after a reply that held only an
+        echo of it. The gate still grades the same rules.
 
         OMN-21214: ``deadline_at`` is the point on ``self._clock`` by which this
         rung's attempts must end. The call's timeout is cut so that, with the
@@ -5621,14 +5720,18 @@ class LocalDelegationDispatchPort:
                         quality_contract_mode=quality_contract_mode,
                     )
                 )
-                if effective_response_contract is None
+                if effective_response_contract is None and state_acceptance_directives
                 else None
             ),
+            # OMN-26044: a prompt that states no task is not led by the marker
+            # sentence; its bare reply is accepted without one.
             text_shape_instruction=(
                 render_extraction_marker_instruction(
                     deliverable_contract.render_start_marker
                 )
                 if deliverable_contract.render_start_marker is not None
+                and resolve_requested_shape_for_prompt(prompt)
+                is not EnumRequestedResponseShape.CONVERSATIONAL
                 and deliverable_contract.output_shape
                 in {
                     EnumDelegationOutputShape.MARKDOWN,
@@ -6052,9 +6155,17 @@ class LocalDelegationDispatchPort:
         from omnimarket.delegation.deliverable_extraction import (
             gate_result_with_output_refusal,
         )
+        from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+            gate_result_for_echo_only_reply,
+        )
 
         gate_result = gate_result_with_output_refusal(
             gate_result, output_refusal, raw_content=raw_content
+        )
+        # OMN-26044: a reply that held only our own rules repeated is refused as
+        # an echo (retry without the rules, or climb), never as an empty answer.
+        gate_result = gate_result_for_echo_only_reply(
+            gate_result, extraction.deliverable, extraction.echoed_directive_chars
         )
         # OMN-20489: the contract verdict is necessary, not sufficient. A text
         # answer also needs an independent judge's accept, a code answer its

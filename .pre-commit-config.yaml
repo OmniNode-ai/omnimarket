@@ -26,6 +26,15 @@ repos:
     hooks:
       # OMN-26638: no store address, port, database, key prefix or implementation kind is written into the settings-store
       # surface of source or contracts; the wiring gives every value. The CI gate is tests/settings_store/test_no_reader_backend_choice.py.
+      # OMN-27589: the lab rollout decision refuses a namespace on an older build and admits one on the current build.
+      # The CI gate is the lab-rollout-samples job in .github/workflows/ci.yml.
+      - id: lab-rollout-samples
+        name: Lab rollout known-bad and known-good samples (OMN-27589)
+        entry: uv run --frozen pytest tests/ci/test_lab_rollout_samples.py -q --no-cov -p no:randomly
+        language: system
+        files: ^(src/omnimarket/(handlers/lab_rollout_decision\.py|models/lab_rollout/.*|nodes/node_lab_rollout_.*)|tests/ci/test_lab_rollout_samples\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: settings-store-address-check
         name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
         entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
@@ -1590,6 +1599,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-26999: the daily report check's known-bad and known-good samples, so the check that refuses a report
+      # carrying the beta board count as readiness is installed and acting. SYNC with the ci.yml lint-group-6 step
+      # "Daily report check".
+      - id: daily-report-check
+        name: Daily report check (OMN-26999)
+        language: system
+        entry: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py tests/nodes/node_daily_report_check_compute/test_registration.py tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_daily_report_check_compute/(handlers/handler_daily_report_check\.py|models/.*)|tests/nodes/node_daily_report_check_compute/.*\.(py|md)|tests/ci/test_daily_report_check_wired_omn26999\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-12856: Fail if any omnimarket source reads GH_PAT/GH_TOKEN/GITHUB_TOKEN
       # via os.environ/os.getenv. The canonical path after OMN-12856 is
       # contract_secret_ref + resolve_api_key. SYNC with ci.yml step
@@ -2325,7 +2345,17 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}" --overlays-pair-branch "${OVERLAYS_PAIR_BRANCH:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
+      # OMN-26490: the CI job "Node Trigger Declaration Check" (contract-validation.yml) runs only after the push, so a lane first learned of
+      # a node that nothing runs from a red armed PR. This runs the same command before the push, against the same base.
+      - id: node-trigger-declaration-pre-push
+        name: A changed node that nothing runs declares what does (OMN-26490)
+        language: system
+        entry: uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev
         always_run: true
         pass_filenames: false
         stages: [pre-push]
@@ -2713,7 +2743,7 @@ repos:
       # OMN-26925: the check reads src/**/*.py and nothing else, so no other change can move its verdict.
       - id: normalization-symmetry
         name: normalization-symmetry
-        entry: uv run python -m omnibase_core.nodes.node_normalization_symmetry_check_compute.runtime_normalization_symmetry_check
+        entry: uv run python -m omnimarket.handlers.scoped_normalization_symmetry
         language: system
         files: ^src/.*\.py$
         pass_filenames: false

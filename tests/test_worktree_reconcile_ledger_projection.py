@@ -13,12 +13,15 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from omnimarket.events.worktree_reconcile import ModelWorktreeReconcileCommand
 from omnimarket.handlers.rules_ledger_claims import owner_finished
 from omnimarket.models.model_worktree_ledger_projection import (
     ModelLedgerProjectionSettings,
+)
+from omnimarket.models.model_worktree_reconcile_policy import (
+    ModelWorktreeReconcilePolicy,
 )
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.work_ledger_query import (
@@ -166,7 +169,7 @@ def test_two_pages_are_followed_and_folded() -> None:
     assert second.cursor == "c1"
     assert first.correlation_id != second.correlation_id
     assert first.kinds == KINDS
-    assert first.since == NOW - timedelta(days=3)
+    assert first.since == NOW - timedelta(hours=6)
     assert first.until == NOW
 
 
@@ -285,13 +288,20 @@ def test_a_window_past_the_page_cap_is_unread(max_pages: int, fresh: bool) -> No
     assert fresh or read.reason == "projection_too_large"
 
 
-def test_an_open_claim_stays_live_with_no_heartbeat() -> None:
-    old = "2026-11-13T00:00:00Z | CLAIM | lane=lane-a | ticket=OMN-5 | worktree=omni_worktrees/OMN-5/repo"
-    read = ProjectionLedgerReader(call=Pages(terminal_answer((old,)))).read(
+@pytest.mark.parametrize(
+    ("claim_ts", "live"),
+    [("2026-11-15T07:00:00Z", True), ("2026-11-13T00:00:00Z", False)],
+    ids=["inside-window", "outside-window-control"],
+)
+def test_an_open_claim_in_the_window_stays_live_with_no_heartbeat(
+    claim_ts: str, live: bool
+) -> None:
+    claim = f"{claim_ts} | CLAIM | lane=lane-a | ticket=OMN-5 | worktree=omni_worktrees/OMN-5/repo"
+    read = ProjectionLedgerReader(call=Pages(terminal_answer((claim,)))).read(
         _command(), NOW
     )
     assert read is not None
-    assert read.live_claims == (old,)
+    assert read.live_claims == ((claim,) if live else ())
 
 
 def test_a_command_pairs_the_ledger_source_with_its_settings() -> None:
@@ -327,3 +337,39 @@ def test_the_example_overlay_loads_for_a_file_host_and_for_a_projection_host() -
     assert projection_host.ledger_path is None
     assert projection_host.ledger_projection is not None
     assert projection_host.ledger_projection.required_kinds == KINDS
+
+
+class SlowAnswerer:
+    """The recorded query answerer: 30 s fixed plus 20 ms a row, 11751 rows over 72 h."""
+
+    def __init__(self) -> None:
+        self.elapsed = 0.0
+        self.windows: list[tuple[datetime, datetime]] = []
+
+    def __call__(self, request: BaseModel, correlation_id: UUID) -> ModelScmTerminal:
+        assert isinstance(request, ModelWorkLedgerQueryRequest)
+        hours = (request.until - request.since).total_seconds() / 3600
+        self.elapsed += 30 + 0.02 * round(11751 / 72 * hours)
+        self.windows.append((request.since, request.until))
+        return terminal_answer((CLAIM,))
+
+
+def test_the_projection_read_window_fits_the_answerer_budget() -> None:
+    # The recorded 72 h read took 270 s against the runner's 150 s facts timeout.
+    answerer = SlowAnswerer()
+    ProjectionLedgerReader(call=answerer).read(_command(), NOW)
+    assert answerer.elapsed <= 150.0
+    since, until = answerer.windows[0]
+    assert until - since <= timedelta(hours=6)
+
+
+def test_the_projection_window_can_never_be_set_above_six_hours() -> None:
+    with pytest.raises(ValidationError, match="projection_lookback_hours"):
+        ModelWorktreeReconcilePolicy(projection_lookback_hours=72.0)
+    # CONTROL: an hour is a valid overlay.
+    assert (
+        ModelWorktreeReconcilePolicy(
+            projection_lookback_hours=1.0
+        ).projection_lookback_hours
+        == 1.0
+    )

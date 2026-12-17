@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -91,11 +92,13 @@ from .closer_record_reader import (
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
 from .install_failure_io import read_failures, read_state, write_state
-from .job_exit_brief import prepare_job_brief
+from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
 
 LANE = "silent-failure-alarm"
+# The detached assemble-check-dispatch child the tick starts for each episode (OMN-23280).
+CHILD_MODULE = f"{__package__}.dispatch_child"
 
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # Runs older than this say nothing about whether lab-fill places lanes now.
@@ -232,6 +235,10 @@ def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
     return "\n".join(parts)
 
 
+# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
+_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
+
+
 class ControllerDecisionsUnreadableError(RuntimeError):
     """The landing controller's decisions.jsonl exists but could not be read: no count is guessed."""
 
@@ -254,6 +261,8 @@ class HandlerSilentFailureAlarm:
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
+        # The window this tick read over the bus; a fix-lane brief reads its ledger from it, not from a second read.
+        self._tick_rows: str | None = None
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
         # them when the options ask (OMN-22778). Injected so a test supplies the table; the default reads
         # the deployment's.
@@ -303,6 +312,7 @@ class HandlerSilentFailureAlarm:
         now = request.now or datetime.now(UTC)
         try:
             text = self._ledger.read_rows(self._window_hours())
+            self._tick_rows = text
         except LedgerRowsUnreadableError as exc:
             detail = one_line(exc, "read failed")
             return ModelSilentFailureAlarmResult(
@@ -363,19 +373,24 @@ class HandlerSilentFailureAlarm:
             )
         )
 
-        controller_merged, controller_deferred, deferral = (
-            self._read_controller_decisions(
-                options.controller_state_dir / "decisions.jsonl",
-                now,
-                options.controller_merge_window,
-            )
+        (
+            controller_merged,
+            controller_enqueued,
+            controller_deferred,
+            deferral,
+            gate_mix,
+        ) = self._read_controller_decisions(
+            options.controller_state_dir / "decisions.jsonl",
+            now,
+            options.controller_merge_window,
         )
         merges_alarm = self._controller_merges.handle(
             ModelControllerMergesRequest(
                 now=now,
-                merged_in_window=controller_merged,
+                merged_in_window=controller_merged + controller_enqueued,
                 deferred_in_window=controller_deferred,
                 newest_deferral_detail=deferral,
+                gate_mix=gate_mix,
                 window_minutes=options.controller_merge_window,
             )
         )
@@ -752,8 +767,8 @@ class HandlerSilentFailureAlarm:
                 )
             elif attempted:
                 warnings.append(f"silent_failure_alarm: job-exit {detail}")
-            if not attempted:
-                continue
+            if not attempted or dispatched:
+                continue  # a started child appends its own STATUS row
             # The dispatch is an action, so it leaves its own row: the ledger's bus dual write
             # publishes it as an event, and a lane that never started reads as dispatched=no.
             status = (
@@ -855,6 +870,7 @@ class HandlerSilentFailureAlarm:
             f"quiet_host={verdicts[QUIET]} results={verdicts[RESULTS]} "
             f"controller_merges={verdicts[CONTROLLER_MERGES]} "
             f"controller_merged={controller_merged} "
+            f"controller_enqueued={controller_enqueued} "
             f"merges_1h={'unread' if merges is None else merges} placed_1h={placed} "
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
@@ -923,6 +939,12 @@ class HandlerSilentFailureAlarm:
             observation=before,
             repair=repair,
         )
+
+    def _brief_ledger_rows(self, window_hours: int) -> str:
+        """The rows the tick already read (a day at least); a read of its own only before any tick read."""
+        if self._tick_rows is not None:
+            return self._tick_rows
+        return self._ledger.read_rows(window_hours)
 
     def _window_hours(self) -> int:
         """The hours of ledger rows one tick reads: a day, or the closer's staleness span when that is longer."""
@@ -1254,35 +1276,53 @@ class HandlerSilentFailureAlarm:
                     False,
                     f"dispatch command names a path that is absent: {absent[0]}",
                 )
-            refusal = prepare_job_brief(
-                body,
-                lane=lane,
-                ticket="OMN-19998",
-                model=options.dispatch_model,
-                brief_path=brief,
-                root=options.lane_brief_root,
-            )
-            if refusal is not None:
-                return False, refusal
-            log = options.brief_dir / f"{episode.episode}-dispatch.log"
-            with log.open("ab") as output:
-                subprocess.Popen(
-                    [
-                        *options.dispatch_command,
-                        "--brief",
-                        str(brief),
-                        "--lane",
-                        lane,
-                        "--model",
-                        options.dispatch_model,
-                        "--ticket",
-                        "OMN-19998",
-                    ],
-                    start_new_session=True,
-                    stdin=subprocess.DEVNULL,
-                    stdout=output,
-                    stderr=output,
+            landing = datetime.strptime(
+                LANDING_RULING_TS, "%Y-%m-%dT%H:%M:%SZ"
+            ).replace(tzinfo=UTC)
+            try:
+                # The tick reads the brief's ledger window over the bus; the detached child gets it in its spec.
+                window = self._brief_ledger_rows(LEDGER_WINDOW_HOURS)
+                ruling = self._ledger.read_range(landing, landing, "RULING")
+            except LedgerRowsUnreadableError as exc:
+                return (
+                    False,
+                    f"{UNCHECKED}: ledger window not read over the bus: {' '.join(str(exc).split())[:300]}",
                 )
+            spec = options.brief_dir / f"{episode.episode}-dispatch.json"
+            spec.write_text(
+                json.dumps(
+                    {
+                        "body": body,
+                        "brief": str(brief),
+                        "lane": lane,
+                        "model": options.dispatch_model,
+                        "ticket": "OMN-19998",
+                        "root": str(options.lane_brief_root)
+                        if options.lane_brief_root
+                        else None,
+                        "ledger_window": window,
+                        "ledger_ruling": ruling,
+                        "dispatch_command": list(options.dispatch_command),
+                        "log": str(
+                            options.brief_dir / f"{episode.episode}-dispatch.log"
+                        ),
+                        "episode": episode.episode,
+                        "label": episode.label,
+                        "cause": episode.cause,
+                        "lane_kind": episode.lane_kind,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # The assembly, the check (which queues for a slot for up to 900 s) and the lane start run in a detached
+            # child that appends its own STATUS row; the tick never waits on them (OMN-23280).
+            subprocess.Popen(
+                [sys.executable, "-m", CHILD_MODULE, str(spec)],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         except OSError as exc:
             return (
                 False,
@@ -1605,14 +1645,19 @@ class HandlerSilentFailureAlarm:
     @staticmethod
     def _read_controller_decisions(
         path: Path, now: datetime, window_minutes: int
-    ) -> tuple[int, int, str]:
-        """(merged, deferred, newest deferral detail) of the controller's own kind=merge rows in the
-        window before ``now``; decisions.jsonl that cannot be read raises
+    ) -> tuple[int, int, int, str, str]:
+        """(merged, enqueued, distinct PRs held on controller-route gates, newest such deferral's detail,
+        gate mix) of the controller's own kind=merge rows in the window before ``now``.
+
+        A queue repo's merge is outcome=enqueued, so it counts as acted beside merged. A deferral on a
+        PR-route gate (CRITERIA_DRIFT, needs-proof) is the controller rightly holding a PR that has to
+        change and is not counted. decisions.jsonl that cannot be read raises
         ``ControllerDecisionsUnreadableError``, never a count of zero. An absent
         file is a controller that has decided nothing here: no deferral, so no alarm (a controller
         that stopped is the tick-liveness alarm's finding)."""
         since = now - timedelta(minutes=window_minutes)
-        merged = deferred = 0
+        merged = enqueued = 0
+        held: dict[str, str] = {}
         newest: tuple[datetime, str] | None = None
         try:
             with path.open(encoding="utf-8") as lines:
@@ -1626,22 +1671,35 @@ class HandlerSilentFailureAlarm:
                     at = _parse_stamp(str(row.get("ts") or ""))
                     if at is None or not since < at <= now:
                         continue
-                    if row.get("outcome") == "merged":
+                    outcome = row.get("outcome")
+                    if outcome == "merged":
                         merged += 1
-                    elif row.get("outcome") == "deferred":
-                        deferred += 1
+                    elif outcome == "enqueued":
+                        enqueued += 1
+                    elif outcome == "deferred":
+                        detail = one_line(row.get("detail") or "", "no detail recorded")
+                        lowered = detail.lower()
+                        if any(m in lowered for m in _PR_ROUTE_GATES):
+                            continue
+                        held[str(row.get("subject") or "unknown")] = (
+                            detail.split(":", 1)[0].strip()[:60] or "no detail recorded"
+                        )
                         if newest is None or at >= newest[0]:
-                            detail = one_line(
-                                row.get("detail") or "", "no detail recorded"
-                            )
                             newest = (at, detail[:300])
         except FileNotFoundError:
-            return 0, 0, ""
+            return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        return merged, deferred, newest[1] if newest else ""
+        mix = Counter(held.values()).most_common()
+        return (
+            merged,
+            enqueued,
+            len(held),
+            newest[1] if newest else "",
+            ", ".join(f"{gate} x{n}" for gate, n in mix),
+        )
 
     def _gate_decision(
         self, text: str

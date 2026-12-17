@@ -44,7 +44,7 @@ def _usable(source: str, path: str, skipped: list[str]) -> bool:
 
 
 class SubprocessLedgerRowsReader:
-    """Runs ``<interpreter> -m <reader module> --reader NAME --query rows ...`` and returns the rows."""
+    """Runs ``<interpreter> -m <reader module> --reader NAME --query rows|open-claims ...`` and returns the answer's lines."""
 
     def __init__(
         self,
@@ -96,21 +96,31 @@ class SubprocessLedgerRowsReader:
         kinds: Sequence[str] = (),
         lanes: Sequence[str] = (),
     ) -> tuple[str, ...]:
-        argv = [
+        argv = self._argv(reader, "rows", window_hours)
+        for kind in kinds:
+            argv += ["--kind", kind]
+        for lane in lanes:
+            argv += ["--row-lane", lane]
+        return self._answer(reader, argv)
+
+    def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
+        """The point query ``open-claims`` of the window: one small answer from the state table, never the window queue."""
+        return self._answer(reader, self._argv(reader, "open-claims", window_hours))
+
+    def _argv(self, reader: str, query: str, window_hours: int) -> list[str]:
+        return [
             self._interpreter(),
             "-m",
             READER_MODULE,
             "--reader",
             reader,
             "--query",
-            "rows",
+            query,
             "--window-hours",
             str(window_hours),
         ]
-        for kind in kinds:
-            argv += ["--kind", kind]
-        for lane in lanes:
-            argv += ["--row-lane", lane]
+
+    def _answer(self, reader: str, argv: list[str]) -> tuple[str, ...]:
         try:
             done = self._run(
                 argv,

@@ -49,6 +49,9 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.host-registry-unit-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-registry-unit-requested.v1
+  on_demand:
+    command: uv run onex node node_host_installer_registry_units --input <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.host-registry-unit-requested.v1]
   # OMN-23991: the serve command topics, so boot provisioning creates them. `node_repo_state_query_effect` and
@@ -112,6 +115,7 @@ command_line:
     marketplace_root: ONEX_MARKETPLACE_ROOT
     ledger_path: ONEX_LEDGER_PATH
     source_root: ONEX_PLUGIN_ROOT
+    watcher_serve_host: ONEX_PR_WATCHER_SERVE_HOST
   defaults: {}
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
@@ -564,6 +568,71 @@ units:
       LAB_WORK_HOST_NAME: "{host_name}"
     evidence_file: .local/state/omni/lane-closeout-sweep/last-run.json
     state_directory: .onex_state/lane-closeout-sweep
+  # The lane result sweep on a lab host (node_lane_result_sweep_effect, OMN-24262): the second trigger beside the runtime tick.
+  # The receipts a lane's runner writes sit on the disk of the host that ran the lane, where no container mounts them, so each
+  # host sweeps its own: the tick takes its look-back from the schedule overlay's window_seconds and, with the sweep overlay's
+  # run_receipts route set, closes each finished lane's open CLAIM. The ledger read and append commands and the receipts directory
+  # are the sweep overlay's environment names; their values are settings-store entries, none is held here. The 240 s limit is under the 300 s interval.
+  lane-result-sweep:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.lane-result-sweep
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 300
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    run_timeout_s: 240
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_result_sweep_effect.runtime_lane_result_sweep_tick
+    entry_file: src/omnimarket/nodes/node_lane_result_sweep_effect/runtime_lane_result_sweep_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+      - LAB_WORK_HOST_NAME
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      LAB_WORK_HOST_NAME: "{host_name}"
+    evidence_file: .local/state/omni/lane-result-sweep/last-run.json
+    state_directory: .onex_state/lane-result-sweep
+    log_directory: .local/state/omni/lane-result-sweep
+    launchd_root: .local/state/omni/lane-result-sweep
+  lane-result-sweep-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-lane-result-sweep
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 240
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_result_sweep_effect.runtime_lane_result_sweep_tick
+    entry_file: src/omnimarket/nodes/node_lane_result_sweep_effect/runtime_lane_result_sweep_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+      - LAB_WORK_HOST_NAME
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      LAB_WORK_HOST_NAME: "{host_name}"
+    evidence_file: .local/state/omni/lane-result-sweep/last-run.json
+    state_directory: .onex_state/lane-result-sweep
   # The overlay environment probe on a lab host (node_host_installer_overlay_env_probe, OMN-26549): its contract declares direct
   # invocation by the host installer as its only trigger, and until this unit nothing called it. Every 900 s and at load one tick
   # reads the overlays under ONEX_SKILL_OVERLAY_ROOTS for this host (LAB_WORK_HOST_NAME), probes each node that has an overlay,
@@ -1711,7 +1780,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # The systemd handler has no calendar form: start_interval only, and run_at_load false renders OnActiveSec=<interval>, so the first fire comes one interval after the timer starts.
+      # start_interval only: run_at_load false renders the calendar slot grid of the interval with Persistent=true, so the first fire is the next slot.
       start_interval: 86400
       # The run lasts up to about an hour; a hung run is ended at 3 h and exits 124, under the 86400 s interval.
       run_timeout_s: 10800
@@ -1751,7 +1820,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # start_interval only: run_at_load false renders OnActiveSec=<interval>. A hung run is ended at 1 h, far under the interval.
+      # start_interval only: run_at_load false renders a persistent calendar slot grid. A hung run is ended at 1 h, far under the interval.
       start_interval: 86400
       run_timeout_s: 3600
       run_at_load: false
@@ -1787,7 +1856,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # start_interval only: run_at_load false renders OnActiveSec=<interval>. A hung check is ended at 5 minutes, far under the interval.
+      # start_interval only: run_at_load false renders a persistent calendar slot grid. A hung check is ended at 5 minutes, far under the interval.
       start_interval: 3600
       run_timeout_s: 300
       run_at_load: false
@@ -1905,6 +1974,44 @@ units:
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/secret-reading/last-run.json
     state_directory: .onex_state/secret-reading
+  # OMN-27013: the pr-open unit. A lane on another host pushes its branch and its closeout leaves a needs=pr-open MSG or a
+  # TERMINAL (outcome=needs-pr-open or pr-state=unknown) naming repo, branch and a saved body that only the launching host can
+  # read. Every 300 s this tick reads the last 48 hours of rows through the ledger reader node, skips and answers a branch that
+  # already has a PR or whose body is unreadable, opens the rest through node_lane_pr_open_effect and appends one ACK or FRICTION
+  # row per branch. The unit holds only where the appender and host name are on this host.
+  lane-pr-open:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-lane-pr-open
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 280
+      run_at_load: false
+      description: every 300 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick
+    entry_file: src/omnimarket/nodes/node_lane_pr_open_effect/runtime_lane_pr_open_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    # The name the ledger knows this host by: the rows loader reads as it and a unit installed without it ends exit 3 every tick.
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
+    evidence_file: .local/state/omni/lane-pr-open/last-run.json
+    state_directory: .onex_state/lane-pr-open
   # The node's daily read of the copies of the lab host table; its copies, row lane and ledger route are in the node's
   # overlay (found under ONEX_SKILL_OVERLAY_ROOTS); the unit holds only where the appender and host name are on this host (OMN-25159).
   host-table-copies-drift-systemd:
@@ -2111,10 +2218,13 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 21600
-      # Leave the original run budget after the readiness wait of up to 850 s.
-      run_timeout_s: 1800
-      run_at_load: true
-      description: every 21600 s and at load
+      # The readiness wait of up to 850 s, then the send step's wait out of an organic flight (600 s) and of the probe minimum interval
+      # (300 s), then the run's own two waits (240 s each): 2230 s, so 2400 s (OMN-27757).
+      run_timeout_s: 2400
+      # A calendar slot (00, 06, 12 and 18 UTC), not a run at load: a run at load refires on every unit reload, and every clone sync that
+      # installs a new head reloads the units, so R8 ran about 33 times a day against 4 by schedule and ran inside lane work (OMN-27757).
+      run_at_load: false
+      description: every 21600 s on the calendar slot grid
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
@@ -2158,8 +2268,9 @@ units:
       start_interval: 3600
       # Leave the original run budget after the readiness wait of up to 850 s.
       run_timeout_s: 1800
-      run_at_load: true
-      description: every 3600 s and at load
+      # A calendar slot (every hour on the hour), not a run at load: see scenario-r8-systemd (OMN-27757).
+      run_at_load: false
+      description: every 3600 s on the calendar slot grid
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
@@ -3086,6 +3197,9 @@ units:
     cpu_quota_percent: 800
     registry_project: omnimarket
     tick_no_sync: true
+    # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
+    # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12
       - /usr/bin/python3.13
@@ -3105,6 +3219,13 @@ units:
     # ONEX_SKILL_OVERLAY_ROOTS; with no root every reading exits 1 and the workflow can only alarm. An overlay root is
     # never a worktree.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26962: the settings the worker's steps read from the store (node_umbrella_ticket_compute's umbrella_tickets, which the
+    # lane queue plan loads) are read from the host's snapshot of the store, the directory the overlay store reader keeps under the
+    # home. It is appended as the last root, so every root declared above still answers first. The unit declared none, so the queue
+    # plan found no copy of the setting, fell through to a missing overlay file and exited 69 (measured on a lab host 2026-12-16).
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_TEMPORAL_ADDRESS: "127.0.0.1:7233"
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
@@ -3307,6 +3428,21 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/job-log-filler/last-run.json
     state_directory: .onex_state/job-log-filler
+  # The state-sync twin of the serve host's own watcher write: on every pool host that does not run the watcher, a 60 s
+  # timer copies the watcher state file to the first path the reader twins above read (rsync -a --update from the serve host
+  # named by watcher_serve_host). The host drift check fails a non-serve host that lacks this unit or whose first-path file is
+  # older than 180 s. No ExecCondition: the unit runs where the watcher does not.
+  pr-watcher-state-sync:
+    platform: systemd
+    kind: watcher_state_sync
+    label: onex-pr-watcher-state-sync
+    schedule:
+      start_interval: 60
+      run_timeout_s: 50
+      description: every 60 s and at load
+    rsync_args: ["-a", "--update"]
+    state_path: .claude_scratch/pr-watcher/state.json
+    state_directory: .onex_state/pr-watcher-state-sync
   review-gate-context-probe-systemd:
     platform: systemd
     exec_condition_active_unit: onex-pr-watcher-serve.service
@@ -4032,6 +4168,37 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/lab-fill-tick/last-run.json
     state_directory: .onex_state/lab-fill-tick
+  # The daily better-than-yesterday report (OMN-27562, node_daily_report_tick_effect): every 21600 s, and at load, one pass writes
+  # better-than-yesterday-<UTC date>.md for today and any missing report of the previous three days under the reports directory of
+  # the registry root, so every day has its report with no session open. The unit holds no rule; the readings are the node's.
+  daily-report-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-daily-report-tick
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 21600
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 21600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_daily_report_tick_effect.runtime_daily_report_tick
+    entry_file: src/omnimarket/nodes/node_daily_report_tick_effect/runtime_daily_report_tick.py
+    # The start check runs the module's own argparse help request, which runs no pass and no write.
+    probe_argv: ["--help"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+    evidence_file: .local/state/omni/daily-report/last-run.json
+    state_directory: .onex_state/daily-report
   # The friction rollup tick (OMN-22987, node_friction_rollup_tick_effect, the unit of OMN-19715 moved into the
   # node): every two hours one pass reads the ledger and archive files, rolls up the FRICTION rows by class,
   # writes the reports under the state directory and appends one STATUS row; the class rules are the overlay of

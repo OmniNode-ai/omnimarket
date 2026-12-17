@@ -10,6 +10,8 @@ the revision it was built on and its audit row (who, the previous value, the new
 only on that revision, in one transaction with the audit row, and answers under the write id. A conflict reply means
 another set committed first: the command reads the store again and builds the write again on what it now holds, up to
 ``max_attempts`` times. No reply within the timeout publishes the same write id again, which the store applies once.
+A request that names ``expected_revision`` (the revision its caller read the value from) is never built again: the store
+holding another revision refuses it, because the caller computed the value from that revision (OMN-24028).
 A key the contract does not declare for that overlay, a value the overlay's model refuses, an overlay the store does not
 hold and a live record too old to trust are each refused with a typed error before anything is published.
 """
@@ -81,6 +83,10 @@ class LiveRecordStaleError(OverlaySettingSetRefusedError):
 
 class SettingWriteConflictError(OverlaySettingSetRefusedError):
     """Every attempt was built on a revision another set had already replaced; nothing of this set was written."""
+
+
+class SettingBaseRevisionStaleError(OverlaySettingSetRefusedError):
+    """The caller named the revision its value was read from and the store holds a newer one: the value may undo it."""
 
 
 class SettingReplyTimeoutError(NodeOverlayError):
@@ -218,6 +224,12 @@ class HandlerOverlaySettingSet:
                     revision=reply.revision,
                     attempts=attempt,
                 )
+            if request.expected_revision is not None:
+                # The caller's value was computed from the revision it named; building it again on a newer one would undo that.
+                raise SettingBaseRevisionStaleError(
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
+                    f"moved to revision {reply.revision} first; read it again and set it again; nothing was written"
+                )
             if attempt < self._max_attempts:
                 # Another set committed on the revision this one was built on: read the store again and build again.
                 await self._reader.refresh()
@@ -235,6 +247,11 @@ class HandlerOverlaySettingSet:
         live = await self._reader.read_current(request.overlay_id)
         now = self._clock()
         if live is None:
+            if request.expected_revision:
+                raise SettingBaseRevisionStaleError(
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the read "
+                    "found no record of the overlay; nothing was written"
+                )
             if spec.first_document is None:
                 raise OverlayNotInStoreError(
                     f"{request.overlay_id}: the store holds no record of this overlay and the contract declares "
@@ -245,6 +262,15 @@ class HandlerOverlaySettingSet:
             live_operator_paths: tuple[str, ...] = ()
             source_ref = f"{request.overlay_id}@store-first-record"
         else:
+            held_revision = int(live.get("revision") or 0)
+            if (
+                request.expected_revision is not None
+                and held_revision != request.expected_revision
+            ):
+                raise SettingBaseRevisionStaleError(
+                    f"{request.overlay_id}: {request.key} was read at revision {request.expected_revision} and the store "
+                    f"holds revision {held_revision}; read it again and set it again; nothing was written"
+                )
             live_loaded_at = datetime.fromisoformat(str(live["loaded_at"]))
             age = (now - live_loaded_at).total_seconds()
             if spec.loader_asserted and age > self._max_live_age_s:
@@ -352,6 +378,7 @@ __all__ = [
     "ProtocolOverlayBus",
     "ProtocolPendingReply",
     "ProtocolWriteReplies",
+    "SettingBaseRevisionStaleError",
     "SettingNotDeclaredError",
     "SettingParentMissingError",
     "SettingReplyTimeoutError",

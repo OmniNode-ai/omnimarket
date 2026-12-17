@@ -19,6 +19,11 @@ PARITY_MAX_AGE = 129600
 DELEGATION_MAX_AGE = 3600
 
 
+def is_escalation_read(query: Any) -> bool:
+    """Whether a ledger query is the owner escalation's read of the last day of reading rows, not a replay check."""
+    return query.until - query.since == timedelta(hours=24, seconds=1)
+
+
 def overlay_document() -> dict[str, Any]:
     """Three pieces: a state source, a liveness source and one with no producer today."""
     return {
@@ -137,3 +142,12 @@ def healthy_ledger() -> list[str]:
         parity_row(START - timedelta(hours=10)),
         delegation_row(START + timedelta(minutes=20)),
     ]
+
+
+#: The orchestrator lane the owner escalation is addressed to (the writer contract's ``owner_escalation.to``).
+LIVE_ORCHESTRATOR = "orchestrator-31d9-swarm"
+
+
+def live_orchestrator_row() -> str:
+    """A row the live orchestrator lane wrote inside the day before the test runs, so the escalation finds it live."""
+    return f"{stamp(RUN_AT - timedelta(hours=1))} | MSG | from={LIVE_ORCHESTRATOR} | to=all | text"

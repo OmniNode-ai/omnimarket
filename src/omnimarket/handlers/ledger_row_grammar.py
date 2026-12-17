@@ -40,6 +40,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from omnimarket.handlers import ledger_blocked_cell as blocked_cell
 from omnimarket.handlers import ledger_claim_contract as claim_contract
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
 from omnimarket.handlers import ledger_worktree_cell as worktree_cell
@@ -286,6 +287,9 @@ GRAMMAR: dict[str, dict[str, object]] = {
             "worktree",
             "running_path",
             "running_line",
+            "refused-by",
+            "exit",
+            "needs",
         ],
         "rules": [
             "friction=none, or friction=<one line> naming this lane's FRICTION row(s), which "
@@ -302,6 +306,10 @@ GRAMMAR: dict[str, dict[str, object]] = {
             "running_line=<one line from its latest run>, or "
             "running_path=none-ci-only:<reason> (OMN-24535); enforced from the stamp in "
             "ONEX_LEDGER_REQUIRE_RUNNING_PATH (default OFF)",
+            "outcome=blocked or partial whose text names a credential word carries "
+            "refused-by=<command that was run> with exit=<code or HTTP status>, or "
+            "needs=operator:<what> (OMN-20872); enforced from the stamp in "
+            "ONEX_LEDGER_REQUIRE_BLOCKED_CELL (default OFF)",
         ],
     },
     "FRICTION": {
@@ -1283,6 +1291,26 @@ def running_path_refusal(line: str, from_stamp: str | None) -> str | None:
     )
 
 
+def blocked_cell_refusal(line: str, from_stamp: str | None) -> str | None:
+    """The credential-cell refusal of a blocked or partial TERMINAL (OMN-20872), or None."""
+    row = _governed_terminal_row(line)
+    if row is None:
+        return None
+    outcomes = row.fields.get("outcome", [])
+    judged = [v for v in outcomes if v.strip().lower() in blocked_cell.JUDGED_OUTCOMES]
+    chosen = judged[0] if judged else (outcomes[0] if outcomes else None)
+    return blocked_cell.terminal_refusal(
+        stamp=row.stamp,
+        outcome=chosen,
+        text=blocked_cell.free_text(row.cells, row.fields.get("blocker", [])),
+        refused_by=row.fields.get("refused-by", []),
+        exit_codes=row.fields.get("exit", []),
+        needs=row.fields.get("needs", []),
+        from_stamp=from_stamp,
+        words=blocked_cell.credential_words(),
+    )
+
+
 def row_refusals(line: str) -> list[str]:
     """Every reason `line` (one row-opening line) breaks the grammar. Empty
     when it conforms."""
@@ -1341,6 +1369,9 @@ def row_refusals(line: str) -> list[str]:
         if check:
             reasons.append(check)
         check = running_path_refusal(line, running_path_cell.enforced_from())
+        if check:
+            reasons.append(check)
+        check = blocked_cell_refusal(line, blocked_cell.enforced_from())
         if check:
             reasons.append(check)
 

@@ -58,6 +58,8 @@ handler_routing:
 # declared here and no caller publishes the command until the controller switches.
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.pr-landing-class-plan-requested.v1"
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-class-plan-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-class-plan-failed.v1"

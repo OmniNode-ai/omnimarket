@@ -361,11 +361,11 @@ def _lab_command(directory: str | None, segment: str, install_path: str) -> str:
             push = f"  {PUSH_HINT} origin {target}   # this head is on no remote ref: push first\n"
         return (
             f"{push}  python3 {install_path}/scripts/onex_lab_run.py --lane <lane> "
-            f"--repo {repo or '<repo>'} --sha {sha or '<sha>'} --transport push -- {segment}"
+            f"--repo {repo or '<repo>'} --sha {sha or '<sha>'} -- {segment}"
         )
     return (
         f"  python3 {install_path}/scripts/onex_lab_run.py --lane <lane> "
-        f"--repo <repo> --sha <sha> --transport push -- {segment}"
+        f"--repo <repo> --sha <sha> -- {segment}"
     )
 
 

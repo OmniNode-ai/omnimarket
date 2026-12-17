@@ -58,6 +58,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_
 from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
     run_serve_fronts,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.watcher_state_sync_unit import (
+    run_state_sync,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
     ModelRegistryUnitsRequest,
@@ -274,6 +277,9 @@ def default_hosts() -> ModelLabHostsTable:
     return resolve_lab_hosts_table()
 
 
+SECONDS_PER_DAY = 86400
+
+
 class HandlerRegistryUnits:
     """``handle(request) -> result``. ``run`` runs one command; tests inject it."""
 
@@ -375,6 +381,10 @@ class HandlerRegistryUnits:
                     )
                 if unit.get("kind") == "tailnet_serve_fronts":
                     return run_serve_fronts(
+                        request, unit, run=lambda command: self.run(list(command))
+                    )
+                if unit.get("kind") == "watcher_state_sync":
+                    return run_state_sync(
                         request, unit, run=lambda command: self.run(list(command))
                     )
                 if unit.get("kind") == "node_schedule":
@@ -852,6 +862,15 @@ class HandlerRegistryUnits:
                     del document[key]
         return json.dumps(fill(document), indent=1) + "\n"
 
+    @staticmethod
+    def branch_install(
+        request: ModelRegistryUnitsRequest, canonical: bool
+    ) -> dict[str, str] | None:
+        """The branch-install entry of an install record: a non-canonical project with an expiry, else None."""
+        if canonical or not request.branch_install_expires_at:
+            return None
+        return {"expires_at": request.branch_install_expires_at}
+
     def config_inputs(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
@@ -1184,6 +1203,8 @@ class HandlerRegistryUnits:
                     "label": label,
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1378,6 +1399,39 @@ class HandlerRegistryUnits:
             f"Type=simple\nRestart=on-failure\nRestartSec={delay}"
         )
 
+    @staticmethod
+    def calendar_expression(label: str, interval: int) -> str:
+        """The OnCalendar slot grid of a start interval that divides a day, on the wall clock (OMN-26097).
+
+        OnActiveSec measures from the moment the timer unit loads, so every daemon-reload moves the first run a full
+        interval out and a host that reloads more often than the interval never runs the unit. A calendar slot does
+        not move. An interval that does not divide a day has no stable slot grid and is refused.
+        """
+        if interval <= 0 or SECONDS_PER_DAY % interval != 0:
+            raise ValueError(
+                f"{label} start_interval {interval} does not divide a day ({SECONDS_PER_DAY} s): "
+                "a run_at_load false timer is a calendar slot grid and needs an interval that divides a day"
+            )
+        if interval % 3600 == 0:
+            return (
+                f"*-*-* 00/{interval // 3600}:00:00"
+                if interval < SECONDS_PER_DAY
+                else "*-*-* 00:00:00"
+            )
+        if interval % 60 == 0 and 3600 % interval == 0:
+            return f"*-*-* *:00/{interval // 60}:00"
+        if interval < 60 and 60 % interval == 0:
+            return f"*-*-* *:*:00/{interval}"
+        raise ValueError(
+            f"{label} start_interval {interval} divides a day but is not a whole step of an hour, a minute or a second: "
+            "no calendar slot grid expresses it"
+        )
+
+    def calendar_lines(self, label: str, interval: int) -> str:
+        return (
+            f"OnCalendar={self.calendar_expression(label, interval)}\nPersistent=true"
+        )
+
     def render_systemd(
         self,
         request: ModelRegistryUnitsRequest,
@@ -1436,7 +1490,7 @@ class HandlerRegistryUnits:
             "__RUN_AT_LOAD__",
             "OnActiveSec=1s"
             if unit["schedule"]["run_at_load"]
-            else f"OnActiveSec={interval}",
+            else self.calendar_lines(str(unit["label"]), interval),
         )
         left = re.search(r"__[A-Z_]+__", service + timer)
         if (
@@ -1623,6 +1677,8 @@ class HandlerRegistryUnits:
                     "platform": "systemd",
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),

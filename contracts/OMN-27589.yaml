@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27589"
+title: "The lab Kubernetes namespace rolls to the newest registry tag on its own, with a check, a rollback and a staleness alarm"
+summary: >-
+  Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
+  k3s agent unit and the read-only kubectl in another repository, so this change binds only AC4, the two nodes.
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27589-ac4"
+    statement: "the lab rollout decision and the scheduled rollout run as nodes in omnimarket"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the lab rollout decision node picks the newest registry tag by build time and rolls the oldest running tag once, and the scheduled rollout effect node rolls the lab namespace to it, runs the check after the roll, rolls back on a failed check and alarms on an image older than 24 h or a tag absent from the registry -- falsifier: uv run pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q fails at the merge base, where neither node exists"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27589-rollout-nodes-tests"
+    description: >-
+      The decision node's cases (newest tag by build time, one roll from the oldest running tag, alarms for images over
+      24 h and tags absent from the registry) and the scheduled node's golden and error chains (roll, failed check, rollback,
+      unreadable registry, refused roll, unbound ports). Both test directories fail at the merge base, where neither node exists.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute/test_golden_chain_lab_rollout_decision.py tests/nodes/node_lab_rollout_scheduled_effect/test_golden_chain_lab_rollout_scheduled.py tests/nodes/node_lab_rollout_scheduled_effect/test_contract_topics.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-production-ports-factory"
+    description: >-
+      A factory builds the scheduled rollout handler with all five ports bound from the settings store; the applier runs the
+      declared apply command with the four image arguments and no in-place verb; a rollback re-runs it with the previous
+      tag set; an unset deploy-credential key gives a failed run event that names the key. The test file fails at the merge
+      base, where neither the port module nor the factory exists.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the two test directories run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-rollout-samples-gate"
+    description: >-
+      The known-bad sample (a namespace on an older build than the newest registry tag) is refused with a roll and a
+      staleness alarm, and the known-good sample (a namespace on the newest build) is admitted with neither. A required
+      CI job and a pre-commit hook run them; the wiring test fails at the merge base, where neither exists. The age limit
+      in the samples is a request field, not a hard-coded value.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_lab_rollout_samples.py tests/ci/test_lab_rollout_samples_wired.py -q --no-cov -p no:randomly"
+        cwd: "."

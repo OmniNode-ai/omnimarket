@@ -11,11 +11,12 @@ A shim over ``node_overlay_setting_set_effect`` (the set), the table (get, list 
 ``render_bootstrap_file`` (the host's bootstrap file); it holds no store address, kind or setting of its own. The table is
 the settings store of record: the database the projection writes, read through the snapshot topic the projection publishes
 after it commits (nothing but a runtime connects to a database). A set publishes the declared loaded event and the store's
-reply names the committed row; a get or list reads the table, never a cache (OMN-24028).
+reply names the committed row; a get or list reads the table, never a cache (OMN-24028), and reads the snapshot topic to its
+end, so every read answers with the newest revision. ``get --with-revision`` names that revision and ``set --expect-revision``
+refuses a value read from an older one.
 
-A set that succeeded in the store also rewrites that overlay's local file (``<root>/<overlay>/overlay.yaml`` under
-``ONEX_SKILL_OVERLAY_ROOTS``) with the new value and a ``# settings-set:`` provenance line (path, actor, time and the value's
-digest, never the value), so the next bootstrap seeds the latest value.
+A set writes the store only (OMN-27741): the overlay's file under ``ONEX_SKILL_OVERLAY_ROOTS`` is a tracked file in a canonical
+clone and is never rewritten, so a bootstrap seeds its defaults from the committed file and the store holds every later value.
 """
 
 from __future__ import annotations
@@ -39,7 +40,6 @@ from pydantic import JsonValue
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
 from omnimarket.handlers.node_overlay_reader import (
-    OVERLAY_ROOTS_ENV,
     find_node_overlay,
 )
 from omnimarket.handlers.overlay_store.bootstrap_file import (
@@ -51,8 +51,6 @@ from omnimarket.handlers.overlay_store.bootstrap_file import (
 from omnimarket.handlers.overlay_store.setting_paths import (
     MISSING,
     get_at,
-    set_at,
-    value_digest,
 )
 from omnimarket.handlers.overlay_store.settings_seed import seed_defaults
 from omnimarket.nodes.node_onex_sign_in_effect.cli import settings_command
@@ -71,7 +69,6 @@ from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_se
 
 BOOTSTRAP_FILE_ENV = "ONEX_BOOTSTRAP_FILE"
 ACTOR_ENV = "ONEX_ACTOR"
-PROVENANCE_PREFIX = "# settings-set:"
 UNSET = "<unset>"
 _SET_NODE = "node_overlay_setting_set_effect"
 PROVISION_NODE = "node_settings_store_provision_effect"
@@ -128,16 +125,25 @@ async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] 
     return await store.read_current(overlay)
 
 
-def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
-    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+def _current_with_revision(
+    store: ProtocolOverlayStore, path: str, overlay: str
+) -> tuple[JsonValue | None, int]:
+    """The stored value at ``path`` (``None`` when the store holds no record or the path holds nothing) and the revision
+    of the record it was read from (0 when there is none)."""
     record = _run_on_one_loop(_read(store, overlay))
     if record is None:
-        return None
+        return None, 0
+    revision = int(cast(int, record.get("revision") or 0))
     document = record.get("document")
     if not isinstance(document, dict):
-        return None
+        return None, revision
     found = get_at(document, path)
-    return None if found is MISSING else cast(JsonValue, found)
+    return (None if found is MISSING else cast(JsonValue, found)), revision
+
+
+def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
+    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+    return _current_with_revision(store, path, overlay)[0]
 
 
 bootstrap_option = click.option(
@@ -175,15 +181,26 @@ def settings_group(ctx: click.Context, /, **account_view: Any) -> None:
 @settings_group.command("get")
 @click.argument("overlay")
 @click.argument("key")
+@click.option(
+    "--with-revision",
+    is_flag=True,
+    help='print {"revision": N, "value": ...}; pass N to `settings set --expect-revision`',
+)
 @click.pass_context
-def get_command(ctx: click.Context, overlay: str, key: str) -> None:
+def get_command(
+    ctx: click.Context, overlay: str, key: str, with_revision: bool
+) -> None:
     """Print one declared setting's stored value as JSON."""
     _setting, path = _resolve(overlay, key)
     with _plain_failure("onex settings get", "settings_store_unreachable"):
-        value = _current(_live_table(ctx)[0], path, overlay)
+        value, revision = _current_with_revision(_live_table(ctx)[0], path, overlay)
     if value is None:
         raise click.ClickException(say("settings_no_value", key=key, overlay=overlay))
-    click.echo(json.dumps(value))
+    click.echo(
+        json.dumps({"revision": revision, "value": value})
+        if with_revision
+        else json.dumps(value)
+    )
 
 
 @settings_group.command("list")
@@ -216,11 +233,19 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
     required=True,
     help="who sets it: the audit row names it",
 )
-def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
-    """Set one declared setting in the store, with an audit row, then rewrite the overlay's local file."""
-    setting, path = _resolve(overlay, key)
+@click.option(
+    "--expect-revision",
+    type=click.IntRange(min=0),
+    default=None,
+    help="the revision the value was read from (`settings get --with-revision`); refused when the store holds another",
+)
+def set_command(
+    overlay: str, key: str, value_json: str, actor: str, expect_revision: int | None
+) -> None:
+    """Set one declared setting in the store, with an audit row; no overlay file is written."""
+    _resolve(overlay, key)
     try:
-        value = json.loads(value_json)
+        json.loads(value_json)
     except json.JSONDecodeError as exc:
         fail(
             "settings_value_not_json",
@@ -242,6 +267,11 @@ def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
                     actor,
                     "--value-json",
                     value_json,
+                    *(
+                        []
+                        if expect_revision is None
+                        else ["--expect-revision", str(expect_revision)]
+                    ),
                 ]
             )
     except Exception as exc:
@@ -252,17 +282,9 @@ def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
         click.echo(say("settings_setter_failed"), err=True)
         sys.exit(code)
     sys.stderr.write(setter_stderr.getvalue())
-    with _plain_failure("onex settings set", "settings_overlay_file_unusable"):
-        rewritten = write_back_overlay_file(
-            setting, path, value, actor, datetime.now(UTC), os.environ
-        )
-    if rewritten is None:
-        click.echo(
-            f"no local overlay file for {overlay} under {OVERLAY_ROOTS_ENV}; "
-            "the store holds the new value, nothing was rewritten"
-        )
-    else:
-        click.echo(f"rewrote {rewritten}")
+    # The store is the settings home (OMN-27741): the overlay file under the roots is a tracked file in a canonical clone and a
+    # set never rewrites it.
+    click.echo(f"set {overlay} {key} in the store; no overlay file was rewritten")
 
 
 class _OverlayRef(NamedTuple):
@@ -276,47 +298,6 @@ def _local_overlay_file(
 ) -> Path | None:
     """The local overlay file an overlay id names under the roots, or ``None``."""
     return find_node_overlay(setting.overlay_id, environ)
-
-
-def write_back_overlay_file(
-    setting: ModelSettableSetting,
-    path: str,
-    value: JsonValue,
-    actor: str,
-    now: datetime,
-    environ: Mapping[str, str],
-) -> Path | None:
-    """Put ``value`` into the overlay's local file with one more provenance line; ``None`` when no file is under the roots."""
-    file = _local_overlay_file(setting, environ)
-    if file is None:
-        return None
-    text = file.read_text(
-        encoding="utf-8"
-    )  # an unreadable file is the caller's plain failure
-    provenance = [
-        line for line in text.splitlines() if line.startswith(PROVENANCE_PREFIX)
-    ]
-    document = yaml.safe_load(text)
-    if not isinstance(document, dict):
-        raise click.ClickException(
-            say("settings_overlay_file_shape", overlay=setting.overlay_id)
-        )
-    if setting.whole_document:
-        if not isinstance(value, dict):
-            raise click.ClickException(
-                say("settings_value_not_mapping", key=setting.key)
-            )
-        document.update(value)
-        marked = ",".join(sorted(value))
-    else:
-        set_at(document, path, value)
-        marked = path
-    provenance.append(
-        f"{PROVENANCE_PREFIX} path={marked} actor={actor} at={now.isoformat()} digest={value_digest(value)}"
-    )
-    body = yaml.safe_dump(document, sort_keys=False)
-    file.write_text("\n".join(provenance) + "\n" + body, encoding="utf-8")
-    return file
 
 
 def _declared_bootstrap_path(environ: Mapping[str, str]) -> Path | None:
@@ -396,6 +377,12 @@ def _live_table(ctx: click.Context) -> tuple[ProtocolOverlayStore, Any]:
             topic=contract["snapshot_read"]["topic"],
             group_prefix=contract["config"]["group_prefix"],
             window_s=float(contract["config"]["read_window_s"]),
+            # A fresh group replays the snapshot topic from its earliest offset and an overlay's newest record comes last:
+            # a fixed window ended part way and each read answered with whichever older revision it had reached
+            # (revisions 38, 45, 52 and 56 in four reads, measured 2026-12-15, OMN-24028). Read to the end, as the set does.
+            idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
+            max_window_s=float(contract["config"]["read_max_window_s"]),
+            tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
         ),
         (open_bus, contract["event_bus"]["publish_topics"][0]),
     )
@@ -534,4 +521,4 @@ def bootstrap_file_command(intake: Path, out: Path) -> None:
     click.echo(f"wrote {out}")
 
 
-__all__ = ["settings_group", "write_back_overlay_file"]
+__all__ = ["settings_group"]

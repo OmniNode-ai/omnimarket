@@ -185,6 +185,10 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.onex-setup-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.onex-setup-completed.v1
+  # An operator runs setup by hand with `onex setup`; nothing on the bus starts this node.
+  on_demand:
+    command: uv run onex setup
+    owner: OmniNode Platform Team
 
 externally_consumed_topics:
   - onex.evt.omnimarket.onex-setup-completed.v1
@@ -200,7 +204,7 @@ dod_evidence:
       core command does.
 
 metadata:
-  transport_type: filesystem
+  transport_type: [filesystem, http]
   # T2 AC9: reviewed native Linux distribution identities, including Ubuntu on WSL 2.
   native_linux_distributions: [ubuntu]
   # OMN-23413: the loopback host of the processes setup starts (URL authority);
@@ -221,3 +225,7 @@ endpoints:
     url_ref: setup.dashboard_loopback_url
     method: GET
     description: "Read-only: is the dashboard this setup started answering for this install's tenant?"
+  cloud_gateway_health:
+    url_ref: setup.cloud_gateway_url
+    method: GET
+    description: "Read /health on the selected environment's gateway without following redirects."
