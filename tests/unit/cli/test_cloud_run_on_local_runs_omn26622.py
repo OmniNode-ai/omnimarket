@@ -17,6 +17,7 @@ that cannot be written failing a run that succeeded.
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -118,7 +119,7 @@ def _obj(factory: Any, store: Path) -> dict[str, Any]:
     }
 
 
-def _delegate(tmp_path: Path, factory: Any, store: Path) -> Any:
+def _delegate(tmp_path: Path, factory: Any, store: Path, *extra: str) -> Any:
     return CliRunner().invoke(
         cloud_group,
         [
@@ -132,6 +133,7 @@ def _delegate(tmp_path: Path, factory: Any, store: Path) -> Any:
             str(_logged_in(tmp_path)),
             "--poll-interval",
             "0.5",
+            *extra,
         ],
         obj=_obj(factory, store),
     )
@@ -172,6 +174,25 @@ def test_a_cloud_run_shows_on_the_local_runs_page_with_the_receipts_fields(
     assert shown[0]["tokens_input"] == 60
     assert shown[0]["tokens_output"] == 39
     assert shown[0]["cost_usd"] == pytest.approx(0.0123)
+
+
+def test_a_cloud_run_sent_as_the_onex_tui_sends_it_shows_on_the_runs_page(
+    tmp_path: Path,
+) -> None:
+    """J1, J2 (2026-12-17 local test): the onex TUI sends a cloud task as
+    ``onex cloud delegate ... --json`` (cli_cloud_mode.py), and that path returned
+    before the run was recorded, so no TUI cloud run reached the Runs page. The run
+    is recorded, and stdout stays the one JSON object the TUI parses."""
+    store = tmp_path / "local.sqlite"
+    factory, made = _factory(receipt=_usage(terminal_model_used="gateway-model-tui"))
+    result = _delegate(tmp_path, factory, store, "--json")
+    assert result.exit_code == 0, result.output
+    shown = [r for r in _runs(store) if r.get("correlation_id") == _run_id(made)]
+    assert len(shown) == 1, _runs(store)
+    assert shown[0]["model_name"] == "gateway-model-tui"
+    said = json.loads(result.stdout)
+    assert said["status"] == "completed", said
+    assert said["model"] == "gateway-model-tui", said
 
 
 def test_the_row_carries_this_installs_tenant_not_the_cloud_tenant(

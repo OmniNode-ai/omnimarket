@@ -124,6 +124,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _same_gateway,
     _sign_in_command,
     _where,
+    _write_receipt_files,
     _write_run_files,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
@@ -712,6 +713,7 @@ def cloud_delegate(
         terminal_status=status.status,
         receipt=receipt,
     )
+    record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
 
     if as_json:
         environment, _ = _run_environment(onex_home)
@@ -750,8 +752,6 @@ def cloud_delegate(
         f"{receipt.terminal_latency_ms} ms)",
         err=True,
     )
-
-    record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
 
     # OMN-18295: which declared quality rules were applied and what each one
     # decided, on a completed run as well as a failed one.
@@ -895,21 +895,12 @@ def cloud_receipt(
 
     _assert_receipt_is_for(receipt, requested=workflow_id)
 
-    run_dir = output_dir / canonical_workflow_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    receipt_path = run_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-
-    if receipt.result_content is not None:
-        result_path = run_dir / "result.txt"
-        result_path.write_text(receipt.result_content, encoding="utf-8")
+    written = _write_receipt_files(output_dir / canonical_workflow_id, receipt)
+    if "result" in written:
         click.echo(receipt.result_content)
-        click.echo(f"  result: {result_path}", err=True)
+        click.echo(f"  result: {written['result']}", err=True)
 
-    click.echo(f" receipt: {receipt_path}", err=True)
+    click.echo(f" receipt: {written['receipt']}", err=True)
     record_gateway_run(ctx.obj, receipt, None, resolved_base_url)
     click.echo(
         f"   model: {receipt.terminal_model_used} "
