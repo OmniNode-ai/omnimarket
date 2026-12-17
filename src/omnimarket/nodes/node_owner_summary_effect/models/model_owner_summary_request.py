@@ -27,3 +27,5 @@ class ModelOwnerSummaryRequest(BaseModel):
     findings: Path | None = None
     now: str = ""
     full_list_link: str = ""
+    # facts only: read the people-decided P0 list and each item's live state into the facts (OMN-27788)
+    with_p0: bool = False

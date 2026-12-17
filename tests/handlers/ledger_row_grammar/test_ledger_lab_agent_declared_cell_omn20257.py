@@ -23,7 +23,7 @@ TERMINAL = f"{TS} | TERMINAL | lane=lane-a | friction=none"
     "cells",
     [
         "delegated=2 runs=a lab_agent=b,c",
-        "delegated=0 delegation_reason=interim-crush lab_agent=aaaaaaaa,bbbbbbbb",
+        "delegated=0 delegation_reason=no-text-or-code lab_agent=aaaaaaaa,bbbbbbbb",
     ],
 )
 def test_lab_agent_cell_accepted(cells: str) -> None:

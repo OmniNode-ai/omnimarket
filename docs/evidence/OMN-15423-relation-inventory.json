@@ -5290,6 +5290,7 @@
         "node_delegation_events_defect_scan_scheduled_effect",
         "node_factory_floor_publish_effect",
         "node_hook_delegate_effect",
+        "node_lab_rollout_scheduled_effect",
         "node_lab_secret_store_override_effect",
         "node_llm_delegation_call_effect",
         "node_local_dashboard_serve_effect",
@@ -10017,6 +10018,7 @@
         "node_pr_state_read_effect",
         "node_reading_writer_effect",
         "node_remote_lane_prepare_compute",
+        "node_sprint_closer_effect",
         "node_wip_admission_compute"
       ],
       "target_schema": "omninode_internal",
@@ -12039,6 +12041,7 @@
       "readers": [
         "node_beacon_trace_capture_effect",
         "node_build_loop_orchestrator",
+        "node_delegation_check_probe_effect",
         "node_generation_consumer",
         "node_projection_delegation",
         "node_projection_eval_results",

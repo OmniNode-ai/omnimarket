@@ -101,6 +101,7 @@ from omnimarket.delegation.reasoning_preamble import (
     segment_reasoning_preamble,
 )
 from omnimarket.delegation.response_contract_conformance import (
+    ResponseAmbiguityError,
     locate_schema_conforming_json,
     schema_violation_reasons,
 )
@@ -6218,9 +6219,14 @@ class LocalDelegationDispatchPort:
         # contract is returned untouched, so a reader diagnosing a failure sees
         # what the model actually said.
         if effective_response_contract is not None and result.content:
-            located = locate_schema_conforming_json(
-                result.content, effective_response_contract
-            )
+            try:
+                located = locate_schema_conforming_json(
+                    result.content, effective_response_contract
+                )
+            except ResponseAmbiguityError:
+                # Refused in the first parse by the gate; the caller sees the
+                # untouched text, never a re-scanned child (OMN-27778).
+                located = None
             if located is not None and not schema_violation_reasons(
                 located[0], effective_response_contract
             ):

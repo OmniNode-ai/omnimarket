@@ -56,8 +56,8 @@ CREATED = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 #: models.dev's USD per 1M (input, output) for the two models, as the shipped price list read on
 #: 2026-12-05 carries them; the test suite never reads the live list.
 _MODELS_DEV_PRICES = {
-    "openai/gpt-4o-mini": (Decimal("0.15"), Decimal("0.6")),
-    "google/gemini-2.5-flash-lite": (Decimal("0.1"), Decimal("0.4")),
+    "vendor-a/model-small": (Decimal("0.15"), Decimal("0.6")),
+    "vendor-b/model-lite": (Decimal("0.1"), Decimal("0.4")),
 }
 
 
@@ -153,8 +153,8 @@ def _fold(rows: list[dict[str, object]]) -> ModelMeteringSummary:
 @pytest.mark.parametrize(
     ("model", "prompt", "completion"),
     [
-        ("openai/gpt-4o-mini", 219, 5),
-        ("google/gemini-2.5-flash-lite", 358, 607),
+        ("vendor-a/model-small", 219, 5),
+        ("vendor-b/model-lite", 358, 607),
     ],
 )
 def test_a_priced_customer_key_run_folds_as_measured_with_its_spend(
@@ -190,7 +190,7 @@ def test_unpriced_customer_key_model_folds_as_unknown_spend() -> None:
 
 
 def test_unpriced_zero_cost_with_no_price_source_folds_as_unknown_spend() -> None:
-    row = _stored_row(_terminal(model="openai/gpt-4o-mini", prompt=219, completion=5))
+    row = _stored_row(_terminal(model="vendor-a/model-small", prompt=219, completion=5))
     row["cost_usd"] = 0.0
     row["cost_measurement_source"] = "no_cost_model"
 

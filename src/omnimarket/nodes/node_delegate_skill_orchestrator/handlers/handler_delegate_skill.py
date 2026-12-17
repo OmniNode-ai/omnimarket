@@ -2210,6 +2210,12 @@ class HandlerDelegateSkill:
                 if replayed.command_id is None:
                     return replayed.model_copy(update={"command_id": delivery_id})
                 return replayed
+        if not outcome.won:
+            # OMN-27775: the winner owns this delivery and has not finished (or
+            # its terminal is unreadable). Dispatching here would run and bill
+            # the inference twice; publish nothing and let the winner's
+            # terminal, or the reaper's, answer the command.
+            return None
 
         terminal = await self._dispatch_and_build_terminal(request)
         terminal_outcome = port.record_terminal(
