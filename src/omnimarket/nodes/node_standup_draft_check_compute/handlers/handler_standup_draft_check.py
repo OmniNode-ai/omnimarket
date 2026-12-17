@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from omnimarket.handlers.standup_p0 import blocker_findings, item_findings
 from omnimarket.nodes.node_standup_draft_check_compute.models import (
     ModelStandupDraftCheckRequest,
     ModelStandupDraftCheckResult,
@@ -167,6 +168,7 @@ DATE_RE = (
     rf"|\d{{1,2}} (?:{MONTHS})[a-z]*(?:,? \d{{4}})?)"
 )
 MILESTONE_RE = re.compile(r"^\s*[*_]*Milestone:[*_]*\s+\S", re.IGNORECASE)
+P0_RE = re.compile(r"^\s*[*_]*P0:[*_]*\s+\S", re.IGNORECASE)
 # A date said as when ("by", "on", "target", "expected", "ready", "working", "date"). A date is never required (RULING
 # 2026-12-06T21:01:36Z, amended); one that is stated must be the recorded one and not past.
 WHEN_DATE_RE = re.compile(
@@ -385,6 +387,88 @@ def milestone_block(lines: list[str]) -> tuple[int | None, str]:
     return None, ""
 
 
+def p0_block(lines: list[str]) -> tuple[int | None, int, str]:
+    """(line number, index after the paragraph, text) of the P0 paragraph: its first line to the next blank line."""
+    for index, line in enumerate(lines):
+        if P0_RE.match(line):
+            end = index
+            while end < len(lines) and lines[end].strip():
+                end += 1
+            return index + 1, end, "\n".join(lines[index:end])
+    return None, 0, ""
+
+
+def lead_line(lines: list[str], first_n: int, facts: Any) -> int:
+    """The line the Milestone paragraph must start at: first, or straight after the P0 paragraph when the facts carry a P0 list."""
+    p0 = facts.get("p0") if isinstance(facts, dict) else None
+    if not isinstance(p0, dict) or not p0.get("configured"):
+        return first_n
+    at, end, _ = p0_block(lines)
+    if at is None:
+        return first_n
+    while end < len(lines) and not lines[end].strip():
+        end += 1
+    return end + 1
+
+
+def p0_findings(
+    lines: list[str], first_n: int, blocked_at: int | None, facts: Any
+) -> list[tuple[bool, str, str]]:
+    """The P0 list the people decided leads the report, each item with its live state, and no other blocker is named.
+
+    RULING 2026-12-17T15:49:29Z. Facts with no ``p0`` section (an older fact sheet) are judged by the older rules only.
+    """
+    p0 = facts.get("p0") if isinstance(facts, dict) else None
+    if not isinstance(p0, dict):
+        return []
+    if not p0.get("configured"):
+        return [
+            (
+                True,
+                "p0-setting",
+                f"the P0 list is missing ({p0.get('problem', 'no reason given')}); people decide what is P0, so declare p0_items in the "
+                "standup_milestone setting before any report names a blocker",
+            )
+        ]
+    at, _, block = p0_block(lines)
+    shown = visible_text(block)
+    out: list[tuple[bool, str, str]] = [
+        (
+            at is None,
+            "p0-line",
+            "no 'P0: ...' paragraph; every report leads with the P0 list the people decided, each item with its live state",
+        ),
+        (
+            at is not None and at != first_n,
+            "p0-first",
+            f"the P0 paragraph is at line {at}, but it must be the first thing in the report",
+        ),
+    ]
+    if at is not None:
+        out += [(True, rule, message) for rule, message in item_findings(shown, p0)]
+    outside = [
+        line
+        for n, line in enumerate(lines, 1)
+        if (at is None or not (at <= n < at + len(block.splitlines())))
+        and (blocked_at is None or n <= blocked_at)
+    ]
+    stated = (
+        re.sub(
+            r"^\W*still blocked:\s*",
+            "",
+            visible_text("\n".join(lines[blocked_at:])),
+            flags=re.IGNORECASE,
+        )
+        if blocked_at is not None
+        else ""
+    )
+    found = blocker_findings(
+        visible_text("\n".join(outside)), p0, every_sentence=False
+    ) + blocker_findings(stated, p0, every_sentence=True)
+    out += [(True, rule, message) for rule, message in found]
+    return out
+
+
 def milestone_findings(
     lines: list[str], first_n: int, facts: Any, today: date | None
 ) -> list[tuple[bool, str, str]]:
@@ -402,7 +486,12 @@ def milestone_findings(
         (
             at is not None and at != first_n,
             "milestone-first",
-            f"the Milestone paragraph is at line {at}, but it must be the first thing in the report",
+            f"the Milestone paragraph is at line {at}, but it must be the first thing in the report"
+            + (
+                " (after the P0 paragraph when the facts carry one)"
+                if isinstance(facts, dict) and "p0" in facts
+                else ""
+            ),
         ),
         (
             at is not None
@@ -696,7 +785,8 @@ def check(text: str, facts: Any = None, today: date | None = None) -> CheckResul
             "people as '*Label:* one outcome sentence (about N changes).'",
         ),
     ]
-    out += milestone_findings(lines, first_n, facts, today)
+    out += p0_findings(lines, first_n, blocked_at, facts)
+    out += milestone_findings(lines, lead_line(lines, first_n, facts), facts, today)
     out += sprint_and_goal_findings(visible, today)
     out += m4_findings(lines, facts)
     for n, m in themes:
