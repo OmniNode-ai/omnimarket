@@ -1,51 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Hopscotch is offered as a key provider (OMN-26688, operator 2026-11-26: "add
-https://docs.hopscotchlabs.ai/get-started/quickstart as new provider").
+"""Retired providers must not return through routes, hints or setup.
 
-Facts, each read 2026-11-26 from Hopscotch's own docs (docs.hopscotchlabs.ai):
-  - OpenAI-compatible; an OpenAI SDK's base URL is https://api.hopscotchlabs.ai/v1
-    and chat goes to /v1/chat/completions (get-started/quickstart).
-  - The key goes in `Authorization: Bearer <key>`; a key from the dashboard
-    starts ub_live_ (get-started/authentication).
-  - Keys are created on the dashboard's Keys screen at
-    https://platform.hopscotchlabs.ai, never through the API (quickstart,
-    authentication).
-  - GET /v1/models answers {"object": "list", "data": [{"id": ...}]}; each id
-    is what is sent as `model`, provider-qualified, as openai/gpt-4o-mini; a
-    bare id is refused (api-reference/models/list-models, features/models).
-  - "This site publishes no list of models" (features/models); every page's
-    first request names openai/gpt-4o-mini, the one default.
-  - Each listed model carries a `uniblock` block (api-reference/models/
-    list-models, ModelExtension): display_name; context_window_tokens and
-    max_output_tokens, integers or null; input_rate_thousandths and
-    output_rate_thousandths, "thousandths of the currency unit per million
-    tokens", in currency_code ("ISO 4217, or null where nobody recorded one"),
-    omitted for a model priced per unit (image, audio, video); capabilities
-    audio, json_mode, streaming, tools, vision, each 'yes', 'no' or 'unknown',
-    and "`unknown` is not `no`" (features/model-capabilities).
-
-Failure modes:
-  H1  `onex models add hopscotch` is refused as an unknown provider.
-  H2  the row posts or lists at a URL the docs do not give, names a default
-      model the docs do not publish, or treats a platform key as held.
-  H3  the docs' own /v1/models answer lists no model, or a different id.
-  H4  /config does not offer Hopscotch, its key page is not the docs' one, or
-      Local stops being the last choice.
-  H5  a ub_live_ key pasted for another provider is not recognised as
-      Hopscotch's.
-  H6  the model table shows "-" for what Hopscotch's own answer states: its
-      name, context, output limit, prices and capabilities (operator
-      2026-11-26, on a screenshot of 774 models all "-": "check?", then "live
-      fetch when fetch model all the details?").
-  H7  an edge of that answer is misread (operator 2026-11-26: "cover all edge
-      cases also"): a per-unit model's missing rate shown as free; a rate in
-      a currency other than USD, or none recorded, shown as dollars; a 'no'
-      or 'unknown' capability shown as supported; a null, negative, fractional,
-      boolean or text number taken as a value; a missing or malformed block
-      losing the model itself.
-  H8  a refused key (401), no credit (402), a rate limit (429) or an empty
-      list is not told apart in what the key window reads.
+Keep parsing coverage for OpenAI-style model lists with uniblock metadata,
+including missing prices, non-chat models and provider refusals.
 """
 
 from __future__ import annotations
@@ -53,7 +11,6 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections.abc import Iterator
 
 import pytest
 
@@ -89,14 +46,13 @@ _LISTED = {
 }
 
 
-def test_hopscotch_is_in_the_customer_catalogue() -> None:
+def test_hopscotch_is_absent_from_the_customer_catalogue() -> None:
     """H1."""
-    assert "hopscotch" in customer_provider_catalogue()
+    assert "hopscotch" not in customer_provider_catalogue()
 
 
 def test_onex_models_add_help_leaves_hopscotch_out() -> None:
-    """H1: the installed `onex`. Its help reads the same with the flag on or off, so it
-    does not name Hopscotch, which a feature flag keeps off by default (OMN-26688)."""
+    """The installed CLI ignores the former opt-in."""
     shown = subprocess.run(
         [*ONEX_ARGV, "models", "add", "--help"],
         capture_output=True,
@@ -104,7 +60,11 @@ def test_onex_models_add_help_leaves_hopscotch_out() -> None:
         check=False,
         timeout=120,
         # core lists `models` behind its operator switch; the TUI sets it too.
-        env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
+        env={
+            **os.environ,
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
+            "ONEX_ENABLE_HOPSCOTCH": "1",
+        },
     )
     assert shown.returncode == 0, shown.stderr
     said = " ".join(shown.stdout.split())
@@ -115,27 +75,19 @@ def test_onex_models_add_help_leaves_hopscotch_out() -> None:
     assert "hopscotch" not in named
 
 
-def test_the_row_is_what_the_docs_say() -> None:
-    """H2."""
-    row = resolve_byok_provider_backend("hopscotch")
-    assert row is not None
-    assert row.endpoint_url == "https://api.hopscotchlabs.ai/v1/chat/completions"
-    assert row.models_url == "https://api.hopscotchlabs.ai/v1/models"
-    assert row.models_auth != "x_api_key"  # a Bearer key
-    assert row.key_page == "https://platform.hopscotchlabs.ai/"
-    assert tuple(row.key_prefixes) == ("ub_live_",)
-    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 14): no id is hard-coded; the
-    # default comes from the key's own list (the old openai/gpt-4o-mini is stale).
-    assert tuple(row.default_models) == ()
-    assert row.customer_chooses_model is True
-    assert row.mirrors_house_rung is False  # the platform holds no Hopscotch key
+def test_hopscotch_has_no_route_or_model_listing() -> None:
+    from omnimarket.handlers.routing.byok_model_listing import list_byok_models
+
+    assert resolve_byok_provider_backend("hopscotch") is None
+    result = list_byok_models("hopscotch", "unused-fixture", get=lambda **_: _LISTED)
+    assert result.outcome == "unsupported"
 
 
 def test_the_docs_model_list_answer_is_read() -> None:
     """H3."""
     from omnimarket.handlers.routing.byok_model_listing import list_byok_models
 
-    listing = list_byok_models("hopscotch", "unused-fixture", get=lambda **_: _LISTED)
+    listing = list_byok_models("openai", "unused-fixture", get=lambda **_: _LISTED)
     assert listing.outcome == "listed"
     assert [m.id for m in listing.models] == ["openai/gpt-4o-mini"]
 
@@ -144,7 +96,7 @@ def _one(entry: dict) -> object:
     from omnimarket.handlers.routing.byok_model_listing import list_byok_models
 
     listing = list_byok_models(
-        "hopscotch",
+        "openai",
         "unused-fixture",
         get=lambda **_: {"object": "list", "data": [entry]},
     )
@@ -181,7 +133,7 @@ def _entry(**uniblock: object) -> dict:
 _GONE = object()
 
 
-def test_the_model_table_gets_what_hopscotch_states() -> None:
+def test_the_model_table_reads_uniblock_metadata() -> None:
     """H6: the docs' own example, read whole."""
     from omnimarket.handlers.model_catalog import EMPTY_INDEX, listed_catalog_entry
 
@@ -191,9 +143,7 @@ def test_the_model_table_gets_what_hopscotch_states() -> None:
     assert model.max_output_tokens == 16384
     assert model.input_usd_per_million == 0.15
     assert model.output_usd_per_million == 0.6
-    entry = listed_catalog_entry(
-        "hopscotch", model, EMPTY_INDEX, provider_label="Hopscotch"
-    )
+    entry = listed_catalog_entry("openai", model, EMPTY_INDEX, provider_label="OpenAI")
     shown = {k for k, v in entry.capabilities.items() if v == "yes"}
     assert shown == {"Tools"}, entry.capabilities  # vision is 'unknown', not yes
 
@@ -268,9 +218,7 @@ def test_only_a_yes_is_a_capability(words: dict, expected: set) -> None:
     }
     capabilities.update(words)
     model = _one(_entry(capabilities=capabilities))
-    entry = listed_catalog_entry(
-        "hopscotch", model, EMPTY_INDEX, provider_label="Hopscotch"
-    )
+    entry = listed_catalog_entry("openai", model, EMPTY_INDEX, provider_label="OpenAI")
     assert {k for k, v in entry.capabilities.items() if v == "yes"} == expected
 
 
@@ -295,7 +243,7 @@ def _refused(status: int, body: dict):
     import httpx
 
     def get(**_: object) -> None:
-        request = httpx.Request("GET", "https://api.hopscotchlabs.ai/v1/models")
+        request = httpx.Request("GET", "https://example.com/v1/models")
         response = httpx.Response(status, json=body, request=request)
         raise httpx.HTTPStatusError("refused", request=request, response=response)
 
@@ -318,7 +266,7 @@ def test_each_refusal_is_told_apart(status: int, code: str, outcome: str) -> Non
 
     key = "ub_live_" + "k" * 43
     body = {"error": {"message": f"{code} for {key}", "type": code, "code": code}}
-    listing = list_byok_models("hopscotch", key, get=_refused(status, body))
+    listing = list_byok_models("openai", key, get=_refused(status, body))
     assert listing.outcome == outcome
     assert listing.models == ()
     assert key not in (listing.message or "")
@@ -329,60 +277,22 @@ def test_an_empty_list_says_so() -> None:
     from omnimarket.handlers.routing.byok_model_listing import list_byok_models
 
     listing = list_byok_models(
-        "hopscotch", "unused-fixture", get=lambda **_: {"object": "list", "data": []}
+        "openai", "unused-fixture", get=lambda **_: {"object": "list", "data": []}
     )
     assert listing.outcome == "listed"
     assert listing.models == ()
     assert listing.message
 
 
-def test_config_offers_hopscotch_before_local() -> None:
-    """H4."""
+def test_config_excludes_hopscotch_and_keeps_url_providers() -> None:
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
-    offered = cli_tui._picker()
-    names = [e.provider for e in offered]
-    assert "hopscotch" in names
-    declared = {entry.provider for entry in cli_tui.setup_provider_traits().picker}
-    assert names.index("hopscotch") < names.index("local")
-    assert [name for name in names if name in declared][-2:] == [
-        "local",
-        "openai_compatible",
-    ]
-    entry = next(e for e in offered if e.provider == "hopscotch")
-    assert entry.label == "Hopscotch"
-    assert "platform.hopscotchlabs.ai" in entry.hint
-    assert cli_tui._key_host("hopscotch") == "api.hopscotchlabs.ai"
+    names = [e.provider for e in cli_tui._offered()]
+    assert "hopscotch" not in names
+    assert names[-2:] == ["local", "openai_compatible"]
+    assert cli_tui._key_host("hopscotch") is None
 
 
-def test_a_hopscotch_key_is_recognised_under_another_provider() -> None:
-    """H5."""
+def test_a_key_hint_never_offers_a_retired_provider() -> None:
     key = "ub_live_" + "a" * 43
-    assert key_provider_hint(key, for_provider="openai") == "hopscotch"
-
-
-@pytest.fixture(autouse=True)
-def _hopscotch_turned_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """These tests are Hopscotch itself: its feature flag is on for them (OMN-26688)."""
-    from omnimarket.handlers.routing import (
-        byok_catalog_providers,
-        byok_provider_backends,
-    )
-    from omnimarket.nodes.node_onex_setup_effect.models import (
-        model_setup_provider_traits,
-    )
-
-    caches = (
-        byok_catalog_providers.load_byok_catalog_added_providers,
-        byok_catalog_providers.load_byok_catalog_providers,
-        byok_provider_backends.load_byok_provider_catalog,
-        byok_provider_backends.load_byok_plan_catalog,
-        model_setup_provider_traits._listed_picker,
-    )
-    monkeypatch.setenv("ONEX_ENABLE_HOPSCOTCH", "1")
-    for cache in caches:
-        cache.cache_clear()
-    yield
-    monkeypatch.delenv("ONEX_ENABLE_HOPSCOTCH")
-    for cache in caches:
-        cache.cache_clear()
+    assert key_provider_hint(key, for_provider="openai") is None

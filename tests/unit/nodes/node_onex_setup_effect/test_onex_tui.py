@@ -1205,26 +1205,16 @@ def test_config_providers_follow_declared_then_catalogue_order() -> None:
     )
     # One entry for every OpenAI-compatible server: no separate Ollama or vLLM.
     assert [e.provider for e in choices if e in traits.picker] == [
-        name
-        for name in [
-            "gemini",
-            "openai",
-            "openrouter",
-            "reflection",
-            # Operator 2026-11-26: more providers. setup already adds and lists
-            # both (onex models add anthropic|glm; each backend's models_url).
-            "anthropic",
-            "glm",
-            # Operator 2026-11-26, from its own docs (OMN-26688).
-            "hopscotch",
-            # Operator 2026-11-26, from its own docs (OMN-26688).
-            "opencode",
-            "opencode-go",
-            "local",
-            # PROVIDERS-10-A (OMN-27629): a hosted server with a key is its own entry.
-            "openai_compatible",
-        ]
-        if provider_turned_off("hopscotch") is None or name != "hopscotch"
+        "gemini",
+        "openai",
+        "openrouter",
+        "reflection",
+        "anthropic",
+        "glm",
+        "opencode",
+        "opencode-go",
+        "local",
+        "openai_compatible",
     ]
     assert [e.provider for e in choices if not cli_tui._hosted(e.provider)] == [
         "local",

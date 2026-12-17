@@ -31,8 +31,7 @@ Failure modes, each a test below:
       "anthropic" across two lines, so the usage named no such provider.
   C13 ``onex models zai`` gave no hint, while ``onex models deepseek`` said
       "Did you mean 'onex models add deepseek'?".
-  C14 a provider the operator names that models.dev does not list (Hopscotch,
-      2026-11-26) cannot be added, routed or picked, or its key goes elsewhere.
+  C14 an old environment re-enables Hopscotch or suggests adding it.
   C15 a row added by hand skips the list's rules (a templated or local URL, a
       plan, an id taken by a declared or listed provider) or carries no source.
 
@@ -48,7 +47,6 @@ Fakes only: the model list and the pinned delegation are stubs; no network.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -777,7 +775,8 @@ _SHOWN_NAMES = (
     "reflection",
     "anthropic",
     "zai",
-    "hopscotch",
+    "opencode",
+    "opencode-go",
     "local",
     "openai_compatible",
 )
@@ -818,43 +817,21 @@ def test_a_bare_zai_is_pointed_at_models_add() -> None:
 
 # --------------------------------------------------------------------------- C14-C15
 
-#: docs.hopscotchlabs.ai/get-started/quickstart (read 2026-11-26): "An OpenAI SDK
-#: base_url" is https://api.hopscotchlabs.ai/v1; keys start ub_live_.
-_HOPSCOTCH = ("hopscotch", "Hopscotch", "https://api.hopscotchlabs.ai/v1")
-_HOPSCOTCH_KEY = "ub_live_synthetic-omn26688-hopscotch-never-printed"
 
-
-@pytest.mark.usefixtures("_hopscotch_turned_on")
-def test_hopscotch_is_added_routed_and_picked_under_its_own_key(
+def test_retired_provider_is_neither_addable_nor_suggested(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """C14."""
-    pid, name, base = _HOPSCOTCH
+    """C14: reject before asking for a key or sending a request."""
+    monkeypatch.setenv("ONEX_ENABLE_HOPSCOTCH", "1")
     models, delegate = _arrange(monkeypatch, tmp_path)
-    result = CliRunner().invoke(
-        models_group,
-        ["add", pid, "--model", "fixture-model-1"],
-        input=f"{_HOPSCOTCH_KEY}\n",
-    )
-    assert result.exit_code == 0, result.output
-    assert dict(models.calls) == {
-        f"{base}/models": dict(models.calls)[f"{base}/models"]
-    }
-    assert _HOPSCOTCH_KEY in dict(models.calls)[f"{base}/models"]
-    assert delegate.pins == [f"byok-{pid}"]
-    store = LocalByokCredentialStore()
-    assert asyncio.run(store.get_secret(f"llm.{pid}.api_key")) == _HOPSCOTCH_KEY
-    row = resolve_byok_provider_backend(pid)
-    assert row is not None
-    assert row.endpoint_url == f"{base}/chat/completions"
-    from omnimarket.handlers.model_provider_labels import MODEL_LABELS
-    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-        setup_provider_traits,
-    )
-
-    assert MODEL_LABELS.get(pid) == name
-    picked = {p.provider: p.label for p in setup_provider_traits().picker_providers()}
-    assert picked.get(pid) == name
+    result = CliRunner().invoke(models_group, ["add", "hopscotch"])
+    assert result.exit_code == 2
+    assert "is not a provider onex can add" in result.output
+    assert not models.calls
+    assert not delegate.pins
+    bare = CliRunner().invoke(models_group, ["hopscotch"])
+    assert bare.exit_code == 2
+    assert "models add hopscotch" not in bare.output
 
 
 def test_every_added_row_keeps_the_lists_rules_and_names_its_source() -> None:
@@ -877,7 +854,7 @@ def test_every_added_row_keeps_the_lists_rules_and_names_its_source() -> None:
         "openai_compatible",
     }
     rows = raw["providers"]
-    assert {row["id"] for row in rows} >= {"hopscotch"}
+    assert "hopscotch" not in {row["id"] for row in rows}
     for row in rows:
         assert set(row) == {"id", "name", "api", "doc", "source", "read_on"}, row
         assert m._fixed_https_base(row["api"]) == row["api"], row
@@ -933,30 +910,3 @@ def test_every_withheld_row_says_why_and_is_still_listed() -> None:
         assert row["evidence"].strip(), row
     held = {w.provider for w in m.load_byok_catalog_withheld()}
     assert held == set(_DEAD)
-
-
-@pytest.fixture
-def _hopscotch_turned_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Hopscotch's feature flag on for one test, every catalog read afresh (OMN-26688)."""
-    from omnimarket.handlers.routing import (
-        byok_catalog_providers,
-        byok_provider_backends,
-    )
-    from omnimarket.nodes.node_onex_setup_effect.models import (
-        model_setup_provider_traits,
-    )
-
-    caches = (
-        byok_catalog_providers.load_byok_catalog_added_providers,
-        byok_catalog_providers.load_byok_catalog_providers,
-        byok_provider_backends.load_byok_provider_catalog,
-        byok_provider_backends.load_byok_plan_catalog,
-        model_setup_provider_traits._listed_picker,
-    )
-    monkeypatch.setenv("ONEX_ENABLE_HOPSCOTCH", "1")
-    for cache in caches:
-        cache.cache_clear()
-    yield
-    monkeypatch.delenv("ONEX_ENABLE_HOPSCOTCH")
-    for cache in caches:
-        cache.cache_clear()

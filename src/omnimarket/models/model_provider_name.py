@@ -19,11 +19,16 @@ DECLARED_PROVIDERS: tuple[str, ...] = (
     "reflection",  # OMN-23413: Reflection AI's OpenAI-compatible API, by key
     "anthropic",
     "glm",
-    "hopscotch",  # OMN-26688: Hopscotch's OpenAI-compatible router, by key
+    "opencode",
+    "opencode-go",
     "local",
     # OMN-21263: any other endpoint that speaks the OpenAI API, by URL, with a key.
     "openai_compatible",
 )
+
+# Stored status and test records must still validate after a provider retires.
+# These names are never advertised for new keys.
+RETIRED_PROVIDERS = {"hopscotch": "Hopscotch"}
 
 
 def _listed() -> frozenset[str]:
@@ -35,10 +40,8 @@ def _listed() -> frozenset[str]:
 
 
 def known_provider(value: str) -> str:
-    """``value`` when onex offers it: declared here, or on the shipped models.dev
-    list under its own id (OMN-26688). Anything else is refused, as the Literal
-    this replaced refused it."""
-    if value in DECLARED_PROVIDERS or value in _listed():
+    """Validate a provider name, including those in previously saved records."""
+    if value in DECLARED_PROVIDERS or value in RETIRED_PROVIDERS or value in _listed():
         return value
     raise ValueError(
         f"{value!r} is not a provider onex offers: one of "
@@ -54,5 +57,5 @@ def all_providers() -> tuple[str, ...]:
     )
 
 
-#: A provider name: one onex offers, checked by :func:`known_provider`.
+#: A provider name in a setup or stored record, checked by :func:`known_provider`.
 ModelProvider = Annotated[str, AfterValidator(known_provider)]

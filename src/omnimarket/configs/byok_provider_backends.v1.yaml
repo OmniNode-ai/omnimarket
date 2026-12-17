@@ -726,59 +726,6 @@ providers:
             of the monthly allowance and the weekly limit 50%. What each request
             counts depends on the model, so no fixed number is set.
 
-  # OMN-26688 (operator 2026-11-26: "add
-  # https://docs.hopscotchlabs.ai/get-started/quickstart as new provider"). A
-  # customer-only surface: the platform holds no Hopscotch key. Every value
-  # below is from Hopscotch's own docs, read 2026-11-26, not from models.dev:
-  # OpenAI-compatible, an OpenAI SDK's base URL https://api.hopscotchlabs.ai/v1,
-  # chat at /v1/chat/completions (get-started/quickstart); a Bearer key, which
-  # starts ub_live_ when the dashboard issues it (get-started/authentication);
-  # keys are created on the dashboard's Keys screen at
-  # https://platform.hopscotchlabs.ai, never through the API; GET /v1/models
-  # lists what a key may run, each id provider-qualified (openai/gpt-4o-mini),
-  # and a bare id is refused (api-reference/models/list-models,
-  # features/models). The docs publish no model list ("This site publishes no
-  # list of models"). OMN-26620 Amendment 23, item 14: the row's old default,
-  # `openai/gpt-4o-mini`, is not what the docs name now (the quickstart,
-  # docs.hopscotchlabs.ai/get-started/quickstart.md, read 2026-12-06, uses
-  # `openai-main/gpt-4o-mini` and says to run GET /v1/models for what a key can
-  # call), so no id is hard-coded here: the default comes from the key's own
-  # list and the customer names any other. No rate limit numbers are published.
-  # Not measured: which model a Hopscotch key's list prices lowest (no key).
-  # OMN-26620 Amendment 23, item 14 (AC126), the rule that picks the default
-  # from the key's own GET /v1/models list (byok_model_discovery._listed_default):
-  # the cheapest listed chat model (input plus output USD per million, from the
-  # list's own rates; an unstated rate is unknown, never free) when the list
-  # prices any model, otherwise the first listed chat model; a model the list
-  # marks retired or deprecated is never chosen. The rule is Not measured
-  # against a live Hopscotch key: no key was used, only fake lists.
-  - provider: hopscotch
-    key_page: https://platform.hopscotchlabs.ai/
-    key_prefixes: ["ub_live_"]
-    plan: api
-    mirrors_house_rung: false
-    backend_id: byok-hopscotch
-    endpoint_url: "https://api.hopscotchlabs.ai/v1/chat/completions"
-    models_url: "https://api.hopscotchlabs.ai/v1/models"
-    customer_chooses_model: true
-    model_preference:
-      - pattern: '[a-z0-9-]+/.+'
-        tags: [developer_named]
-    max_retries: 2
-    limit_model:
-      billing: pay_as_you_go
-      counter_scope: model
-      windows:
-        - window_hours: 24
-          unit: requests
-          limit: null
-          source: >-
-            Hopscotch rate limits (docs.hopscotchlabs.ai api-reference/headers),
-            read 2026-11-26: answered per request in the
-            x-uniblock-ratelimit-requests-limit, -remaining and -reset headers,
-            with 429 rate_limit_exceeded and Retry-After. No numbers are
-            published.
-
   - provider: openai_compatible
     plan: by_url
     mirrors_house_rung: false

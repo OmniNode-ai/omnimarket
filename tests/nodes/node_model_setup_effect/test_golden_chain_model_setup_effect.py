@@ -348,6 +348,8 @@ def test_list_json_is_one_object_per_provider(
         "reflection",
         "anthropic",
         "glm",
+        "opencode",
+        "opencode-go",
         "local",
         "openai_compatible",
     ]

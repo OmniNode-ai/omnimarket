@@ -54,6 +54,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     resolve_local_byok_credential_models,
     resolve_local_byok_credential_ref,
 )
+from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
 from omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store import (
     HandlerLocalSecretStore,
     LocalSecretStoreRefusedError,
@@ -122,7 +123,7 @@ KEYED_PROVIDERS: tuple[ModelProvider, ...] = (
     "reflection",
     "anthropic",
     "glm",
-    "hopscotch",
+    *RETIRED_PROVIDERS,
     "openai_compatible",
 )
 
@@ -707,6 +708,10 @@ def add_key(
     The test is returned. A key that fails it is not saved: what was there
     before is put back (OMN-26620 AC52).
     """
+    if provider.strip().lower() in RETIRED_PROVIDERS:
+        raise ModelKeyRefusedError(
+            "This provider is no longer offered. Nothing was stored."
+        )
     catalog.refuse_turned_off(provider, ModelKeyRefusedError)  # OMN-26688
     # Credentials-page updates an earlier change could not apply go first, in order.
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
@@ -726,7 +731,8 @@ def list_providers() -> tuple[ModelModelStatus, ...]:
 def _usable(status: ModelModelStatus) -> bool:
     """Set up, and its last pinned test passed (OMN-20816 decision (a))."""
     return (
-        status.set_up
+        status.provider not in RETIRED_PROVIDERS
+        and status.set_up
         and status.last_test is not None
         and status.last_test.status == "passed"
     )

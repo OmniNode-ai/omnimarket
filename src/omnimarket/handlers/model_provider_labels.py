@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 import click
 
-from omnimarket.models.model_provider_name import all_providers
+from omnimarket.models.model_provider_name import RETIRED_PROVIDERS, all_providers
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     PROVIDERS,
 )
@@ -52,6 +52,7 @@ _CLI_ONLY_LABELS: dict[str, str] = {
 #: names a provider, and the CLI says the same.
 MODEL_LABELS: dict[str, str] = {
     **_CLI_ONLY_LABELS,
+    **RETIRED_PROVIDERS,
     **{p.provider: p.label for p in setup_provider_traits().picker_providers()},
 }
 #: The provider column's width in text output: the longest name.
@@ -70,11 +71,10 @@ SHOWN_DECLARED: tuple[str, ...] = tuple(_SHOWN.get(p, p) for p in _DECLARED_ORDE
 
 
 class ModelProviderChoice(click.Choice[str]):
-    """The PROVIDER argument of ``onex models``: the listed providers, one name
-    each, the same set and names the TUI's /config uses (OMN-23413)."""
+    """Accept stored provider names for commands that manage existing keys."""
 
     def __init__(self) -> None:
-        super().__init__(LISTED_PROVIDERS, case_sensitive=False)
+        super().__init__((*LISTED_PROVIDERS, *RETIRED_PROVIDERS), case_sensitive=False)
 
     def convert(
         self, value: object, param: click.Parameter | None, ctx: click.Context | None
@@ -153,6 +153,7 @@ __all__: list[str] = [
     "LABEL_WIDTH",
     "LISTED_PROVIDERS",
     "MODEL_LABELS",
+    "RETIRED_PROVIDERS",
     "SHOWN_ADDABLE",
     "SHOWN_DECLARED",
     "TYPED_PROVIDERS",

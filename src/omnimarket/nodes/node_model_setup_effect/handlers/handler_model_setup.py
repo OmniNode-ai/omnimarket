@@ -87,7 +87,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
 )
 from omnimarket.inference.provider_response_error import scrub_secrets
 from omnimarket.models.delegation.llm_cost_routing import ModelLlmModelRegistryLoader
-from omnimarket.models.model_provider_name import DECLARED_PROVIDERS
+from omnimarket.models.model_provider_name import DECLARED_PROVIDERS, RETIRED_PROVIDERS
 from omnimarket.nodes.node_model_setup_effect import credential_read_adapter
 from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
     delegate_envelope,
@@ -810,7 +810,11 @@ class HandlerModelSetup:
                 "Read-only model observation accepts status only"
             )
         if request.operation == "status":
-            selected = (request.provider,) if request.provider else self._providers()
+            selected = (
+                (request.provider,)
+                if request.provider
+                else self._providers(include_retired=True)
+            )
             statuses = [
                 self._status(p, url=request.url, models=request.models)
                 for p in selected
@@ -1441,8 +1445,8 @@ class HandlerModelSetup:
 
     # -- set up? -----------------------------------------------------------
 
-    def _providers(self) -> tuple[ModelProvider, ...]:
-        """The declared providers, then each models.dev-list provider with a key.
+    def _providers(self, *, include_retired: bool = False) -> tuple[ModelProvider, ...]:
+        """Declared providers, then listed or retired providers with saved keys.
 
         OMN-26688: a provider on the shipped list is shown and tested once its key
         is stored, so a status read lists what the developer set up, never all of
@@ -1453,10 +1457,16 @@ class HandlerModelSetup:
             if self._read_only
             else registered_local_byok_providers()
         )
+        # Saved keys belong in status, never in the ladder or an automatic test.
         listed = load_byok_catalog_providers()
+        saved = (
+            p
+            for p in registered
+            if p in listed or (include_retired and p in RETIRED_PROVIDERS)
+        )
         return (
             *PROVIDERS,
-            *sorted(p for p in registered if p in listed and p not in PROVIDERS),
+            *sorted(p for p in saved if p not in PROVIDERS),
         )
 
     def is_set_up(self, provider: ModelProvider) -> bool:

@@ -1026,12 +1026,20 @@ def list_models(as_json: bool, verbose: bool) -> None:
         # OMN-23413: the TUI's /config order; the one tried first still leads.
         listed_order = (*offered, *provider_labels.LISTED_PROVIDERS)
         order = {p: i for i, p in reversed(list(enumerate(listed_order)))}
-        rows = tuple(sorted(rows, key=lambda r: (not r.tried_first, order[r.provider])))
+        rows = tuple(
+            sorted(
+                rows,
+                key=lambda r: (not r.tried_first, order.get(r.provider, len(order))),
+            )
+        )
     for row in rows:
         if as_json:
             click.echo(row.model_dump_json())
             continue
         label = f"{_MODEL_LABELS[row.provider]:<{_LABEL_WIDTH}}"
+        if row.provider in provider_labels.RETIRED_PROVIDERS:
+            click.echo(f"{label} no longer offered{models_text(row)}")
+            continue
         last = row.last_test
         models = models_text(row)
         if not row.set_up:

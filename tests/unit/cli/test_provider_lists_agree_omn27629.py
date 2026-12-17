@@ -8,7 +8,7 @@ Failure modes each test catches (found live on onex 0.0.5.dev1216, 2026-12-16):
   (it took hopscotch and any of ~250 models.dev ids, such as deepseek), or the TUI
   offers one the CLI refuses: the two lists drift.
 * L2 a hosted provider onex offers has no route in the cloud's catalogue, so a key
-  saved for the cloud could never be used there (D3: extra cloud routes are fine).
+  saved for the cloud could never be used there, or a retired route returns.
 * L3 removing a provider from ``add`` also strands a key already saved under it:
   ``onex models test deepseek`` or ``remove deepseek`` stop accepting the name.
 * L4 the refusal names no provider to use instead, or still offers models.dev.
@@ -33,6 +33,7 @@ Failure modes each test catches (found live on onex 0.0.5.dev1216, 2026-12-16):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -95,43 +96,95 @@ def _converts(choice: click.ParamType, name: str) -> bool:
     return True
 
 
-def _cloud_route_providers() -> set[str]:
-    document = yaml.safe_load(_CLOUD_ROUTES.read_text(encoding="utf-8"))
-    found: set[str] = set()
-
-    def walk(node: object) -> None:
-        if isinstance(node, dict):
-            provider = node.get("provider")
-            if isinstance(provider, str):
-                found.add(provider)
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(document)
-    return found
-
-
+@pytest.mark.parametrize("switch", [None, "1"])
 def test_provider_lists_agree_cli_add_and_tui_config_offer_the_same_ten(
     monkeypatch: pytest.MonkeyPatch,
+    switch: str | None,
 ) -> None:
-    """L1: the TUI's /config and ``onex models add`` offer exactly the ten."""
-    monkeypatch.delenv("ONEX_ENABLE_HOPSCOTCH", raising=False)
-    tui = {p.provider for p in cli_tui._offered()}
-    cli = set(_add_choice().choices)
-    assert tui == _TEN
-    assert cli == _TEN
+    """L1: even an old environment cannot restore a removed provider."""
+    if switch is None:
+        monkeypatch.delenv("ONEX_ENABLE_HOPSCOTCH", raising=False)
+    else:
+        monkeypatch.setenv("ONEX_ENABLE_HOPSCOTCH", switch)
+    tui = [p.provider for p in cli_tui._offered()]
+    assert len(tui) == len(_TEN)
+    assert set(tui) == _TEN
+    assert list(_add_choice().choices) == tui
 
 
 def test_provider_lists_agree_every_hosted_provider_has_a_cloud_route() -> None:
-    """L2 (D3): each hosted provider onex offers is in the cloud's route list."""
+    """L2: the explicit plans and model explorer agree with hosted setup."""
+    from omnimarket.handlers.model_catalog import catalog_config
+    from omnimarket.handlers.routing.byok_provider_backends import byok_routable_plans
+
     traits = setup_provider_traits()
-    hosted = {p for p in _TEN if not traits.needs_url(p)}
-    assert hosted, "positive control: the ten include hosted providers"
-    missing = hosted - _cloud_route_providers()
-    assert not missing, f"no cloud route for {sorted(missing)}"
+    hosted = _TEN - {"local", "openai_compatible"}
+    assert {
+        p.provider for p in traits.picker if not traits.needs_url(p.provider)
+    } == hosted
+    routes = yaml.safe_load(_CLOUD_ROUTES.read_text(encoding="utf-8"))["providers"]
+    assert {row["provider"] for row in routes} == hosted | {"openai_compatible"}
+    assert set(catalog_config()["provider_ids"]) == hosted
+    assert all(byok_routable_plans(provider) for provider in hosted)
+
+
+def test_provider_lists_agree_fresh_json_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh JSON list must not omit OpenCode or advertise a retired key."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    result = CliRunner().invoke(models_group, ["list", "--json"])
+    assert result.exit_code == 0, result.exception
+    rows = [json.loads(line)["provider"] for line in result.output.splitlines()]
+    assert len(rows) == len(_TEN)
+    assert set(rows) == _TEN
+
+
+def test_saved_hopscotch_key_remains_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L3: the real status reader must still deserialize a previously saved key."""
+    from omnimarket.inference import local_byok_credential_adapter as store
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(
+        store, "default_evidence_db_path", lambda: tmp_path / "saved.sqlite"
+    )
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(tmp_path / "overlay.yaml"))
+    credentials = store.LocalByokCredentialStore()
+    declared = "llm.hopscotch.api_key"
+    asyncio.run(credentials.set_secret(declared, "fixture-only"))
+    ref = store.register_local_byok_credential(
+        "hopscotch", "fixture-only", models=("saved/model",)
+    )
+    assert asyncio.run(credentials.get_secret(ref)) == "fixture-only"
+    result = CliRunner().invoke(models_group, ["list", "--json"])
+    assert result.exit_code == 0, result.exception
+    rows = [json.loads(line) for line in result.output.splitlines()]
+    saved = [row for row in rows if row["provider"] == "hopscotch"]
+    assert len(saved) == 1
+    assert saved[0]["set_up"]
+    assert saved[0]["models"] == ["saved/model"]
+    assert "fixture-only" not in result.output
+    result = CliRunner().invoke(models_group, ["list"])
+    assert result.exit_code == 0, result.exception
+    assert "Hopscotch" in result.output
+    assert "saved/model" in result.output
+    assert "no longer" in result.output
+    assert not _converts(_add_choice(), "hopscotch")
+    # Saved metadata must not put a retired provider back in the routing order.
+    store.register_local_byok_credential(
+        "openai", "fixture-only", models=("live/model",)
+    )
+    ladder = CliRunner().invoke(models_group, ["list", "--ladder", "--json"])
+    assert ladder.exit_code == 0, ladder.exception
+    assert [json.loads(line)["provider"] for line in ladder.output.splitlines()] == [
+        "openai"
+    ]
+    removed = CliRunner().invoke(models_group, ["remove", "hopscotch"])
+    assert removed.exit_code == 0, removed.exception
+    assert asyncio.run(credentials.get_secret(declared)) is None
+    assert asyncio.run(credentials.get_secret(ref)) is None
 
 
 @pytest.mark.parametrize("name", ["hopscotch", "deepseek", "302ai", "mistral"])
