@@ -182,7 +182,7 @@ def test_a_stored_fingerprint_with_a_lower_case_name_equals_itself() -> None:
     assert [s.reason for s in again.skipped] == ["already-dispatched"]
 
 
-def test_a_reopen_starts_a_lane_again_once_the_window_has_passed() -> None:
+def test_a_reopen_starts_a_lane_again_once_the_window_has_elapsed() -> None:
     from datetime import timedelta
 
     from .support import NOW
