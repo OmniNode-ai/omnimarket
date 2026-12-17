@@ -157,7 +157,7 @@ class HandlerScenarioR1:
 
     def __init__(self, container: ModelONEXContainer) -> None:
         self._wiring: ModelScenarioR1Wiring = container.get_service(
-            ModelScenarioR1Wiring  # type: ignore[type-abstract]
+            ModelScenarioR1Wiring
         )
 
     @property
