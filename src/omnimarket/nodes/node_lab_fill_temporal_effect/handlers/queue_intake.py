@@ -26,6 +26,7 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
@@ -197,7 +198,12 @@ _SITE_LINE = re.compile(
     r"^[ \t]*(?P<kind>fix-site|creates):[ \t]*`?(?P<repo>[^@\s`]+)@(?P<base>[^:\s`]+):(?P<path>[^\s`]+)`?[ \t]*$",
     re.MULTILINE,
 )
-_KIND_ANALYSIS = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
+#: The one read-only rule: a line that starts with ``kind: analysis`` once leading ``-`` or ``*`` bullets are stripped and
+#: ``lane kind:`` is read as ``kind:``, case ignored; the plugin's writer-side check accepts exactly this.
+_KIND_ANALYSIS = re.compile(
+    r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+analysis\b",
+    re.MULTILINE | re.IGNORECASE,
+)
 #: A lab host token (a short host id, a private address, a bare ``.2nn`` suffix) or a lab node package name.
 _LAB_NAME = re.compile(
     r"\bh\d{3}\b|\bnode_lab_\w+|(?<![\w.])(?:10|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b|(?<!\d)\.20\d\b"
@@ -216,6 +222,11 @@ def park_key(ticket: str, pr: str, brief: str) -> str:
     return hashlib.sha1("\0".join((ticket, pr, brief)).encode()).hexdigest()
 
 
+def is_read_only(brief: str) -> bool:
+    """Whether the brief declares a read-only lane; the door's site and criteria checks both use this one rule."""
+    return _KIND_ANALYSIS.search(brief) is not None
+
+
 def _norm(text: str) -> str:
     return " ".join(text.split())
 
@@ -230,7 +241,7 @@ def _in_tree(tree: Collection[str], path: str, *, parent_only: bool) -> bool:
 def _site_refusals(
     brief: str, base_tree: Callable[[str, str], Collection[str]]
 ) -> list[str]:
-    if _KIND_ANALYSIS.search(brief):
+    if is_read_only(brief):
         return []
     sites = list(_SITE_LINE.finditer(brief))
     for found in sites:
@@ -253,7 +264,7 @@ def _site_refusals(
 def _criteria_refusals(
     ticket: str, brief: str, live_criteria: Collection[str]
 ) -> list[str]:
-    if _KIND_ANALYSIS.search(brief):
+    if is_read_only(brief):
         return []
     if not live_criteria:
         return [
@@ -384,3 +395,93 @@ def batch_verdicts(
         if name:
             seen.add(name)
     return out
+
+
+PARK_REASON_NEEDS_SITE = "needs-site"
+SITE_BASE = "dev"
+#: A repository-relative file path a ticket's own text names (``src/pkg/mod.py``, optionally in backticks).
+_NAMED_PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)+[\w.-]+\.\w+)(?![\w/])")
+_READ_ONLY_ASK = re.compile(
+    r"read-only|\banalysis only\b|\bno code changes?\b", re.IGNORECASE
+)
+
+TreeFor = Callable[[str, str], Collection[str]]
+PrFile = str | tuple[str, str]
+
+
+class SiteDecision(NamedTuple):
+    """How a producer declares a row's site: ``site`` and ``analysis`` carry the line to write, ``park`` carries the reason."""
+
+    kind: str
+    line: str
+    reason: str
+
+
+def load_baseline(text: str) -> frozenset[str]:
+    """The paths of a shrink-only baseline file (``#`` comments and blank lines dropped)."""
+    return frozenset(
+        item
+        for raw in text.splitlines()
+        if (item := raw.strip()) and not item.startswith("#")
+    )
+
+
+def _named_paths(text: str) -> list[str]:
+    return list(dict.fromkeys(_NAMED_PATH.findall(text)))
+
+
+def declare_row_site(
+    ticket_title: str,
+    ticket_text: str,
+    pr_files: Sequence[PrFile] | None,
+    repo: str,
+    tree_for: TreeFor,
+    *,
+    baseline: Collection[str] = (),
+) -> SiteDecision:
+    """The site a producer declares on a row, from data it holds; the base is read through ``tree_for(repo, base)``.
+
+    A read-only ask returns ``kind: analysis``. A ticket row (``pr_files`` None) takes the first path its text names that
+    exists at the base. A continuing-PR row takes the first changed file present at the base, not removed and not in
+    ``baseline`` (unless the ticket text names it), preferring a file the text names. No site is a ``needs-site`` park."""
+    text = f"{ticket_title}\n{ticket_text}"
+    if _READ_ONLY_ASK.search(text):
+        return SiteDecision("analysis", "kind: analysis", "")
+    tree = tree_for(repo, SITE_BASE)
+    named = [path for path in _named_paths(text) if path in tree]
+    chosen = ""
+    if pr_files is None:
+        chosen = named[0] if named else ""
+    else:
+        changed: list[str] = []
+        for item in pr_files:
+            path, status = (item, "") if isinstance(item, str) else item
+            if status != "removed" and path in tree:
+                changed.append(path)
+        named_changed = [path for path in changed if path in named]
+        usable = [path for path in changed if path not in baseline]
+        pick = named_changed or usable
+        chosen = pick[0] if pick else ""
+    if not chosen:
+        return SiteDecision("park", "", PARK_REASON_NEEDS_SITE)
+    return SiteDecision("site", f"fix-site: {repo}@{SITE_BASE}:{chosen}", "")
+
+
+def declare_or_park(
+    ticket: str,
+    pr: str,
+    brief: str,
+    decision: SiteDecision,
+    *,
+    parked: Mapping[str, str],
+    now: str,
+) -> tuple[str | None, str | None]:
+    """``(line, park_key)``: the line to put in the brief, or None with the park key to record once.
+
+    A park already recorded within 24 hours answers ``(None, None)``: nothing is written and nothing is parked again."""
+    if decision.kind != "park":
+        return decision.line, None
+    key = park_key(ticket, pr, brief)
+    if _parked_within_window(parked, key, now):
+        return None, None
+    return None, key
