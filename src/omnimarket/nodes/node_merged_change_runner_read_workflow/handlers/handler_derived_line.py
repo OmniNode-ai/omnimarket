@@ -171,8 +171,14 @@ def _read_evidence(
         )
     in_build = evidence.build_holds_merge
     wanted = set(evidence.result_topics)
+    shared = set(evidence.shared_topics)
+    own = set(line.nodes)
     last = max(
-        (p for p in evidence.published if p.topic in wanted),
+        (
+            p
+            for p in evidence.published
+            if p.topic in wanted and (p.topic not in shared or p.source in own)
+        ),
         key=lambda p: p.last_at,
         default=None,
     )
