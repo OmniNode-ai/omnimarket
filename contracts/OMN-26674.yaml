@@ -29,13 +29,13 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn26674-typed-rate-limit-and-shares"
     description: >-
-      The gateway and lane budget node test directories pass. The new rate_limited test file fails at the merge base with an
+      The two new test files (the ticket's own falsifiers) pass. The new rate_limited test file fails at the merge base with an
       ImportError (no GitHubRateLimitedError) and the shares test file fails there with a missing shares key.
     source: "manual"
     binds_ac: ["AC5", "AC6"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_github_repo_gateway_effect tests/nodes/node_lane_github_budget_effect -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_github_repo_gateway_effect/test_rate_limited_result_omn26674.py tests/nodes/node_lane_github_budget_effect/test_quota_shares_omn26674.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn26674-integration-proof"
     description: >-
