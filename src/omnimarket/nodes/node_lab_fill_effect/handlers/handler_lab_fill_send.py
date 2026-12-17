@@ -44,6 +44,7 @@ class HandlerLabFillSend:
                 fact_hosts=request.fact_hosts,
                 needs_hosts=request.needs_hosts,
                 host_reach=request.host_reach,
+                frozen_repos=request.frozen_repos,
                 queue_id=render.item.id or "",
             )
         )
