@@ -17,6 +17,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     LEASE_PREFIX,
     HandlerFloorFillWorkQueue,
 )
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ModelStateRead,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
@@ -1306,7 +1309,7 @@ class _CountingStore(InMemoryFloorStateStore):
         super().__init__()
         self.loads: dict[str, int] = {}
 
-    def load(self, key: str):  # type: ignore[no-untyped-def]
+    def load(self, key: str) -> ModelStateRead:
         self.loads[key] = self.loads.get(key, 0) + 1
         return super().load(key)
 
