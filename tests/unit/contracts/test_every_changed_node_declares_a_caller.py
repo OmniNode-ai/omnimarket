@@ -127,7 +127,7 @@ def test_control_a_node_that_subscribes_to_a_topic_needs_no_trigger(
 ) -> None:
     contract = _census_before()
     contract["runtime_dispatch"] = {}
-    contract["event_bus"] = {"subscribe_topics": ["onex.cmd.x.y.v1"]}
+    contract["event_bus"] = {"subscribe_topics": ["onex.evt.x.y.v1"]}
     result = _check(tmp_path, _write_node(tmp_path, CENSUS, contract))
     assert result.passed
     assert result.needing_trigger == 0
