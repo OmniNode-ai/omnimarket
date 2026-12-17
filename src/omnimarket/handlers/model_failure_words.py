@@ -25,7 +25,10 @@ _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("account", re.compile(r"PROVIDER_ACCOUNT_REFUSED")),
     (
         "key",
-        re.compile(r"credential_rejected|key_rejected|AUTH_FAILED|HTTP 40[13]|\b401\b"),
+        re.compile(
+            r"credential_rejected|key_rejected|AUTH_FAILED|provider_auth_failed"
+            r"|HTTP 40[13]|\b401\b"
+        ),
     ),
     (
         "model",

@@ -592,9 +592,33 @@ def _typed_test_failure(payload: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _refused_key_cause(payload: Mapping[str, Any]) -> str | None:
+    """The credential cause a flat terminal ended on, or ``None`` (OMN-27629).
+
+    ``onex delegate --json`` prints the terminal flat, ending ``returned_to_caller``
+    with the refusal only on the last attempt, so neither reader below saw a refused
+    key and the test said "exited with status 1". Never the provider's own text.
+    """
+    attempts = [a for a in payload.get("attempts") or [] if isinstance(a, dict)]
+    last = attempts[-1] if attempts else {}
+    for cause in (
+        payload.get("terminal_failure_cause"),
+        payload.get("terminal_failure_reason"),
+        last.get("failure_class"),
+    ):
+        if str(cause or "") in _CREDENTIAL_CAUSES:
+            return str(cause)
+    if last.get("http_status") in (401, 403):
+        return "provider_auth_failed"
+    return None
+
+
 def _failure_reason(stdout: str, stderr: str, exit_code: int) -> str:
-    if (typed := _typed_test_failure(_flat_terminal_payload(stdout))) is not None:
+    flat = _flat_terminal_payload(stdout)
+    if (typed := _typed_test_failure(flat)) is not None:
         return typed
+    if (refused := _refused_key_cause(flat)) is not None:
+        return f"{refused}: the provider refused the key"
     if (from_json := _json_failure_reason(_terminal_payload(stdout))) is not None:
         return from_json
     for line in reversed(stderr.splitlines()):
