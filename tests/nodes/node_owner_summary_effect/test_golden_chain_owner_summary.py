@@ -315,6 +315,32 @@ def test_facts_merges_queue_lanes_and_no_authors(tmp_path: Path) -> None:
     assert facts.errors == ()
 
 
+def test_facts_carry_the_p0_list_only_when_asked_and_never_read_it_otherwise(
+    tmp_path: Path,
+) -> None:
+    home, ledger = _write_world(tmp_path)
+    reading = {"configured": True, "items": [], "fast_follow": [], "source": "test"}
+    handler = HandlerOwnerSummary(
+        lambda _hours: _lines(ledger), p0_reader=lambda: reading
+    )
+
+    def facts_of(with_p0: bool) -> ModelOwnerSummaryFacts:
+        result = handler.handle(
+            ModelOwnerSummaryRequest(
+                command="facts",
+                root=home,
+                since="2026-10-24T00:00:00Z",
+                now="2026-10-24T12:00:00Z",
+                with_p0=with_p0,
+            )
+        )
+        assert result.facts is not None
+        return result.facts
+
+    assert facts_of(True).p0 == reading
+    assert facts_of(False).p0 == {}
+
+
 def _facts_with_closed_lanes(
     tmp_path: Path, count: int, blocked: int
 ) -> ModelOwnerSummaryFacts:

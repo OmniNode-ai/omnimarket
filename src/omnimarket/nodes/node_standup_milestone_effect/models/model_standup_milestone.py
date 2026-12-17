@@ -36,9 +36,10 @@ class ModelStandupMilestoneRequest(BaseModel):
 
 
 class ModelStandupMilestoneResult(BaseModel):
-    """The current milestone, the work linked to it, the blockers' live state, the errors and the rendered lines."""
+    """The P0 list the people decided, the current milestone, the work linked to it, the blockers' live state, the errors and the lines."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+    p0: dict[str, object] = Field(default_factory=dict)
     current_milestone: dict[str, object]
     milestone_work: dict[str, object]
     blockers: list[dict[str, object]]

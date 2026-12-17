@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.354"
+version = "0.4.355"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -373,6 +373,7 @@ cloud_key = "omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud:CheckClo
 node_ab_compare_orchestrator = "omnimarket.nodes.node_ab_compare_orchestrator"
 node_ab_compare_reducer = "omnimarket.nodes.node_ab_compare_reducer"
 node_ab_inference_effect = "omnimarket.nodes.node_ab_inference_effect"
+node_active_work_binding_compute = "omnimarket.nodes.node_active_work_binding_compute"
 node_adoption_recovery_effect = "omnimarket.nodes.node_adoption_recovery_effect"
 node_adr_canary_orchestrator = "omnimarket.nodes.node_adr_canary_orchestrator"
 node_adr_decision_extraction_llm_effect = "omnimarket.nodes.node_adr_decision_extraction_llm_effect"
@@ -686,6 +687,7 @@ node_delegation_rubric_check_compute = "omnimarket.nodes.node_delegation_rubric_
 node_delegation_scenario_alarm_effect = "omnimarket.nodes.node_delegation_scenario_alarm_effect"
 node_delegation_scenario_days_compute = "omnimarket.nodes.node_delegation_scenario_days_compute"
 node_delegation_scenario_days_effect = "omnimarket.nodes.node_delegation_scenario_days_effect"
+node_delegation_scenario_r1_effect = "omnimarket.nodes.node_delegation_scenario_r1_effect"
 node_delegation_scenario_r2_effect = "omnimarket.nodes.node_delegation_scenario_r2_effect"
 node_delegation_scenario_r3_effect = "omnimarket.nodes.node_delegation_scenario_r3_effect"
 node_delegation_scenario_r4_effect = "omnimarket.nodes.node_delegation_scenario_r4_effect"
@@ -2361,7 +2363,7 @@ packages = ["src/omnimarket"]
 # verify nothing on a `uv tool install` copy. This maps the same file a human
 # edits to the resource the runtime reads, so there is exactly one source of
 # truth -- the mechanism `config/ci_bus_lanes.yaml` already uses above.
-force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.yaml", "pyproject.toml" = "omnimarket/dashboard_bundle_pin.toml" }
+force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.yaml", "config/onex" = "omnimarket/onex_config", "pyproject.toml" = "omnimarket/dashboard_bundle_pin.toml" }
 
 [tool.onex.dashboard_bundle]
 # The OmniDash static build `onex dashboard` serves. Published by
