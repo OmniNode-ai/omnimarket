@@ -30,7 +30,7 @@ from ..models import (
 )
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-17427"
+TICKET = "OMN-27751"
 _TIMEOUTS = cast(
     "dict[str, float]",
     load_packaged_contract_section("node_silent_failure_alarm_compute", "timeouts"),

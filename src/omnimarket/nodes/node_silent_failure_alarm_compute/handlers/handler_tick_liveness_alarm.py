@@ -25,7 +25,7 @@ from datetime import datetime
 from ..models import ModelTickLivenessRequest, ModelTickLivenessResult
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-19998"
+TICKET = "OMN-27751"
 FIX = "run onex-host-install queue-status-tick --status, then --kickstart"
 WATCHER_FIX = (
     "read the PR-INVENTORY and tick lines in $OMNI_HOME/.onex_state/pr-watcher/pr-watcher.out.log, "

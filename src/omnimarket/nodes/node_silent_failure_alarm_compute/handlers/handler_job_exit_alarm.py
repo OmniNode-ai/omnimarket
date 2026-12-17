@@ -163,7 +163,7 @@ class HandlerJobExitAlarm:
                     else f"no lane sent for episode {episode_id}: dispatch unconfigured"
                 )
                 head = (
-                    "FRICTION | lane=silent-failure-alarm | ticket=OMN-19998 | "
+                    "FRICTION | lane=silent-failure-alarm | ticket=OMN-27751 | "
                     "actor=launchd:silent-failure-alarm | class=job-exit | "
                     f"cause={cause} | episode={episode_id} | job={label} | "
                 )

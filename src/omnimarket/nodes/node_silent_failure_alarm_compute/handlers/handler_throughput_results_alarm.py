@@ -20,7 +20,7 @@ from ..models.model_throughput_results_alarm import (
 )
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-19998"
+TICKET = "OMN-27751"
 FIX = (
     "read /omni:queue-status for the stopped repositories and the landing controller's "
     "escalations, and the throughput tick's own log for its floor escalation"
