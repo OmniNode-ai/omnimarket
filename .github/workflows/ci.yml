@@ -1436,6 +1436,12 @@ jobs:
       - name: Pin supersede rule - src/omnimarket/nodes/node_dev_tag_pin_mover_compute/handlers/handler_dev_tag_pin_supersede.py (OMN-25728)
         run: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
 
+      # OMN-26999: the daily report check's known-bad (a beta board count as readiness, no day comparison,
+      # no Milestone lead) and known-good samples. Runs inside lint-group-6, which `lint` and so the required
+      # "CI Summary" rollup aggregate. SYNC with pre-commit hook 'daily-report-check'.
+      - name: Daily report check - src/omnimarket/nodes/node_daily_report_check_compute/handlers/handler_daily_report_check.py (OMN-26999)
+        run: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py tests/nodes/node_daily_report_check_compute/test_registration.py tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly
+
   lint:
     needs:
       - lint-group-1

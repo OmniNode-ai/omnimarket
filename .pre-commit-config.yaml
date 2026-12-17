@@ -1600,6 +1600,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-26999: the daily report check's known-bad and known-good samples, so the check that refuses a report
+      # carrying the beta board count as readiness is installed and acting. SYNC with the ci.yml lint-group-6 step
+      # "Daily report check".
+      - id: daily-report-check
+        name: Daily report check (OMN-26999)
+        language: system
+        entry: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py tests/nodes/node_daily_report_check_compute/test_registration.py tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_daily_report_check_compute/(handlers/handler_daily_report_check\.py|models/.*)|tests/nodes/node_daily_report_check_compute/.*\.(py|md)|tests/ci/test_daily_report_check_wired_omn26999\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-12856: Fail if any omnimarket source reads GH_PAT/GH_TOKEN/GITHUB_TOKEN
       # via os.environ/os.getenv. The canonical path after OMN-12856 is
       # contract_secret_ref + resolve_api_key. SYNC with ci.yml step
