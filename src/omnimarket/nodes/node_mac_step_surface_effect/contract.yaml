@@ -67,6 +67,19 @@ runtime_dispatch:
 event_bus:
   subscribe_topics: []
   publish_topics: []
+dependencies:
+  - name: ProtocolLabFillStatusAppender
+    dependency_type: protocol
+    description: Ledger appender port the handler resolves from the container.
+    required: true
+  - name: ProtocolLabFillClock
+    dependency_type: protocol
+    description: Clock port the handler resolves from the container.
+    required: true
+  - name: ProtocolMacStepJudge
+    dependency_type: protocol
+    description: Judge port the handler resolves from the container.
+    required: true
 runtime_profiles: []
 descriptor:
   node_archetype: effect
