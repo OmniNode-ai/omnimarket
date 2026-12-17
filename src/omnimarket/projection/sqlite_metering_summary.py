@@ -261,6 +261,48 @@ def refresh_metering_after_terminal(
     )
 
 
+def refresh_metering_whole_tenant(
+    db_path: Path,
+    *,
+    tenant_id: str,
+    publisher: ProtocolMeteringRefreshPublisher | None = None,
+    baseline_model: str | None = None,
+) -> ModelMeteringRefreshOutcome | None:
+    """Fold every recorded day and the all row with the current rule; None when the tenant has no runs.
+
+    OMN-27474: the after-run refresh re-folds every day only when the pricing manifest version changed, so a rule
+    change that leaves the manifest alone (the 2026-12-17 free and local ruling) left a store's earlier days, and its
+    all row until the next run, folded under the earlier rule. ``onex dashboard`` calls this once at start. ``as_of``
+    follows the after-run refresh (one microsecond after the newest run), so a store with nothing new folds to the
+    same bytes.
+    """
+    sink = publisher or InProcessMeteringRefreshPublisher(db_path)
+    with metering_refresh_lock(db_path):
+        model = baseline_model or resolve_metering_baseline_model().model
+        records = read_tenant_records(tenant_id, db_path)
+        if not records:
+            return None
+        as_of = max(r.occurred_at for r in records).astimezone(UTC) + _AFTER_NEWEST_RUN
+        sink.publish(
+            refresh_metering_summary_topic(),
+            ModelMeteringSummaryFoldRequest(
+                tenant_id=tenant_id,
+                records=records,
+                baseline=resolve_baseline(model),
+                baseline_model=model,
+                as_of=as_of,
+                days=None,
+            ),
+        )
+    return ModelMeteringRefreshOutcome(
+        tenant_id=tenant_id,
+        baseline_model=model,
+        as_of=as_of,
+        days=None,
+        whole_tenant_reason="dashboard start: every day folded with the current rule",
+    )
+
+
 def read_summary_row(
     db_path: Path,
     tenant_id: str,

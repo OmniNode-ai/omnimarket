@@ -127,6 +127,9 @@ from omnimarket.projection.sqlite_database import (
     default_evidence_db_path,
     reconcile_existing_store,
 )
+from omnimarket.projection.sqlite_metering_summary import (
+    refresh_metering_whole_tenant,
+)
 from omnimarket.projection.table_reader import (
     ProtocolProjectionRowSource,
     TableRowSource,
@@ -714,6 +717,28 @@ async def _serve_with_uvicorn(
     await serving
 
 
+def _refresh_metering_at_start(store: Path | None, tenant_id: str | None) -> None:
+    """OMN-27474: fold the install's metering summary with the current rule before it is served.
+
+    Only the install's own store, only when it exists (no store is created, OMN-20226 C13), and only for the
+    install's identity. A store the dashboard cannot write is served as it is (C12): the failure is said on the log
+    and never stops the dashboard.
+    """
+    if store is None or tenant_id is None or not store.exists():
+        return
+    if not os.access(store, os.W_OK):
+        logger.warning(
+            "metering summary not refreshed at start: the store is not writable"
+        )
+        return
+    try:
+        refresh_metering_whole_tenant(store, tenant_id=tenant_id)
+    except Exception as exc:  # the dashboard serves the stored summary instead
+        logger.warning(
+            "metering summary not refreshed at start: %s", type(exc).__name__
+        )
+
+
 class HandlerLocalDashboardServe:
     """Serve the declared exposures on a loopback port until the process stops.
 
@@ -772,6 +797,7 @@ class HandlerLocalDashboardServe:
             and projection_read_binding_from_overlay_env() is None
             else None
         )
+        _refresh_metering_at_start(report_store, request.tenant_id)
         pages = self._pages if self._pages is not None else self._resolve_pages()
         try:
             pages_version: str | None = load_pin().version
