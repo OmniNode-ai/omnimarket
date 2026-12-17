@@ -135,6 +135,22 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27788 (RULING 2026-12-17T15:49:29Z): what the people decided is P0 and what they said is a fast follow, not a blocker. Every
+  # daily report (the standup skill, the owner summary, the deep-dive runbook) leads with p0_items, shows each item's live state and names
+  # no other blocker. The readers take the list from the store first; the overlay file only bootstraps while the store holds no record. The
+  # milestone's own keys (name, steps, blocking work) stay in the overlay file, so the first set creates a record holding this key alone.
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: p0_items
+    path: p0_items
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: fast_follow
+    path: fast_follow
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
   # OMN-26962: the umbrella ticket ids whose PRs and lanes carry no evidence of their own. node_umbrella_ticket_compute reads the list
   # from the store (ONEX_UMBRELLA_TICKETS still wins); the overlay file only bootstraps while the store holds no record.
   - overlay_id: node_umbrella_ticket_compute
@@ -181,6 +197,13 @@ settable_settings:
     path: required_local_model
     document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
     first_document: {schema_version: 1}
+  # OMN-24901: the file the prove-running workflow keeps each merge sha it has read in, so a retried read step resumes. Empty (the
+  # default) keeps no file. The hosts record is the store's, so a set needs that record; the value is a path and holds no secret.
+  - overlay_id: node_prove_running_workflow
+    loader_asserted: false
+    key: merge_sha_cache
+    path: merge_sha_cache
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
   # OMN-26043: the delegation check probe's own settings. `probe` writes the whole document (its first record, since no
   # loader asserts it); `fall_through` then sets the chain fall-through leg of C13 and C14, its provider model included,
   # in the store, never by a pull request.
@@ -407,6 +430,12 @@ settable_settings:
     loader_asserted: false
     key: host_aliases
     path: host_aliases
+    document_model: "omnimarket.models.overlay_documents.model_key_expiry_alarm_overlay:ModelKeyExpiryAlarmOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_tailscale_key_expiry_alarm_effect
+    loader_asserted: false
+    key: watching_host
+    path: watching_host
     document_model: "omnimarket.models.overlay_documents.model_key_expiry_alarm_overlay:ModelKeyExpiryAlarmOverlay"
     first_document: {schema_version: 1}
   # OMN-26521: the floor fill's live seam keys (the pool snapshot file and its read-at record, the ticket deadline, the andon stop queue

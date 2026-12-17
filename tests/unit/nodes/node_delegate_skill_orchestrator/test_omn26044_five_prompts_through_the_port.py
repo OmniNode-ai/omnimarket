@@ -138,7 +138,7 @@ def _handler(
         {
             "backend_id": "local-coder-mlx",
             "endpoint_url": "http://test-llm:8401/v1/chat/completions",
-            "model_name": "mlx-community/Qwen3.6-35B-A3B-8bit",
+            "model_name": "vendor-model-z",
             "tier": "local",
             "max_tokens": 65536,
             "timeout_ms": 300000,
@@ -310,7 +310,7 @@ def _bus_intent_prompt(prompt: str) -> str:
         ModelRoutingDecision(
             correlation_id=correlation_id,
             task_type="document",
-            selected_model="Qwen3.8-27B",
+            selected_model="vendor-model-y",
             selected_backend_id=uuid5(
                 NAMESPACE_DNS, "omninode.ai/backends/local-heavy-reasoning"
             ),
