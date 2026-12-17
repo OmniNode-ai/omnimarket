@@ -2002,7 +2002,13 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
+    # The overlay root names the provision overlay and so the host's settings store: the unit's reader list is read from the
+    # store, never from the overlay file alone. An overlay root is never a worktree; an install naming no host refuses.
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
