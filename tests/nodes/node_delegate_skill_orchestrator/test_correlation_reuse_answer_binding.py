@@ -22,7 +22,7 @@ import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -48,6 +48,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_cla
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     RuntimeDelegationDispatchPort,
     load_runtime_delegation_dispatch_config,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.protocol_delegation_event_bus import (
+    ProtocolDelegationEventBus,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
@@ -179,7 +182,7 @@ class _Rig:
             database=SqliteDatabaseAdapter(tmp_path / "claims.sqlite")
         )
         self.dispatch = RuntimeDelegationDispatchPort(
-            event_bus=self.bus,  # type: ignore[arg-type]
+            event_bus=cast(ProtocolDelegationEventBus, self.bus),
             config=config,
         )
         self.handler = HandlerDelegateSkill(
