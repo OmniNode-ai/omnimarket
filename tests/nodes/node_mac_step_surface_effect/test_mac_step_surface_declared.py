@@ -48,6 +48,11 @@ def test_contract_declares_command_topic_terminal_events_and_host_unit() -> None
 
     assert dispatch["host_unit"]["unit"] == "mac-step-surface"
 
+    completed = "onex.evt.omnimarket.mac-step-surface-completed.v1"
+    assert terminal_events["success"] == completed
+    assert contract["terminal_event"] == completed
+    assert contract["event_bus"]["publish_topics"] == [completed]
+
 
 def test_entry_routes_record_step_and_surface_open_to_handler() -> None:
     routed = {
