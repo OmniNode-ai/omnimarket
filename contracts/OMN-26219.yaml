@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26219
 title: "node_llm_delegation_call_effect declares claude-glm and codex as kind: harness handlers, so 20 real delegations on dev take the harness handler with a cost record each"
 summary: "Part A of the harness handler set: the delegation call effect gains a harness backend handler that walks the overlay-declared harness rungs of a task class for the house tenant on the internal surface, judges each answer with the delegation gates, climbs on a rejection and records one cost per attempt. The declaration itself is in the overlays repository (delegation_routing overlay). The live criteria AC4, AC5 and AC6 are read from dev after the merged revision runs and are not bound to a hosted check here."
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 context:
   ac_binding_provenance:
