@@ -38,8 +38,11 @@ from typing import Literal
 
 from omnimarket.events.repo_health import (
     EnumFailureOrigin,
+    EnumRepoHealthStage,
     ModelRepoHealthClassification,
+    ModelRepoHealthClassifyRequest,
     ModelRepoHealthFailureEnvelope,
+    ModelRepoHealthRefusal,
 )
 
 logger = logging.getLogger(__name__)
@@ -159,23 +162,45 @@ class HandlerRepoHealthClassify:
 
     async def handle(
         self,
-        envelope: ModelRepoHealthFailureEnvelope,
-    ) -> ModelRepoHealthClassification:
-        """Classify a failure envelope by origin.
+        envelope: ModelRepoHealthClassifyRequest,
+    ) -> ModelRepoHealthClassification | ModelRepoHealthRefusal:
+        """Classify a failure envelope by origin, or refuse an incomplete one.
 
         Args:
-            envelope: The failure to classify.
+            envelope: The failure to classify. A request missing a required
+                field, or a complete ``ModelRepoHealthFailureEnvelope``, is
+                accepted; the former is refused by name.
 
         Returns:
             ModelRepoHealthClassification with origin, evidence reason, and the
-            paths that drove the decision.
+            paths that drove the decision; or a ModelRepoHealthRefusal naming
+            the missing required fields.
         """
-        result = _classify(envelope)
+        if isinstance(envelope, ModelRepoHealthFailureEnvelope):
+            envelope = ModelRepoHealthClassifyRequest.from_envelope(envelope)
+        missing = envelope.missing_fields()
+        if missing:
+            logger.info(
+                "Refused classify command (correlation_id=%s): missing %s",
+                envelope.correlation_id,
+                ", ".join(missing),
+            )
+            return ModelRepoHealthRefusal(
+                stage=EnumRepoHealthStage.CLASSIFY,
+                correlation_id=envelope.correlation_id,
+                missing_fields=missing,
+                reason=(
+                    "classify command is missing required field(s): "
+                    f"{', '.join(missing)}"
+                ),
+            )
+        strict = envelope.to_envelope()
+        result = _classify(strict)
         logger.info(
             "Classified failure (correlation_id=%s repo=%s pr=%s) as %s",
-            envelope.correlation_id,
-            envelope.repo,
-            envelope.pr_number,
+            strict.correlation_id,
+            strict.repo,
+            strict.pr_number,
             result.origin.value,
         )
         return result

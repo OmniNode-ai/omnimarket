@@ -25,7 +25,10 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.events.repo_health import EnumFailureOrigin
+from omnimarket.events.repo_health import (
+    EnumFailureOrigin,
+    ModelRepoHealthFailureEvidence,
+)
 
 # Re-export for callers that import from this module
 __all__ = [
@@ -178,6 +181,15 @@ class TriageRecord(BaseModel):
             "  pr_scoped / unknown → publish repo-health-classify.v1 only; "
             "  None → no repo-health commands emitted. "
             "Related: OMN-13586 RH-4."
+        ),
+    )
+    failure_evidence: ModelRepoHealthFailureEvidence | None = Field(
+        default=None,
+        description=(
+            "Branch, failing command, exit code and path sets the classifier "
+            "saw for the validation failure. The RH-4 fan-out copies what is "
+            "set into the classify and repair-start commands; a field left "
+            "unset makes the receiving node refuse the command by name."
         ),
     )
 

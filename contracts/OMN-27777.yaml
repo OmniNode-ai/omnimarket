@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27777"
+title: "A red pull request with a repo baseline cause runs through classify and repair on the real dispatch path and emits one repair task"
+summary: "Binds AC1, AC2 and AC3 in omnimarket: the commands the orchestrator publishes for a red pull request run through the classify and repair nodes on the real dispatch path, the correlation ids are asserted at each hop, and an incomplete command is refused with a typed refusal. AC4 (the lab host readback at the pushed head) is not claimed here."
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27777-classify-repair-dispatch"
+    statement: "The repo-health fan-out commands for a red pull request with a repo_baseline origin are accepted by node_repo_health_classify_compute and node_repo_health_repair_effect on the real dispatch path, and a command missing a required field is refused with a typed refusal."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an end-to-end test that feeds a red pull request with an injected repo_baseline through classify and then repair on the real dispatch path produces a classified event and one repair task, and fails at the merge base with handler_error and no_dispatcher -- falsifier: uv run pytest tests/nodes/node_repo_health_repair_effect -q -k classify_to_repair_dispatch, failing at the merge base"
+      - id: "AC2"
+        statement: "AC2: the test fails when any of the correlation ids is dropped, so the existing eight tests no longer pass with all seven removed -- falsifier: uv run pytest tests/nodes/node_repo_health_repair_effect -q -k correlation_ids_required"
+      - id: "AC3"
+        statement: "AC3: classify input missing branch, failing_command or exit_code and repair input missing classification each return a typed refusal, not handler_error -- falsifier: uv run pytest tests/nodes/node_repo_health_repair_effect -q -k typed_refusal"
+evidence_requirements:
+  - kind: "tests"
+    description: "The classify-to-repair dispatch tests pass."
+    command: "uv run pytest tests/nodes/node_repo_health_repair_effect -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27777-classify-repair-dispatch"
+    description: "Binds AC1, AC2 and AC3: the dispatch, correlation id and typed refusal tests pass."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_repo_health_repair_effect -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27777-integration-proof"
+    description: "The pushed head, run on a lab host, passes the classify-to-repair dispatch tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-cx4repohealth-1330c -- uv run --frozen pytest tests/nodes/node_repo_health_repair_effect -q --no-cov -k classify_to_repair_dispatch
+        cwd: "."
+  - id: "dod-omn27777-deploy-probe"
+    description: "Deploy probe: the repo-health models at the checked-out commit carry the typed refusal, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/events/repo_health.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "ModelRepoHealthRefusal" > /dev/null'
+        cwd: "."

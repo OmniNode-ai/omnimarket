@@ -37,6 +37,10 @@ from typing import Any, Protocol, cast, runtime_checkable
 import yaml
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.events.repo_health import (
+    EnumRepoHealthStage,
+    ModelRepoHealthRefusal,
+)
 from omnimarket.handlers.handler_lane_intake import (
     LaneIntakeGate,
     declared_lane,
@@ -341,7 +345,7 @@ class HandlerRepoHealthRepairEffect:
 
     async def handle(
         self, command: ModelRepoHealthRepairCommand
-    ) -> ModelRepoHealthRepairEmittedEvent:
+    ) -> ModelRepoHealthRepairEmittedEvent | ModelRepoHealthRefusal:
         """Emit (or idempotently reference) a durable Linear repair task.
 
         Args:
@@ -349,8 +353,33 @@ class HandlerRepoHealthRepairEffect:
 
         Returns:
             ``ModelRepoHealthRepairEmittedEvent`` with the content_key and
-            ticket ref (or None in dry_run mode).
+            ticket ref (or None in dry_run mode); or a
+            ``ModelRepoHealthRefusal`` naming the required fields the command
+            did not carry.
         """
+        missing = tuple(
+            name
+            for name, value in (
+                ("correlation_id", command.correlation_id),
+                ("classification", command.classification),
+            )
+            if value is None
+        )
+        if missing or command.classification is None or command.correlation_id is None:
+            logger.info(
+                "repo-health-repair-effect: refused command (correlation_id=%s): "
+                "missing %s",
+                command.correlation_id,
+                ", ".join(missing),
+            )
+            return ModelRepoHealthRefusal(
+                stage=EnumRepoHealthStage.REPAIR,
+                correlation_id=command.correlation_id,
+                missing_fields=missing,
+                reason=(
+                    f"repair command is missing required field(s): {', '.join(missing)}"
+                ),
+            )
         cls = command.classification
         content_key = _derive_content_key(cls.failing_command, cls.matched_paths)
 
