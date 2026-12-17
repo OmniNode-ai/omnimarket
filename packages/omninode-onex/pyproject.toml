@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omninode-onex"
-version = "0.0.5"
+version = "0.0.6"
 description = "Installs the onex command line for customers, pinning every OmniNode distribution it installs exactly."
 readme = { text = "The OmniNode onex command line for customers. Install it with `uv tool install --python 3.12 omninode-onex`; it carries no code of its own, installs omnibase-core, omnibase-infra and omnimarket at exactly the versions it pins, and puts one command on your PATH: onex.", content-type = "text/markdown" }
 authors = [{ name = "OmniNode.ai", email = "contact@omninode.ai" }]
@@ -16,8 +16,8 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.12",
 ]
-# Each distribution is pinned with == so a customer install resolves exactly the
-# reviewed set; a release bumps them together.
+# Each first-party distribution is pinned with == so a customer install resolves
+# exactly the reviewed set; a release bumps them together.
 dependencies = [
     "omnibase-core==0.47.93",
     "omnibase-infra==0.38.105",
@@ -26,6 +26,16 @@ dependencies = [
     "omninode-memory==0.18.20",
     # The Claude Code plugin and hook files `onex delegation on` installs.
     "omninode-claude==0.28.1",
+    # OMN-27757: omnibase-infra admits OpenTelemetry core <2.0 but instrumentation
+    # only <0.67, and contrib 0.(N+21) pairs with core 1.N, so core 1.46 has no
+    # admitted instrumentation. pip took core 1.46, backtracked, and stepped this
+    # package down a release: `pipx install omninode-onex` landed on the release
+    # before the newest. Capping core at the pair of the instrumentation cap here
+    # lets pip resolve the newest release with no backtrack, ahead of an
+    # omnibase-infra release that carries the same caps.
+    "opentelemetry-api<1.46.0",
+    "opentelemetry-sdk<1.46.0",
+    "opentelemetry-exporter-otlp-proto-http<1.46.0",
 ]
 
 # The customer launcher. `uv tool install omninode-onex` links only this one;

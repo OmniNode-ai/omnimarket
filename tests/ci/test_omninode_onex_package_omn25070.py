@@ -32,6 +32,7 @@ without touching the real file.
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import os
 import shutil
 import subprocess
@@ -63,6 +64,16 @@ PINNED_DISTRIBUTIONS = {
     "omninode-memory",
 }
 FIRST_PARTY_PREFIXES = ("omnibase-", "omninode-")
+# OMN-27757: third-party distributions the package caps, never pins, so pip
+# resolves the newest onex with no backtrack. Each is a single '<' cap.
+CAPPED_DISTRIBUTIONS = {
+    "opentelemetry-api",
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-http",
+}
+#: OpenTelemetry contrib 0.(N + offset) pairs with core 1.N (0.66b2 with 1.45.2,
+#: 0.67b2 with 1.46.2).
+OTEL_CONTRIB_MINOR_OFFSET = 21
 
 
 def _project() -> dict[str, object]:
@@ -133,10 +144,19 @@ def test_every_dependency_is_pinned_exactly() -> None:
     assert "omninode-memory==0.18.20" in dependencies
     # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
     # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
-    assert _project()["version"] == "0.0.5"
+    # Amended 2026-12-17 (OMN-26044): 0.0.6 carries the OpenTelemetry caps, so an
+    # unpinned pip or pipx install lands on it and not on the release before.
+    assert _project()["version"] == "0.0.6"
     requirements = [Requirement(str(item)) for item in dependencies]
-    assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
+    assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
+        if requirement.name in CAPPED_DISTRIBUTIONS:
+            specifiers = list(requirement.specifier)
+            assert len(specifiers) == 1, requirement
+            assert specifiers[0].operator == "<", requirement
+            assert not requirement.extras, requirement
+            assert requirement.marker is None, requirement
+            continue
         specifiers = list(requirement.specifier)
         assert len(specifiers) == 1, requirement
         assert specifiers[0].operator == "==", requirement
@@ -160,6 +180,7 @@ def test_pins_cover_and_satisfy_omnimarkets_first_party_ranges() -> None:
     pins = {
         r.name: Version(next(iter(r.specifier)).version)
         for r in (Requirement(str(item)) for item in dependencies)
+        if r.name not in CAPPED_DISTRIBUTIONS
     }
     unpinned = sorted(set(ranges) - set(pins))
     assert not unpinned, f"first-party dependencies left unpinned: {unpinned}"
@@ -535,3 +556,126 @@ def test_the_omnimarket_pin_carries_the_short_question_delegation_fix() -> None:
         f"omnimarket=={spec[0].version} predates the short-question delegation "
         f"fix, first released in {SHORT_QUESTION_DELEGATION_FIX_RELEASE}"
     )
+
+
+# OMN-27757 / OMN-26044: omnibase-infra admits OpenTelemetry core <2.0 but its
+# instrumentation only below a contrib cap, and contrib 0.(N + 21) pairs with
+# core 1.N. Left unpaired, pip takes the newest core, finds no admitted
+# instrumentation for it, backtracks, and steps omninode-onex down one release:
+# `pipx install omninode-onex` installed 0.0.4 (sign-in gate on) while 0.0.5 was
+# newest, and the C13 and C14 customer probes read "Sign in first".
+
+
+def _cap(requirement: Requirement) -> Version:
+    caps = [Version(s.version) for s in requirement.specifier if s.operator == "<"]
+    assert len(caps) == 1, f"{requirement} must carry exactly one '<' cap"
+    return caps[0]
+
+
+def _installed_infra_instrumentation_cap() -> Version:
+    requires = importlib.metadata.requires("omnibase-infra") or []
+    caps = {
+        r.name: _cap(r)
+        for r in (Requirement(item) for item in requires)
+        if r.marker is None and r.name.startswith("opentelemetry-instrumentation")
+    }
+    assert caps, "omnibase-infra declares no opentelemetry-instrumentation dependency"
+    assert len(set(caps.values())) == 1, f"instrumentation caps differ: {caps}"
+    return next(iter(caps.values()))
+
+
+def _core_caps() -> dict[str, Version]:
+    dependencies = _project()["dependencies"]
+    assert isinstance(dependencies, list)
+    return {
+        r.name: _cap(r)
+        for r in (Requirement(str(item)) for item in dependencies)
+        if r.name in CAPPED_DISTRIBUTIONS
+    }
+
+
+def _unpaired_core_caps(
+    core_caps: dict[str, Version], contrib_cap: Version
+) -> dict[str, str]:
+    expected = Version(f"1.{contrib_cap.minor - OTEL_CONTRIB_MINOR_OFFSET}")
+    return {
+        name: f"<{cap}, pairs with <{expected}"
+        for name, cap in core_caps.items()
+        if cap != expected
+    }
+
+
+@pytest.mark.unit
+def test_opentelemetry_core_caps_pair_with_infras_instrumentation_cap() -> None:
+    core_caps = _core_caps()
+    assert set(core_caps) == CAPPED_DISTRIBUTIONS, core_caps
+    unpaired = _unpaired_core_caps(core_caps, _installed_infra_instrumentation_cap())
+    assert not unpaired, (
+        "OpenTelemetry core caps do not pair with omnibase-infra's instrumentation "
+        f"cap, so pip backtracks omninode-onex to an older release: {unpaired}"
+    )
+
+
+@pytest.mark.unit
+def test_the_pairing_check_catches_an_unpaired_cap() -> None:
+    contrib = Version("0.67")
+    paired = dict.fromkeys(CAPPED_DISTRIBUTIONS, Version("1.46.0"))
+    assert _unpaired_core_caps(paired, contrib) == {}
+    assert _unpaired_core_caps({"opentelemetry-api": Version("2.0.0")}, contrib)
+    assert _unpaired_core_caps({"opentelemetry-sdk": Version("1.47.0")}, contrib)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
+    """pip, unpinned, beside the public index, picks the release this package declares.
+
+    Fails at the merge base: pip backtracks the 0.0.5 metadata to 0.0.4 on
+    Python 3.12.
+    """
+    uv = shutil.which("uv")
+    assert uv is not None, "uv is not on PATH"
+    built = subprocess.run(
+        [uv, "build", "--wheel", "--out-dir", str(tmp_path / "dist"), str(PACKAGE_DIR)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,
+    )
+    assert built.returncode == 0, built.stderr
+    report = tmp_path / "report.json"
+    resolved = subprocess.run(
+        [
+            uv,
+            "tool",
+            "run",
+            "--from",
+            "pip",
+            "pip",
+            "install",
+            "--dry-run",
+            "--ignore-installed",
+            "--quiet",
+            "--report",
+            str(report),
+            "--python-version",
+            "3.12",
+            "--platform",
+            "manylinux_2_28_x86_64",
+            "--only-binary=:all:",
+            "--find-links",
+            str(tmp_path / "dist"),
+            "omninode-onex",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=1200,
+        env={**os.environ, "PIP_CONFIG_FILE": os.devnull},
+    )
+    assert resolved.returncode == 0, resolved.stderr[-4000:]
+    installs = json.loads(report.read_text(encoding="utf-8"))["install"]
+    versions = {
+        item["metadata"]["name"]: item["metadata"]["version"] for item in installs
+    }
+    assert versions.get("omninode-onex") == _project()["version"], versions
