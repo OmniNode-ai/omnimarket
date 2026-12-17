@@ -29,7 +29,7 @@ dod_evidence:
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q -n 0 --refuse-skips --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27767-stale-tick"
     description: "Binds AC2: a tick older than 10 minutes is refused and its age named."
@@ -58,5 +58,5 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: |-
-          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-rtownerverdict-0927c -- uv run --frozen pytest tests/nodes/node_landing_pr_owner_verdict_compute -q --no-cov
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-rtownerverdict-0927c --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_pr_owner_verdict_compute -q -n 0 --no-cov
         cwd: "."
