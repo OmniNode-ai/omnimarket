@@ -18,7 +18,7 @@ import asyncio
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.models.mac_step.model_mac_step import ModelMacStepRequest
 from omnimarket.models.work_ledger_append import (
@@ -56,6 +56,9 @@ __all__: list[str] = ["HandlerMacStepSurface"]
 
 _SURFACE_KIND = "mac-step-surface"
 _MAX_OPEN = 10_000
+_KEY_ProtocolLabFillStatusAppender: type[Any] = ProtocolLabFillStatusAppender
+_KEY_ProtocolLabFillClock: type[Any] = ProtocolLabFillClock
+_KEY_ProtocolMacStepJudge: type[Any] = ProtocolMacStepJudge
 
 
 def _cell(value: str) -> str:
@@ -82,19 +85,22 @@ class HandlerMacStepSurface:
         self._container = container
 
     def _appender(self) -> ProtocolLabFillStatusAppender:
-        return self._container.get_service(
-            ProtocolLabFillStatusAppender  # type: ignore[type-abstract]  # Protocol used as DI key
+        service: ProtocolLabFillStatusAppender = self._container.get_service(
+            _KEY_ProtocolLabFillStatusAppender
         )
+        return service
 
     def _clock(self) -> ProtocolLabFillClock:
-        return self._container.get_service(
-            ProtocolLabFillClock  # type: ignore[type-abstract]  # Protocol used as DI key
+        service: ProtocolLabFillClock = self._container.get_service(
+            _KEY_ProtocolLabFillClock
         )
+        return service
 
     def _judge(self) -> ProtocolMacStepJudge:
-        return self._container.get_service(
-            ProtocolMacStepJudge  # type: ignore[type-abstract]  # Protocol used as DI key
+        service: ProtocolMacStepJudge = self._container.get_service(
+            _KEY_ProtocolMacStepJudge
         )
+        return service
 
     def handle(self, request: ModelMacStepSurfaceRequest) -> ModelMacStepSurfaceResult:
         if request.operation == "record_step":

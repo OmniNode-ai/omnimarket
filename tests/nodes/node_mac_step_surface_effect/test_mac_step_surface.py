@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -74,20 +75,25 @@ class _Clock:
         return None
 
 
+_KEY_ProtocolLabFillStatusAppender: type[Any] = ProtocolLabFillStatusAppender
+_KEY_ProtocolLabFillClock: type[Any] = ProtocolLabFillClock
+_KEY_ProtocolMacStepJudge: type[Any] = ProtocolMacStepJudge
+
+
 async def _handler() -> tuple[HandlerMacStepSurface, _Appender]:
     appender = _Appender()
     container = ModelONEXContainer()
     registry = container.service_registry
     await registry.register_instance(
-        ProtocolLabFillStatusAppender,  # type: ignore[type-abstract]  # Protocol used as DI key
+        _KEY_ProtocolLabFillStatusAppender,
         appender,
     )
     await registry.register_instance(
-        ProtocolLabFillClock,  # type: ignore[type-abstract]  # Protocol used as DI key
+        _KEY_ProtocolLabFillClock,
         _Clock(),
     )
     await registry.register_instance(
-        ProtocolMacStepJudge,  # type: ignore[type-abstract]  # Protocol used as DI key
+        _KEY_ProtocolMacStepJudge,
         HandlerMacStep(),
     )
     return HandlerMacStepSurface(container), appender
