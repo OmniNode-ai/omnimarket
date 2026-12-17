@@ -34,7 +34,11 @@ from tests.unit.delegation.harness_support_omn26219 import (
 
 pytestmark = pytest.mark.unit
 
-SONNET = "harness-claude-sonnet"
+SONNET = (
+    load_overlay()
+    .backend_by_id()[load_overlay().tier_by_name()["harness_sonnet"].backend_id]
+    .backend_id
+)
 # Not real tokens: the fake claude below answers by which one it was handed.
 LIMITED = "tok-limited-not-a-real-value"
 GOOD = "tok-good-not-a-real-value"
@@ -93,7 +97,7 @@ def fake_claude(directory: Path) -> Path:
         "    sys.exit(1)\n"
         "print(json.dumps({'type': 'result', 'result': 'ok', 'is_error': False,\n"
         "  'usage': {'input_tokens': 3, 'output_tokens': 2},\n"
-        "  'modelUsage': {'claude-sonnet-5-5': {'inputTokens': 3, 'outputTokens': 2}}}))\n"
+        "  'modelUsage': {'vendor-model-z': {'inputTokens': 3, 'outputTokens': 2}}}))\n"
     )
     script.chmod(0o700)
     return seen
