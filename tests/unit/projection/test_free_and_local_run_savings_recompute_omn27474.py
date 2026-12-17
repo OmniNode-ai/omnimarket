@@ -48,7 +48,7 @@ _NOW = datetime(2026, 12, 17, 18, tzinfo=UTC)
 # The per-run rule this branch replaces, as it stood at the merge base.
 _PREVIOUS_RULE = "2026-11-19: priced by the model that ran (model_name, then delegated_to), spend from a named price only"
 _UNLISTED = "vendor/unlisted-model"
-_OPENROUTER_FREE = "nvidia/nemotron-3.5-super-vl:free"
+_OPENROUTER_FREE = "vendor/neutral-model:free"
 
 
 def _previous_rule_step() -> str:

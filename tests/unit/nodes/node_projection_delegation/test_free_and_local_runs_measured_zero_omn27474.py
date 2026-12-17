@@ -67,11 +67,11 @@ pytestmark = pytest.mark.unit
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 CREATED = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
-FREE_MODEL = "nvidia/nemotron-3.5-super-vl:free"
-LOCAL_MODEL = "Qwen4-35B-A3B"
-#: The dev baseline read 2026-12-17: claude-sonnet-5-5 at $2.00 in / $10.00 out per million.
+FREE_MODEL = "vendor/neutral-model:free"
+LOCAL_MODEL = "vendor/local-model"
+#: A cloud baseline at $2.00 in / $10.00 out per million, as the dev baseline read 2026-12-17.
 BASELINE = ModelCounterfactualBaseline(
-    model="claude-sonnet-5-5",
+    model="vendor/baseline-model",
     price_in_per_1k=Decimal("0.002"),
     price_out_per_1k=Decimal("0.010"),
     as_of="2026-12-17",

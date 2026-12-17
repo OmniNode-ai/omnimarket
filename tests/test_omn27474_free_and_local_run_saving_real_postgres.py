@@ -47,7 +47,7 @@ class TestFreeAndLocalRunSavingOnRealPostgres:
                 (
                     "free",
                     {
-                        "model_used": "nvidia/nemotron-3.5-super-vl:free",
+                        "model_used": "vendor/neutral-model:free",
                         "cumulative_attempt_cost": 0.0,
                         "cost_tier_name": "tenant_overlay",
                     },

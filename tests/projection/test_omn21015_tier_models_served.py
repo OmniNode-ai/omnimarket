@@ -32,6 +32,7 @@ from omnimarket.nodes.node_projection_read_effect.handlers.handler_projection_re
 from omnimarket.nodes.node_projection_read_effect.ports.sqlite_row_source import (
     SqliteTableRowSource,
 )
+from omnimarket.pricing import _load_table
 from omnimarket.projection.discovery import load_projection_exposures_from_contract
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
@@ -51,18 +52,30 @@ _TOPICS = {
     )
 }
 
+
 # (tenant, tier, model, cost) per run. None is a run whose cost was not recorded.
 # OMN-25862: the local $0 runs name a model the pricing manifest lists (as free), so they stay measured zeros.
+def _priced_model() -> str:
+    """A model the pricing manifest prices above zero, read from the manifest so no model id is written here."""
+    return next(
+        name
+        for name, entry in sorted(_load_table().models.items())
+        if entry.input_cost_per_1k > 0 and entry.output_cost_per_1k > 0
+    )
+
+
+_CLOUD_MODEL = _priced_model()
+
 _RUNS: list[tuple[str, str, str, float | None]] = [
-    (_TENANT, "local", "qwen2.5-7b", 0.0),
-    (_TENANT, "local", "qwen2.5-7b", 0.0),
-    (_TENANT, "local", "qwen2.5-7b", 0.0),
-    (_TENANT, "local", "qwen-b", None),
-    (_TENANT, "cheap_cloud", "gemini-2.5-flash", 0.004),
-    (_TENANT, "cheap_cloud", "gemini-2.5-flash", 0.005),
+    (_TENANT, "local", "local-model-a", 0.0),
+    (_TENANT, "local", "local-model-a", 0.0),
+    (_TENANT, "local", "local-model-a", 0.0),
+    (_TENANT, "local", "local-model-b", None),
+    (_TENANT, "cheap_cloud", _CLOUD_MODEL, 0.004),
+    (_TENANT, "cheap_cloud", _CLOUD_MODEL, 0.005),
     (_TENANT, "", "unrouted-model", 0.0),
-    (_OTHER, "local", "qwen2.5-7b", 0.0),
-    (_OTHER, "local", "qwen2.5-7b", 0.0),
+    (_OTHER, "local", "local-model-a", 0.0),
+    (_OTHER, "local", "local-model-a", 0.0),
 ]
 
 
@@ -110,7 +123,10 @@ def _tiers(client: TestClient) -> dict[str, dict[str, object]]:
 
 def test_f1_two_models_in_one_tier_are_two_entries(client: TestClient) -> None:
     local = _tiers(client)["local"]
-    assert [m["model_name"] for m in local["models"]] == ["qwen2.5-7b", "qwen-b"]
+    assert [m["model_name"] for m in local["models"]] == [
+        "local-model-a",
+        "local-model-b",
+    ]
     assert [m["count"] for m in local["models"]] == [3, 1]
 
 
@@ -136,20 +152,20 @@ def test_f3_unrecorded_cost_on_the_local_route_is_a_measured_zero(
     "yes local models also $0") a run there with no recorded cost is a measured $0, not an unmeasured cost. A run
     with no cost on a metered route stays null and counted: test_free_runs_three_counts_agree_omn27474."""
     local = {m["model_name"]: m for m in _tiers(client)["local"]["models"]}
-    assert local["qwen-b"]["cost_usd"] == 0.0
-    assert local["qwen-b"]["unmeasured_cost_count"] == 0
+    assert local["local-model-b"]["cost_usd"] == 0.0
+    assert local["local-model-b"]["unmeasured_cost_count"] == 0
 
 
 def test_f4_a_measured_cost_is_summed_and_a_measured_zero_is_zero(
     client: TestClient,
 ) -> None:
     tiers = _tiers(client)
-    gemini = tiers["cheap_cloud"]["models"][0]
-    assert gemini["cost_usd"] == pytest.approx(0.009)
-    assert gemini["unmeasured_cost_count"] == 0
-    qwen_7b = tiers["local"]["models"][0]
-    assert qwen_7b["cost_usd"] == 0
-    assert qwen_7b["unmeasured_cost_count"] == 0
+    cloud_a = tiers["cheap_cloud"]["models"][0]
+    assert cloud_a["cost_usd"] == pytest.approx(0.009)
+    assert cloud_a["unmeasured_cost_count"] == 0
+    local_a = tiers["local"]["models"][0]
+    assert local_a["cost_usd"] == 0
+    assert local_a["unmeasured_cost_count"] == 0
 
 
 def test_f5_another_tenant_never_enters_this_tenant(client: TestClient) -> None:
