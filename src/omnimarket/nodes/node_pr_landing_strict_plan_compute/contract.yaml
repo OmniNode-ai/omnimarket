@@ -57,10 +57,6 @@ handler_routing:
 # Addressable the way the other directly-invoked compute nodes are; the topics are
 # declared here and no caller publishes the command until the controller switches.
 runtime_dispatch:
-  # The landing controller does not publish the command yet; a person or a lane runs the node from a request file.
-  on_demand:
-    command: uv run onex node node_pr_landing_strict_plan_compute --input <request.json> --output receipt
-    owner: OmniNode Platform Team
   command_topic: "onex.cmd.omnimarket.pr-landing-strict-plan-requested.v1"
   # No caller publishes the command yet; the landing controller keeps its own copy and a person or a replay runs this one on recorded input.
   on_demand:
