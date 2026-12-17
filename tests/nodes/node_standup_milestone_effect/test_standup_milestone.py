@@ -818,7 +818,7 @@ def test_a_failing_check_makes_its_p0_item_fail_with_the_checks_own_reason(
     tmp_path: Path,
 ) -> None:
     result = p0_read(tmp_path, P0_TWO, status=503)
-    dev = next(i for i in result.p0["items"] if i["id"] == "dev")  # type: ignore[attr-defined]
+    dev = next(i for i in cast(dict[str, Any], result.p0)["items"] if i["id"] == "dev")
     assert dev["state"] == "fails"
     assert "answered 503" in dev["reason"]
 
@@ -857,7 +857,7 @@ def test_a_p0_item_naming_an_undeclared_check_is_an_error(tmp_path: Path) -> Non
         '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "check_ids": ["nope"]}\n'
     )
     result = p0_read(tmp_path, extra)
-    assert result.p0["items"][0]["state"] == "error"  # type: ignore[index]
+    assert cast(dict[str, Any], result.p0)["items"][0]["state"] == "error"
     assert any(
         "names checks the milestone does not declare: nope" in e for e in result.errors
     )
@@ -921,4 +921,19 @@ def test_the_overlay_file_the_settings_command_rewrites_still_loads(
     )  # indented, as the dump writes it
     result = read(rewritten, fetch=fetcher({"https://a.test/health": (200, "", "")}))
     assert result.current_milestone["name"] == "Rewritten"
-    assert [i["id"] for i in result.p0["items"]] == ["dev", "prod"]  # type: ignore[attr-defined]
+    assert [i["id"] for i in cast(dict[str, Any], result.p0)["items"]] == [
+        "dev",
+        "prod",
+    ]
+
+
+def test_read_p0_answers_a_dict_that_does_not_pass_as_configured_without_a_list() -> (
+    None
+):
+    from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
+        read_p0,
+    )
+
+    p0 = read_p0({})
+    assert isinstance(p0, dict)
+    assert p0.get("configured") is not True

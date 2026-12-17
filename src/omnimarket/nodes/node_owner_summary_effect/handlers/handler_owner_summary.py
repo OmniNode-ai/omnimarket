@@ -250,10 +250,7 @@ def read_live_p0() -> dict[str, Any]:
     """The P0 list with each item's live state, through the standup milestone node (the one reader of the setting and its checks)."""
     from omnimarket.handlers.process_environment import process_environment
     from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
-        create_handler_standup_milestone,
-    )
-    from omnimarket.nodes.node_standup_milestone_effect.models import (
-        ModelStandupMilestoneRequest,
+        read_p0,
     )
     from omnimarket.nodes.node_standup_milestone_effect.runtime_standup_milestone import (
         ENV_KEYS,
@@ -262,12 +259,9 @@ def read_live_p0() -> dict[str, Any]:
     given = process_environment()
     env = {k: given[k] for k in ENV_KEYS if k in given}
     try:
-        result = create_handler_standup_milestone().handle(
-            ModelStandupMilestoneRequest(env=env)
-        )
+        return read_p0(env)
     except Exception as exc:
         return unconfigured(f"the milestone node did not answer: {type(exc).__name__}")
-    return dict(result.p0)
 
 
 class HandlerOwnerSummary:

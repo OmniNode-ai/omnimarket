@@ -33,14 +33,8 @@ def _parser() -> argparse.ArgumentParser:
                 default="",
                 help="where the full list of what the summary leaves out is published",
             )
-            command.add_argument(
-                "--now", default="", help="UTC instant used instead of the clock"
-            )
-            command.add_argument(
-                "--with-p0",
-                action="store_true",
-                help="read the people-decided P0 list and each item's live state into the facts",
-            )
+            command.add_argument("--now", default="", help="UTC instant for the clock")
+            command.add_argument("--with-p0", action="store_true")
         else:
             command.add_argument("--until", required=True)
     check = sub.add_parser("check")
