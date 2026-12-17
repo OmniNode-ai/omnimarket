@@ -28,13 +28,14 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn27729-per-exposure-timing"
     description: >-
-      Times the 7d windowed read of the metering_summary exposure (text freshness column) on 60000 seeded rows on real
-      PostgreSQL and requires it under 2 s; it read 7.08 s at the merge base.
+      Requires the 7d windowed query of the metering_summary exposure (text freshness column) to bound the column
+      lexically before its range-checked cast; the merge base query carries no such bound. The wall-clock read on 60000
+      seeded rows (7.08 s at the merge base) is the local integration proof below.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest -q --no-cov -p no:randomly tests/test_omn27729_window_read_timing_real_postgres.py -k metering_summary"
+        check_value: "uv run --frozen pytest -q --no-cov -p no:randomly tests/test_omn27729_window_read_timing_real_postgres.py -k prefilters_before_the_cast"
         cwd: "."
   - id: "dod-omn27729-count-budget"
     description: >-

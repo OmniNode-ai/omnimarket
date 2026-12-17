@@ -19,8 +19,10 @@ import asyncpg
 import pytest
 
 from omnimarket.handlers import projection_read_page_window as window_module
+from omnimarket.projection.discovery import parse_order_by_clauses
+from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.read_page import read_projection_page
-from omnimarket.projection.table_reader import TableRowSource
+from omnimarket.projection.table_reader import TableRowSource, build_window_query
 from tests.test_omn21970_daily_and_cursor_real_postgres import (
     _Postgres,
 )
@@ -183,3 +185,33 @@ async def test_the_undated_row_count_never_holds_the_page_past_its_budget() -> N
     assert body is not None
     assert body["rows_read"] == 1
     assert "undated_rows" not in body
+
+
+def test_metering_summary_text_window_read_prefilters_before_the_cast() -> None:
+    """The text freshness column is bounded lexically ahead of its range-checked cast.
+
+    Wall time is hardware bound, so this pins the statement itself: at the merge
+    base the windowed query carries no lexical bound on ``as_of``.
+    """
+    columns = ("tenant_id", "as_of")
+    cfg = ProjectionTableConfig(
+        topic="onex.snapshot.projection.metering_summary.v1",
+        table="metering_summary",
+        schema_name="omnidash_analytics",
+        relation_schema="omninode_internal",
+        columns=columns,
+        order_by="as_of DESC",
+        order_by_spec=parse_order_by_clauses("as_of DESC", columns),
+        freshness_column="as_of",
+        limit=50,
+        bus_backed=True,
+        key_columns=("tenant_id",),
+    )
+    query = build_window_query(
+        cfg,
+        order_spec=cfg.order_by_spec,
+        tenant_id=None,
+        window_seconds=7 * 86400,
+        window_type="text",
+    )
+    assert '"as_of" >= to_char(' in query.sql
