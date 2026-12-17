@@ -9,7 +9,7 @@ summary: >-
   landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
   action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
   runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,8 +25,6 @@ requirements:
         statement: "AC2: on a lab host the workflow decides the same as the Mac controller for three passes on the same snapshot -- falsifier: the compared decisions of any of the three passes differ with no named reason"
       - id: "AC3"
         statement: "AC3: the lane queue fill retires a line whose pull request is merged or closed at plan time, before it leases -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_gone_pr_lines.py fails at the merge base and passes on the change"
-      - id: "AC4"
-        statement: "AC4: the effect bypass scan sanctions the landing state mirror node's ssh and nothing else of its calls -- falsifier: uv run pytest tests/unit/nodes/node_effect_bypass_scan_effect -k landing_state_mirror fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -143,7 +141,7 @@ dod_evidence:
       The effect bypass scan's host_ssh sanction names the landing state mirror node, so its ssh is not counted while a gh
       call in the same node still is. At the merge base the node's ssh is not sanctioned and the test fails.
     source: "manual"
-    binds_ac: ["AC4"]
+    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_effect_bypass_scan_effect -k landing_state_mirror -q --no-cov -p no:randomly"

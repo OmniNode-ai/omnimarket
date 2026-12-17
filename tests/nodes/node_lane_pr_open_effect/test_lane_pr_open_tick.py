@@ -14,6 +14,8 @@ from typing import Any, cast
 
 import pytest
 
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.nodes.node_lane_pr_open_effect import runtime_lane_pr_open_tick as tick
 from omnimarket.nodes.node_lane_pr_open_effect.handlers import HandlerLanePrOpen
 from omnimarket.nodes.node_lane_pr_open_effect.models import ModelLanePrOpenRequest
 from omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick import (
@@ -29,6 +31,7 @@ class FakeOpener:
     def __init__(self, rc: int = 0, output: str = "ok") -> None:
         self.rc, self.output = rc, output
         self.created: list[str] = []
+        self.bodies: list[str] = []
 
     def has_open_pr(self, repo: str, branch: str) -> bool:
         return False
@@ -37,6 +40,7 @@ class FakeOpener:
         self, repo: str, branch: str, base: str | None, title: str, body_file: str
     ) -> tuple[int, str]:
         self.created.append(branch)
+        self.bodies.append(body_file)
         return self.rc, self.output
 
 
@@ -66,6 +70,7 @@ def run(rows: list[str], tmp_path: Path, opener: FakeOpener, existing: set[str])
         ),
         append=lambda row: appended.append(row) or "",
         now=NOW,
+        state_dir=tmp_path / "state",
     )
     return report, appended
 
@@ -104,11 +109,77 @@ def test_a_refusal_is_a_friction_row_and_is_answered_once(tmp_path: Path) -> Non
     assert opener.created == ["omn-1-a"]
 
 
-def test_an_unreadable_body_is_answered_without_an_open_call(tmp_path: Path) -> None:
-    rows = [
-        terminal("lane-a", "omn-1-a", str(tmp_path / "gone.md"), "pr-state=unknown")
-    ]
+def test_a_row_naming_no_branch_is_answered_without_an_open_call(
+    tmp_path: Path,
+) -> None:
+    rows = ["2026-12-16T17:00:00Z | TERMINAL | lane=lane-a | pr-state=unknown | done"]
     opener = FakeOpener()
     _, appended = run(rows, tmp_path, opener, set())
     assert opener.created == []
     assert len(appended) == 1
+
+
+def test_unknown_terminal_opens_one_request_per_branch_with_a_generated_body(
+    tmp_path: Path,
+) -> None:
+    """The real pr-state=unknown shape: unknown-repo= and unknown-branch= (comma-joined), no body=."""
+    rows = [
+        "2026-12-16T17:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-27000 | pr-state=unknown | "
+        f"unknown-repo={REPO} | unknown-branch=omn-1-a,omn-2-b | the push left no PR"
+    ]
+    opener = FakeOpener()
+    report, appended = run(rows, tmp_path, opener, set())
+    assert opener.created == ["omn-1-a", "omn-2-b"]
+    assert all(Path(b).is_file() for b in opener.bodies)
+    assert "the push left no PR" in Path(opener.bodies[0]).read_text()
+    assert "opened by the pr-open tick" in Path(opener.bodies[0]).read_text()
+    assert report.opened == 2
+    assert len(appended) == 1
+    assert " | ACK | " in appended[0]
+
+
+def test_a_missing_body_file_is_replaced_by_a_generated_one(tmp_path: Path) -> None:
+    rows = [
+        terminal(
+            "lane-a", "omn-1-a", str(tmp_path / "gone.md"), "outcome=needs-pr-open"
+        )
+    ]
+    opener = FakeOpener()
+    _, appended = run(rows, tmp_path, opener, set())
+    assert opener.created == ["omn-1-a"]
+    assert Path(opener.bodies[0]).is_file()
+    assert len(appended) == 1
+    assert " | ACK | " in appended[0]
+
+
+HOST_ENV = {
+    "ONEX_LEDGER_HOST_NAME": "somehost",
+    "ONEX_LEDGER_BUS_APPEND_COMMAND": "x",
+}
+
+
+def test_main_reads_rows_under_the_fixed_reader_name_not_the_host_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    readers: list[str] = []
+
+    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+        readers.append(reader)
+        return ()
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", recording_rows)
+    tick.main(["--state-dir", str(tmp_path)])
+    assert readers == ["lane-pr-open"]
+
+
+def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+
+    def exits_69(reader: str, hours: int) -> tuple[str, ...]:
+        raise LedgerRowsUnreadableError("the rows loader exited 69")
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
+    assert tick.main(["--probe"]) != 0

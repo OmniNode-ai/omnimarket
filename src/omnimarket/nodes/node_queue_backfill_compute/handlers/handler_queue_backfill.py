@@ -3,7 +3,7 @@
 """Derive queue lines from live sources when the fill finds its queue empty.
 
 Pure: the effect reads the sources and hands the facts over. Order: beta readiness reds
-(goal rank first), open sprint tickets, unmechanized rulings with a pending ticket, and
+(goal rank first), stalled or dropped tracker rows with no open PR, open sprint tickets, unmechanized rulings with a pending ticket, and
 exception classes seen twice with no mechanize lane. A Done or Canceled ticket, a
 collaborator's ticket, an umbrella and any ticket a live CLAIM holds are skipped. An
 unread source prints a typed unread line and never QUEUE-EMPTY.
@@ -20,6 +20,7 @@ from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill im
 )
 
 NO_TICKET = "NONE"
+TRACKER_LABELS = frozenset({"STALLED", "DROPPED"})
 TICKET_FEED_SOURCES = frozenset({"ticket-feed", "sprint-feed"})
 
 
@@ -83,6 +84,30 @@ class HandlerQueueBackfill:
                         ticket=red.ticket.id,
                         text=_clean(
                             f"{where}: turn it green under {red.ticket.id} {red.ticket.title}"
+                        ),
+                    )
+                )
+
+        for row in request.tracker_rows:
+            if row.label.strip().upper() not in TRACKER_LABELS:
+                continue
+            if row.has_open_pr or row.mac_only:
+                skipped.append(
+                    ModelSkipped(
+                        ticket=row.ticket.id,
+                        reason="has-open-pr" if row.has_open_pr else "mac-only",
+                    )
+                )
+                continue
+            if admit(row.ticket):
+                lines.append(
+                    ModelQueueLine(
+                        lane=_lane("tracker", row.ticket.id),
+                        source="tracker",
+                        ticket=row.ticket.id,
+                        text=_clean(
+                            f"tracker row {row.row_id} reads {row.label.strip().upper()} "
+                            f"with no owner and no queue line: {row.next_step}"
                         ),
                     )
                 )
