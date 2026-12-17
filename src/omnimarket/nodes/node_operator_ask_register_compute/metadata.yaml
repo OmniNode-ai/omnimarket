@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_operator_ask_register_compute
+version: "1.0.0"
+description: Maps each person-held row to one dated ask, re-ask, close, derived, parked, routed or worker action
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_operator_ask_register_compute: omnimarket.nodes.node_operator_ask_register_compute
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: pure
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [compute, operator, ask, register]
+node_role: compute
+pack: "routing"
+display_name: "Operator Ask Register Compute"

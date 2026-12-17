@@ -108,6 +108,10 @@ from omnimarket.delegation.reasoning_preamble import (
     segment_reasoning_preamble,
 )
 from omnimarket.delegation.response_contract_conformance import (
+    ResponseAmbiguityError,
+    parse_json_refusing_duplicate_keys,
+)
+from omnimarket.delegation.response_contract_conformance import (
     locate_schema_conforming_json as _schema_conforming_json_in,
 )
 from omnimarket.delegation.response_contract_conformance import (
@@ -2634,6 +2638,20 @@ def _run_contract_checks(
 # heuristic prefixes (REFUSAL/MALFORMED/WEAK_OUTPUT/TASK_MISMATCH) so a
 # schema-validation failure is unambiguously attributable to the declared
 # contract, not to a keyword heuristic that was bypassed for this request.
+def _deterministic_fail(
+    gate_input: ModelQualityGateInput, *reasons: str
+) -> ModelQualityGateResult:
+    """A fail_deterministic result carrying ``reasons`` (OMN-27778)."""
+    return ModelQualityGateResult(
+        correlation_id=gate_input.correlation_id,
+        passed=False,
+        fail_category="fail_deterministic",
+        quality_score=0.0,
+        failure_reasons=tuple(reasons),
+        fallback_recommended=True,
+    )
+
+
 def _evaluate_response_contract(
     gate_input: ModelQualityGateInput, response_contract: dict[str, object]
 ) -> ModelQualityGateResult:
@@ -2672,31 +2690,19 @@ def _evaluate_response_contract(
             or evidence.deliverable_sha256
             != hashlib.sha256(content.encode()).hexdigest()
         ):
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_deterministic",
-                quality_score=0.0,
-                failure_reasons=(
-                    "DELIVERABLE_EVIDENCE_MISMATCH: cleaned content does not match "
-                    "the declared extraction evidence",
-                    # A refused extraction withholds the deliverable while the
-                    # gate grades raw content. Keep its label diagnostics too.
-                    *extraction.contract_failure_reasons,
-                ),
-                fallback_recommended=True,
+            return _deterministic_fail(
+                gate_input,
+                "DELIVERABLE_EVIDENCE_MISMATCH: cleaned content does not match "
+                "the declared extraction evidence",
+                # A refused extraction withholds the deliverable while the
+                # gate grades raw content. Keep its label diagnostics too.
+                *extraction.contract_failure_reasons,
             )
         if deliverable_contract.output_shape.value != "json":
             if not content.strip():
-                return ModelQualityGateResult(
-                    correlation_id=gate_input.correlation_id,
-                    passed=False,
-                    fail_category="fail_deterministic",
-                    quality_score=0.0,
-                    failure_reasons=(
-                        "MALFORMED: empty response fails text deliverable validation",
-                    ),
-                    fallback_recommended=True,
+                return _deterministic_fail(
+                    gate_input,
+                    "MALFORMED: empty response fails text deliverable validation",
                 )
             return ModelQualityGateResult(
                 correlation_id=gate_input.correlation_id,
@@ -2711,17 +2717,11 @@ def _evaluate_response_contract(
         and extraction.refusal
         is not EnumDeliverableExtractionRefusal.NO_SCHEMA_CONFORMING_JSON
     ):
-        return ModelQualityGateResult(
-            correlation_id=gate_input.correlation_id,
-            passed=False,
-            fail_category="fail_deterministic",
-            quality_score=0.0,
-            failure_reasons=(
-                f"DELIVERABLE_EXTRACTION: {extraction.refusal.value}; "
-                f"preamble_chars={extraction.preamble_chars}; "
-                f"raw_chars={extraction.raw_chars}",
-            ),
-            fallback_recommended=True,
+        return _deterministic_fail(
+            gate_input,
+            f"DELIVERABLE_EXTRACTION: {extraction.refusal.value}; "
+            f"preamble_chars={extraction.preamble_chars}; "
+            f"raw_chars={extraction.raw_chars}",
         )
     content = (
         gate_input.llm_response_content
@@ -2731,15 +2731,9 @@ def _evaluate_response_contract(
     )
     if deliverable_contract.output_shape.value != "json":
         if not content.strip():
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_deterministic",
-                quality_score=0.0,
-                failure_reasons=(
-                    "MALFORMED: empty response fails text deliverable validation",
-                ),
-                fallback_recommended=True,
+            return _deterministic_fail(
+                gate_input,
+                "MALFORMED: empty response fails text deliverable validation",
             )
         return ModelQualityGateResult(
             correlation_id=gate_input.correlation_id,
@@ -2763,38 +2757,31 @@ def _evaluate_response_contract(
     # byte-unchanged by the helper.
     content = _strip_markdown_code_fence(content).strip()
     if not content:
-        return ModelQualityGateResult(
-            correlation_id=gate_input.correlation_id,
-            passed=False,
-            fail_category="fail_deterministic",
-            quality_score=0.0,
-            failure_reasons=(
-                "MALFORMED: empty response fails response_contract validation",
-            ),
-            fallback_recommended=True,
+        return _deterministic_fail(
+            gate_input, "MALFORMED: empty response fails response_contract validation"
         )
 
     embedded = False
     try:
-        candidate = json.loads(content)
-    except json.JSONDecodeError as exc:
-        # OMN-7942/OMN-18278: the answer may sit behind an untagged reasoning
-        # preamble no boundary rule claims. Search for a JSON value that
-        # satisfies the declared schema before refusing.
-        located = _schema_conforming_json_in(content, response_contract)
-        if located is None:
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_deterministic",
-                quality_score=0.0,
-                failure_reasons=(
+        try:
+            candidate = parse_json_refusing_duplicate_keys(content)
+        except json.JSONDecodeError as exc:
+            # OMN-7942/OMN-18278: the answer may sit behind an untagged
+            # reasoning preamble; search for a value that satisfies the schema.
+            located = _schema_conforming_json_in(content, response_contract)
+            if located is None:
+                return _deterministic_fail(
+                    gate_input,
                     f"MALFORMED: response is not valid JSON: {exc.msg}; and no "
                     "JSON value embedded in the response parses either",
-                ),
-                fallback_recommended=True,
-            )
-        candidate, embedded = located
+                )
+            candidate, embedded = located
+    except ResponseAmbiguityError as ambiguity:
+        return _deterministic_fail(
+            gate_input,
+            f"AMBIGUOUS_RESPONSE: {ambiguity.kind.value} in the graded span; "
+            f"span={ambiguity.span!r}",
+        )
 
     reasons = _schema_violation_reasons(candidate, response_contract)
     if reasons:
@@ -2807,14 +2794,7 @@ def _evaluate_response_contract(
                 "NOTE: graded a JSON value embedded in a longer response; the "
                 "model emitted text around it",
             ]
-        return ModelQualityGateResult(
-            correlation_id=gate_input.correlation_id,
-            passed=False,
-            fail_category="fail_deterministic",
-            quality_score=0.0,
-            failure_reasons=tuple(reasons),
-            fallback_recommended=True,
-        )
+        return _deterministic_fail(gate_input, *reasons)
 
     return ModelQualityGateResult(
         correlation_id=gate_input.correlation_id,
@@ -3243,7 +3223,10 @@ def _deliverable_locatable_without_a_boundary(
     """
     if response_contract is None:
         return False
-    return _schema_conforming_json_in(content, response_contract) is not None
+    try:
+        return _schema_conforming_json_in(content, response_contract) is not None
+    except ResponseAmbiguityError:
+        return True
 
 
 def _unresolved_preamble_result(

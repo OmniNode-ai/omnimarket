@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27725
+title: Person-held rows get one dated question to the operator, a re-ask and an answer close
+summary: 'Binds the pure compute node node_operator_ask_register_compute (AC1 to AC5): one action per person-held row. AC6 (the live operator-waiting reading after the hourly refresh calls the node) is
+  not claimed here.'
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+- AC5
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27725-ask-register
+  statement: 'Each person-held row reads one action: a dated ask, a re-ask, a close, a derived or parked answer, a routing or a worker line.'
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a person-held row with no ask yields exactly one ASK carrying the row id, one question in words, the exact command, asked_at and due_at = asked_at + 24 hours -- falsifier: uv run pytest
+      tests -q -k operator_ask_first_ask_is_dated in omnimarket, failing when the action lacks any of the five cells or yields two asks'
+  - id: AC2
+    statement: 'AC2: an open ask with no answer yields RE_ASK at due_at and not before, once per 24-hour window -- falsifier: uv run pytest tests -q -k operator_ask_reask_interval in omnimarket, failing
+      when RE_ASK appears before due_at or twice in one window'
+  - id: AC3
+    statement: 'AC3: an answer row (ACK re=, RULING or OPERATOR-CONSENT on the row''s ticket after asked_at) yields CLOSE and no further ASK; a standing RULING dated before asked_at yields DERIVED citing
+      its timestamp and no ASK -- falsifier: uv run pytest tests -q -k operator_ask_answer_closes_or_derives in omnimarket, failing when an ASK is emitted after an answer or a standing ruling'
+  - id: AC4
+    statement: 'AC4: a row whose step belongs to a collaborator or the cloud owner yields ROUTE_OTHER addressed to that owner and never an ASK to the operator; a row whose step is a ticketing-node write
+      or a lab-doable change yields WORKER -- falsifier: uv run pytest tests -q -k operator_ask_routes_non_operator_rows in omnimarket, failing when the operator is the addressee'
+  - id: AC5
+    statement: 'AC5: a regression fixture built from the recorded 22:54Z state of the thirteen rows yields ASK for A28, A80, A94, A116, A168, A169 and A225, PARKED for A76 (RULING 2026-12-09T14:13:58Z,
+      "discord channel can wait."), DERIVED for A177 (RULING 2026-11-20T11:37:47Z), CLOSE for A182 (draft merged 2026-12-16T15:43Z), ROUTE_OTHER for A79, and WORKER for A8 and A154; it fails at the merge
+      base and passes after the change -- falsifier: uv run pytest tests -q -k recorded_thirteen_person_held_rows in omnimarket'
+evidence_requirements:
+- kind: tests
+  description: The ask register tests pass.
+  command: uv run pytest tests/nodes/node_operator_ask_register_compute -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27725-ac1
+  description: 'Binds AC1: runs the operator_ask_first_ask_is_dated test of the ask register, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_compute -k operator_ask_first_ask_is_dated -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-ac2
+  description: 'Binds AC2: runs the operator_ask_reask_interval test of the ask register, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_compute -k operator_ask_reask_interval -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-ac3
+  description: 'Binds AC3: runs the operator_ask_answer_closes_or_derives test of the ask register, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_compute -k operator_ask_answer_closes_or_derives -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-ac4
+  description: 'Binds AC4: runs the operator_ask_routes_non_operator_rows test of the ask register, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_compute -k operator_ask_routes_non_operator_rows -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27725-ac5
+  description: 'Binds AC5: runs the recorded_thirteen_person_held_rows test of the ask register, absent at the merge base.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_operator_ask_register_compute -k recorded_thirteen_person_held_rows -q -n 0 --refuse-skips --no-cov -p no:cacheprovider
+    cwd: .
+- id: "dod-omn27725-integration-proof"
+  description: "The pushed head, run on a lab host, passes the ask register tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+  source: "manual"
+  execution_scope: "local_done_gate"
+  checks:
+    - check_type: "command"
+      check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-askreg-1510c --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_operator_ask_register_compute -q -n 0 --no-cov'
+      cwd: "."
