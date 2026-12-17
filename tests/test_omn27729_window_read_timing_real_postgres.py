@@ -58,6 +58,22 @@ _CONSTRAINED = {
 }
 
 
+async def _drop_check_constraints(
+    conn: asyncpg.Connection, schema: str, table: str
+) -> None:
+    """Timing needs rows, not business-valid ones: the generic seeder cannot satisfy CHECKs."""
+    names = await conn.fetch(
+        "SELECT conname FROM pg_constraint "
+        "WHERE contype = 'c' AND conrelid = format('%I.%I', $1::text, $2::text)::regclass",
+        schema,
+        table,
+    )
+    for row in names:
+        await conn.execute(
+            f'ALTER TABLE {schema}.{table} DROP CONSTRAINT "{row["conname"]}"'
+        )
+
+
 async def _seed(
     conn: asyncpg.Connection,
     schema: str,
@@ -67,6 +83,12 @@ async def _seed(
     freshness_column: str | None,
 ) -> None:
     """``FIXTURE_ROWS`` rows spread over the last 30 days, freshness in that spread."""
+    if await conn.fetchval(
+        "SELECT relkind FROM pg_class WHERE oid = format('%I.%I', $1::text, $2::text)::regclass",
+        schema,
+        table,
+    ) not in ("r", "p"):
+        return  # a view reads the base tables the other exposures of the node seed
     columns = await conn.fetch(
         "SELECT column_name, data_type, column_default FROM information_schema.columns "
         "WHERE table_schema = $1 AND table_name = $2",
@@ -114,19 +136,15 @@ async def test_every_exposure_answers_the_7d_windowed_read_inside_two_seconds(
         admin = await asyncpg.connect(**postgres.connect_kwargs())
         try:
             for cfg in _EXPOSURES[node]:
-                try:
-                    await _seed(
-                        admin,
-                        schema,
-                        cfg.table,
-                        _TENANT,
-                        cfg.tenant_column,
-                        cfg.freshness_column,
-                    )
-                except (
-                    asyncpg.PostgresError
-                ) as exc:  # unseedable by the generic fixture
-                    pytest.skip(f"{cfg.table}: generic fixture refused: {exc}")
+                await _drop_check_constraints(admin, schema, cfg.table)
+                await _seed(
+                    admin,
+                    schema,
+                    cfg.table,
+                    _TENANT,
+                    cfg.tenant_column,
+                    cfg.freshness_column,
+                )
                 scoped = cfg.model_copy(
                     update={"relation_schema": schema, "bus_backed": True}
                 )
