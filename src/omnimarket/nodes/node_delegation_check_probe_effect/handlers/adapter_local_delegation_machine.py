@@ -89,7 +89,7 @@ OVERLAY_RELATIVE_PATH: Final = ".omninode/delegation/bifrost_overrides.yaml"
 #: The shipped local backends the customer overlay points at their own model.
 LOCAL_BACKEND_IDS: Final = ("local-coder", "local-heavy-reasoning")
 PROMPT: Final = "explain what a calendar app needs"
-MAX_TOKENS: Final = 8192
+MAX_TOKENS: Final = 8000
 SURFACE_ABSENT: Final = "the clean-machine run of C17 is not wired to this node yet; the C13 delegation and the C14 routing walk are"
 UNSUPPORTED_CHECK: Final = "this machine runs the delegation of C13 and C14 only"
 #: The classes the routing walk driver reports for its two negative controls, and for an endpoint that serves its model.
