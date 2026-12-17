@@ -32,7 +32,7 @@ from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
     _store,
 )
 
-_OPENROUTER_FREE = "openai/gpt-oss-20b:free"
+_OPENROUTER_FREE = "vendor/neutral-model:free"
 _UNLISTED = "vendor/unlisted-model"
 
 
