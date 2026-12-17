@@ -127,6 +127,14 @@ DELEGATION_VIEW_REPLACE_STEPS: tuple[tuple[str, tuple[str, str], str], ...] = (
         "counted a tier model's unmeasured cost only over the runs the metering headline classes as priced or unknown spend",
     ),
     (
+        "omn27474_model_routing_free_runs_zero",
+        (
+            "projection_delegation_model_routing",
+            "sqlite/delegation_model_routing_view_v7.sql",
+        ),
+        "priced a tier model's run on a free model or a free route with no cost at 0",
+    ),
+    (
         "omn26623_delegation_quality_weekly_view",
         (
             "projection_delegation_quality_weekly",

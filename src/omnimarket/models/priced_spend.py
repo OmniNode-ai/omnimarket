@@ -253,6 +253,28 @@ def _projection_priced_overlay_spend(
     return None
 
 
+def _manifest_lists_free(key: str) -> bool:
+    """True when the pricing manifest names ``key``, as written or in lower case, at a zero price."""
+    models = _load_table().models
+    entry = models.get(key) or models.get(key.lower())
+    return (
+        entry is not None
+        and entry.input_cost_per_1k == 0
+        and entry.output_cost_per_1k == 0
+    )
+
+
+def _tokens_recorded(row: Mapping[str, object]) -> bool:
+    """True when the run recorded tokens in either direction; zero is the table's default, not a measurement."""
+    for column in ("tokens_input", "tokens_output"):
+        try:
+            if int(row.get(column) or 0) != 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def _free_run(row: Mapping[str, object]) -> bool:
     """True for a run on a free model or on our own local models (OMN-27474 AC2).
 
@@ -265,7 +287,12 @@ def _free_run(row: Mapping[str, object]) -> bool:
     is not made free by today's registry.
     """
     names = (row.get("model_name"), row.get("delegated_to"), row.get("routed_model"))
-    if any(_declared_free(str(n).strip()) for n in names if n and str(n).strip()):
+    if any(str(n).strip().casefold().endswith(":free") for n in names if n):
+        return True
+    # The manifest is read for the model that ran, model_name else delegated_to, as
+    # written or in lower case: the key the savings and routing views join on.
+    key = str(row.get("model_name") or row.get("delegated_to") or "")
+    if key and _manifest_lists_free(key):
         return True
     tier_type = str(row.get("cost_tier_type") or "").strip().casefold()
     if tier_type:
@@ -286,13 +313,14 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     (OMN-27474 AC2); a positive cost on one is still no price.
     """
     raw = row.get("cost_usd")
+    free = _free_run(row) and _tokens_recorded(row)
     if raw is None:
-        return Decimal("0") if _free_run(row) else None
+        return Decimal("0") if free else None
     try:
         spend = Decimal(str(raw))
     except (InvalidOperation, ValueError):
         return None
-    if spend == 0 and _free_run(row):
+    if spend == 0 and free:
         return Decimal("0")
     model = str(row.get("model_name") or row.get("delegated_to") or "")
     # The manifest keys some models in lower case (qwen3.6-35b-a3b) while runs

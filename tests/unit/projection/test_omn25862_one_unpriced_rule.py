@@ -40,10 +40,27 @@ from tests.unit.projection.test_omn24615_evaluated_runs_and_served_model import 
 from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
     _TENANT,
     _call,
-    _delegation,
     _row,
     _store,
 )
+from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
+    _delegation as _shared_delegation,
+)
+
+
+def _delegation(correlation_id: str, **fields: Any) -> dict[str, Any]:
+    """The shared fixture's run, on a paid route unless the case names one.
+
+    The shared fixture records the ``local`` route, which the routing registry
+    declares free_local. Since OMN-27474 (operator rulings 2026-12-17, "yes free
+    = $0" and "yes local models also $0") a run there with a cost of 0 or none is
+    priced at $0, so the unpriced cases this module is about are run on the
+    metered ``cheap_cloud`` route instead.
+    """
+    return _shared_delegation(
+        correlation_id, **{"cost_tier_name": "cheap_cloud", **fields}
+    )
+
 
 pytestmark = pytest.mark.unit
 
