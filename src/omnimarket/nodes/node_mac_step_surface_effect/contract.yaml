@@ -103,7 +103,7 @@ descriptor:
   idempotent: true
   timeout_ms: 60000
 metadata:
-  transport_type: local
+  transport_type: kafka
   description: "Typed Mac-step writer and once-only surfacer."
   author: "OmniNode Team"
   license: "MIT"

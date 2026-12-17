@@ -72,3 +72,13 @@ def test_host_unit_runs_a_module_of_the_node_on_a_schedule() -> None:
     module = unit["module"]
     assert module.startswith("omnimarket.nodes.node_mac_step_surface_effect.")
     assert callable(importlib.import_module(module).main)
+
+
+def test_bus_wired_node_does_not_claim_a_local_only_transport() -> None:
+    """A node with a command topic is dispatched over the bus, so the runtime dogfood audit must not read it as local-only (OMN-27737)."""
+    from omnimarket.handlers.runtime_invocation_checks import local_invocation_check
+
+    contract = _contract()
+    assert contract["event_bus"]["subscribe_topics"]
+    is_local, error = local_invocation_check(contract)
+    assert (is_local, error) == (False, "")
