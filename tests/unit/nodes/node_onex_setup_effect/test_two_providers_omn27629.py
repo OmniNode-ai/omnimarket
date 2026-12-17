@@ -245,3 +245,43 @@ def test_o11_setup_refuses_a_provider_outside_the_ten(
     allowed = ", ".join(handler_onex_setup.SETUP_PROVIDERS)
     assert f"one of: {allowed}" in said
     assert "openai_compatible" in allowed
+
+
+# O12: ``onex setup --provider`` from the command line, the way a customer runs
+# it, took a provider outside the ten: it read the key and tested it against that
+# provider's server (live check 2026-12-17 02:57Z, deepseek). The handler's own
+# check never ran on that path. The command must refuse before reading a key,
+# name the ten, and write nothing.
+@pytest.mark.parametrize("named", ["deepseek", "hopscotch", "openai,deepseek"])
+def test_o12_setup_command_refuses_outside_the_ten_before_any_key(
+    named: str, tmp_path: Path
+) -> None:
+    from click.testing import CliRunner
+    from omnibase_core.cli.cli_commands import cli
+
+    home = tmp_path / "home"
+    home.mkdir()
+    done = CliRunner().invoke(
+        cli,
+        [
+            "setup",
+            "--yes",
+            "--no-interactive",
+            "--component",
+            "delegation",
+            "--workspace",
+            str(tmp_path / "ws"),
+            "--provider",
+            named,
+            "--model",
+            "x",
+        ],
+        input="test-not-a-key\n",
+        env={"HOME": str(home), "OMNIBASE_PATH": None, "ONEX_HOME": None},
+    )
+
+    assert done.exit_code != 0, done.output
+    said = " ".join(done.output.split())
+    assert "is not a provider onex can set up" in said, said
+    assert "openai_compatible" in said, said
+    assert not (home / ".omninode").exists(), sorted(p.name for p in home.iterdir())

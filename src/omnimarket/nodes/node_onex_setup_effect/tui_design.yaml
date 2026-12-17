@@ -570,6 +570,7 @@ words:
   models_local_url_invalid: "That address is not one onex can use. Give it as http://host:port, then try again. Nothing was saved."
   models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
   models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
+  setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
   models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
   models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # a25 words: settings and plugins
