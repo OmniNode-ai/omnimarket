@@ -10,7 +10,7 @@ path and the state directory (no key variable exists in it):
 3. the one provider key is registered the customer way, ``onex models add <provider> --model <m>`` with the key on stdin;
 4. ``onex models list --json`` names the provider with the chosen model;
 5. ``onex delegate ... --json`` in process: exactly one accepted attempt, every attempt on the provider, the accepted
-   model the chosen one, the receipt's endpoint host the provider's own host;
+   model the chosen one, every attempt's host the provider's own host;
 6. no name under an OmniNode domain appears in any output of the session, and the key value appears in none.
 
 Every assertion compares fields or bytes of the command output; no model judges a pass. A setting that is missing, a
@@ -29,7 +29,6 @@ import shutil
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
 
 from omnimarket.models.model_delegation_scenario import (
     EnumScenarioConclusion,
@@ -99,34 +98,6 @@ def _receipt_attempts(outcome: ModelCommandOutcome) -> list[dict[str, object]]:
         if attempts:
             return attempts
     return []
-
-
-def _first_string(node: object, key: str, depth: int = 0) -> str | None:
-    """The first non-empty string held under ``key`` anywhere in a receipt document, depth first."""
-    if depth > 8:
-        return None
-    if isinstance(node, dict):
-        value = node.get(key)
-        if isinstance(value, str) and value.strip():
-            return value
-        for child in node.values():
-            found = _first_string(child, key, depth + 1)
-            if found is not None:
-                return found
-    elif isinstance(node, list):
-        for child in node:
-            found = _first_string(child, key, depth + 1)
-            if found is not None:
-                return found
-    return None
-
-
-def _receipt_string(outcome: ModelCommandOutcome, key: str) -> str | None:
-    for document in reversed(_documents(outcome.stdout)):
-        found = _first_string(document, key)
-        if found is not None:
-            return found
-    return None
 
 
 def _names_provider(backend_id: object, provider: str) -> bool:
@@ -316,12 +287,11 @@ class HandlerScenarioR1:
             "attempts: "
             + ", ".join(f"{a.get('backend_id')}/{a.get('model_id')}" for a in attempts),
         )
-        endpoint = _receipt_string(keyed, "endpoint")
-        host = urlparse(endpoint or "").hostname
+        hosts = sorted({str(a.get("host")) for a in attempts})
         check(
             "endpoint_is_provider_host",
-            host == runtime.provider_host,
-            f"receipt endpoint host: {host}",
+            bool(attempts) and hosts == [runtime.provider_host],
+            "attempt hosts: " + ", ".join(hosts),
         )
 
         combined = "\n".join(outputs)

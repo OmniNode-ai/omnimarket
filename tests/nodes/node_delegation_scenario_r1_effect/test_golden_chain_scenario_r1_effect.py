@@ -122,6 +122,9 @@ class ScriptedOnex:
         attempt = {
             "backend_id": backend,
             "model_id": model,
+            "host": "example.invalid"
+            if self.brk == "wrong_host"
+            else RUNTIME.provider_host,
             "acceptance_decision": "accept",
         }
         return ModelCommandOutcome(
@@ -129,24 +132,10 @@ class ScriptedOnex:
         )
 
     def _receipt(self, attempts: list[dict[str, object]]) -> str:
-        host = (
-            "api.omninode.ai"
-            if self.brk == "omninode_contact"
-            else RUNTIME.provider_host
-        )
-        if self.brk == "wrong_host":
-            host = "example.invalid"
-        receipt = {
-            "result": {
-                "terminal_payload": {
-                    "payload": {
-                        "endpoint": f"https://{host}/api/v1/chat/completions",
-                        "attempts": attempts,
-                    }
-                }
-            }
-        }
-        return json.dumps(receipt)
+        payload: dict[str, object] = {"attempts": attempts}
+        if self.brk == "omninode_contact":
+            payload["callback"] = "https://api.omninode.ai/receipts"
+        return json.dumps({"result": {"terminal_payload": {"payload": payload}}})
 
 
 def make_handler(
@@ -322,26 +311,35 @@ def test_error_chain_scenario_r1_a_provider_that_keeps_rate_limiting_ends_red_an
 
 
 @pytest.mark.parametrize(
-    ("brk", "failed"),
+    ("brk", "reds"),
     [
-        ("keyless_accepted", "-keyless_refused"),
-        ("onboarding_fails", "-onboarded"),
-        ("leaves_provider", "-names_provider_and_model"),
-        ("wrong_model", "-names_provider_and_model"),
-        ("wrong_host", "-endpoint_is_provider_host"),
-        ("omninode_contact", "-no_omninode_contact"),
-        ("key_echoed", "-key_not_echoed"),
+        ("keyless_accepted", ["-keyless_refused"]),
+        # No registration leaves the keyed delegation with nothing to run on: every assertion that reads it follows.
+        (
+            "onboarding_fails",
+            [
+                "-onboarded",
+                "-delegated_on_own_key",
+                "-names_provider_and_model",
+                "-endpoint_is_provider_host",
+            ],
+        ),
+        ("leaves_provider", ["-names_provider_and_model"]),
+        ("wrong_model", ["-names_provider_and_model"]),
+        ("wrong_host", ["-endpoint_is_provider_host"]),
+        ("omninode_contact", ["-no_omninode_contact"]),
+        ("key_echoed", ["-key_not_echoed"]),
     ],
 )
 def test_error_chain_scenario_r1_break_names_the_assertion_it_catches(
-    tmp_path: Path, brk: str, failed: str
+    tmp_path: Path, brk: str, reds: list[str]
 ) -> None:
     handler, rows, sink = _run(tmp_path, ScriptedOnex(brk))
     result = handler.run()
     assert result.conclusion is EnumScenarioConclusion.FAILURE
-    assert failed in result.assertions
+    assert [item for item in result.assertions if item.startswith("-")] == reds
     assert "conclusion=failure" in rows[0]
-    assert failed.lstrip("-") in rows[0]
+    assert reds[0].lstrip("-") in rows[0]
     assert sink.events[0][1]["conclusion"] == "failure"
     assert KEY not in rows[0]
     # The same scripted product without the break is green: the break is what turned it red.
