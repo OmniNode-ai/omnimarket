@@ -38,8 +38,8 @@ from omnimarket.nodes.node_delegation_scenario_r1_effect.models.model_scenario_r
     ModelScenarioR1Wiring,
 )
 from omnimarket.nodes.node_delegation_scenario_r1_effect.scenario_r1_cli import (
-    WiringContainer,
     build_runner,
+    container_for,
 )
 from omnimarket.nodes.node_delegation_scenario_r1_effect.scenario_r1_loading import (
     load_runtime,
@@ -160,7 +160,7 @@ def make_handler(
         clock=lambda: NOW,
         sleeper=sleeper,
     )
-    return HandlerScenarioR1(WiringContainer(wiring))  # type: ignore[arg-type]
+    return HandlerScenarioR1(container_for(wiring))
 
 
 def _run(

@@ -18,7 +18,7 @@ import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from omnimarket.handlers.delegation_readiness_scenario import scenario_main
 from omnimarket.handlers.delegation_scenario_runtime import (
@@ -52,6 +52,9 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     CommandLedgerAppender,
 )
 
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
 
 class WiringContainer:
     """The one service this entry binds: the run's wiring, keyed by its model."""
@@ -63,6 +66,11 @@ class WiringContainer:
         if key is not ModelScenarioR1Wiring:
             raise LookupError(f"no service bound for {key!r}")
         return self._wiring
+
+
+def container_for(wiring: ModelScenarioR1Wiring) -> ModelONEXContainer:
+    """The handler's container argument, typed as the platform container it stands in for."""
+    return cast("ModelONEXContainer", WiringContainer(wiring))
 
 
 def build_runner(
@@ -109,7 +117,7 @@ def build_runner(
         clock=lambda: datetime.now(UTC),
         sleeper=time.sleep,
     )
-    return HandlerScenarioR1(WiringContainer(wiring))  # type: ignore[arg-type]
+    return HandlerScenarioR1(container_for(wiring))
 
 
 def build(trigger: EnumScenarioTrigger) -> HandlerScenarioR1:
