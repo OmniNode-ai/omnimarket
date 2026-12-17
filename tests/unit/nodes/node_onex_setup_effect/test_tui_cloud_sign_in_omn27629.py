@@ -46,7 +46,7 @@ _CLOUD = json.dumps(
         "status": "completed",
         "task_type": "summarization",
         "response": _ANSWER,
-        "model": "qwen3-coder",
+        "model": "cloud-model-q",
         "total_tokens": 412,
         "latency_ms": 4100,
         "run_dir": "/tmp/runs/7f3c9a11",
