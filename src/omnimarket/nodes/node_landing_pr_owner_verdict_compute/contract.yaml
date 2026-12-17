@@ -53,6 +53,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
+  on_demand:
+    command: uv run onex run-node node_landing_pr_owner_verdict_compute --input <request.json>, which reads one controller tick and prints one owner cell and one action cell per open PR
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
