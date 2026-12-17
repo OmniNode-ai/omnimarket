@@ -502,9 +502,24 @@ def test_boot_with_empty_window_still_selects_oldest_open_backlog_merge(
     )
     monkeypatch.setattr(runtime_runner_read, "list_merge_changes", lambda *_a, **_k: ())
     rows = {
-        "omnibase_infra#12": ("not_running", FIRST_BUILD - timedelta(days=1), "Newer"),
-        "omnibase_infra#11": ("not_running", FIRST_BUILD - timedelta(days=2), "Older"),
-        "omnibase_infra#13": ("running", FIRST_BUILD - timedelta(days=3), "Running"),
+        "omnibase_infra#12": (
+            "not_running",
+            FIRST_BUILD - timedelta(days=1),
+            "Newer",
+            FIRST_BUILD,
+        ),
+        "omnibase_infra#11": (
+            "not_running",
+            FIRST_BUILD - timedelta(days=2),
+            "Older",
+            FIRST_BUILD,
+        ),
+        "omnibase_infra#13": (
+            "running",
+            FIRST_BUILD - timedelta(days=3),
+            "Running",
+            FIRST_BUILD,
+        ),
     }
     monkeypatch.setattr(
         runtime_runner_read,
@@ -544,6 +559,7 @@ def test_backlog_slice_is_capped_and_unreadable_projection_selects_nothing(
             "not_running",
             FIRST_BUILD - timedelta(days=n),
             f"Merge {n}",
+            FIRST_BUILD,
         )
         for n in range(1, 6)
     }
