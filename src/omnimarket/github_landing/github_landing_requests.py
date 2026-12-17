@@ -136,14 +136,6 @@ def rerun_failed_jobs_request(repository: str, run_id: int) -> ModelGithubHttpRe
     )
 
 
-def rerun_run_request(repository: str, run_id: int) -> ModelGithubHttpRequest:
-    """POST re-run of a whole workflow run, every job, as a new attempt."""
-    return ModelGithubHttpRequest(
-        method="POST",
-        path=f"{_repo_path(repository)}/actions/runs/{run_id}/rerun",
-    )
-
-
 def cancel_run_request(repository: str, run_id: int) -> ModelGithubHttpRequest:
     """POST cancel for one workflow run (202 accepted, 409 when it already finished)."""
     return ModelGithubHttpRequest(
