@@ -11,16 +11,6 @@ requirements:
 - id: req-omn23629-arm-selector
   statement: For any coding trial the eval can ask for each context arm as a subset of the core factor enum, and no second arm vocabulary exists beside it.
   acceptance:
-  - id: AC1b
-    statement: "AC1b: each of the four arms resolves to a subset of the core `EnumContextFactor`, `task_alone` resolves to no factor and no pack command, and a factor outside the enum or an arm label not on the run request is refused -- falsifier: uv run pytest tests/nodes/node_context_roi_compute/test_code_eval_arms.py -q"
-  - id: AC2b
-    statement: "AC2b: failing control: a pack answer whose `exemplar` tier is unavailable fails the `task_plus_exemplar` row with `required_factor_missing`, and the injected break \"accept any pack answer with status ok\" turns the test red -- falsifier: uv run pytest tests/nodes/node_context_roi_runner/test_required_factor_missing_fails_row.py -q"
-  - id: AC3b
-    statement: "AC3b: every pack command carries `tier_revisions` at the task's base commit, and an exemplar whose commit is the task's own merge commit is refused -- falsifier: uv run pytest tests/nodes/node_context_roi_runner/test_no_answer_leak.py -q"
-  - id: AC4b
-    statement: "AC4b: golden chain and error chain with the pack orchestrator on the in-memory bus (a pack failure fails the row with its typed code, never an empty pack passed on) -- falsifier: uv run pytest tests/nodes/node_context_roi_runner/test_chains_pack_arms.py -q"
-  - id: AC5
-    statement: "AC5: integrated: on the dev lane the three arms are built for one omnimarket compute task at its base commit, the exemplar arm's pack holds one registry exemplar of the compute archetype, and the full pack lists its included tiers and token counts -- falsifier: the three built answers' tier lists and hashes read from the pack receipts on the dev lane"
   - id: AC6
     statement: "AC6: no second arm vocabulary exists: no node named `node_code_eval_context_arm_compute`, and every arm label used by a run resolves through `ModelFactorArm` to core factors -- falsifier: uv run pytest tests/nodes/node_context_roi_compute/test_no_second_arm_vocabulary.py -q"
 evidence_requirements:

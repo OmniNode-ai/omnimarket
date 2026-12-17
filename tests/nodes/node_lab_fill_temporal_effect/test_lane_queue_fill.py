@@ -44,6 +44,11 @@ QUEUE = (
     "\n"
     "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\tsonnet\n"
 )
+#: The queue as ``queue-load`` takes it: every brief states when its state was read.
+LOADABLE = "".join(
+    "\t".join([*c[:5], c[5] + "\\nRead at: 2026-12-14T19:00:00Z", *c[6:]]) + "\n"
+    for c in (row.split("\t") for row in QUEUE.splitlines() if row and row[0] != "#")
+)
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
@@ -314,7 +319,7 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
 ) -> None:
     store = InMemoryFloorStateStore()
     source = tmp_path / "queue.tsv"
-    source.write_text(QUEUE, encoding="utf-8")
+    source.write_text(LOADABLE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
     assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {
@@ -328,6 +333,34 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     step = {fill.ENV_STEP_KEY: "run-1/plan"}
     assert _run(["queue-plan", *root], store, step) == fill.EXIT_INPUT_UNAVAILABLE
     assert "placement-settings" in capsys.readouterr().err
+
+
+def test_a_load_with_no_umbrella_tickets_anywhere_exits_69(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Env, store and file all missing: the intake cannot read the umbrella set, so the step ends 69 (OMN-26962)."""
+    from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+    from omnimarket.nodes.node_umbrella_ticket_compute.handlers import (
+        handler_umbrella_ticket as umbrella,
+    )
+
+    source = tmp_path / "queue.tsv"
+    source.write_text(LOADABLE, encoding="utf-8")
+    root = ["--registry-root", str(tmp_path)]
+    monkeypatch.delenv("ONEX_UMBRELLA_TICKETS")
+    with pytest.raises(NodeOverlayError):
+        umbrella.umbrella_tickets({})
+    store = InMemoryFloorStateStore()
+    step = {fill.ENV_STEP_KEY: "run-1/load"}
+    assert _run(["queue-load", "--file", str(source), *root], store, step) == (
+        fill.EXIT_INPUT_UNAVAILABLE
+    )
+    assert "umbrella_tickets" in capsys.readouterr().err
+    # Positive control: with the variable set the same load succeeds.
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    assert _run(["queue-load", "--file", str(source), *root], store, step) == 0
 
 
 def _row(kind: str, lane: str, cells: str = "") -> dict[str, str]:
@@ -383,7 +416,7 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     }
     store = InMemoryFloorStateStore()
     queue_file = tmp_path / "queue.tsv"
-    queue_file.write_text(QUEUE, encoding="utf-8")
+    queue_file.write_text(LOADABLE, encoding="utf-8")
     settings = tmp_path / "settings.json"
     settings.write_text(
         lane_queue.ModelLaneQueueSettings(
@@ -551,6 +584,37 @@ def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run
     assert reason in by_lane["q-a"].reason
     assert by_lane["q-c"].outcome == "placed"
     assert by_lane["q-d"].outcome == "placed"
+    assert "q-a" not in lab.plan("run-2").take
+
+
+def test_a_controller_keeps_out_refusal_settles_the_line_refused_at_once() -> None:
+    """The runner's status controller-keeps-out is final: no retry changes the landing controller's answer (OMN-27135)."""
+    reason = "REMOTE-LANE-CONTROLLER-KEEPS-OUT lane=q-a excluded_repo#2486: repository excluded_repo is excluded"
+    said = f"PLACEMENT lane=q-a status=controller-keeps-out host=none reason={reason}"
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 2, said
+        return 0, f"PLACED lane={line.lane}"
+
+    verdict = judge("fix a", "-", 2, said, attempts=0, max_attempts=3)
+    assert verdict.action == "refuse"
+    assert reason in verdict.reason
+
+    lab = _Lab()
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    result = lane_queue.launch_tick(
+        lab.plan("run-1"),
+        lab.queue,
+        place,
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    by_lane = {p.lane: p for p in result.placements}
+    assert by_lane["q-a"].outcome == "refuse"
+    assert reason in by_lane["q-a"].reason
+    assert by_lane["q-c"].outcome == "placed"
     assert "q-a" not in lab.plan("run-2").take
 
 
@@ -769,13 +833,14 @@ def _plan_after(
     rows: list[dict[str, str]],
     *,
     restarts: int = 0,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore]:
     """The queue-plan verb over a store whose q-a was placed an hour ago and closed, with ``rows`` as the ledger."""
     cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
     store = InMemoryFloorStateStore()
     root = ["--registry-root", str(tmp_path)]
     source = tmp_path / "queue.tsv"
-    source.write_text(QUEUE, encoding="utf-8")
+    source.write_text(LOADABLE, encoding="utf-8")
     settings = tmp_path / "settings.json"
     settings.write_text(
         lane_queue.ModelLaneQueueSettings(
@@ -800,6 +865,7 @@ def _plan_after(
     environ = {
         cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
         fill.ENV_STEP_KEY: "run-1/plan",
+        **(extra_env or {}),
     }
     capsys.readouterr()
     assert _run(["queue-plan", *root], store, environ) == 0
@@ -863,7 +929,7 @@ def test_a_lane_that_crashed_after_its_resend_is_refused_with_the_count(
     assert row["reason"] == "crashed after 2 sends"
 
 
-@pytest.mark.parametrize("outcome", ["done", "handed-off", "blocked", "partial"])
+@pytest.mark.parametrize("outcome", ["done", "handed-off", "blocked"])
 def test_a_lane_that_ended_with_a_result_is_never_reopened(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], outcome: str
 ) -> None:
@@ -974,3 +1040,137 @@ def test_a_not_placed_exit_70_for_an_unresolved_repo_names_it() -> None:
         "repo-unresolved"
         in judge("b", "-", 70, output, attempts=2, max_attempts=3).reason
     )
+
+
+LANE_ERROR_TEXT = (
+    "remote lane on h1 ended status=lane-error engine_rc=1; receipt r.json"
+)
+
+
+def _row_of(store: InMemoryFloorStateStore, now: datetime) -> dict[str, object]:
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: now, lease_ttl_seconds=600
+    )
+    return dict(queue.row("q-a") or {})
+
+
+def _document_of(store: InMemoryFloorStateStore) -> lane_queue.ModelLaneQueueLine:
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+    )
+    return lane_queue.parse_line(queue.document("q-a") or "")
+
+
+@pytest.mark.parametrize(
+    ("outcome", "text"),
+    [
+        ("partial", ""),
+        ("needs-pr-open", ""),
+        ("failed", LANE_ERROR_TEXT),
+    ],
+)
+def test_a_lane_that_ended_unfinished_is_sent_again_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], outcome: str, text: str
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), outcome, text),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" in plan.take
+    assert plan.already_claimed == ()
+    row = _row_of(store, now)
+    assert row["restarts"] == 1
+    assert plan.never_started == ("q-a",)
+
+
+def test_a_failed_lane_with_no_lane_error_text_is_left_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed", "a check failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert _state(store) == "done"
+
+
+def test_a_lane_that_ended_partial_after_its_resend_is_refused_and_one_status_row_is_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "partial", ""),
+    ]
+    written = tmp_path / "status-rows.txt"
+    writer = tmp_path / "writer.py"
+    writer.write_text(
+        "import sys\n"
+        f"open({str(written)!r}, 'a').write(sys.stdin.read())\n"
+        'print(\'{"status": "accepted", "message": "ok"}\')\n',
+        encoding="utf-8",
+    )
+    plan, store = _plan_after(
+        tmp_path,
+        capsys,
+        rows,
+        restarts=1,
+        extra_env={"ONEX_LEDGER_BUS_APPEND_COMMAND": f"{sys.executable} {writer}"},
+    )
+    assert "q-a" not in plan.take
+    assert plan.gave_up == ("q-a",)
+    assert _row_of(store, now)["reason"] == "ended-partial after 2 sends"
+    lines = written.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    for cell in (
+        "| STATUS |",
+        "lane=q-a",
+        "state=queue-ended",
+        "ticket=OMN-1",
+        "outcome=partial",
+    ):
+        assert cell in lines[0]
+
+
+def test_the_resent_brief_carries_the_ended_row_and_continues_its_pull_request(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    cells = (
+        "outcome=partial | blocker=red check on the head | pr=omnimarket#9 | "
+        "repo=omnimarket | branch=omn-1-fix | body=left the test unwritten"
+    )
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _ledger_row("TERMINAL", "q-a", now - timedelta(minutes=40), cells),
+    ]
+    _, store = _plan_after(tmp_path, capsys, rows)
+    line = _document_of(store)
+    assert line.pr == "omnimarket#9"
+    for part in (
+        "red check on the head",
+        "omn-1-fix",
+        "left the test unwritten",
+        "do not redo",
+    ):
+        assert part in line.brief
+    assert line.brief.startswith("fix a\nROUTE: x")
+    assert "continues-pr=omnimarket#9" in lane_queue.task_text(line)
+
+
+def test_a_resent_brief_with_no_named_cells_carries_the_row_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "needs-pr-open", "pushed no PR yet"),
+    ]
+    _, store = _plan_after(tmp_path, capsys, rows)
+    line = _document_of(store)
+    assert "pushed no PR yet" in line.brief
+    assert line.pr == "-"

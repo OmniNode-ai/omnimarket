@@ -124,8 +124,16 @@ def test_rung_the_tiers_file_never_names_still_refuses(
 def test_customer_read_stays_store_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code_budget_overlay_root: Path
 ) -> None:
+    # A customer's clean install declares neither a settings store nor an overlay
+    # root, so the overlay file that exists on disk is never reached (OMN-17427:
+    # a process that does declare ONEX_SKILL_OVERLAY_ROOTS reads that root).
+    assert (
+        code_budget_overlay_root
+        / "node_delegation_code_budget_compute"
+        / "overlay.yaml"
+    ).is_file()
     _lane_process_declaring_no_store(monkeypatch, tmp_path)
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(code_budget_overlay_root))
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
     customer = parse_delegation_config_yaml(_TIERS_YAML)
     assert [m.backend_ref for m in customer.tiers[0].models] == ["local-always"]
 

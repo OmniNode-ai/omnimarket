@@ -42,6 +42,18 @@ _CARRIED = ("attempts", "restarts", "started_at")
 _MAX_ATTEMPTS = 50
 
 
+class NotBeforeError(ValueError):
+    """A ``not_before`` that cannot be trusted: it carries no UTC offset, or it is asked of a held line."""
+
+
+def _utc(not_before: datetime) -> datetime:
+    if not_before.tzinfo is None or not_before.utcoffset() is None:
+        raise NotBeforeError(
+            "not_before-needs-utc-offset: a naive time is never read as host time"
+        )
+    return not_before.astimezone(UTC)
+
+
 class HandlerFloorFillWorkQueue:
     """Queue and lease operations over the shared conditional store; holds no state of its own."""
 
@@ -129,9 +141,20 @@ class HandlerFloorFillWorkQueue:
         raise RuntimeError("queue-document-contended")
 
     def enqueue_documents(
-        self, documents: Mapping[str, str], *, held: bool = False
+        self,
+        documents: Mapping[str, str],
+        *,
+        held: bool = False,
+        not_before: datetime | None = None,
     ) -> int:
-        """Load keys with their work; answers how many were new. ``held`` stores them without making them placeable."""
+        """Load keys with their work; answers how many were new. ``held`` stores them without making them placeable.
+
+        ``not_before`` (a time with a UTC offset; a naive one raises ``NotBeforeError``) stores each new key as a
+        released row that ``lease`` refuses until that time. A key that already holds a released row has its
+        ``not_before`` raised to the later of the two, never lowered; a key in any other state is left as it is."""
+        gate = None if not_before is None else _utc(not_before)
+        if gate is not None and held:
+            raise NotBeforeError("not_before-with-held: a held line waits for activate")
         for item, text in documents.items():
             if self.row(item) is None or not held:
                 self.put_document(item, text)
@@ -139,7 +162,26 @@ class HandlerFloorFillWorkQueue:
                 self._store.compare_and_set(
                     LEASE_PREFIX + item, 0, 1, json.dumps({"state": STATE_HELD})
                 )
+            elif gate is not None:
+                self._gate(item, gate)
         return self.enqueue(documents)
+
+    def _gate(self, item: str, gate: datetime) -> None:
+        """Write ``gate`` as the row's ``not_before`` when the row is new or released with an earlier one."""
+        for _ in range(_MAX_ATTEMPTS):
+            row, version = self._lease_row(item)
+            if row is None:
+                fresh = {"state": STATE_RELEASED, "not_before": gate.isoformat()}
+            elif row.get("state") == STATE_RELEASED:
+                held_until = row.get("not_before")
+                if held_until and datetime.fromisoformat(str(held_until)) >= gate:
+                    return
+                fresh = {**row, "not_before": gate.isoformat()}
+            else:
+                return
+            if self._write(item, version, fresh):
+                return
+        raise RuntimeError("queue-row-contended")
 
     def activate(self, items: Iterable[str] | None = None) -> int:
         """Make held keys placeable, all of them when ``items`` is None; a key named here is also taken back from refused.
@@ -207,8 +249,10 @@ class HandlerFloorFillWorkQueue:
             item, version, {k: v for k, v in row.items() if k != "started_at"}
         )
 
-    def complete(self, item: str, placer: str) -> bool:
-        """Mark ``item`` placed; only the current holder may, so a placer that lost its lease cannot."""
+    def complete(self, item: str, placer: str, reason: str = "") -> bool:
+        """Mark ``item`` placed; only the current holder may, so a placer that lost its lease cannot.
+
+        ``reason`` says why a line is done without a placement; it is kept on the row."""
         row, version = self._mine(item, placer)
         if row is None:
             return False
@@ -220,6 +264,7 @@ class HandlerFloorFillWorkQueue:
                 "holder": placer,
                 "state": STATE_DONE,
                 "placed_at": self._now().astimezone(UTC).isoformat(),
+                **({"reason": reason} if reason else {}),
             },
         )
 
@@ -319,4 +364,4 @@ def lease_next(
     return tuple(won)
 
 
-__all__: list[str] = ["HandlerFloorFillWorkQueue", "lease_next"]
+__all__: list[str] = ["HandlerFloorFillWorkQueue", "NotBeforeError", "lease_next"]
