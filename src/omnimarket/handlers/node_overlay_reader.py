@@ -105,6 +105,22 @@ def find_node_overlay(
 _REFUSED_ROOTS: set[tuple[str, str]] = set()
 
 
+def _process_declared_overlay(
+    overlay_id: str, environ: Mapping[str, str]
+) -> Path | None:
+    """The first ``<root>/<overlay_id>/overlay.yaml`` under a root the process's own ``ONEX_SKILL_OVERLAY_ROOTS`` names.
+
+    The customer-path read of a process that declares no settings store (OMN-17427). Only the roots the process input
+    names are looked at: no resolver, no store root, no overlay clone. No input, no file.
+    """
+    for root in environ.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep):
+        if root.strip():
+            candidate = Path(root).expanduser() / overlay_id / OVERLAY_FILE_NAME
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def find_declared_overlay(
     node_name: str, environ: Mapping[str, str] | None = None
 ) -> Path | None:
@@ -292,9 +308,13 @@ def load_structured_overlay[ModelT: BaseModel](
     a root the resolver adds (OMN-27098).
 
     ``files=False`` is the customer-path read (OMN-27465): the store is the only source after an explicit document, and
-    no overlay file, overlay root or overlay clone is opened. A store that holds no record of the overlay, or a
-    process that declares no store, yields ``default`` (the caller's own contract default) when one is given, else
-    raises :class:`NodeOverlayNotFoundError`. A store that does not answer still refuses.
+    no overlay clone and no overlay root the resolver adds is opened. A store that holds no record of the overlay
+    yields ``default`` (the caller's own contract default) when one is given, else raises
+    :class:`NodeOverlayNotFoundError`. A store that does not answer still refuses. A process that declares no store
+    at all reads ``<root>/<overlay_id>/overlay.yaml`` under a root its own ``ONEX_SKILL_OVERLAY_ROOTS`` input names,
+    and nothing else (OMN-17427): that is the cloud runtime's settings source until the settings store reaches the
+    cloud (ruling 2026-12-05T18:31:18Z, the mounted overlay secret of OMN-26964). A customer's clean install declares
+    neither, so it still answers from ``default`` or refuses.
 
     ``file_env`` names an environment variable containing a YAML file path. An
     unset or blank variable defers to ``<root>/<overlay_id>/overlay.yaml`` under
@@ -322,12 +342,21 @@ def load_structured_overlay[ModelT: BaseModel](
         raw = stored
         source = f"settings store overlay {overlay_id}"
     elif not files:
-        if default is not None:
-            return default
-        raise NodeOverlayNotFoundError(
-            missing_message
-            or f"{overlay_id}: the settings store holds no record of it and the node has no contract default"
-        )
+        declared = _process_declared_overlay(overlay_id, env) if store is None else None
+        if declared is None:
+            if default is not None:
+                return default
+            raise NodeOverlayNotFoundError(
+                missing_message
+                or f"{overlay_id}: the settings store holds no record of it and the node has no contract default"
+            )
+        source = f"{OVERLAY_ROOTS_ENV} (no settings store declared): overlay {declared}"
+        try:
+            raw = yaml.safe_load(declared.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            raise NodeOverlayError(
+                f"{source} is unreadable ({type(exc).__name__})"
+            ) from None
     else:
         pinned = env.get(file_env, "").strip() if file_env else ""
         path = (
