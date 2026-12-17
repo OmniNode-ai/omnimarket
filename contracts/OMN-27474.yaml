@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27474
+title: 'Free and local runs are spend $0 in every reading, and a cloud run''s model call time is served'
+summary: 'Operator rulings 2026-12-17 ("yes free = $0", "yes local models also $0"): a run on a free model or a free_local route with a cost of 0 or none and tokens recorded is measured spend $0 in priced_spend, and the savings view (SQLite and the shared Postgres migration 103) and model-routing count it as priced, so the headline, savings and routing readings of one store agree. The decisions read serves delegation_latency_ms, the only timing a cloud run''s canonical terminal stores. Each AC is bound to the pytest that carries its falsifier; each fails at the merge base.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27474-free-and-local-zero
+  statement: A run on a free model or a free_local route with no cost and tokens recorded is measured spend $0.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a run on a :free model, a manifest-free model or a free_local route with a cost of 0 or none and tokens recorded folds as one measured run with spend $0; a positive cost on a free run and an unpriced paid model stay unknown, and a run with no tokens stays out -- falsifier: a pytest through the projection cost step and the metering fold, failing at the merge base (4 failed, 3 passed)'
+- id: req-omn27474-delegation-latency-served
+  statement: The decisions read serves a cloud run's model call time.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: the decisions read serves delegation_latency_ms, which a cloud run''s canonical terminal stores while latency_ms stays empty, and a local run''s latency_ms is unchanged -- falsifier: a pytest that the decisions read serves 15636 for a cloud terminal, failing at the merge base'
+- id: req-omn27474-three-readings-agree
+  statement: The headline, the savings view and model-routing count free and local runs alike.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: for one store, the headline runs_unknown_spend, the savings view unpriced_call_count and model-routing unmeasured_cost_count agree on free model, local route and recorded tier type runs, and the views name exactly the registry free_local tiers -- falsifier: a pytest over each case failing at the merge base (6 failed, 3 passed), with a positive control that removing a view''s free clause parts the three readings'
+evidence_requirements:
+- kind: tests
+  description: The AC2, AC4 and AC7 pytests pass at the pushed head.
+  command: uv run pytest -q tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py tests/unit/projection/test_decisions_serve_delegation_latency_omn27474.py tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27474-ac2-free-and-local-zero
+  description: 'AC2: 12 :free overlay runs and local route runs fold as measured spend $0; a positive cost on a free run, a paid unpriced model and a no-token run do not.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py
+    cwd: .
+- id: dod-omn27474-ac4-delegation-latency-served
+  description: 'AC4: a cloud canonical terminal''s delegation_latency_ms of 15636 is served by the decisions read; a local run''s latency_ms is unchanged.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/projection/test_decisions_serve_delegation_latency_omn27474.py
+    cwd: .
+- id: dod-omn27474-ac7-three-readings-agree
+  description: 'AC7: the three readings agree on each free and local case, the views name the registry free_local tiers, and removing a view''s free clause parts them.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py
+    cwd: .
