@@ -12,7 +12,8 @@ Failure modes each test catches (found live on onex 0.0.5.dev1216, 2026-12-16):
 * L3 removing a provider from ``add`` also strands a key already saved under it:
   ``onex models test deepseek`` or ``remove deepseek`` stop accepting the name.
 * L4 the refusal names no provider to use instead, or still offers models.dev.
-* L5 ``openai_compatible`` (a keyed Local Provider) or ``zai`` stops being accepted.
+* L5 ``openai_compatible`` (OpenAI-compatible, its own provider since 2026-12-17) or
+  ``zai`` stops being accepted.
 * L6 a keyed server on a tailnet or LAN address gets the hosted 60 s test bound
   instead of the near 300 s one. (Tailnet addresses cannot be written in this
   public repository; the rule is ``not is_global``, checked here at its edges.)
@@ -62,8 +63,9 @@ pytestmark = pytest.mark.unit
 _SRC = Path(__file__).resolve().parents[3] / "src" / "omnimarket"
 _CLOUD_ROUTES = _SRC / "configs" / "byok_provider_backends.v1.yaml"
 _SETUP = _SRC / "nodes" / "node_onex_setup_effect"
-#: The nine the operator chose on 2026-12-16 (OMN-27629 AC16), by stored id.
-_NINE = {
+#: The ten the operator chose (OMN-27629 AC16 on 2026-12-16, then YES PROVIDERS-10-A
+#: on 2026-12-17 added OpenAI-compatible as its own provider), by stored id.
+_TEN = {
     "openrouter",
     "openai",
     "gemini",
@@ -73,6 +75,7 @@ _NINE = {
     "opencode",
     "opencode-go",
     "local",
+    "openai_compatible",
 }
 
 
@@ -111,28 +114,28 @@ def _cloud_route_providers() -> set[str]:
     return found
 
 
-def test_provider_lists_agree_cli_add_and_tui_config_offer_the_same_nine(
+def test_provider_lists_agree_cli_add_and_tui_config_offer_the_same_ten(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """L1: the TUI's /config and ``onex models add`` offer exactly the nine."""
+    """L1: the TUI's /config and ``onex models add`` offer exactly the ten."""
     monkeypatch.delenv("ONEX_ENABLE_HOPSCOTCH", raising=False)
     tui = {p.provider for p in cli_tui._offered()}
-    cli = {p for p in _add_choice().choices if p != "openai_compatible"}
-    assert tui == _NINE
-    assert cli == _NINE
+    cli = set(_add_choice().choices)
+    assert tui == _TEN
+    assert cli == _TEN
 
 
 def test_provider_lists_agree_every_hosted_provider_has_a_cloud_route() -> None:
     """L2 (D3): each hosted provider onex offers is in the cloud's route list."""
     traits = setup_provider_traits()
-    hosted = {p for p in _NINE if not traits.needs_url(p)}
-    assert hosted, "positive control: the nine include hosted providers"
+    hosted = {p for p in _TEN if not traits.needs_url(p)}
+    assert hosted, "positive control: the ten include hosted providers"
     missing = hosted - _cloud_route_providers()
     assert not missing, f"no cloud route for {sorted(missing)}"
 
 
 @pytest.mark.parametrize("name", ["hopscotch", "deepseek", "302ai", "mistral"])
-def test_add_refuses_a_provider_outside_the_nine_and_names_the_nine(
+def test_add_refuses_a_provider_outside_the_ten_and_names_the_ten(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """L1, L4: hopscotch and models.dev ids are refused, naming what to use."""
@@ -142,7 +145,7 @@ def test_add_refuses_a_provider_outside_the_nine_and_names_the_nine(
     assert f"'{name}' is not a provider onex can add" in result.output
     for shown in ("openrouter", "openai", "gemini", "anthropic", "reflection", "zai"):
         assert shown in result.output
-    for shown in ("opencode", "opencode-go", "local"):
+    for shown in ("opencode", "opencode-go", "local", "openai_compatible"):
         assert shown in result.output
     assert "models.dev" not in result.output
     assert "deepseek" not in result.output.replace(f"'{name}'", "")
@@ -150,7 +153,7 @@ def test_add_refuses_a_provider_outside_the_nine_and_names_the_nine(
 
 @pytest.mark.parametrize("name", ["openai_compatible", "zai", "glm", "local"])
 def test_add_still_accepts_the_kept_ids_and_aliases(name: str) -> None:
-    """L5: a keyed Local Provider's id and Z.AI's alias still add."""
+    """L5: OpenAI-compatible's id and Z.AI's alias still add."""
     assert _converts(_add_choice(), name)
 
 
@@ -185,15 +188,17 @@ def test_a_keyed_server_on_a_tailnet_gets_the_near_test_bound(
 
 
 def test_local_provider_is_the_name_users_read() -> None:
-    """L7: the label, its hint and every TUI string say Local Provider."""
+    """L7: the label, its hint and every TUI string say Local Provider; the keyed
+    server is OpenAI-compatible, its own provider (2026-12-17)."""
     labels = provider_labels.MODEL_LABELS
     assert labels["local"] == "Local Provider"
-    assert labels["openai_compatible"] == "Local Provider"
+    assert labels["openai_compatible"] == "OpenAI-compatible"
     (local,) = [p for p in setup_provider_traits().picker if p.provider == "local"]
     assert local.label == "Local Provider"
     assert local.hint == (
         "Any server that speaks the OpenAI API, on this computer, your network "
-        "or your tailnet. API key optional."
+        "or your tailnet. No key needed; for a server that needs one, choose "
+        "OpenAI-compatible."
     )
     for name in ("tui_design.yaml", "setup_provider_traits.yaml"):
         values = json.dumps(yaml.safe_load((_SETUP / name).read_text(encoding="utf-8")))
@@ -292,10 +297,10 @@ sys.exit(done.exit_code)
 """
 
 
-def test_models_list_names_each_of_the_nine_once_on_a_fresh_home(
+def test_models_list_names_each_of_the_ten_once_on_a_fresh_home(
     tmp_path: Path,
 ) -> None:
-    """L9: a fresh home lists the nine /config offers, each once, as not set up."""
+    """L9: a fresh home lists the ten /config offers, each once, as not set up."""
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["HOME"] = str(tmp_path)
     env.pop("ONEX_ENABLE_HOPSCOTCH", None)
@@ -312,14 +317,15 @@ def test_models_list_names_each_of_the_nine_once_on_a_fresh_home(
     assert all(line.endswith("not set up") for line in rows), done.stdout
     shown = sorted(line.removesuffix("not set up").strip() for line in rows)
     expected = sorted(p.label for p in setup_provider_traits().offered())
-    assert len(expected) == 9, "positive control: /config offers nine"
+    assert len(expected) == 10, "positive control: /config offers ten"
     assert shown == expected, done.stdout
 
 
-def test_models_list_still_shows_a_keyed_local_provider_once_it_is_set_up(
+def test_models_list_shows_a_keyed_server_as_openai_compatible_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """L9: hiding the unused keyed id must not hide one that holds a key."""
+    """L9: a keyed server saved earlier (stored as openai_compatible) shows once,
+    as OpenAI-compatible, beside Local Provider: each name once."""
     from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
         ModelModelStatus,
     )
@@ -331,10 +337,12 @@ def test_models_list_still_shows_a_keyed_local_provider_once_it_is_set_up(
     monkeypatch.setattr(cli_secret, "listed", lambda _as_json: rows)
     result = CliRunner().invoke(models_group, ["list"])
     assert result.exit_code == 0, result.output
-    named = [r for r in result.output.splitlines() if r.startswith("Local Provider")]
-    # one row: the keyed one, set up; never a second "Local Provider not set up"
-    assert len(named) == 1, result.output
-    assert "set up, not tested yet" in named[0], result.output
+    keyed = [r for r in result.output.splitlines() if r.startswith("OpenAI-compatible")]
+    local = [r for r in result.output.splitlines() if r.startswith("Local Provider")]
+    assert len(keyed) == 1, result.output
+    assert "set up, not tested yet" in keyed[0], result.output
+    assert len(local) == 1, result.output
+    assert local[0].endswith("not set up"), result.output
 
 
 def _served(monkeypatch: pytest.MonkeyPatch, answer: object) -> list[str]:

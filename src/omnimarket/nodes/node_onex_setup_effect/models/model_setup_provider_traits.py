@@ -34,6 +34,11 @@ class ModelSetupProviderTraits(BaseModel):
         """The credential owner a provider's key is stored under."""
         return self.key_provider.get(provider, provider)
 
+    def needs_key(self, provider: str) -> bool:
+        """A key is asked: every hosted provider, and a server that is not keyless
+        (OpenAI-compatible: an address and a key, operator 2026-12-17)."""
+        return not self.needs_url(provider) or provider not in self.endpoint_auth
+
     def needs_url(self, provider: str) -> bool:
         """A server the user runs (asked for its URL), not a hosted key."""
         return provider in self.url_required

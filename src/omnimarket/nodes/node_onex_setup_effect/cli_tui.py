@@ -733,6 +733,17 @@ def _hosted(provider: str) -> bool:
     return not setup_provider_traits().needs_url(provider)
 
 
+def _address_or_key(value: str) -> str:
+    """What the add window returns: the address of an address-and-key pair."""
+    return value.partition("\n")[0]
+
+
+def _keyed_server(provider: str) -> bool:
+    """An address and a key both asked (OpenAI-compatible, operator 2026-12-17)."""
+    traits = setup_provider_traits()
+    return traits.needs_url(provider) and traits.needs_key(provider)
+
+
 class ModelTuiCommand(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -861,6 +872,8 @@ class ModelTuiSetupChoice(BaseModel):
             return ("models", "add-model", self.provider, *extra)
         wanted = tuple(dict.fromkeys((*stored, *self.models)))
         every = tuple(part for m in wanted for part in ("--model", m))
+        if self.url and traits.needs_url(self.provider):  # OpenAI-compatible
+            return ("models", "add", self.provider, "--url", self.url, *every)
         return ("models", "add", self.provider, *every)
 
 
@@ -1438,7 +1451,13 @@ type TestedCatalog = ModelByokModelListing | tuple[str, ...]
 
 
 def _step_rail(provider: str, passed: bool = False) -> str:
-    rail = "add_rail" if _hosted(provider) else "add_address_rail"
+    rail = (
+        "add_rail"
+        if _hosted(provider)
+        else "add_address_key_rail"
+        if _keyed_server(provider)
+        else "add_address_rail"
+    )
     return _say(rail + "_done" if passed else rail)
 
 
@@ -2726,8 +2745,9 @@ class KeyScreen(ModalScreen[str | None]):
     #ks-host, #ks-hint, #ks-examples { height: auto; color: $text-muted; }
     #ks-examples { margin-top: 1; }
     #ks-box .-empty { display: none; }
-    #ks-row { height: 3; margin-top: 1; border: round $border; border-title-color: $text-muted; }
-    #ks-row:focus-within { border: round $primary; }
+    #ks-row, #ks-key-row { height: 3; margin-top: 1; border: round $border; border-title-color: $text-muted; }
+    #ks-row:focus-within, #ks-key-row:focus-within { border: round $primary; }
+    #ks-key { width: 1fr; height: 1; border: none; padding: 0 1; background: transparent; }
     #ks-field { width: 1fr; height: 1; border: none; padding: 0 1; background: transparent; }
     #ks-mark { width: auto; padding: 0 1; }
     #ks-check { height: auto; color: $text-muted; }
@@ -2776,7 +2796,7 @@ class KeyScreen(ModalScreen[str | None]):
     def on_screen_resume(self) -> None:
         kept, self._passed_under = self._passed_under, None
         if kept is not None and kept == self._passed:
-            self.dismiss(kept)
+            self.dismiss(_address_or_key(kept))
 
     def forget_save(self) -> None:
         """Stop it and quit: a Save still checked, or passed under the
@@ -2801,13 +2821,22 @@ class KeyScreen(ModalScreen[str | None]):
                 yield Input(
                     value="" if hosted else (self._url or ""),
                     placeholder=_say(
-                        "key_placeholder" if hosted else "url_placeholder"
+                        "key_placeholder"
+                        if hosted
+                        else "url_placeholder_hosted"
+                        if _keyed_server(self._provider)
+                        else "url_placeholder"
                     ),
                     password=hosted,
                     id="ks-field",
                 )
                 yield Static("", id="ks-mark")
-            if not hosted:  # OMN-27629 AC16: what an address looks like
+            if _keyed_server(self._provider):  # its key, under its address
+                with Horizontal(id="ks-key-row"):
+                    yield Input(
+                        placeholder=_say("key_placeholder"), password=True, id="ks-key"
+                    )
+            elif not hosted:  # OMN-27629 AC16: what an address looks like
                 yield Static(Text(_say("local_examples")), id="ks-examples")
             yield Static("", id="ks-check", classes="-empty")
             with Horizontal(id="ks-buttons"):
@@ -2830,12 +2859,36 @@ class KeyScreen(ModalScreen[str | None]):
         self.query_one("#ks-row").border_title = _say(
             "key_box" if hosted else "add_address"
         )
+        for row in self.query("#ks-key-row"):
+            row.border_title = _say("key_box")
         self.query_one("#ks-field", Input).focus()
         if not hosted and self._url:
             self._schedule()
 
     def _value(self) -> str:
-        return self.query_one("#ks-field", Input).value.strip()
+        """What was typed: the key, or the address; for OpenAI-compatible the
+        address and the key together, so a change to either is a new check."""
+        typed = self.query_one("#ks-field", Input).value.strip()
+        if _keyed_server(self._provider):
+            return typed + "\n" + self._typed_key()
+        return typed
+
+    def _typed_key(self) -> str:
+        boxes = self.query("#ks-key").results(Input)
+        return next((box.value.strip() for box in boxes), "")
+
+    @property
+    def entered_key(self) -> SecretStr | None:
+        """OpenAI-compatible's key, kept in memory for the models step only."""
+        key = self._typed_key()
+        return SecretStr(key) if key else None
+
+    def _incomplete(self, value: str) -> bool:
+        """An address with no key (or a key with no address) is not checked."""
+        if not _keyed_server(self._provider):
+            return not value
+        address, _, key = value.partition("\n")
+        return not address or not key
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
@@ -2853,7 +2906,7 @@ class KeyScreen(ModalScreen[str | None]):
         value = self._value()
         if self._testing == value or self._passed == value:
             return
-        if not value or (
+        if self._incomplete(value) or (
             _hosted(self._provider) and len(value) < tui_design().min_key_length
         ):
             return
@@ -2877,8 +2930,12 @@ class KeyScreen(ModalScreen[str | None]):
                 rejected = listing.outcome == "rejected"
                 failure = _listing_problem(listing, self._provider)
             else:
+                address, _, key = value.partition("\n")
                 code, out, _ = await self._runner.capture(
-                    ("models", "discover", "--url", value, "--json")
+                    ("models", "discover", "--url", address)
+                    + (("--api-key",) if key else ())
+                    + ("--json",),
+                    stdin=key or None,  # the key goes on stdin, never into argv
                 )
                 _, found = _discovered_models(out)
                 tested = tuple(found)
@@ -2911,7 +2968,7 @@ class KeyScreen(ModalScreen[str | None]):
         if ok and self._save_when_passed:
             self._save_when_passed = False  # one close, however many checks end
             if self.app.screen is self:
-                self.dismiss(value)
+                self.dismiss(_address_or_key(value))
             else:  # closing now would close the window over this one
                 self._passed_under = value
             return
@@ -2959,11 +3016,11 @@ class KeyScreen(ModalScreen[str | None]):
         checked now and kept when it passes; one that failed stays here with
         its reason, and nothing is saved (AC61, AC52)."""
         value = self._value()
-        if not value:
+        if self._incomplete(value):
             self._mark(None, _say("key_first", provider=_label(self._provider)))
             return
         if value == self._passed:
-            self.dismiss(value)
+            self.dismiss(_address_or_key(value))
             return
         self._save_when_passed = True
         if self._timer:
@@ -3614,7 +3671,12 @@ class ProvidersScreen(_TabbedScreen[None]):
                     provider, key=SecretStr(value), tested=window.tested_catalog
                 )
             else:
-                self._open_models(provider, url=value, tested=window.tested_catalog)
+                self._open_models(
+                    provider,
+                    url=value,
+                    key=window.entered_key,
+                    tested=window.tested_catalog,
+                )
 
         self.app.push_screen(window, answered)
 
@@ -4009,7 +4071,7 @@ class SetupScreen(_TabbedScreen[None]):
     def _show_fields(self) -> None:
         provider = self._provider()
         # Held out of sight (#state); each still says which one is in use.
-        self.query_one("#key").display = _hosted(provider)
+        self.query_one("#key").display = setup_provider_traits().needs_key(provider)
         self.query_one("#url").display = not _hosted(provider)
         self._mark_key(None)
 
@@ -4036,6 +4098,8 @@ class SetupScreen(_TabbedScreen[None]):
         """What a model list depends on: the provider and its key or URL; the
         saved key stands in while none is typed (T6)."""
         provider = self._provider()
+        if _keyed_server(provider):
+            return provider, self._value("url") + "\n" + self._value("key")
         if not _hosted(provider):
             return provider, self._value("url")
         typed = self._value("key")
@@ -4125,9 +4189,13 @@ class SetupScreen(_TabbedScreen[None]):
                 code, message, found = 0, None, list(tested)
                 index = await asyncio.to_thread(self._load_index)
             else:
+                key = self._value("key") if _keyed_server(provider) else ""
                 (code, out, err), index = await asyncio.gather(
                     self._runner.capture(
-                        ("models", "discover", "--url", self._value("url"), "--json")
+                        ("models", "discover", "--url", self._value("url"))
+                        + (("--api-key",) if key else ())
+                        + ("--json",),
+                        stdin=key or None,
                     ),
                     asyncio.to_thread(self._load_index),
                 )
@@ -4216,7 +4284,11 @@ class SetupScreen(_TabbedScreen[None]):
         if not chosen:
             return False
         key = self._value("key")
-        if _hosted(provider) and not key and not self._has_saved_key(provider):
+        if (
+            setup_provider_traits().needs_key(provider)
+            and not key
+            and not self._has_saved_key(provider)
+        ):
             self.query_one("#note", Static).update(
                 _say("needs_key", provider=_label(provider))
             )
@@ -4549,6 +4621,10 @@ class ProviderModelsScreen(SetupScreen):
                 self._accepted = False
                 self._listed = None
                 self.query_one("#key" if hosted else "#url", Input).value = value
+                if not hosted and window.entered_key is not None:
+                    self.query_one(
+                        "#key", Input
+                    ).value = window.entered_key.get_secret_value()
                 self._show_rows([])
                 self._schedule_find()
 

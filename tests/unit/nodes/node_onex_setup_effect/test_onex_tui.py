@@ -1221,10 +1221,15 @@ def test_config_providers_follow_declared_then_catalogue_order() -> None:
             "opencode",
             "opencode-go",
             "local",
+            # PROVIDERS-10-A (OMN-27629): a hosted server with a key is its own entry.
+            "openai_compatible",
         ]
         if provider_turned_off("hopscotch") is None or name != "hopscotch"
     ]
-    assert [e.provider for e in choices if not cli_tui._hosted(e.provider)] == ["local"]
+    assert [e.provider for e in choices if not cli_tui._hosted(e.provider)] == [
+        "local",
+        "openai_compatible",
+    ]
     assert not hasattr(cli_tui, "_default_url")  # no made-up server URL
     assert all(entry.hint for entry in choices)
     for entry in choices:

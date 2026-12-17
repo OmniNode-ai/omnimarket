@@ -229,9 +229,9 @@ def test_the_key_is_never_taken_as_an_argument(
     )
 
     assert done.exit_code != 0
-    # --key is a flag (OMN-23413): the key comes from stdin or a hidden prompt,
-    # so a value written after it is refused as an extra argument.
-    assert "unexpected extra argument" in done.output
+    # The key comes only from stdin or a hidden prompt (OMN-23413); OMN-27629
+    # (PROVIDERS-10-A) removed --key, so a key on the command line is refused.
+    assert "No such option '--key'" in done.output
     assert _stored_key() is None
 
 
@@ -257,7 +257,7 @@ def test_a_key_the_endpoint_refuses_is_refused_and_nothing_is_stored(
 
     assert done.exit_code != 0
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a refused key is one plain line by the provider's label; no typed code and no provider text.
-    assert "Local Provider refused this key. Nothing was saved." in done.output
+    assert "OpenAI-compatible refused this key. Nothing was saved." in done.output
     assert "wrong-key" not in done.output
     assert _stored_key() is None
     assert stored_base_url(_PROVIDER) is None
@@ -431,7 +431,7 @@ def test_list_reorder_and_remove_handle_the_endpoint(
     listed = _models("list", key=None)
     assert listed.exit_code == 0, listed.output
     line = next(
-        row for row in listed.output.splitlines() if row.startswith("Local Provider")
+        row for row in listed.output.splitlines() if row.startswith("OpenAI-compatible")
     )
     assert "set up" in line
     assert f"[models: {_FIRST}, {_SECOND}]" in line
@@ -450,6 +450,6 @@ def test_list_reorder_and_remove_handle_the_endpoint(
     assert stored_base_url(_PROVIDER) is None
     after = _models("list", key=None)
     assert any(
-        row.startswith("Local Provider") and "not set up" in row
+        row.startswith("OpenAI-compatible") and "not set up" in row
         for row in after.output.splitlines()
     )

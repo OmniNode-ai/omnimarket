@@ -17,8 +17,9 @@ from omnimarket.handlers.local_settings_file import LocalSettingsUnreadableError
 
 MODELS_HELP = (
     "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, "
-    "Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, or a Local Provider: "
-    "any server that speaks the OpenAI API, by its address.\n\nSet up any "
+    "Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, a Local Provider (a "
+    "server you run, by its address, with no key) or OpenAI-compatible (any "
+    "hosted address that speaks the OpenAI API, with a key).\n\nSet up any "
     "combination; delegation chooses among them for each task.\n\n"
     "Add a provider after setup with: onex models add <provider>."
 )

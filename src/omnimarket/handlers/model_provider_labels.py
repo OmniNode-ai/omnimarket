@@ -47,9 +47,6 @@ _CLI_ONLY_LABELS: dict[str, str] = {
     "anthropic": "Anthropic",
     # docs.z.ai (read 2026-11-26): the provider is Z.AI; GLM is its model family.
     "glm": "Z.AI",
-    # OMN-21263: any endpoint, by URL, with a key. OMN-27629 AC16: a keyed
-    # Local Provider, so it shows under the same name.
-    "openai_compatible": "Local Provider",
 }
 #: One name per provider on every surface (OMN-23413): the TUI's /config picker
 #: names a provider, and the CLI says the same.
@@ -103,11 +100,10 @@ class ModelProviderChoice(click.Choice[str]):
         )
 
 
-#: OMN-27629 AC16: what ``onex models add`` takes, the same providers the TUI's
-#: /config offers, plus ``openai_compatible`` (a keyed Local Provider's id).
-ADDABLE_PROVIDERS: tuple[str, ...] = (
-    *(p.provider for p in setup_provider_traits().offered()),
-    "openai_compatible",
+#: OMN-27629: what ``onex models add`` takes, exactly the providers the TUI's
+#: /config offers (the ten, operator 2026-12-17).
+ADDABLE_PROVIDERS: tuple[str, ...] = tuple(
+    p.provider for p in setup_provider_traits().offered()
 )
 #: The addable providers as a user types them, in /config's order.
 SHOWN_ADDABLE: tuple[str, ...] = tuple(
@@ -128,10 +124,7 @@ class ModelProviderAddChoice(ModelProviderChoice):
     def choices(self) -> tuple[str, ...]:
         """Read at each use, as the TUI's /config reads the feature flags, so a
         provider an operator turns on is offered by both and never by one only."""
-        return (
-            *(p.provider for p in setup_provider_traits().offered()),
-            "openai_compatible",
-        )
+        return tuple(p.provider for p in setup_provider_traits().offered())
 
     @choices.setter
     def choices(self, value: Sequence[str]) -> None:

@@ -907,17 +907,8 @@ models_group = ModelsGroup(
     default=None,
     help=(
         "local or openai_compatible: the base URL of a server speaking the "
-        "OpenAI-compatible API, such as http://<host>:<port>; local needs no key."
-    ),
-)
-@click.option(
-    "--key",
-    "needs_key",
-    is_flag=True,
-    help=(
-        "local only: the server needs a key. It is read from stdin when piped, or "
-        "asked for at a hidden prompt, and stored as onex setup stores a Local "
-        "Provider's key."
+        "OpenAI API, such as http://<host>:<port>; local needs no key, "
+        "openai_compatible asks for one."
     ),
 )
 @model_json
@@ -926,7 +917,6 @@ def add_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
-    needs_key: bool,
     as_json: bool,
     verbose: bool,
 ) -> None:
@@ -935,7 +925,8 @@ def add_model(
     Nothing is saved when the test fails.
 
     PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, opencode,
-    opencode-go or local: the providers the onex TUI's /config offers.
+    opencode-go, local or openai_compatible: the providers the onex TUI's /config
+    offers.
 
     The key is read from stdin when piped, or asked for at a hidden prompt. A key
     already stored for PROVIDER is replaced, with the models named here as its ordered
@@ -943,15 +934,17 @@ def add_model(
     Add models to a stored key later with ``onex models add-model``.
 
     ``local`` is a Local Provider: any server that speaks the OpenAI API, on this
-    computer, your network or your tailnet, with no key unless ``--key`` says it
-    needs one. ``--url`` names it, such as http://localhost:11434 (Ollama) or
+    computer, your network or your tailnet, with no key. ``--url`` names it, such as http://localhost:11434 (Ollama) or
     the address of another computer on your network or tailnet, and each
     ``--model`` a model it runs;
     without ``--model`` onex lists the server's models for you to pick. It must
     answer before it is declared in the local routes. Local Providers are tried in
     order before any key; ``onex models reorder local`` and ``onex models remove
-    local --model`` change them. ``openai_compatible`` is the same with a key, as
-    ``local --key`` stores it.
+    local --model`` change them.
+
+    ``openai_compatible`` is any hosted provider that speaks the OpenAI API, such
+    as Groq, Together, Mistral or DeepSeek: ``--url`` names its address, and its
+    key is read like any other key, then sent only to that address.
     """
     name = provider.lower()
     handler = _model_handler()
@@ -960,13 +953,6 @@ def add_model(
             "--url is for a local model server: onex models add local --url "
             "<base url> --model <name>"
         )
-    if needs_key and name != "local":
-        cli_failure.fail("models_key_is_for_local", command="onex models add")
-    if name == "local" and needs_key:
-        if url is None or not model_options:
-            raise click.ClickException(_LOCAL_HOW)
-        # The same owner onex setup registers a keyed Local Provider as.
-        name = setup_provider_traits().registration("local", keyed=True)
     if name == "local":
         if url is None:
             raise click.ClickException(_LOCAL_HOW)
@@ -1024,10 +1010,9 @@ def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
-        # OMN-27629 AC16: the providers the TUI's /config offers, each once, set
-        # up or not; any other id (a keyed Local Provider, a key saved under a
-        # provider no longer offered) only once it holds something, so a fresh
-        # home never shows "Local Provider" twice.
+        # OMN-27629 AC16: the ten the TUI's /config offers, each once, set up or
+        # not; a key saved under a provider no longer offered shows only while it
+        # holds something.
         offered = [p.provider for p in setup_provider_traits().offered()]
         have = {row.provider for row in rows}
         rows = (
@@ -1037,14 +1022,6 @@ def list_models(as_json: bool, verbose: bool) -> None:
                 for p in offered
                 if p not in have
             ),
-        )
-        # One name, one row: "not set up" is left out when a row of the same
-        # name is set up (a keyed Local Provider beside an unused keyless one).
-        named_set_up = {_MODEL_LABELS[row.provider] for row in rows if row.set_up}
-        rows = tuple(
-            row
-            for row in rows
-            if row.set_up or _MODEL_LABELS[row.provider] not in named_set_up
         )
         # OMN-23413: the TUI's /config order; the one tried first still leads.
         listed_order = (*offered, *provider_labels.LISTED_PROVIDERS)

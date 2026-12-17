@@ -315,8 +315,10 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--provider",
     default=None,
-    help="Choose a registered provider, or local: a Local Provider, any server "
-    "you run, by its endpoint --url.",
+    help="One of the providers /config offers: gemini, openai, openrouter, "
+    "reflection, anthropic, glm, opencode, opencode-go, local (a server you run, "
+    "by --url, no key) or openai_compatible (a hosted address, by --url, with a "
+    "key on stdin).",
 )
 @click.option("--model", default=None, help="The model the key, or the server, runs.")
 @click.option(
