@@ -188,3 +188,17 @@ def backlog_lines(
             )
         out.append(found)
     return tuple(out)
+
+
+class HandlerBacklogSlice:
+    """Contract binding for the backlog slice read.
+
+    The slice runs inside the runner-read runtime, which calls ``backlog_lines`` with the projection rows and
+    the registry clone. A runtime dispatch carries neither, so it is refused loudly.
+    """
+
+    def handle(self, request: ModelMcrChange) -> ModelRunnerSelectedLine:
+        raise RuntimeError(
+            "The backlog slice is read inside the runner-read runtime; "
+            "it has no runtime-dispatched form"
+        )

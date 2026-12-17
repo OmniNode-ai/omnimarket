@@ -145,9 +145,10 @@ def cmd_lines(cfg: dict[str, Any], window: ModelRunnerReadWindow | None = None) 
         except RuntimeError as exc:
             resolution_failure = str(exc)
     home = Path(os.environ[str(cfg["home_env"])])
-    lookup = lambda repo, sha: merge_facts(  # noqa: E731
-        home, repo, sha, int(cfg["git_timeout_seconds"])
-    )
+
+    def lookup(repo: str, sha: str) -> ModelMergeFacts:
+        return merge_facts(home, repo, sha, int(cfg["git_timeout_seconds"]))
+
     result = select_window_lines(
         changes,
         window.previous_build_at,
@@ -156,7 +157,10 @@ def cmd_lines(cfg: dict[str, Any], window: ModelRunnerReadWindow | None = None) 
         resolution_failure=resolution_failure,
     )
     keys = frozenset(line.key for line in lines.runners)
-    record = lambda found: read_run_record(cfg, found)  # noqa: E731
+
+    def record(found: Sequence[ModelDerivedLine]) -> ModelMcrRunRecord | None:
+        return read_run_record(cfg, found)
+
     derived = derived_selected_lines(
         cfg, home, keys, window.previous_build_at, window.as_of, read_record=record
     )

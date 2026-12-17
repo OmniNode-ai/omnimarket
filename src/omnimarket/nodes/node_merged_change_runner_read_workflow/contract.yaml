@@ -60,6 +60,10 @@ handler_routing:
       handler:
         name: HandlerDerivedLine
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_derived_line
+    - operation: backlog_slice
+      handler:
+        name: HandlerBacklogSlice
+        module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_backlog_slice
 event_bus:
   subscribe_topics: []
   publish_topics: []
