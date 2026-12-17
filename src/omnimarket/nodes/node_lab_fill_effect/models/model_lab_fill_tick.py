@@ -149,6 +149,19 @@ class ModelLabFillTickSkip(BaseModel):
     detail: str = ""
 
 
+class ModelLabFillTickWaiting(BaseModel):
+    """A ticket the tick skipped on a remembered typed refusal: its reason kind and the state it waits on (OMN-27768)."""
+
+    model_config = _FROZEN
+
+    ticket: str
+    row_id: str
+    kind: Literal["merged-implementation", "stale-ack", "held-by-live-lane"]
+    awaits: str
+    # The node that closes a merged implementation out (the proof-close path); empty for the other kinds.
+    routed_to: str = ""
+
+
 class ModelLabFillTickRefusal(BaseModel):
     """A lane the tick made for a candidate or would have made, and did not place, with the reason."""
 
@@ -203,6 +216,8 @@ class ModelLabFillTickResult(BaseModel):
     free_slots: int
     dispatched: tuple[ModelLabFillTickDispatch, ...] = ()
     skipped: tuple[ModelLabFillTickSkip, ...] = ()
+    # OMN-27768: each ticket skipped on a remembered typed refusal, once, with its reason kind and the state it waits on.
+    waiting: tuple[ModelLabFillTickWaiting, ...] = ()
     untried: tuple[str, ...] = ()
     stopped: str = ""
     detail: str = ""
@@ -234,6 +249,7 @@ __all__: list[str] = [
     "ModelLabFillTickRequest",
     "ModelLabFillTickResult",
     "ModelLabFillTickSkip",
+    "ModelLabFillTickWaiting",
     "PriorityClass",
     "render_refusals",
 ]
