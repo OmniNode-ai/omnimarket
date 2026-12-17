@@ -196,7 +196,8 @@ def test_key_sent_to_another_lane_escalates_with_a_new_request_id() -> None:
         f"| to=orchestrator | ticket=OMN-23588 | piece=6 | key={key} | old"
     )
     ledger = _RequestBindingLedger([_live_row(), *_three_red_readings()])
-    assert ledger.append(old_row + "\n", old_request).ok
+    seeded = ledger.append(old_row + "\n", old_request)
+    assert seeded.ok
     result = _hourly_run(ledger, 2)
     live_msgs = [m for m in _msgs(ledger) if "piece=6" in m and f"to={LIVE} " in m]
     assert len(live_msgs) == 1
