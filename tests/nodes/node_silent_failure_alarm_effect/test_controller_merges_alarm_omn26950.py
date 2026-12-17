@@ -117,7 +117,7 @@ def test_controller_merges_alarm_zero_merges_with_deferrals_names_the_newest_def
     assert "controller-merges" in result.alarms, result.summary
     assert "controller_merges=ZERO" in result.summary
     (row,) = [r for r in result.rows if "class=controller-merges" in r]
-    assert "merged 0 in the last 60 minutes with 2 merge decisions deferred" in row
+    assert "merged 0 in the last 60 minutes with 1 merge decisions deferred" in row
     assert "goal rule unread; admission refused" in row
     assert "older detail" not in row
 
@@ -185,3 +185,93 @@ def test_controller_merges_alarm_unreadable_decisions_raise_a_typed_error(
     (options.controller_state_dir / "decisions.jsonl").mkdir()
     with pytest.raises(ControllerDecisionsUnreadableError):
         _tick(options)
+
+
+def _subject_rows(
+    options: ModelSilentFailureAlarmOptions, rows: list[dict[str, object]]
+) -> None:
+    """Rows of the controller's decisions.jsonl: ago (minutes), subject, outcome, plus any extra keys."""
+    body = "".join(
+        json.dumps(
+            {
+                "ts": _stamp(HOST_NOW - timedelta(minutes=int(str(row["ago"])))),
+                "kind": "merge",
+                "detail": "held",
+                **{k: v for k, v in row.items() if k != "ago"},
+            }
+        )
+        + "\n"
+        for row in rows
+    )
+    (options.controller_state_dir / "decisions.jsonl").write_text(
+        body, encoding="utf-8"
+    )
+
+
+def test_controller_merges_distinct_subjects(tmp_path: Path) -> None:
+    """AC1: 12 deferred rows for 3 subjects are 3 deferrals, not 12."""
+    options = _options(tmp_path)
+    _subject_rows(
+        options,
+        [
+            {"ago": 50 - n, "subject": f"omnimarket#{n % 3}", "outcome": "deferred"}
+            for n in range(12)
+        ],
+    )
+    result = _tick(options)
+    assert "controller-merges" in result.alarms, result.summary
+    (row,) = [r for r in result.rows if "class=controller-merges" in r]
+    assert "with 3 merge decisions deferred" in row, row
+
+
+def test_controller_merges_own_gate_not_counted(tmp_path: Path) -> None:
+    """AC2: a subject held on its own gate is no deferral; a window of only those raises no alarm."""
+    options = _options(tmp_path)
+    _subject_rows(
+        options,
+        [
+            {
+                "ago": 9,
+                "subject": "omnimarket#1",
+                "outcome": "deferred",
+                "needs_proof": True,
+            },
+            {
+                "ago": 8,
+                "subject": "omnimarket#2",
+                "outcome": "deferred",
+                "pipeline": True,
+            },
+            {
+                "ago": 5,
+                "subject": "omnimarket#1",
+                "outcome": "deferred",
+                "needs_proof": True,
+            },
+        ],
+    )
+    result = _tick(options)
+    assert "controller-merges" not in result.alarms, result.summary
+    # Positive control: the same subject deferred without its own gate does alarm.
+    _subject_rows(
+        options, [{"ago": 5, "subject": "omnimarket#1", "outcome": "deferred"}]
+    )
+    assert "controller-merges" in _tick(options).alarms
+
+
+def test_controller_merges_distinct_merged(tmp_path: Path) -> None:
+    """AC3: merged counts distinct subjects, and a subject merged and deferred counts merged only."""
+    options = _options(tmp_path)
+    _subject_rows(
+        options,
+        [
+            {"ago": 30, "subject": "omnimarket#1", "outcome": "merged"},
+            {"ago": 20, "subject": "omnimarket#1", "outcome": "merged"},
+            {"ago": 25, "subject": "omnimarket#2", "outcome": "deferred"},
+            {"ago": 10, "subject": "omnimarket#2", "outcome": "merged"},
+            {"ago": 5, "subject": "omnimarket#2", "outcome": "deferred"},
+        ],
+    )
+    result = _tick(options)
+    assert "controller_merged=2 " in result.summary, result.summary
+    assert "controller-merges" not in result.alarms

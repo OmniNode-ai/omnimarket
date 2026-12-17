@@ -1641,11 +1641,11 @@ class HandlerSilentFailureAlarm:
         file is a controller that has decided nothing here: no deferral, so no alarm (a controller
         that stopped is the tick-liveness alarm's finding)."""
         since = now - timedelta(minutes=window_minutes)
-        merged = deferred = 0
-        newest: tuple[datetime, str] | None = None
+        merged_subjects: set[str] = set()
+        newest_by_subject: dict[str, tuple[datetime, dict[str, object]]] = {}
         try:
             with path.open(encoding="utf-8") as lines:
-                for line in lines:
+                for number, line in enumerate(lines):
                     try:
                         row = json.loads(line)
                     except ValueError:
@@ -1655,22 +1655,34 @@ class HandlerSilentFailureAlarm:
                     at = _parse_stamp(str(row.get("ts") or ""))
                     if at is None or not since < at <= now:
                         continue
+                    subject = str(row.get("subject") or f"row-{number}")
                     if row.get("outcome") == "merged":
-                        merged += 1
+                        merged_subjects.add(subject)
                     elif row.get("outcome") == "deferred":
-                        deferred += 1
-                        if newest is None or at >= newest[0]:
-                            detail = one_line(
-                                row.get("detail") or "", "no detail recorded"
-                            )
-                            newest = (at, detail[:300])
+                        held = newest_by_subject.get(subject)
+                        if held is None or at >= held[0]:
+                            newest_by_subject[subject] = (at, row)
         except FileNotFoundError:
             return 0, 0, ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        return merged, deferred, newest[1] if newest else ""
+        # A subject that merged in the window is merged only; one held on its own gate
+        # (needs_proof, or the pipeline route) is waiting by design, not deferred.
+        counted = [
+            held
+            for subject, held in newest_by_subject.items()
+            if subject not in merged_subjects
+            and not held[1].get("needs_proof")
+            and not held[1].get("pipeline")
+        ]
+        newest: tuple[datetime, str] | None = None
+        for at, row in counted:
+            if newest is None or at >= newest[0]:
+                detail = one_line(row.get("detail") or "", "no detail recorded")
+                newest = (at, detail[:300])
+        return len(merged_subjects), len(counted), newest[1] if newest else ""
 
     def _gate_decision(
         self, text: str

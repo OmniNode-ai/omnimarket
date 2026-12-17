@@ -1,0 +1,57 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-27710
+title: "OMN-27710: the controller-merges alarm counts distinct pull requests, not repeat decision rows"
+summary: "The omnimarket slice of OMN-27710: _read_controller_decisions counts distinct subjects, leaves out a subject held on its own gate, and counts a subject that merged in the window as merged only. AC4 is read on the controller host after install and is not delivered here."
+is_seam_ticket: false
+delivers:
+  - AC1
+  - AC2
+  - AC3
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27710-distinct-subjects:
+    - label: "AC1"
+      criterion_hash: "b9f2dd6b2daf25ec639a6140a9940f3904f6326e8708ead6280036f0bfcca6e4"
+      proposed_by: "lane=q-smalarmdist-2325c"
+      accepted_by: "lane=q-smalarmdist-2325c"
+      accepted_at: "2026-12-17T00:30:00Z"
+    - label: "AC2"
+      criterion_hash: "1e4622ed4a64f79cd288a523ebd8221cc6ac075b73515580af6176ad0a4dd813"
+      proposed_by: "lane=q-smalarmdist-2325c"
+      accepted_by: "lane=q-smalarmdist-2325c"
+      accepted_at: "2026-12-17T00:30:00Z"
+    - label: "AC3"
+      criterion_hash: "dc442ff23ea0e960e13f23c0eb4b7452e12ee7ebeddece439539e8a36bed5c63"
+      proposed_by: "lane=q-smalarmdist-2325c"
+      accepted_by: "lane=q-smalarmdist-2325c"
+      accepted_at: "2026-12-17T00:30:00Z"
+requirements:
+  - id: req-omn27710-distinct-subjects
+    statement: The controller-merges alarm counts distinct subjects of the controller's merge decisions.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the deferred count is the number of distinct subjects with a deferred row in the window, not the number of rows: a decisions.jsonl with 12 deferred rows for 3 subjects gives deferred_in_window 3 -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect -k controller_merges_distinct_subjects -q fails at the merge base and passes on the change"
+      - id: AC2
+        statement: "AC2: a subject whose newest row in the window is a deferral held on its own gate (needs_proof true or pipeline true) is not counted as a deferral, and a window whose only deferrals are such subjects raises no alarm -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect -k controller_merges_own_gate_not_counted -q fails at the merge base and passes on the change"
+      - id: AC3
+        statement: "AC3: the merged count is the number of distinct subjects with outcome=merged, and a subject merged and deferred in the same window is counted merged only -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect -k controller_merges_distinct_merged -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The three distinct-subject tests fail at the merge base and pass on the change.
+    command: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27710-distinct-subjects
+    description: "The three distinct-subject tests: 12 deferred rows for 3 subjects give 3, a window of only own-gate deferrals raises no alarm, and merged counts distinct subjects with a merged subject never also deferred."
+    source: manual
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov -k "controller_merges_distinct_subjects or controller_merges_own_gate_not_counted or controller_merges_distinct_merged"
+        cwd: .
