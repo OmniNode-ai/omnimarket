@@ -3101,6 +3101,24 @@ jobs:
           print(f"WIRE_COMPAT_CONTROLS_RAN: {executed} executed, 0 skipped")
           PY
 
+  lab-rollout-samples:
+    # OMN-27589: the lab rollout decision refuses a namespace on an older build than the newest registry tag
+    # (known-bad) and admits one on the current build (known-good). CI Summary fails on any red job here.
+    needs: repo-evidence-preflight
+    if: always()
+    name: Lab Rollout Samples (OMN-27589)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run the known-bad and known-good rollout samples
+        run: uv run pytest tests/ci/test_lab_rollout_samples.py -q -p no:randomly --no-cov
+
   event-registry-drift:
     needs: repo-evidence-preflight
     if: always()
