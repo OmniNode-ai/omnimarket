@@ -135,6 +135,22 @@ class ModelHostTableCopiesProbeSettings(BaseModel):
     drill: bool = False
 
 
+class ModelRuntimeReadySettings(BaseModel):
+    """The runtime-ready probe: which runtime it reads and where that runtime serves its /ready body and parse counts."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The variable holding the runtime's base URL on this host.
+    base_url_env: str = Field(min_length=1)
+    #: The name the reading carries for the runtime it read.
+    target: str = Field(min_length=1)
+    ready_path: str = Field(pattern=r"^/")
+    #: Null when the runtime serves no parse counts; the counts then read unread, never zero.
+    parse_counts_path: str | None
+    timeout_seconds: int = Field(ge=1)
+    injected_fault: str = Field(min_length=1)
+
+
 class ModelDurabilityProbeSettings(BaseModel):
     """One probe row appended through the bus and read back from the durable store by a deadline.
 
@@ -261,6 +277,8 @@ class ModelHostReadingOverlay(BaseModel):
     join_j2: ModelJoinJ2Overlay | None = None
     #: Absent means no host declares the host-table-copies probe.
     host_table_copies: ModelHostTableCopiesProbeSettings | None = None
+    #: Absent means no host declares the runtime-ready probe.
+    runtime_ready: ModelRuntimeReadySettings | None = None
     hosts: tuple[ModelHostReadingHost, ...]
 
     @model_validator(mode="after")
@@ -293,6 +311,10 @@ class ModelHostReadingOverlay(BaseModel):
             ):
                 raise ValueError(
                     f"host {host.name} declares host-table-copies with no host_table_copies settings"
+                )
+            if EnumHostProbe.RUNTIME_READY in host.probes and not self.runtime_ready:
+                raise ValueError(
+                    f"host {host.name} declares runtime-ready with no runtime_ready settings"
                 )
         return self
 
@@ -329,6 +351,11 @@ class ModelHostReadingOverlay(BaseModel):
                         )
                     }
                     if self.host_table_copies
+                    else {}
+                ),
+                **(
+                    {"runtime_ready": self.runtime_ready.model_dump(mode="json")}
+                    if self.runtime_ready
                     else {}
                 ),
             },

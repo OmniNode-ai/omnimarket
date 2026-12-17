@@ -30,6 +30,9 @@ from omnimarket.models.model_host_reading import (
     ModelProbeReading,
 )
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
+from omnimarket.nodes.node_host_reading_effect.adapters.runtime_readout import (
+    UnwiredRuntimeReadout,
+)
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_host_canary import (
     read_canary,
 )
@@ -48,6 +51,9 @@ from omnimarket.nodes.node_host_reading_effect.handlers.probe_ledger_old_names i
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_ledger_outbox import (
     read_outbox,
 )
+from omnimarket.nodes.node_host_reading_effect.handlers.probe_runtime_ready import (
+    read_runtime_ready,
+)
 from omnimarket.nodes.node_host_reading_effect.overlay import ModelHostReadingOverlay
 from omnimarket.nodes.node_host_reading_effect.protocols import (
     ProtocolAdvertisementSource,
@@ -56,6 +62,7 @@ from omnimarket.nodes.node_host_reading_effect.protocols import (
     ProtocolHostFiles,
     ProtocolHostInventory,
     ProtocolHostTableCopies,
+    ProtocolRuntimeReadout,
 )
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     reason_token,
@@ -69,6 +76,7 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 _ROW_TYPE = "STATUS"
 _ROW_SOURCE_CELL = "src=host-reading"
+_UNWIRED_READOUT = UnwiredRuntimeReadout()
 
 
 def load_topics(path: Path = CONTRACT) -> dict[str, str]:
@@ -107,6 +115,7 @@ class HandlerHostReading:
         graph_source: ProtocolGraphVerdictSource | None = None,
         sink: ProtocolEmissionSink | None = None,
         table_copies: ProtocolHostTableCopies | None = None,
+        runtime_readout: ProtocolRuntimeReadout = _UNWIRED_READOUT,
     ) -> None:
         self._overlay = overlay
         self._host = host
@@ -124,6 +133,7 @@ class HandlerHostReading:
         self._graph_source = graph_source
         self._sink = sink
         self._table_copies = table_copies
+        self._runtime_readout = runtime_readout
         self._nonce_for = nonce_for or (lambda _host: uuid.uuid4().hex[:16])
 
     def handle(self, command: ModelHostReadingCommand) -> ModelHostReadingResult:
@@ -142,7 +152,11 @@ class HandlerHostReading:
             correlation_id=command.correlation_id,
             status="completed",
             host=self._host,
-            probes=tuple(self._probe(probe, now, command.write) for probe in wanted),
+            probes=tuple(
+                outcome
+                for probe in wanted
+                for outcome in self._probes(probe, now, command.write)
+            ),
         )
 
     def _failed(
@@ -264,17 +278,46 @@ class HandlerHostReading:
         if probe is EnumHostProbe.HOST_TABLE_COPIES:
             assert self._overlay.host_table_copies is not None
             return self._overlay.host_table_copies.injected_fault
+        if probe is EnumHostProbe.RUNTIME_READY:
+            assert self._overlay.runtime_ready is not None
+            return self._overlay.runtime_ready.injected_fault
         assert self._overlay.old_names is not None
         return self._overlay.old_names.injected_fault
 
-    def _probe(
+    def _probes(
         self, probe: EnumHostProbe, now: datetime, write: bool
+    ) -> tuple[ModelHostProbeOutcome, ...]:
+        """One outcome per reading: a probe that reads several items gives one row each."""
+        if probe is EnumHostProbe.RUNTIME_READY:
+            settings = self._overlay.runtime_ready
+            assert settings is not None
+            readings = read_runtime_ready(settings, self._runtime_readout)
+        else:
+            readings = (self._read(probe, now, write),)
+        return tuple(self._outcome(probe, reading, now, write) for reading in readings)
+
+    def _outcome(
+        self,
+        probe: EnumHostProbe,
+        reading: ModelProbeReading,
+        now: datetime,
+        write: bool,
     ) -> ModelHostProbeOutcome:
-        reading = self._read(probe, now, write)
         overlay_hash = self._overlay.overlay_hash()
-        key = _sha("|".join((self._host, probe.value, stamp_text(now), overlay_hash)))[
-            :32
-        ]
+        item = (
+            reading.cells.get("item") if probe is EnumHostProbe.RUNTIME_READY else None
+        )
+        key = _sha(
+            "|".join(
+                (
+                    self._host,
+                    probe.value,
+                    *((item,) if item else ()),
+                    stamp_text(now),
+                    overlay_hash,
+                )
+            )
+        )[:32]
         content = _sha(
             json.dumps(
                 [

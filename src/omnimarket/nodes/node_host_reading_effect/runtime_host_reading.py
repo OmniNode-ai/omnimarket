@@ -43,6 +43,9 @@ from omnimarket.models.model_host_reading import (
     ModelHostReadingCommand,
 )
 from omnimarket.models.model_join_j2 import ModelJoinJ2HostResult
+from omnimarket.nodes.node_boot_hotload_prove_running_compute.handlers.handler_boot_hotload_prove_running import (
+    HandlerBootHotloadProveRunning,
+)
 from omnimarket.nodes.node_code_graph_effect.adapters.repo_sources import GitRepoSource
 from omnimarket.nodes.node_code_graph_effect.handlers.graph_compute import GraphRules
 from omnimarket.nodes.node_code_graph_effect.overlay import (
@@ -59,6 +62,9 @@ from omnimarket.nodes.node_host_reading_effect.adapters.graph_verdict_source imp
 from omnimarket.nodes.node_host_reading_effect.adapters.host_files import LocalHostFiles
 from omnimarket.nodes.node_host_reading_effect.adapters.host_table_copies import (
     DriftNodeCopies,
+)
+from omnimarket.nodes.node_host_reading_effect.adapters.runtime_readout import (
+    HttpRuntimeReadout,
 )
 from omnimarket.nodes.node_host_reading_effect.handlers.handler_host_reading import (
     HandlerHostReading,
@@ -193,6 +199,9 @@ def _run(arguments: argparse.Namespace, write: bool) -> int:
         graph_source=graph_source,
         sink=sink,
         table_copies=DriftNodeCopies(os.environ),
+        runtime_readout=HttpRuntimeReadout(
+            process_environment(), HandlerBootHotloadProveRunning()
+        ),
     )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = handler.handle(

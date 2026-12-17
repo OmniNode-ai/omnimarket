@@ -27,6 +27,9 @@ description: >
   host-table-copies (OMN-24558) reads every copy of the lab host table that the host table copies drift
   node's own overlay declares and names each differing field per host (names and counts, never values):
   WORKING when the copies agree, NOT_WORKING when they differ, UNKNOWN when a copy or that overlay cannot be read.
+  runtime-ready (OMN-21592) fetches the dev runtime's /ready body and parse counts, runs the boot hotload
+  prove-running node on them and appends one row per open-work item (W138, W139, W140, W141, W150): WORKING
+  with RUNNING or NOT_WORKING with NOT_RUNNING and the number read, UNKNOWN when the runtime cannot be read.
   ledger-durability appends one probe row through the bus and reads it back from the durable
   store (the read node over the database projection) by a deadline.
   A source that cannot be read gives UNKNOWN; an append that does not land and a bad command are

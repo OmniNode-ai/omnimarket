@@ -9,11 +9,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal, Protocol
 
+from omnimarket.models.boot_hotload.model_boot_hotload import (
+    ModelBootHotloadRequest,
+    ModelBootHotloadResult,
+)
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.model_host_reading import ModelCanaryHost, ModelCanaryRun
 from omnimarket.models.model_join_j1 import ModelGraphRunVerdicts
+from omnimarket.nodes.node_host_reading_effect.overlay import ModelRuntimeReadySettings
 from omnimarket.nodes.node_host_table_copies_drift_compute.overlay import (
     ModelHostTableCopiesDriftOverlay,
 )
@@ -94,12 +99,29 @@ class ProtocolHostTableCopies(Protocol):
     ) -> ProtocolCopySource: ...
 
 
+class ProtocolRuntimeReadout(Protocol):
+    """One read of the runtime the overlay names, proved into one reading per open-work item.
+
+    An unreachable runtime, a non-success answer or a body that is not JSON raises OSError or ValueError;
+    parse counts the runtime does not serve are read as None, never as zeros."""
+
+    def read(self, settings: ModelRuntimeReadySettings) -> ModelBootHotloadResult: ...
+
+
+class ProtocolBootHotloadProve(Protocol):
+    """The prove-running node: one runtime readout in, one reading per open-work item out."""
+
+    def handle(self, request: ModelBootHotloadRequest) -> ModelBootHotloadResult: ...
+
+
 __all__ = [
     "PathKind",
     "ProtocolAdvertisementSource",
+    "ProtocolBootHotloadProve",
     "ProtocolCanaryRunner",
     "ProtocolGraphVerdictSource",
     "ProtocolHostFiles",
     "ProtocolHostInventory",
     "ProtocolHostTableCopies",
+    "ProtocolRuntimeReadout",
 ]
