@@ -5,7 +5,7 @@
 A due row whose every named owner reads healthy now has only its next-check cell rewritten and its one trailing
 ``[checked HH:MMZ <what was read>]`` stamp replaced. An owner that cannot be read is never rolled and is printed UNREAD.
 A row whose lane ended or is silent, whose owner is NONE or whose named pull request is merged or closed becomes an
-unowned item. A row with no parseable date, or a closed marker left in the Open section, prints NO-DATE.
+unowned item. A row with no parseable date, or a closed marker (DONE or CLOSED) at the start of its next-check cell, prints NO-DATE.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?")
 _PR_REF = re.compile(r"[A-Za-z0-9_.-]+#\d+")
 _CHECKED = re.compile(r"\s*\[checked [^\]]*\]")
 _CLOSED = re.compile(r"\b(?:DONE|CLOSED)\b", re.IGNORECASE)
-_SPLIT = re.compile(r"\s*(?:,|;|\+|&|\band\b)\s*")
+_OWNER_TOKEN = re.compile(r"[^\s(:,]+")
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
 
@@ -47,6 +47,24 @@ def _parse_time(text: str) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+_QUEUE_ENDED = frozenset({"refused", "released", "held"})
+_OUTCOME = re.compile(r"^outcome=(\S+)$")
+
+
+def _terminal_outcome(rows: tuple[str, ...], lane: str) -> str:
+    """The outcome cell of the lane's newest TERMINAL row, or empty when it carries none."""
+    found = ""
+    newest = ""
+    for row in rows:
+        cells = [c.strip() for c in row.split("|")]
+        if len(cells) < 3 or cells[1] != "TERMINAL" or f"lane={lane}" not in cells:
+            continue
+        if cells[0] >= newest:
+            newest = cells[0]
+            found = next((m.group(1) for c in cells if (m := _OUTCOME.match(c))), "")
+    return found
 
 
 @dataclass
@@ -85,8 +103,9 @@ class HandlerOpenWorkRoll:
             if _SEPARATOR.match(stripped) or not columns:
                 continue
             ref = cells[0] if cells else ""
-            due = columns["next"] < len(cells) and _parse_time(cells[columns["next"]])
-            if not due or any(_CLOSED.search(cell) for cell in cells):
+            next_cell = cells[columns["next"]] if columns["next"] < len(cells) else ""
+            due = _parse_time(next_cell)
+            if not due or _CLOSED.search(next_cell):
                 no_date.append(ref)
                 continue
             if due > now:
@@ -148,37 +167,34 @@ class HandlerOpenWorkRoll:
         request: ModelOpenWorkRollRequest,
         now: datetime,
     ) -> list[tuple[str, _Reading]]:
-        tokens = [t for t in _SPLIT.split(owner_cell.strip()) if t] or ["NONE"]
+        found = _OWNER_TOKEN.match(owner_cell.strip())
+        token = found.group(0) if found else "NONE"
+        lowered = token.lower()
         readings: list[tuple[str, _Reading]] = []
-        for token in tokens:
-            lowered = token.lower()
-            if lowered == "none":
-                readings.append((token, _Reading("failed", "owner is NONE")))
-            elif lowered.startswith("operator"):
-                park = _parse_time(token)
-                if park is None:
-                    readings.append((token, _Reading("unread", "park has no date")))
-                elif park > now:
-                    readings.append(
-                        (
-                            token,
-                            _Reading(
-                                "ok", f"park until {park.strftime(_CELL_TIME)}", park
-                            ),
-                        )
+        if lowered == "none":
+            readings.append((token, _Reading("failed", "owner is NONE")))
+        elif lowered.startswith("operator"):
+            park = _parse_time(owner_cell)
+            if park is None:
+                readings.append((token, _Reading("unread", "park has no date")))
+            elif park > now:
+                readings.append(
+                    (
+                        token,
+                        _Reading("ok", f"park until {park.strftime(_CELL_TIME)}", park),
                     )
-                else:
-                    readings.append(
-                        (token, _Reading("failed", "operator park date has passed"))
-                    )
-            elif lowered == request.landing_owner:
-                readings.append((token, self._read_landing(row_line, request)))
-            elif _LANE.fullmatch(lowered):
-                readings.append((token, self._read_lane(token, request, now)))
+                )
             else:
                 readings.append(
-                    (token, _Reading("unread", "owner form not recognised"))
+                    (token, _Reading("failed", "operator park date has passed"))
                 )
+        elif lowered == request.landing_owner:
+            readings.append((token, self._read_landing(row_line, request)))
+        elif _LANE.fullmatch(lowered):
+            queued = self._read_queue(token, request)
+            readings.append((token, queued or self._read_lane(token, request, now)))
+        else:
+            readings.append((token, _Reading("unread", "owner form not recognised")))
         return readings
 
     @staticmethod
@@ -198,16 +214,33 @@ class HandlerOpenWorkRoll:
         )
 
     @staticmethod
+    def _read_queue(lane: str, request: ModelOpenWorkRollRequest) -> _Reading | None:
+        reason = request.queue_reasons.get(lane)
+        if reason is None:
+            return None
+        if reason.split(":", 1)[0].strip().lower() in _QUEUE_ENDED:
+            return _Reading("failed", reason)
+        return None
+
+    @staticmethod
     def _read_lane(
         lane: str, request: ModelOpenWorkRollRequest, now: datetime
     ) -> _Reading:
         if request.ledger_unread_reason:
             return _Reading("unread", request.ledger_unread_reason)
         claim, terminal, last = lane_activity(request.ledger_rows, lane)
+        if last is None:
+            where = ", ".join(request.sources) or "the inputs given"
+            return _Reading("unread", f"no row for the lane in {where}")
+        if terminal is not None and (claim is None or terminal >= claim):
+            outcome = _terminal_outcome(request.ledger_rows, lane)
+            return _Reading(
+                "failed",
+                f"lane ended at {terminal}"
+                + (f" outcome={outcome}" if outcome else ""),
+            )
         if claim is None:
             return _Reading("failed", "lane has no CLAIM")
-        if terminal is not None and terminal >= claim:
-            return _Reading("failed", f"lane ended at {terminal}")
         window = now - timedelta(minutes=request.liveness_minutes)
         seen = [moment(last)] if last else []
         seen += [

@@ -6,6 +6,8 @@ ticket_id: "OMN-20712"
 title: "Host lab selection and disk hygiene nodes with deployment overlays"
 summary: "Host two in-process operator nodes with typed deployment configuration, portable unit tests and golden chains. Caller wiring and registration hand-over remain separate."
 is_seam_ticket: false
+delivers:
+  - "AC4"
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -24,6 +26,11 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the disk hygiene overlay pointer wins over ordered roots and invalid overlays fail; lab-fill overlay mappings are validated strictly; contracts have no bus route and the inventory records the deferred registration"
+  - id: "req-hygiene-last-run-alarm"
+    statement: "A host whose disk hygiene last run is older than the overlay bound raises an alarm."
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a disk hygiene evidence file older than the overlay bound, or missing, alarms under host:<name> and a fresh one does not -- falsifier: the fixture with two hosts idle for 2.5 days raises nothing."
 evidence_requirements:
   - kind: "tests"
     description: "AC1: selection and freshness unit tests and golden chains pass."
@@ -63,3 +70,19 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_lab_fill_selection_compute/test_overlay.py tests/nodes/node_lab_disk_hygiene_effect/test_overlay.py tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
+  - id: "dod-omn20712-hygiene-last-run-alarm"
+    description: "AC4: the hygiene-last-run-stale condition of node_lab_alarm: a host whose disk hygiene evidence file is older than the overlay bound (or missing) alarms under host:<name>, a fresh one does not, an unreachable host is INDETERMINATE, and the host source reads the file mtime and the host's own clock through the overlay's argv prefix. It binds no acceptance criterion of the ticket."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_hygiene_last_run_stale.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+    binds_ac: ["AC4"]
+  - id: "dod-omn20712-integration-proof"
+    description: "On a lab host, at the pushed sha, the hygiene last-run condition tests run through the lab work unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20712 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_hygiene_last_run_stale.py -q --no-cov'
+        cwd: "."
