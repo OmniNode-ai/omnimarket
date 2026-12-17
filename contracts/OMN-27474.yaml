@@ -26,7 +26,7 @@ requirements:
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
-  command: uv run pytest -q tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py tests/unit/projection/test_decisions_serve_delegation_latency_omn27474.py tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py
+  command: uv run pytest -q tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py tests/unit/projection/test_decisions_serve_delegation_latency_omn27474.py tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py tests/unit/projection/test_free_and_local_run_savings_recompute_omn27474.py
 emergency_bypass:
   enabled: false
   justification: ''
@@ -51,11 +51,11 @@ dod_evidence:
     check_value: uv run pytest -q tests/unit/projection/test_decisions_serve_delegation_latency_omn27474.py
     cwd: .
 - id: dod-omn27474-ac7-three-readings-agree
-  description: 'AC7: the three readings agree on each free and local case, the views name the registry free_local tiers, and removing a view''s free clause parts them.'
+  description: 'AC7: the three readings agree on each free and local case, the views name the registry free_local tiers, removing a view''s free clause parts them, and a store written before the rule gets each free and local run''s own saving on its next open.'
   source: manual
   binds_ac:
   - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run pytest -q tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py
+    check_value: uv run pytest -q tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py tests/unit/projection/test_free_and_local_run_savings_recompute_omn27474.py
     cwd: .

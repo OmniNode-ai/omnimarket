@@ -54,6 +54,11 @@ def _runs(count: int) -> list[dict[str, object]]:
         "tokens_output": 340,
         "cost_usd": None,
         "terminal_failure_cause": None,
+        # OMN-27474: the route columns the per-run saving reads; a metered route, so the
+        # unpriced kinds above stay unpriced.
+        "routed_model": None,
+        "cost_tier_name": "cheap_cloud",
+        "cost_tier_type": "",
     }
     return [
         {**base, **kinds[at % len(kinds)], "correlation_id": f"run-{at}"}

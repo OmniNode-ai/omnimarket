@@ -36,6 +36,13 @@ RUN_SAVINGS_INPUT_COLUMNS: Final[tuple[str, ...]] = (
     "tokens_output",
     "cost_usd",
     "terminal_failure_cause",
+    # OMN-27474 (operator rulings 2026-12-17, "yes free = $0" and "yes local models also
+    # $0"): priced_spend reads the route and the answering model to tell a free or local
+    # run. Each is a delegation_events column in Postgres (migrations 0018, 0052) and in
+    # every local store; a store without one is read without it.
+    "routed_model",
+    "cost_tier_name",
+    "cost_tier_type",
 )
 RUN_SAVINGS_DERIVED_COLUMNS: Final[tuple[str, ...]] = (
     "modelled_savings_usd",
