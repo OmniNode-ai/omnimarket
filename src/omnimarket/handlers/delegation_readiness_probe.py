@@ -73,6 +73,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
+    forget_endpoint_health,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
@@ -447,6 +448,8 @@ def run_leg(
     # OMN-23371: refuse at the sender a tenant the registry mirror cannot resolve.
     require_tenant_mirrored(SqliteDatabaseAdapter(db_path), probe_wire_tenant_id())
     urls = transport.endpoints(leg)
+    # OMN-27706: the endpoints are fresh; a verdict cached for a reused loopback port belongs to an earlier leg's rung.
+    forget_endpoint_health(urls.values())
     ladder = ModelProbeLadderCredentialed(
         rungs=tuple(
             ModelProbeRungCredentialed(
