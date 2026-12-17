@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27751"
 title: "The silent-failure alarm raises each lab-wide condition from one host, keeps one episode at its edge, records a job-exit episode before it dispatches and stamps each class with a ticket a lane can claim"
-summary: "Binds AC1 to AC5: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, no umbrella ticket stamped, handler ratchet held. AC6 (the lab run on two hosts and the Mac) is not claimed here."
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+summary: "Binds AC1 to AC4: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, no umbrella ticket stamped. AC5 is carried by the handler DI ratchet CI job and the diff stat in the pull request body, and AC6 (the lab run on two hosts and the Mac) is not claimed here."
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,14 +36,6 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -n 0 --no-cov -p no:cacheprovider"
-        cwd: "."
-  - id: "dod-omn27751-handler-ratchet"
-    description: "Binds AC5: the handler DI gate wiring test passes with the baseline count unchanged."
-    source: "manual"
-    binds_ac: ["AC5"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_handler_di_gate_wiring_omn27602.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27751-deploy-probe"
     description: "Deploy probe: the alarm's sender helper at the checked-out commit carries the derived sender, which the merge base does not."
