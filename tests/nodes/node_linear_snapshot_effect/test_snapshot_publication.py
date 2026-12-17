@@ -6,15 +6,29 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import timedelta
 from pathlib import Path
 from threading import Thread
 from typing import Any
 
 import pytest
+import yaml
 
+from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    contract_prerequisite,
+)
 from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
     handler_linear_snapshot as writer,
+)
+from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers.deploy_gate_probe_check import (
+    check_deploy_gate_probe,
+)
+from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers.handler_integration_proof import (
+    check_integration_proof,
+)
+from omnimarket.nodes.node_ticket_contract_prerequisite_effect.models.model_integration_proof_request import (
+    ModelIntegrationProofRequest,
 )
 
 from .test_rate_limit_backoff import (
@@ -296,3 +310,43 @@ def test_conflicting_owners_across_pages_do_not_depend_on_page_order(
     result = run(tmp_path, post, Clock(_LATER))
     assert result.status == "stale"
     assert set(issues_in(tmp_path)) == {"OMN-1", "OMN-2"}
+
+
+def test_snapshot_lab_proof_without_user_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise the hosted checks on the actual contract without dispatching lab work."""
+    for tool in ("uv", "env"):
+        executable = shutil.which(tool)
+        assert executable is not None
+        (tmp_path / tool).symlink_to(executable)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert shutil.which("onex") is None
+
+    ticket = "OMN-27807"
+    path = Path(__file__).resolve().parents[3] / "contracts" / f"{ticket}.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert contract_prerequisite(ticket, text) is None
+    request = ModelIntegrationProofRequest(
+        ticket_id=ticket,
+        contract_text=text,
+        changed_paths=(
+            "src/omnimarket/nodes/node_linear_snapshot_effect/handlers/handler_linear_snapshot.py",
+        ),
+    )
+    proof = check_integration_proof(request)
+    assert proof.proof_item_ids == ("dod-omn27807-integration-proof",)
+    assert check_deploy_gate_probe(request).passed
+
+    # Keep the lab arguments identical and remove only the launcher.
+    doc = yaml.safe_load(text)
+    item = next(i for i in doc["dod_evidence"] if i["id"] in proof.proof_item_ids)
+    check = item["checks"][0]
+    prefix, command, args = check["check_value"].partition("onex lab-work run")
+    assert prefix
+    assert command
+    check["check_value"] = command + args
+    error = contract_prerequisite(ticket, yaml.safe_dump(doc))
+    assert error
+    assert "INVALID_CHECK_VALUE_NOT_A_COMMAND" in error
+    assert "'onex'" in error

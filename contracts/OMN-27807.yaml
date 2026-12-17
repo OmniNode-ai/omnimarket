@@ -60,6 +60,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: "uv run --frozen pytest tests/nodes/node_linear_snapshot_effect -q --no-cov"
         cwd: "."
+  - id: "dod-omn27807-hosted-launcher"
+    description: >-
+      Verify that a hosted runner without the operator CLI on PATH accepts
+      the Linear lab proof and rejects the former bare launcher.
+    source: manual
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/nodes/node_linear_snapshot_effect/test_snapshot_publication.py::test_snapshot_lab_proof_without_user_shim
+          -q --no-cov
+        cwd: "."
   - id: "dod-omn27807-integration-proof"
     description: >-
       Require a successful lab receipt for the exact pushed head and a host
@@ -70,6 +82,8 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 OMNIBASE_PATH="${OMNI_HOME:?}"
+          PATH="${OMNI_HOME:?}/omnibase_infra/scripts:$PATH"
           onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
           --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27807 --kind test --timeout 540 --
           uv run --frozen pytest tests/nodes/node_linear_snapshot_effect -q --no-cov --color=no
