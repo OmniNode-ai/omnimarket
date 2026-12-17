@@ -826,6 +826,14 @@ db_io:
       migration: src/omnimarket/nodes/node_merge_state_projection/migrations/0001_create_merge_state_transitions.sql
       access: read_write
       role: merge_state_projection_table
+    # Declared ahead of the node that ships it: omnibase_infra vendors this
+    # migration first, and its application gate needs one owner here.
+    - name: agent_messages
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+      access: read_write
+      role: agent_messages_projection_table
     - name: gate_activity
       database_ref: application
       schema: omninode_internal
@@ -1401,6 +1409,13 @@ database_objects:
     domain: OMNINODE_INTERNAL
     owner_declaration: service:omnimarket_projection_migration_runner
     writers: []
+  - name: agent_messages_projection_cursor_seq
+    kind: sequence
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    writers: []
   - name: gate_activity_id_seq
     kind: sequence
     database_ref: application
@@ -1812,6 +1827,46 @@ relation_evidence:
       Rows name Kafka consumer groups and topics — platform operational facts,
       no customer-owned data, so the counter columns are deliberately nullable
       to keep an unobserved window distinguishable from an idle one (OMN-16777).
+  - name: agent_messages
+    kind: table
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    producer: src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+    readers: []
+    writers: []
+    authoritative_sources: [src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql]
+    dependent_objects: [agent_message_board, agent_messages_projection_cursor_seq]
+    keys:
+      - PRIMARY KEY (source_partition, source_offset)
+    foreign_keys: []
+    indexes:
+      - idx_agent_messages_sent_at
+      - idx_agent_messages_thread
+      - idx_agent_messages_projected_at
+    partitioning: none
+    grants: []
+    dsn_consumers: [OMNIDASH_ANALYTICS_DB_URL]
+    classification_evidence: >-
+      one row per record of the agent message topic (a message, or the counted
+      trace of a record that could not be read); platform coordination between
+      agents, no customer-owned data. Declared ahead of its vendoring.
+  - name: agent_message_board
+    kind: view
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    producer: src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+    readers: []
+    writers: []
+    authoritative_sources:
+      - src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+    classification_evidence: >-
+      read view over agent_messages that hides retracted messages and counts
+      distinct upvotes; platform coordination data. Declared ahead of its
+      vendoring for the same reason as its table.
   - name: topic_produce_windows
     kind: table
     database_ref: application

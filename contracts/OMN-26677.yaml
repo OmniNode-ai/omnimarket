@@ -1,0 +1,32 @@
+schema_version: 1.0.0
+ticket_id: OMN-26677
+title: The omnimarket application relation manifest owns agent_messages, agent_message_board and agent_messages_projection_cursor_seq
+summary: omnibase_infra vendors the agent_messages migration ahead of omnimarket, and its Application Database Domain Enforcement gate reads scripts/application-relation-ownership.yaml for one owner of each object the migration creates.
+is_seam_ticket: false
+delivers: [AC1]
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26677-ownership
+  statement: Every relation the agent_messages migration creates has exactly one owner in the omnimarket application relation manifest.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the manifest declares agent_messages, agent_message_board and agent_messages_projection_cursor_seq once each under the migration runner -- falsifier: uv run pytest on the ownership test fails when any declaration is removed or declared twice'
+evidence_requirements:
+- kind: tests
+  description: The agent_messages ownership declaration test passes at the pushed head.
+  command: uv run pytest tests/test_omn26677_agent_messages_ownership_declared.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26677-ac1
+  description: 'AC1: the manifest declares the agent_messages table, the agent_message_board view and the cursor sequence once each.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26677_agent_messages_ownership_declared.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
