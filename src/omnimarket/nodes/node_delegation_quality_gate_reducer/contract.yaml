@@ -85,8 +85,11 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnibase-infra.quality-gate-result.v1"
     failure: "onex.evt.omnibase-infra.quality-gate-result-failed.v1"
+  external_trigger: "The local delegation dispatch port calls the gate handler in process on every attempt, and the delegation orchestrator publishes ModelQualityGateIntent for it."
+  callers:
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
   on_demand:
-    command: uv run onex run-node node_delegation_quality_gate_reducer --input <request.json>, which judges one delegated answer and prints the quality gate verdict
+    command: uv run onex delegate "<prompt>" --task-type <class> --ticket <OMN-n> --json
     owner: OmniNode Platform Team
 # Maps the handler's returned model to its publish topic so the runtime
 # dispatch-result applier routes ModelQualityGateResult to quality-gate-result.v1.
