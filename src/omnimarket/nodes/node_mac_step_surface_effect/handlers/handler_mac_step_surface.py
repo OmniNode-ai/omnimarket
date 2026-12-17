@@ -20,6 +20,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from omnimarket.models.lab_fill_mac_step import (
+    ModelLabFillMacStepRequest,
+)
 from omnimarket.models.mac_step.model_mac_step import ModelMacStepRequest
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
@@ -33,9 +36,6 @@ from omnimarket.nodes.node_lab_fill_effect.handlers.helpers_lab_fill_effect impo
 )
 from omnimarket.nodes.node_lab_fill_effect.handlers.helpers_lab_fill_mac_step import (
     record_mac_step,
-)
-from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_mac_step import (
-    ModelLabFillMacStepRequest,
 )
 from omnimarket.nodes.node_lab_fill_effect.protocols import (
     ProtocolLabFillClock,
