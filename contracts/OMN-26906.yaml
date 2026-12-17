@@ -5,6 +5,8 @@ summary: The closer's candidate source reads the dev lane's lab-pass receipts th
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC3
 requirements:
 - id: req-omn26906-receipts
   statement: Each proof request the closer builds for a merged ticket carries the passing lab-pass receipts of the running dev build.
