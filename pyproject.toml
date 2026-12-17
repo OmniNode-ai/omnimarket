@@ -373,6 +373,7 @@ cloud_key = "omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud:CheckClo
 node_ab_compare_orchestrator = "omnimarket.nodes.node_ab_compare_orchestrator"
 node_ab_compare_reducer = "omnimarket.nodes.node_ab_compare_reducer"
 node_ab_inference_effect = "omnimarket.nodes.node_ab_inference_effect"
+node_active_work_binding_compute = "omnimarket.nodes.node_active_work_binding_compute"
 node_adoption_recovery_effect = "omnimarket.nodes.node_adoption_recovery_effect"
 node_adr_canary_orchestrator = "omnimarket.nodes.node_adr_canary_orchestrator"
 node_adr_decision_extraction_llm_effect = "omnimarket.nodes.node_adr_decision_extraction_llm_effect"

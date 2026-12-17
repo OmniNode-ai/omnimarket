@@ -1,0 +1,77 @@
+schema_version: 1.0.0
+ticket_id: OMN-27724
+title: A tracker row whose next step names a change but binds no queue line, open pull request or ticket is listed by one check the hourly refresh must pass
+summary: This pull request adds node_active_work_binding_compute, a pure check over the tracker's parsed rows that lists every open row whose next step names a change and binds no queue line with an open CLAIM, open pull request or ticket whose criteria quote the sentence, with a command that prints one line per unbound row and exits 1. It does not install the check on any host and does not carry AC4.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+requirements:
+- id: req-omn27724-binding-check
+  statement: An open tracker row whose next step names a change is listed unless it binds a queue line with an open CLAIM, an open pull request or a ticket whose criteria quote the sentence.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the eight recorded rows list A77, A78, A127, A166, A170, A198 and A217 as unbound and A161 as bound -- falsifier: the recorded_rows_unbound test fails at the merge base, where the node does not exist'
+  - id: AC2
+    statement: 'AC2: a DONE or STANDING row, an ask to a named person, and a next cell naming a queue line with a CLAIM, an open pull request or a ticket whose criteria quote the sentence are bound -- falsifier: the bound_kinds_pass test fails at the merge base, where the node does not exist'
+  - id: AC3
+    statement: 'AC3: the command exits 1 and prints one line per unbound row, and exits 0 when none is -- falsifier: the exit_code_lists_rows test fails at the merge base, where the node does not exist'
+evidence_requirements:
+- kind: tests
+  description: The active-work binding tests pass at the pushed head.
+  command: uv run pytest tests/nodes/node_active_work_binding_compute -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27724-ac1-recorded-rows-unbound
+  description: 'AC1: the eight recorded rows list seven unbound and A161 bound by the open CLAIM passed in.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_active_work_binding_compute -q -n 0 --no-cov -p no:cacheprovider -k recorded_rows_unbound
+    cwd: .
+- id: dod-omn27724-ac2-bound-kinds-pass
+  description: 'AC2: the bound kinds pass.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_active_work_binding_compute -q -n 0 --no-cov -p no:cacheprovider -k bound_kinds_pass
+    cwd: .
+- id: dod-omn27724-ac3-exit-code-lists-rows
+  description: 'AC3: the command exits 1 listing one line per unbound row and exits 0 when none is.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_active_work_binding_compute -q -n 0 --no-cov -p no:cacheprovider -k exit_code_lists_rows
+    cwd: .
+- id: dod-omn27724-hosted-deploy-probe
+  description: 'Deploy scope: the pushed head carries the binding check handler, read from GitHub at the checked-out revision so the hosted runner can run it.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_active_work_binding_compute/handlers/handler_active_work_binding.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class HandlerActiveWorkBinding" >/dev/null'
+    cwd: .
+- id: dod-omn27724-integration-proof
+  description: 'AC1: the node runs through the onex CLI over a request with one row bound by an open CLAIM and one unbound, and lists only the unbound row.'
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: uv run --frozen onex node node_active_work_binding_compute --input tests/fixtures/active_work_binding_unbound_omn27724.json --state-root .onex_state/active-work-binding
+    cwd: .
+  - check_type: command
+    check_value: 'grep -F ''"row_id": "A78"'' .onex_state/active-work-binding/workflow_result.json'
+    cwd: .
