@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27729"
+title: "The dashboard seven day overview answers three reads in under two seconds"
+summary: >-
+  The seven day windowed read of every freshness_column exposure is timed on real PostgreSQL. A text freshness column read
+  over two seconds on the fixture; a lexical prefilter now runs before its range-checked cast and the advisory undated-row
+  count carries a time budget.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27729-window-read-time"
+    statement: >-
+      The seven day windowed read answers inside the two second goal on every exposure that declares a freshness_column.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the seven day windowed read of the dashboard overview is timed per exposure with a test written first that is red at the merge base when one read exceeds 2 s on the fixture -- falsifier: uv run pytest on the new timing test at the merge base passes"
+      - id: "AC2"
+        statement: "AC2: any exposure over 2 s on the fixture gets a fix with its test, and the read count per page load is stated in the pull request body -- falsifier: uv run pytest on the new per exposure timing test fails when one exposure reads over 2 s"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27729-per-exposure-timing"
+    description: >-
+      Requires the 7d windowed query of the metering_summary exposure (text freshness column) to bound the column
+      lexically before its range-checked cast; the merge base query carries no such bound. The wall-clock read on 60000
+      seeded rows (7.08 s at the merge base) is the local integration proof below.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest -q --no-cov -p no:randomly tests/test_omn27729_window_read_timing_real_postgres.py -k prefilters_before_the_cast"
+        cwd: "."
+  - id: "dod-omn27729-count-budget"
+    description: >-
+      Runs the budget test: a 30 s undated-row count is left out of the page within the 2 s goal. At the merge base the page
+      waits for the count.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest -q --no-cov -p no:randomly tests/test_omn27729_window_read_timing_real_postgres.py -k budget"
+        cwd: "."
+  - id: "dod-omn27729-integration-proof-lab"
+    description: >-
+      Runs the per exposure 7d timing test at the pushed head on a lab host through the lab work runner. Hosted CI cannot
+      reach the lab runner, so only the local Done gate runs this unbound item.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27729 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q --no-cov -p no:randomly tests/test_omn27729_window_read_timing_real_postgres.py -k metering_summary'
+        cwd: "."
