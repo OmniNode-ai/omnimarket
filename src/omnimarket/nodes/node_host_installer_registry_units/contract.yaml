@@ -1004,6 +1004,12 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26026: the tick reads owner, channel_library, host_aliases and watching_host from the settings store. The unit named only the
+    # declared overlay root, which holds no overlay.yaml for this node, so on a lab host the tick found no store and no file and exited 3.
+    # The host's snapshot of the store is appended as the last root, as the landing bus tick and the temporal worker units do.
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       TAILSCALE_BE_CLI: "1"
