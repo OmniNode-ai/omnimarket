@@ -45,6 +45,7 @@ from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute impo
     reason_token,
     stamp_text,
 )
+from omnimarket.nodes.node_reading_writer_effect.handlers import escalation_addressee
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLandingRead,
@@ -74,8 +75,6 @@ _DEFERRED = "deferred-final-read"
 _REPLAY_CHECK_FAILED = "append-failed:replay-check-"
 #: How far back the reading rows are read that the owner escalation counts.
 _ESCALATION_WINDOW_HOURS = 24
-#: How far back a MSG with the same piece-and-reason key is looked for before another is appended.
-_ESCALATION_LOOKBACK_DAYS = 30
 #: The row type and source cell of every reading row; other handlers of this node import them.
 ROW_TYPE = _ROW_TYPE
 ROW_SOURCE_CELL = _ROW_SOURCE_CELL
@@ -327,8 +326,8 @@ class HandlerReadingWriter:
         windows, not only consecutive ones) count when they share one red reason. A piece with no producer yet
         (``no-producer:``) is left alone. The MSG is keyed by piece and reason: a key already on the ledger appends
         nothing, and the request id is fixed by the key as a second guard. The MSG carries the ``id=`` cell the
-        ledger judge requires. Returns ``""``, or ``refused:<text>`` for the first append the ledger did not take, so
-        the run can print it; a read that fails changes no outcome: the readings are the node's output.
+        ledger judge requires. Returns ``""``, or ``refused:<text>`` for each append the ledger did not take, joined by ``;``, so
+        the run can print them; a read that fails changes no outcome: the readings are the node's output.
         """
         settings = load_escalation()
         runs = int(settings["consecutive_runs"])
@@ -354,7 +353,8 @@ class HandlerReadingWriter:
             kept = by_piece.setdefault(piece, {}).get(window)
             if kept is None or row.stamp > kept[0]:
                 by_piece[piece][window] = (row.stamp, row.cells)
-        refused = ""
+        refused: list[str] = []
+        gate: str | None = None
         for piece in sorted(by_piece, key=lambda text: (len(text), text)):
             last = sorted(by_piece[piece].values(), key=lambda item: item[0])[-runs:]
             reasons = {cells.get("reason", "") for _, cells in last}
@@ -370,16 +370,15 @@ class HandlerReadingWriter:
             ):
                 continue
             key = f"piece-{piece}-{reason_token(reason)}"
-            known = self._source.read(
-                ModelLedgerQuery(
-                    since=now - timedelta(days=_ESCALATION_LOOKBACK_DAYS),
-                    until=now + timedelta(seconds=1),
-                    row_type="MSG",
-                    term=f"key={key}",
-                )
-            )
-            if known.error is not None or known.rows:
+            to = settings["to"]
+            if escalation_addressee.key_already_sent(self._source.read, key, to, now):
                 continue
+            if gate is None:
+                gate = escalation_addressee.addressee_refusal(
+                    self._source.read, to, now
+                )
+            if gate:
+                return gate
             number = int(piece) if piece.isdigit() else None
             name = (
                 self._overlay.spec(number).name
@@ -389,18 +388,18 @@ class HandlerReadingWriter:
             verdict = last[-1][1].get("verdict", "")
             msg = (
                 f"{stamp_text(now)} | MSG | from={publish.lane} | "
-                f"id={stamp_text(now)}-{publish.lane} | to={settings['to']} | "
+                f"id={stamp_text(now)}-{publish.lane} | to={to} | "
                 f"ticket={settings['ticket']} | piece={piece} | key={key} | "
                 + _clean(
                     f"piece {piece} ({name}) read {verdict} on the one reason {reason} "
                     f"in its last {runs} readings and has no owner: take it as owned work"
                 )
             )
-            request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"unowned-reading|{key}"))
+            request_id = escalation_addressee.escalation_request_id(key, to)
             outcome = self._appender.append(msg + "\n", request_id)
-            if not outcome.ok and not refused:
-                refused = f"refused:{_clean(outcome.message or outcome.status)}"
-        return refused
+            if not outcome.ok:
+                refused.append(f"refused:{_clean(outcome.message or outcome.status)}")
+        return ";".join(refused)
 
     def _retry_failed(
         self,

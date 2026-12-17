@@ -80,6 +80,7 @@ from omnimarket.handlers.projection_window_instant import (
     log_undated_rows,
     undated_rows_sql,
     window_instant_sql,
+    window_where_clauses,
 )
 from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.tenant_isolation import TENANT_GUC
@@ -280,12 +281,10 @@ def build_window_query(
                 status_code=422,
             )
         params.append(float(window_seconds))
-        window_instant = window_instant_sql(
-            quote_identifier(window_column), window_type
-        )
-        where.append(
-            f"{window_instant} >= "
-            f"now() - (${len(params)}::double precision * interval '1 second')"
+        quoted = quote_identifier(window_column)
+        window_instant = window_instant_sql(quoted, window_type)
+        where.extend(
+            window_where_clauses(window_instant, quoted, window_type, len(params))
         )
     newest_by_recency = False
     hidden = False

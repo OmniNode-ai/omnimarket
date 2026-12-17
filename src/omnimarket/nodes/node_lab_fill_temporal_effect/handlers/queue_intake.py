@@ -21,8 +21,10 @@ malformed-line path, with no slot of the run taken.
 
 from __future__ import annotations
 
+import hashlib
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from omnimarket.models.model_brief_prerequisites import (
@@ -188,3 +190,197 @@ def read_at(brief: str) -> str | None:
     """The brief's own ``Read at:`` time, or None when it states none."""
     found = READ_AT_RE.search(_unfenced(brief))
     return found.group(1) if found else None
+
+
+PARK_WINDOW = timedelta(hours=24)
+_SITE_LINE = re.compile(
+    r"^[ \t]*(?P<kind>fix-site|creates):[ \t]*`?(?P<repo>[^@\s`]+)@(?P<base>[^:\s`]+):(?P<path>[^\s`]+)`?[ \t]*$",
+    re.MULTILINE,
+)
+_KIND_ANALYSIS = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
+#: A lab host token (a short host id, a private address, a bare ``.2nn`` suffix) or a lab node package name.
+_LAB_NAME = re.compile(
+    r"\bh\d{3}\b|\bnode_lab_\w+|(?<![\w.])(?:10|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b|(?<!\d)\.20\d\b"
+)
+#: A path under a user home directory or a scratch tree: it names a file on the machine that built the line.
+_MAC_PATH = re.compile(
+    r"/(?:Users|home)/[^\s/]+/|(?<![\w.])~/|\$HOME\b|/(?:[\w.-]+/)*[\w.-]*scratch[\w.-]*/|/var/folders/"
+)
+_ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
+_PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
+
+
+def park_key(ticket: str, pr: str, brief: str) -> str:
+    """The key a refused row is parked under: a sha1 of its ticket, pull request and brief, never of its line name, so a
+    rename keeps the park and an edited brief is a new key."""
+    return hashlib.sha1("\0".join((ticket, pr, brief)).encode()).hexdigest()
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _in_tree(tree: Collection[str], path: str, *, parent_only: bool) -> bool:
+    if not parent_only:
+        return path in tree
+    parent = path.rpartition("/")[0]
+    return not parent or any(item.startswith(parent + "/") for item in tree)
+
+
+def _site_refusals(
+    brief: str, base_tree: Callable[[str, str], Collection[str]]
+) -> list[str]:
+    if _KIND_ANALYSIS.search(brief):
+        return []
+    sites = list(_SITE_LINE.finditer(brief))
+    for found in sites:
+        tree = base_tree(found["repo"], found["base"])
+        if _in_tree(tree, found["path"], parent_only=found["kind"] == "creates"):
+            return []
+    named = ", ".join(f"{m['repo']}@{m['base']}:{m['path']}" for m in sites)
+    return [
+        "SITE-UNDECLARED: "
+        + (
+            f"no declared site exists at its base ({named})"
+            if sites
+            else "the brief declares no site"
+        )
+        + "; fix: carry a `fix-site: <repo>@<base>:<path>` or `creates: <repo>@<base>:<path>` line naming a file "
+        "that exists at the base, or `kind: analysis` for a read-only lane"
+    ]
+
+
+def _criteria_refusals(
+    ticket: str, brief: str, live_criteria: Collection[str]
+) -> list[str]:
+    if _KIND_ANALYSIS.search(brief):
+        return []
+    if not live_criteria:
+        return [
+            f"NEEDS-CRITERIA: the live criteria of {ticket} were not supplied; fix: read the ticket before building the row"
+        ]
+    live = {_norm(item) for item in live_criteria}
+    lines = [line.strip() for line in brief.splitlines()]
+    quoted: list[str] = []
+    for index, line in enumerate(lines):
+        if line == f"ticket-criteria: {ticket}":
+            for follow in lines[index + 1 :]:
+                if not follow.startswith(">"):
+                    break
+                quoted.append(_norm(follow[1:]))
+            break
+    if not quoted or any(item not in live for item in quoted):
+        return [
+            f"CRITERIA-UNQUOTED: the brief carries no `ticket-criteria: {ticket}` block whose `>` lines each equal a "
+            "live criterion; fix: copy the criteria from the live ticket"
+        ]
+    return []
+
+
+def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list[str]:
+    out: list[str] = []
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(">"):
+            continue
+        public = repo in public_repos and not text.startswith(_PUBLIC_EXEMPT)
+        if public and (found := _LAB_NAME.search(text)):
+            out.append(
+                f"PUBLIC-LAB: line {number} names a lab host or node ({found.group(0)}) in a public repository; "
+                "fix: say it in a fix-site, creates, Evidence or quote line, or leave it out"
+            )
+        if found := _MAC_PATH.search(text):
+            out.append(
+                f"MAC-BOUND: line {number} names a path on the launching machine ({found.group(0)}); "
+                "fix: inline the content into the brief"
+            )
+    return out
+
+
+def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool:
+    when = parked.get(key)
+    if when is None:
+        return False
+    stamp = datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(UTC)
+    current = datetime.fromisoformat(now.replace("Z", "+00:00")).astimezone(UTC)
+    return current - PARK_WINDOW <= stamp <= current
+
+
+def row_verdict(
+    ticket: str,
+    repo: str,
+    pr: str,
+    brief: str,
+    *,
+    live_criteria: Collection[str],
+    base_tree: Callable[[str, str], Collection[str]],
+    public_repos: Collection[str],
+    parked: Mapping[str, str],
+    now: str,
+    kept_out: KeptOut | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Every refusal of one line, none when it may be sent; the caller passes the tree, criteria, parks and clock.
+
+    A row parked within 24 hours of ``now`` and still refused answers one ``PARKED <reason>``."""
+    refusals = [
+        *intake_problems(ticket, pr, brief, kept_out=kept_out, environ=environ),
+        *_site_refusals(brief, base_tree),
+        *_criteria_refusals(ticket, brief, live_criteria),
+        *_text_refusals(brief, repo, public_repos),
+    ]
+    if refusals and _parked_within_window(parked, park_key(ticket, pr, brief), now):
+        return (f"PARKED {'; '.join(refusals)}",)
+    return tuple(refusals)
+
+
+def batch_verdicts(
+    rows: Sequence[Sequence[str]],
+    *,
+    live_criteria: Collection[str],
+    base_tree: Callable[[str, str], Collection[str]],
+    public_repos: Collection[str],
+    parked: Mapping[str, str],
+    now: str,
+    kept_out: KeptOut | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Exactly one ``(name, refusals)`` pair per input row, in order: a short row, a blank name, a comment and a repeated
+    name each get a refusal of their own, so no taken name ends without a verdict."""
+    out: list[tuple[str, tuple[str, ...]]] = []
+    seen: set[str] = set()
+    for cells in rows:
+        name = cells[0].strip() if cells else ""
+        if name.startswith("#"):
+            out.append((name, ("COMMENT-LINE a comment is not a queue line",)))
+        elif len(cells) < len(_ROW_CELLS):
+            out.append(
+                (name, (f"SHORT-ROW {len(cells)} cells, not {len(_ROW_CELLS)}",))
+            )
+        elif not name:
+            out.append((name, ("BLANK-NAME the line carries no name",)))
+        elif name in seen:
+            out.append((name, (f"DUPLICATE {name}",)))
+        else:
+            ticket, repo, _host, pr = (c.strip() for c in cells[1:5])
+            out.append(
+                (
+                    name,
+                    row_verdict(
+                        ticket,
+                        repo,
+                        pr,
+                        cells[5].replace("\\n", "\n"),
+                        live_criteria=live_criteria,
+                        base_tree=base_tree,
+                        public_repos=public_repos,
+                        parked=parked,
+                        now=now,
+                        kept_out=kept_out,
+                        environ=environ,
+                    ),
+                )
+            )
+        if name:
+            seen.add(name)
+    return out

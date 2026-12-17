@@ -44,3 +44,12 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27653 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_test_selector_nightly_sender_scheduled_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27653-trigger-check-vs-dev"
+    description: >-
+      The node trigger declaration check run against the current dev tip as its base refuses no node. The pull request
+      head carries dev, so the check sees only the nodes this change touches. It binds no acceptance criterion.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev"
+        cwd: "."
