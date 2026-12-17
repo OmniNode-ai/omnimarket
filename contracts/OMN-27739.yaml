@@ -1,0 +1,34 @@
+schema_version: 1.0.0
+ticket_id: OMN-27739
+title: Re-run a whole workflow run whose job reads in_progress after the run completed
+summary: node_ci_rerun_effect gains a rerun_run mode that re-runs the whole workflow run, allowed only when the run is completed and failed, or completed while one of its jobs still reads in_progress (a ghost check). omnimarket#8041 sat red 3.5 hours because run 49938409999 completed with success while its job repo-evidence / verify read in_progress, so CI Summary failed closed and no failed job existed for rerun-failed-jobs.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27739-whole-run-rerun
+  statement: A run that is completed while one of its jobs still reads in_progress, or that failed, is re-run whole by the effect node; any other run is refused before a write.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a test built from the recorded ghost facts (run 49938409999 completed/success, job 153919783604 in_progress) fails today and passes with the whole-run mode, which POSTs the run rerun endpoint -- falsifier: uv run pytest tests/test_ci_rerun_effect.py -k ghost'
+  - id: AC2
+    statement: 'AC2: a test shows the whole-run mode refuses a run that is still in progress or completed with every job completed and no failure -- falsifier: uv run pytest tests/test_ci_rerun_effect.py -k refuses'
+evidence_requirements:
+- kind: tests
+  description: The node_ci_rerun_effect tests, the whole-run cases included.
+  command: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27739-ac1-ac2
+  description: The whole-run cases of the node_ci_rerun_effect tests pass; each fails on the base revision, which has no rerun_run mode.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov
+    cwd: .
