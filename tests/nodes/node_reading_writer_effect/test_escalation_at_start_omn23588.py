@@ -37,6 +37,7 @@ from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge i
 from tests.nodes.node_reading_writer_effect.reading_support import (
     RUN_AT,
     START,
+    live_orchestrator_row,
     overlay_document,
     stamp,
 )
@@ -122,7 +123,7 @@ def _history() -> list[str]:
     Piece 6 is red on one reason in the first, third and fourth window and absent from the second, so its three
     red rows are written and not consecutive. Piece 2 is red in the same three windows on three different reasons.
     """
-    rows: list[str] = []
+    rows: list[str] = [live_orchestrator_row()]
     for index, size in enumerate(WINDOW_SIZES):
         window = START - (8 - 2 * index) * HOUR
         pieces: list[tuple[int, str, str]] = []
@@ -152,7 +153,13 @@ class _RaisingSource:
 def test_escalation_row_passes_judge_row() -> None:
     """Three consecutive red rows on the ledger: the base appends a MSG too, but one the judge refuses."""
     ledger = InMemoryLedger(
-        [_reading_row(6, START + step * HOUR, reason=STALE_6) for step in (-1, 0, 1)]
+        [
+            live_orchestrator_row(),
+            *[
+                _reading_row(6, START + step * HOUR, reason=STALE_6)
+                for step in (-1, 0, 1)
+            ],
+        ]
     )
     before = "\n".join(ledger.lines)
     result = _run_handle(ledger)

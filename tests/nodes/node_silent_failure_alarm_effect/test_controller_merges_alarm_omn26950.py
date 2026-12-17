@@ -68,21 +68,23 @@ def _options(tmp_path: Path) -> ModelSilentFailureAlarmOptions:
 
 
 def _decisions(
-    options: ModelSilentFailureAlarmOptions, rows: list[tuple[int, str, str]]
+    options: ModelSilentFailureAlarmOptions,
+    rows: list[tuple[int, str, str]] | list[tuple[int, str, str, str]],
 ) -> None:
-    """(minutes before now, outcome, detail) as kind=merge rows of the controller's decisions.jsonl."""
+    """(minutes before now, outcome, detail[, subject]) as kind=merge rows of the controller's decisions.jsonl."""
     body = "".join(
         json.dumps(
             {
                 "ts": _stamp(HOST_NOW - timedelta(minutes=ago)),
                 "kind": "merge",
-                "subject": "omnimarket#1",
-                "outcome": outcome,
-                "detail": detail,
+                "subject": row[3] if len(row) > 3 else "omnimarket#1",
+                "outcome": row[1],
+                "detail": row[2],
             }
         )
         + "\n"
-        for ago, outcome, detail in rows
+        for row in rows
+        for ago in (row[0],)
     )
     (options.controller_state_dir / "decisions.jsonl").write_text(
         body, encoding="utf-8"
@@ -117,7 +119,10 @@ def test_controller_merges_alarm_zero_merges_with_deferrals_names_the_newest_def
     assert "controller-merges" in result.alarms, result.summary
     assert "controller_merges=ZERO" in result.summary
     (row,) = [r for r in result.rows if "class=controller-merges" in r]
-    assert "merged 0 in the last 60 minutes with 2 merge decisions deferred" in row
+    assert (
+        "merged or enqueued 0 in the last 60 minutes with 1 PRs held on controller-route gates"
+        in row
+    )
     assert "goal rule unread; admission refused" in row
     assert "older detail" not in row
 
@@ -185,3 +190,59 @@ def test_controller_merges_alarm_unreadable_decisions_raise_a_typed_error(
     (options.controller_state_dir / "decisions.jsonl").mkdir()
     with pytest.raises(ControllerDecisionsUnreadableError):
         _tick(options)
+
+
+def test_controller_merges_alarm_queue_only_hour_with_pr_route_holds_is_quiet(
+    tmp_path: Path,
+) -> None:
+    """The 2026-12-16 shape: queue repos get outcome=enqueued, PR-route gates hold other PRs for ticks."""
+    options = _options(tmp_path)
+    rows: list[tuple[int, str, str, str]] = [
+        (30, "enqueued", "", "omnibase_core#7"),
+        (20, "enqueued", "", "omnibase_core#8"),
+    ]
+    for pr in range(4):
+        for tick in range(8):
+            gate = "needs-proof: no lab line" if pr < 2 else "CRITERIA_DRIFT: ac moved"
+            rows.append((tick * 5 + 1, "deferred", gate, f"omnimarket#{100 + pr}"))
+    _decisions(options, rows)
+    result = _tick(options)
+    assert "controller-merges" not in result.alarms, result.summary
+    assert "controller_merges=MERGING" in result.summary
+    assert "controller_enqueued=2 " in result.summary
+
+
+def test_controller_merges_alarm_pr_route_holds_alone_do_not_alarm(
+    tmp_path: Path,
+) -> None:
+    """Zero acted with only PR-route holds is the controller rightly holding, not a stall."""
+    options = _options(tmp_path)
+    _decisions(
+        options,
+        [
+            (5, "deferred", "needs-proof: no lab line", "omnimarket#5"),
+            (4, "deferred", "CRITERIA_DRIFT: ac moved", "omnimarket#6"),
+        ],
+    )
+    assert "controller-merges" not in _tick(options).alarms
+
+
+def test_controller_merges_alarm_criteria_check_not_run_incident_shape_alarms(
+    tmp_path: Path,
+) -> None:
+    """The 2026-12-04 shape: many rows over 3 PRs, 'criteria check not run: rc=3', nothing acted."""
+    options = _options(tmp_path)
+    rows = [
+        (tick * 2 + 1, "deferred", "criteria check not run: rc=3", f"omnimarket#{n}")
+        for n in (1, 2, 3)
+        for tick in range(10)
+    ]
+    rows.append((1, "deferred", "needs-proof: no lab line", "omnimarket#9"))
+    _decisions(options, rows)
+    result = _tick(options)
+    assert "controller-merges" in result.alarms, result.summary
+    (row,) = [r for r in result.rows if "class=controller-merges" in r]
+    assert "merged or enqueued 0 in the last 60 minutes" in row
+    assert "3 PRs held on controller-route gates" in row
+    assert "criteria check not run x3" in row
+    assert "needs-proof" not in row

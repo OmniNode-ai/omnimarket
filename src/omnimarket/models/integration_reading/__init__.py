@@ -15,6 +15,13 @@ from omnimarket.models.integration_reading.model_integration_reading import (
     ModelIntegrationReading,
     ModelIntegrationReadingBatch,
 )
+from omnimarket.models.integration_reading.model_smoke_exercise import (
+    EnumSmokeExerciseOutcome,
+    ModelSmokeExerciseChange,
+    ModelSmokeExerciseRequest,
+    ModelSmokeExerciseResult,
+    ModelSmokeExerciseRow,
+)
 from omnimarket.models.integration_reading.model_smoke_trigger import (
     ModelSmokeTriggerRequest,
     ModelSmokeTriggerResult,
@@ -30,6 +37,7 @@ __all__ = [
     "UNINTEGRATED_STATES",
     "EnumIntegrationGapClass",
     "EnumIntegrationState",
+    "EnumSmokeExerciseOutcome",
     "ModelIntegrationCounts",
     "ModelIntegrationGroup",
     "ModelIntegrationOldest",
@@ -37,6 +45,10 @@ __all__ = [
     "ModelIntegrationPublishCommand",
     "ModelIntegrationReading",
     "ModelIntegrationReadingBatch",
+    "ModelSmokeExerciseChange",
+    "ModelSmokeExerciseRequest",
+    "ModelSmokeExerciseResult",
+    "ModelSmokeExerciseRow",
     "ModelSmokeTriggerRequest",
     "ModelSmokeTriggerResult",
     "ModelTriggerLine",

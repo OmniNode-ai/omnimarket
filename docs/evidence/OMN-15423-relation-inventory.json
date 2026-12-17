@@ -4,6 +4,13 @@
       "authoritative_sources": [],
       "current_database": "omnidash_analytics",
       "kind": "table",
+      "name": "agent_messages",
+      "reason": "no authoritative CREATE TABLE migration found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
       "name": "branch_deploy_state",
       "reason": "no authoritative CREATE TABLE migration found"
     },
@@ -139,7 +146,7 @@
     "extension": 1,
     "function": 16,
     "sequence": 44,
-    "table": 168,
+    "table": 169,
     "view": 12
   },
   "relations": [
@@ -2979,6 +2986,49 @@
     },
     {
       "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "agent_messages",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
         "node_projection_routing_decision"
       ],
       "authoritative_sources": [
@@ -5240,6 +5290,7 @@
         "node_delegation_events_defect_scan_scheduled_effect",
         "node_factory_floor_publish_effect",
         "node_hook_delegate_effect",
+        "node_lab_rollout_scheduled_effect",
         "node_lab_secret_store_override_effect",
         "node_llm_delegation_call_effect",
         "node_local_dashboard_serve_effect",
@@ -9967,6 +10018,7 @@
         "node_pr_state_read_effect",
         "node_reading_writer_effect",
         "node_remote_lane_prepare_compute",
+        "node_sprint_closer_effect",
         "node_wip_admission_compute"
       ],
       "target_schema": "omninode_internal",
@@ -13217,7 +13269,7 @@
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
     "source_created_tables": 153,
-    "source_declared_tables": 168
+    "source_declared_tables": 169
   },
   "runtime_evidence": {
     "dsn_key_provenance": {

@@ -30,7 +30,9 @@ from omnimarket.github_landing.github_landing_requests import (
     git_commit_request,
     git_ref_request,
     rerun_failed_jobs_request,
+    run_jobs_request,
     split_repository,
+    workflow_run_request,
 )
 from omnimarket.github_landing.github_landing_transport import (
     GithubLandingTransportError,
@@ -50,6 +52,14 @@ from omnimarket.nodes.node_merge_sweep_triage_orchestrator.models.model_triage_r
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+
+
+def _rerun_run_request(repository: str, run_id: int) -> ModelGithubHttpRequest:
+    """POST re-run of a whole workflow run, every job, as a new attempt."""
+    owner, name = split_repository(repository)
+    return ModelGithubHttpRequest(
+        method="POST", path=f"/repos/{owner}/{name}/actions/runs/{run_id}/rerun"
+    )
 
 
 class HandlerCiRerunEffect:
@@ -95,6 +105,13 @@ class HandlerCiRerunEffect:
                     request.head_sha,
                     request.pr_number,
                     token,
+                )
+        elif request.retrigger_mode == "rerun_run":
+            if not request.run_id_github:
+                triggered, error = False, "rerun_run requires run_id_github"
+            else:
+                triggered, error = await asyncio.to_thread(
+                    self._rerun_run_sync, request.run_id_github, request.repo, token
                 )
         else:
             if not request.run_id_github:
@@ -160,6 +177,39 @@ class HandlerCiRerunEffect:
             response = transport.send_sync(
                 rerun_failed_jobs_request(repo, int(run_id_github))
             )
+        except GithubLandingTransportError as exc:
+            return False, str(exc)
+        if 200 <= response.status < 300:
+            return True, None
+        return False, response.message()
+
+    def _rerun_run_sync(
+        self, run_id_github: str, repo: str, token: str
+    ) -> tuple[bool, str | None]:
+        """Re-run a whole run, only when it failed or holds a ghost job (OMN-27739).
+
+        A ghost is a run that is completed while one of its jobs still reads
+        in_progress: the check never resolves and no failed job exists for
+        rerun-failed-jobs. A run still in progress, or one that finished clean,
+        is refused before any write.
+        """
+        try:
+            split_repository(repo)
+        except GithubLandingRequestError:
+            return False, f"invalid repo slug: {repo!r}"
+        if not run_id_github.isdigit() or int(run_id_github) <= 0:
+            return False, f"invalid run id: {run_id_github!r}"
+        run_id = int(run_id_github)
+        transport = UrllibGithubLandingTransport(SecretStr(token))
+        try:
+            run = self._api_json(transport, workflow_run_request(repo, run_id))
+            jobs_body = self._api_json(transport, run_jobs_request(repo, run_id))
+            refusal = whole_run_rerun_refusal(run, jobs_body.get("jobs"))
+            if refusal is not None:
+                return False, refusal
+            response = transport.send_sync(_rerun_run_request(repo, run_id))
+        except _GithubCallError as exc:
+            return False, str(exc)
         except GithubLandingTransportError as exc:
             return False, str(exc)
         if 200 <= response.status < 300:
@@ -265,6 +315,39 @@ class HandlerCiRerunEffect:
         if not 200 <= response.status < 300:
             raise _GithubCallError(response.message())
         return dict(response.body or {})
+
+
+_FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
+_UNFINISHED_JOB_STATUSES = frozenset({"in_progress", "queued", "waiting", "pending"})
+
+
+def whole_run_rerun_refusal(run: dict[str, object], jobs: object) -> str | None:
+    """Why a whole-run re-run is refused, or None when it is allowed (OMN-27739).
+
+    Allowed only for a completed run that failed, or that is completed while a
+    job of its latest attempt still reads unfinished (a ghost).
+    """
+    if run.get("status") != "completed":
+        return f"run is not completed (status={run.get('status')!r}); not re-run"
+    if run.get("conclusion") in _FAILED_CONCLUSIONS:
+        return None
+    job_rows = (
+        [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
+    )
+    attempts = [
+        attempt for j in job_rows if isinstance(attempt := j.get("run_attempt"), int)
+    ]
+    latest = max(attempts) if attempts else None
+    if any(
+        j.get("status") in _UNFINISHED_JOB_STATUSES
+        and (latest is None or j.get("run_attempt", latest) == latest)
+        for j in job_rows
+    ):
+        return None
+    return (
+        "run is completed and neither failed nor holds a ghost job "
+        "(no job reads unfinished); not re-run"
+    )
 
 
 class _GithubCallError(RuntimeError):

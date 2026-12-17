@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Compare a host's measured state to its profile; anything undeclared or missing is drift."""
 
+from datetime import UTC, datetime, timedelta
+
 from omnimarket.handlers.handler_host_profile import (
     WATCHER_STATE_MAX_AGE_S,
     WATCHER_STATE_SYNC_SUBJECT,
@@ -19,6 +21,10 @@ from omnimarket.models.model_host_profile import (
     ModelHostProfileDeriveRequest,
 )
 from omnimarket.protocols.protocol_host_ports import ProtocolHostMeasurement
+
+SESSION_MIN_AGE = timedelta(minutes=15)
+SESSION_FIX = "restart the session or run /reload-plugins"
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class HandlerHostDriftCheck:
@@ -109,6 +115,25 @@ class HandlerHostDriftCheck:
                         kind=EnumDriftKind.OVERLAY_CLONE_DIRTY, subject=overlay.path
                     )
                 )
+        changed = seen.plugin_hooks_changed_at
+        if changed is not None:
+            now = request.now if request.now is not None else datetime.now(UTC)
+            # A session takes its hook set at start: one older than the bound that began before
+            # the tree's hooks changed never loads them (OMN-23275).
+            for session in sorted(seen.claude_sessions, key=lambda x: x.pid):
+                if (
+                    now - session.started_at > SESSION_MIN_AGE
+                    and session.started_at < changed
+                ):
+                    findings.append(
+                        ModelDriftFinding(
+                            kind=EnumDriftKind.SESSION_HOOKS_STALE,
+                            subject=(
+                                f"{session.pid} started {session.started_at.strftime(STAMP)}, "
+                                f"plugin tree changed {changed.strftime(STAMP)}: {SESSION_FIX}"
+                            ),
+                        )
+                    )
         if carries_state_sync(profile) and (
             seen.watcher_state_age_seconds is None
             or seen.watcher_state_age_seconds > WATCHER_STATE_MAX_AGE_S

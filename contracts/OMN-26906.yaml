@@ -5,6 +5,8 @@ summary: The closer's candidate source reads the dev lane's lab-pass receipts th
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC3
 requirements:
 - id: req-omn26906-receipts
   statement: Each proof request the closer builds for a merged ticket carries the passing lab-pass receipts of the running dev build.
@@ -82,4 +84,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -k hermetic -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26906-closer-by-pr-basis
+  description: The sprint closer's eligibility rule closes on a merged PR naming the ticket (basis merged_pr, decided by closer_by_pr_rules.decide), leaves an epic, a ticket with an open PR and a ticket with no merged PR with the named reason, and the live sources fill the PR facts from the PR watcher state.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_by_pr_sources.py tests/nodes/node_sprint_closer_effect/test_sprint_closer_eligibility.py -q --no-cov
     cwd: .

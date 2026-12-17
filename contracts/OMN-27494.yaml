@@ -47,3 +47,17 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27494 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_close_finished.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27494-closed-delegated-zero-reasons"
+    description: >-
+      A governed TERMINAL row with delegated=0 and an open reason (route-unavailable:none, route-unavailable:one-line,
+      not-attempted:time-box, not-attempted:the) is refused by the bus-side row grammar, a closed-list reason is
+      accepted, and a machine writer (actor=script:) stays exempt. It fails at the merge base, where the grammar
+      returns after any non-empty delegation_reason. It binds AC2 because AC2 requires the closing TERMINAL to carry a closed-list reason, which this grammar now enforces; it
+      leaves the ticket's AC1 unbound, since the CORRECTION row linking the mechanism is a separate step.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/handlers/ledger_row_grammar/test_ledger_delegated_zero_reason_closed_list_omn27494.py -q --no-cov -p no:randomly"
+        cwd: "."
