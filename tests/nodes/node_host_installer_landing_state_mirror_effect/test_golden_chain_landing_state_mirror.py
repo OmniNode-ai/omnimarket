@@ -21,17 +21,17 @@ import pytest
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
 
-from omnimarket.nodes.node_landing_state_mirror_effect import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect import (
     NodeLandingStateMirrorEffect,
 )
-from omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.handlers.handler_landing_state_mirror import (
     RUNNER_PROTOCOL,
     HandlerLandingStateMirror,
 )
-from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
 )
-from omnimarket.nodes.node_landing_state_mirror_effect.runtime_landing_state_mirror import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.runtime_landing_state_mirror import (
     SOURCE_ENV,
     run_once,
 )

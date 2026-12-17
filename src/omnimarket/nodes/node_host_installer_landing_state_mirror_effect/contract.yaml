@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-name: node_landing_state_mirror_effect
+name: node_host_installer_landing_state_mirror_effect
 lifecycle: experimental
 node_type: EFFECT_GENERIC
 runtime_profiles: []
@@ -17,23 +17,23 @@ description: >-
   4 a diverged file.
 input_model:
   name: ModelLandingStateMirrorRequest
-  module: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror
+  module: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror
 output_model:
   name: ModelLandingStateMirrorResult
-  module: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror
+  module: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror
 handler:
-  module: omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror
+  module: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.handlers.handler_landing_state_mirror
   class: HandlerLandingStateMirror
-  input_model: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror.ModelLandingStateMirrorRequest
-  output_model: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror.ModelLandingStateMirrorResult
+  input_model: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror.ModelLandingStateMirrorRequest
+  output_model: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror.ModelLandingStateMirrorResult
 handler_routing:
   routing_strategy: operation_match
-  default_handler: omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror:HandlerLandingStateMirror
+  default_handler: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.handlers.handler_landing_state_mirror:HandlerLandingStateMirror
   handlers:
     - operation: mirror_landing_state
       handler:
         name: HandlerLandingStateMirror
-        module: omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror
+        module: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.handlers.handler_landing_state_mirror
 descriptor:
   node_archetype: effect
   purity: effectful

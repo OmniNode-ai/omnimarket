@@ -28,10 +28,8 @@ from tests.nodes.node_host_installer_registry_units.test_registry_units import (
 pytestmark = pytest.mark.unit
 
 UNIT = "landing-state-mirror"
-MODULE = (
-    "omnimarket.nodes.node_landing_state_mirror_effect.runtime_landing_state_mirror"
-)
-ENTRY = "src/omnimarket/nodes/node_landing_state_mirror_effect/runtime_landing_state_mirror.py"
+MODULE = "omnimarket.nodes.node_host_installer_landing_state_mirror_effect.runtime_landing_state_mirror"
+ENTRY = "src/omnimarket/nodes/node_host_installer_landing_state_mirror_effect/runtime_landing_state_mirror.py"
 SOURCE = "lab-host:.local/state/omni/landing"
 
 

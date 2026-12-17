@@ -3,7 +3,7 @@
 """Run one landing state mirror pull from a launchd unit (OMN-27594).
 
 The host installer's ``registry_module_tick`` runs
-``python -m omnimarket.nodes.node_landing_state_mirror_effect.runtime_landing_state_mirror --omni-home <root>
+``python -m omnimarket.nodes.node_host_installer_landing_state_mirror_effect.runtime_landing_state_mirror --omni-home <root>
 --state-dir <evidence dir>`` with ``ONEX_LANDING_STATE_SOURCE`` (``<ssh host>:<directory>`` of the lab copy; no default) in
 the environment. The pull writes into ``$HOME/.local/state/omni/landing``; ``--state-dir`` is where ``last-run.json`` and
 the run lock live. ``last-run.json`` is written by every run that took the lock, with ``ok`` false and the reason when
@@ -29,13 +29,13 @@ from omnibase_core.container import ModelONEXContainer
 from omnibase_core.resolution.resolver_handler import resolve_handler
 
 from omnimarket.handlers.process_environment import process_environment
-from omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.handlers.handler_landing_state_mirror import (
     RUNNER_PROTOCOL,
     HandlerLandingStateMirror,
     Runner,
     run_command,
 )
-from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
     ModelLandingStateMirrorResult,
 )

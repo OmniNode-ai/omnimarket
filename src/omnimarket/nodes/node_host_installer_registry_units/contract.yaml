@@ -4170,7 +4170,7 @@ units:
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/friction-rollup/last-run.json
     state_directory: .onex_state/friction-rollup
-  # The landing state mirror (OMN-27594, node_landing_state_mirror_effect): the landing controller runs on a lab host, so
+  # The landing state mirror (OMN-27594, node_host_installer_landing_state_mirror_effect): the landing controller runs on a lab host, so
   # its state lives there, and the Mac readers of ~/.local/state/omni/landing (the throughput tick, queue-status, the
   # snapshot cutover, landing metrics) read a stopped copy. Every 60 s one pull makes that path equal to the lab copy
   # (state.json, ticks.jsonl, decisions.jsonl, cost.jsonl, installed-revision.json). The lab copy is the unit's declared
@@ -4193,8 +4193,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_landing_state_mirror_effect.runtime_landing_state_mirror
-    entry_file: src/omnimarket/nodes/node_landing_state_mirror_effect/runtime_landing_state_mirror.py
+    module: omnimarket.nodes.node_host_installer_landing_state_mirror_effect.runtime_landing_state_mirror
+    entry_file: src/omnimarket/nodes/node_host_installer_landing_state_mirror_effect/runtime_landing_state_mirror.py
     # The start check runs the module's own argparse help request, which runs no pull and no ssh.
     probe_argv: ["--help"]
     project_path_override:

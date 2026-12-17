@@ -29,7 +29,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
+from omnimarket.nodes.node_host_installer_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
     ModelLandingStateMirrorResult,
     ProtocolLandingStateRunner,
