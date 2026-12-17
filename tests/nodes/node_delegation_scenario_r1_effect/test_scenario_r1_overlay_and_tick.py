@@ -112,3 +112,8 @@ def test_the_tick_with_no_ledger_route_refuses_with_65(tmp_path: Path) -> None:
         json.loads((state / "last-run.json").read_text(encoding="utf-8"))["conclusion"]
         == "refused"
     )
+
+
+def test_the_overlay_reads_the_provider_key_folder() -> None:
+    overlay = load_settings_overlay(NODE_DIR / str(RUNTIME.settings_overlay_relpath))
+    assert overlay.folder == "/lab-provider-keys"
