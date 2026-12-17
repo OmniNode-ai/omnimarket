@@ -45,10 +45,13 @@ def test_no_hosted_item_binds_the_lab_only_criterion() -> None:
     assert "AC4" not in bound
 
 
-def test_ticket_criterion_text_is_kept_whole() -> None:
+def test_requirements_list_only_the_delivered_criteria() -> None:
+    """Every criterion a contract lists must be bound (tests/ci binds test), so AC4 stays off it."""
+    document = _document()
     labels = {
         criterion["id"]
-        for requirement in _document()["requirements"]
+        for requirement in document["requirements"]
         for criterion in requirement.get("acceptance", [])
     }
-    assert labels == {"AC1", "AC2", "AC3", "AC4"}
+    assert labels == set(document["delivers"])
+    assert "AC4" not in labels
