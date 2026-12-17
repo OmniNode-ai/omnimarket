@@ -278,6 +278,14 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.nodes.node_host_retention_effect.models.model_host_retention:ModelHostRetentionOverlay"
     first_document: {}
+  # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
+  # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.
+  - overlay_id: node_host_installer_net_units
+    loader_asserted: false
+    key: lab_fallback_dns_hosts
+    path: lab_fallback_dns_hosts
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_lab_fallback_dns:ModelLabFallbackDnsOverlay"
+    first_document: {}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
@@ -562,6 +570,16 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-27654: where a host's serve environment puts its temp and cache folders (TMPDIR; XDG_CACHE_HOME with UV_CACHE_DIR under it). The
+  # serve unit installer reads both from the host row, so they are set through the store and never by a hand edit of the unit.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_tmp_root
+    path: hosts/[name={name}]/lab_tmp_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_cache_root
+    path: hosts/[name={name}]/lab_cache_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-23331: the dev lane host the delegation events defect scan reads delegation_events from. A scheduled unit carries only the
   # variables set where it was installed, so the host rides in the overlay document the store holds. The store record already holds
   # the other keys of the document; this key alone is set, and an empty value is refused by the overlay model. A name, no secret.
@@ -710,6 +728,17 @@ settable_settings:
     key: tenants
     path: tenants
     document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+  # OMN-25549: the dev batch ingest door's whole overlay (claims, topics, limits, kafka, tenants) in the store. The ``tenants`` row above
+  # only edits a record that exists, and none did on lab dev: the door answered 503 not-configured because nothing could create the
+  # record. The value is the whole document, validated by the door's overlay model; the first set creates the record. The document holds
+  # the lab JWKS PUBLIC key, broker limits read from an authorized source, ids and slugs, never a private key or a token.
+  - overlay_id: node_gateway_batch_ingest_effect
+    loader_asserted: false
+    key: overlay
+    path: overlay
+    document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27128: the dev command door's claims and tenant registry (node_gateway_command_door_effect), the whole document in the store in
   # place of an overlay file (RULING 2026-12-11T22:33:08Z). The queue bounds default in the door's own contract and a stored ``limits``
   # overrides one key at a time. The document holds the lab JWKS PUBLIC key, ids and slugs, never a private key or a token. The record

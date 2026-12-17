@@ -78,3 +78,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27013-tick-unknown-rows-generated-body"
+    description: >-
+      Runs the tick tests: a pr-state=unknown TERMINAL carrying unknown-repo and unknown-branch (comma-joined) opens one
+      request per branch, and a row with no body cell or an unreadable body file opens with a body the tick writes
+      under its state directory, with one answer per row.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly"
+        cwd: "."

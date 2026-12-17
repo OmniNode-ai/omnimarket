@@ -102,6 +102,20 @@ def _history_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     }
 
 
+def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
+    """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
+    failed = attempt.exit_cause != "completed"
+    return {
+        "tier": attempt.tier,
+        "backend_id": attempt.backend_id,
+        "model_id": attempt.model_name or "",
+        "quality_gate_passed": attempt.accepted,
+        "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
+        "failure_class": attempt.exit_cause if failed else None,
+        "error_message": attempt.exit_cause if failed else "",
+    }
+
+
 def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, object]:
     """The runtime port's terminal dict for one harness call, with a cost row per attempt."""
     answer: dict[str, object] = {
@@ -113,15 +127,26 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         "quality_gate_passed": result.ok,
         "escalation_history": [_history_row(a) for a in result.attempts],
         "attempts_count": len(result.attempts),
+        "attempts": [_attempt_row(a) for a in result.attempts],
     }
     if not result.ok:
         refusals = "; ".join(
             f"{r.tier}: {', '.join(x.value for x in r.refusals)}"
             for r in result.refused_rungs
         )
+        # Enum tokens only: the runner detail names credentials and secrets, so the
+        # error sanitizer blanks it and the cause is lost (OMN-26219). A call that ran
+        # states the typed status, per-attempt cause and refusals; the detail rides only
+        # when no attempt ran (an admission refusal, whose detail is the handler's own).
+        causes = ", ".join(f"{a.tier}: {a.exit_cause}" for a in result.attempts)
         answer["error_message"] = "; ".join(
             part
-            for part in (f"harness call {result.status}", result.detail, refusals)
+            for part in (
+                f"harness call {result.status}",
+                causes,
+                "" if result.attempts else result.detail,
+                refusals,
+            )
             if part
         )
     return answer
