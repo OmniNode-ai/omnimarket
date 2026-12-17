@@ -7,7 +7,7 @@ summary: >-
   The omnimarket slice found while measuring hook capture on the lab: the lab alarm's fix-cause STATUS row carried a
   hook capture queue count frozen in node_lab_alarm's contract, and now reads the live journal depth. The hook-preflight
   detach itself is a change in another repository and is not delivered here.
-delivers: [AC3]
+delivers: [AC3, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,8 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: on a loaded lab host a lane's commit completes once the hook finishes -- falsifier: a lane on a lab host at load above 40 still loops on the same hook"
+      - id: "AC5"
+        statement: "AC5: the pre-push installer's --prepare runs under the project interpreter whatever python started it -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k prepare_reexecs_under_uv fails at the merge base"
 evidence_requirements: []
 context:
   ac_binding_provenance:
@@ -99,4 +101,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_normalization_symmetry_scoped_omn26925.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26925-installer-reexecs-under-uv"
+    description: >-
+      The pre-push installer's --prepare, started by an interpreter that cannot import the package, re-executes itself once
+      under uv run --frozen python and exits 1 naming uv when uv is not on PATH. Both tests fail at the merge base, where the
+      script ends in a ModuleNotFoundError traceback. The criterion text is AC5, appended to the ticket by the ticketing node
+      when it accepts that operation; no ac_bindings pin is written until the live criterion exists.
+    source: "manual"
+    binds_ac: [AC5]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/scripts/test_install_prepush_hook.py -q -n 0 --no-cov -k 'prepare_reexecs_under_uv or prepare_without_uv_refuses'"
         cwd: "."

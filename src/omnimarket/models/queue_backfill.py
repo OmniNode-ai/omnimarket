@@ -53,11 +53,25 @@ class ModelExceptionClass(BaseModel):
     has_mechanize_lane: bool = False
 
 
+class ModelTrackerRow(BaseModel):
+    """One row of the orchestrator's work tracker (label STALLED, DROPPED or other text)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    row_id: str
+    label: str
+    ticket: ModelTicketFact
+    has_open_pr: bool = False
+    mac_only: bool = False
+    next_step: str = ""
+
+
 class ModelQueueBackfillRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     unread_sources: list[ModelUnreadSource] = Field(default_factory=list)
     readiness_reds: list[ModelReadinessRed] = Field(default_factory=list)
+    tracker_rows: list[ModelTrackerRow] = Field(default_factory=list)
     sprint_tickets: list[ModelTicketFact] = Field(default_factory=list)
     rulings: list[ModelRulingFact] = Field(default_factory=list)
     exception_classes: list[ModelExceptionClass] = Field(default_factory=list)
@@ -69,7 +83,7 @@ class ModelQueueLine(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     lane: str
-    source: Literal["readiness", "sprint", "ruling", "exception"]
+    source: Literal["readiness", "tracker", "sprint", "ruling", "exception"]
     ticket: str
     text: str
 
