@@ -22,7 +22,7 @@ requirements:
   statement: The headline, the savings view and model-routing count free and local runs alike.
   acceptance:
   - id: AC7
-    statement: 'AC7: for one store, the headline runs_unknown_spend, the savings view unpriced_call_count and model-routing unmeasured_cost_count agree on free model, local route and recorded tier type runs, and the views name exactly the registry free_local tiers -- falsifier: a pytest over each case failing at the merge base (6 failed, 3 passed), with a positive control that removing a view''s free clause parts the three readings'
+    statement: 'AC7: for one store, the headline runs_unknown_spend, the savings view unpriced_call_count and model-routing unmeasured_cost_count agree on free model, local route and recorded tier type runs, and the views name exactly the registry free_local tiers -- falsifier: a pytest over each case failing at the merge base (10 failed, 3 passed), with a positive control that removing a view''s free clause parts the three readings'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
