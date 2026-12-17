@@ -28,8 +28,15 @@ DEFAULT_OUT_SUBDIR = ".claude_scratch/plans-today"
 EXIT_FAILED = 1
 
 
-def _real_snapshot(out_dir: str) -> ModelLinearSnapshotResult:
-    return HandlerLinearSnapshot().handle(ModelLinearSnapshotRequest(out_dir=out_dir))
+def _snapshot_with(
+    handler: HandlerLinearSnapshot,
+) -> Callable[[str], ModelLinearSnapshotResult]:
+    """The snapshot call that runs the handler it is given."""
+
+    def run(out_dir: str) -> ModelLinearSnapshotResult:
+        return handler.handle(ModelLinearSnapshotRequest(out_dir=out_dir))
+
+    return run
 
 
 def _judge(result: ModelLinearSnapshotResult, today: str) -> tuple[bool, str]:
@@ -82,7 +89,9 @@ def main(
     out_dir = args.out_dir or str(Path(args.registry_root) / DEFAULT_OUT_SUBDIR)
     today = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%d")
     try:
-        result = (snapshot or _real_snapshot)(out_dir)
+        if snapshot is None:
+            raise RuntimeError("no snapshot handler was supplied")
+        result = snapshot(out_dir)
     except (
         Exception
     ) as error:  # the tick must report any failure of the work as its exit
@@ -103,4 +112,4 @@ def main(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(snapshot=_snapshot_with(HandlerLinearSnapshot())))
