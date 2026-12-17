@@ -16,12 +16,17 @@ same function over the same content.
 
 from __future__ import annotations
 
-import json
-from enum import StrEnum, unique
 from typing import Any
 
 import jsonschema
 import jsonschema.validators
+
+from omnimarket.enums.enum_response_ambiguity_kind import EnumResponseAmbiguityKind
+from omnimarket.handlers.graded_span import (
+    locate_graded_span,
+    parse_json_refusing_duplicate_keys,
+)
+from omnimarket.models.model_response_ambiguity_error import ResponseAmbiguityError
 
 __all__ = [
     "SCHEMA_VIOLATION_PREFIX",
@@ -33,53 +38,6 @@ __all__ = [
 ]
 
 SCHEMA_VIOLATION_PREFIX = "SCHEMA_VIOLATION"
-
-
-@unique
-class EnumResponseAmbiguityKind(StrEnum):
-    """Why a located response is refused in the first parse (OMN-27778)."""
-
-    NESTED_ALTERNATIVE = "nested_alternative"
-    DUPLICATE_KEY = "duplicate_key"
-
-
-class ResponseAmbiguityError(ValueError):
-    """Typed refusal: the graded span is ambiguous and must not be re-scanned.
-
-    Carries the exact graded span (``span``) and its parsed parent value
-    (``value``) so the evidence is never lost to a second scan.
-    """
-
-    def __init__(
-        self, kind: EnumResponseAmbiguityKind, span: str, value: object
-    ) -> None:
-        super().__init__(f"AMBIGUOUS_RESPONSE: {kind.value} in graded span")
-        self.kind = kind
-        self.span = span
-        self.value = value
-
-
-def _pairs_hook_factory(duplicates: list[str]) -> Any:
-    def hook(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        seen: dict[str, object] = {}
-        for key, value in pairs:
-            if key in seen:
-                duplicates.append(key)
-            seen[key] = value
-        return seen
-
-    return hook
-
-
-def parse_json_refusing_duplicate_keys(content: str) -> object:
-    """``json.loads`` that refuses a duplicate key at any depth (OMN-27778)."""
-    duplicates: list[str] = []
-    value = json.loads(content, object_pairs_hook=_pairs_hook_factory(duplicates))
-    if duplicates:
-        raise ResponseAmbiguityError(
-            EnumResponseAmbiguityKind.DUPLICATE_KEY, content, value
-        )
-    return value
 
 
 def schema_violation_reasons(
@@ -144,43 +102,6 @@ def locate_schema_conforming_json(
     the caller still gets per-field SCHEMA_VIOLATION reasons rather than a bare
     parse error.
     """
-    parsed: list[tuple[object, str, EnumResponseAmbiguityKind | None]] = []
-    conforming: list[tuple[object, str, EnumResponseAmbiguityKind | None]] = []
-    duplicates: list[str] = []
-    decoder = json.JSONDecoder(object_pairs_hook=_pairs_hook_factory(duplicates))
-    # A conforming value claims its own span: a nested value inside it is an
-    # alternative to that value, never a replacement found by a second scan.
-    claimed_until = -1
-    claimed: object = None
-    nested_ambiguous: set[int] = set()
-    for index, character in enumerate(content):
-        if character not in "{[":
-            continue
-        duplicates.clear()
-        try:
-            candidate, end = decoder.raw_decode(content, index)
-        except json.JSONDecodeError:
-            continue
-        conforms = not schema_violation_reasons(candidate, response_contract)
-        if index < claimed_until:
-            if conforms and candidate != claimed:
-                nested_ambiguous.add(len(conforming) - 1)
-            continue
-        kind = EnumResponseAmbiguityKind.DUPLICATE_KEY if duplicates else None
-        entry = (candidate, content[index:end], kind)
-        parsed.append(entry)
-        if conforms:
-            conforming.append(entry)
-            claimed_until = end
-            claimed = candidate
-    if conforming:
-        value, span, kind = conforming[-1]
-        if kind is None and len(conforming) - 1 in nested_ambiguous:
-            kind = EnumResponseAmbiguityKind.NESTED_ALTERNATIVE
-    elif parsed:
-        value, span, kind = parsed[-1]
-    else:
-        return None
-    if kind is not None:
-        raise ResponseAmbiguityError(kind, span, value)
-    return value, True
+    return locate_graded_span(
+        content, lambda value: not schema_violation_reasons(value, response_contract)
+    )
