@@ -126,6 +126,8 @@ def test_dispatch_command_derived_default_sends_one_fix_lane_request(
         base.pop(key)
     base.update(
         launchctl=str(_launchctl(tmp_path)),
+        # A job with no map entry names no ticket and sends no lane (OMN-27751).
+        job_tickets={"ai.omninode.work-ledger-copy": "OMN-26609"},
         brief_dir=str(tmp_path / "briefs"),
         dispatch_unconfigured_state_file=str(tmp_path / "unconfigured.json"),
     )

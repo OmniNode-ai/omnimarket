@@ -69,6 +69,9 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_gatewa
     HttpGatewayCaller,
     load_gateway_row,
 )
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_local_delegation_machine import (
+    LocalDelegationCustomerMachine,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks import (
     CUSTOMER_LOCAL_CHECKS,
     GATEWAY_CHECKS,
@@ -434,9 +437,11 @@ def main(
         responders=row.responders if row is not None else None,
         reader=HttpResponderReader(overlay.responder_timeout_s),
         machine=machine
-        or CleanInstallCustomerMachine(
-            sources=GitCloneSurfaceSources(args.registry_root),
-            fall_through_key=_fall_through_key(overlay),
+        or LocalDelegationCustomerMachine(
+            fallback=CleanInstallCustomerMachine(
+                sources=GitCloneSurfaceSources(args.registry_root),
+                fall_through_key=_fall_through_key(overlay),
+            )
         ),
         fall_through_checks=setting.checks if setting else (),
         publisher=publisher or DeclaredBrokerPublisher(NODE, flat=True),

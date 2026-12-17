@@ -31,6 +31,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     CLAIMS_TABLE,
     DelegationClaimPort,
+    ModelDelegationClaimOutcome,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     TABLE,
@@ -83,6 +84,24 @@ def _setup(correlation_id=None, database=None):
         delivery_id,
         context,
     )
+
+
+class _HandlerOwnsTheClaim:
+    """``_setup`` writes the claim ahead of time; the handler under test is its owner.
+
+    OMN-27775: a handler that loses the claim no longer dispatches, so a test
+    that drives the claimant through the handler hands it the claim it already
+    holds instead of letting it race its own pre-written row.
+    """
+
+    def __init__(self, port):
+        self._port = port
+
+    def claim(self, **_kwargs):
+        return ModelDelegationClaimOutcome(won=True)
+
+    def __getattr__(self, name):
+        return getattr(self._port, name)
 
 
 def _tick(now):
@@ -158,7 +177,9 @@ async def test_a_real_terminal_arriving_after_the_reaper_is_kept_as_attempt_evid
                 "quality_gate_passed": True,
             }
 
-    handler = HandlerDelegateSkill(dispatch_port=Dispatch(), idempotency_port=port)
+    handler = HandlerDelegateSkill(
+        dispatch_port=Dispatch(), idempotency_port=_HandlerOwnsTheClaim(port)
+    )
     request = ModelDelegateSkillRequest(
         prompt="test",
         task_type="test",
@@ -216,7 +237,9 @@ async def test_missing_slot_verdict_keeps_attempt_evidence_without_publishing(
                 "quality_gate_passed": True,
             }
 
-    handler = HandlerDelegateSkill(dispatch_port=Dispatch(), idempotency_port=port)
+    handler = HandlerDelegateSkill(
+        dispatch_port=Dispatch(), idempotency_port=_HandlerOwnsTheClaim(port)
+    )
     request = ModelDelegateSkillRequest(
         prompt="test",
         task_type="test",

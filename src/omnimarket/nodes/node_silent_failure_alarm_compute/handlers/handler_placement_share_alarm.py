@@ -21,6 +21,7 @@ from typing import Literal, cast
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
 
 from ..models import (
     ModelLaneRefusal,
@@ -30,7 +31,8 @@ from ..models import (
 )
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-17427"
+# No ticket is decided for this class: its rows say no ticket owns it, never an umbrella.
+TICKET: str | None = None
 _TIMEOUTS = cast(
     "dict[str, float]",
     load_packaged_contract_section("node_silent_failure_alarm_compute", "timeouts"),
@@ -112,7 +114,7 @@ class HandlerPlacementShareAlarm:
             f"refusal reason {reason}"
         )
         cells = (
-            f"FRICTION | lane={LANE} | ticket={TICKET} | actor=launchd:{LANE} | "
+            f"FRICTION | lane={LANE} | {ticket_cell(TICKET)} | actor=launchd:{LANE} | "
             f"class={'-'.join(kinds)} | reason={_cell(reason)} | runs={runs} | "
             f"dispatched={dispatched} | placed={placed} | "
             f"{f'lane-reasons={lane_reasons} | ' if named else ''}"

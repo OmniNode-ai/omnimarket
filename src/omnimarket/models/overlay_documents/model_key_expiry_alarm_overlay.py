@@ -20,6 +20,7 @@ class ModelKeyExpiryAlarmOverlay(BaseModel):
     owner: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]+$")
     channel_library: str | None = Field(default=None, min_length=1)
     host_aliases: dict[str, tuple[str, ...]] | None = None
+    watching_host: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]+$")
 
 
 __all__: list[str] = ["ModelKeyExpiryAlarmOverlay"]

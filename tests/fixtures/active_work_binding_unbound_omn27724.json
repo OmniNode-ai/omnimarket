@@ -1,0 +1,9 @@
+{
+  "rows": [
+    {"row_id": "A78", "state": "STALLED", "tickets": "", "next_step": "then the scheduled dev test"},
+    {"row_id": "A161", "state": "STALLED", "tickets": "OMN-27694", "next_step": "successor q-gprunnerpool-0020c carries the change"}
+  ],
+  "claim_lines": ["q-gprunnerpool-0020c"],
+  "open_prs": [],
+  "ticket_criteria": {}
+}
