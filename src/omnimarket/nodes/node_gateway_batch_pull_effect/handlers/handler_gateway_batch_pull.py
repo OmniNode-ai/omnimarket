@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import time
+from datetime import datetime, timedelta
 
 from omnibase_core.models.contracts.model_ingest_contract import compute_event_id
 from pydantic_core import PydanticCustomError
@@ -34,6 +35,14 @@ from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_batch_pull imp
     ModelBatchPullRequest,
     ModelBatchPullResponse,
 )
+from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_own_machine import (
+    ERROR_FAILED,
+    ERROR_OFFLINE,
+    ERROR_SILENT_PAST_LIMIT,
+    ERROR_TENANT,
+    ModelOwnMachineCall,
+    ModelOwnMachineOutcome,
+)
 from omnimarket.nodes.node_gateway_batch_pull_effect.overlay import (
     ModelBatchPullSettings,
 )
@@ -46,6 +55,9 @@ from omnimarket.protocols.protocol_bus_record_reader import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The route a machine names on its own answer; the provider it names is the machine itself.
+OWN_MACHINE_ROUTE = "own-machine"
 
 # ModelEventHeaders.destination, as the event bus writes it on the wire: the machine the record is for.
 DESTINATION_HEADER = "destination"
@@ -79,6 +91,29 @@ def wire_item(record: ModelBusRecord, canonical_topic: str) -> dict[str, object]
         "headers": headers,
         "value": base64.b64encode(record.value).decode(),
     }
+
+
+def _answer_of(call: ModelOwnMachineCall, value: bytes) -> dict[str, object] | None:
+    """The response payload in one record when this machine, and no other, gave it for this call."""
+    try:
+        payload = json.loads(value)["payload"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("correlation_id") != str(
+        call.correlation_id
+    ):
+        return None
+    if (
+        payload.get("route") != OWN_MACHINE_ROUTE
+        or payload.get("provider") != call.runtime_id
+    ):
+        return None
+    return payload
+
+
+def _token(payload: dict[str, object], name: str) -> int | None:
+    value = payload.get(name)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 class _Page:
@@ -178,6 +213,44 @@ class HandlerGatewayBatchPull:
             body={"records": page.items, "next_cursor": encode_cursor(cursor)},
         )
 
+    async def own_machine_outcome(
+        self, call: ModelOwnMachineCall, *, now: datetime
+    ) -> ModelOwnMachineOutcome:
+        """What became of a delegation addressed to one machine of the caller's tenant, read from the bus alone.
+
+        Only an answer that machine gave, under this tenant's own prefix, ends a call as answered. A machine that is no
+        longer attached, or has said nothing by the time limit, ends it with a named error; nothing here hands the call
+        to another machine or to a cloud model.
+        """
+        claims = call.claims
+        if tenant_binding_refusal(claims, self._bindings) is not None:
+            return ModelOwnMachineOutcome(status="failed", error=ERROR_TENANT)
+        topic = wire_topic(claims.tenant_slug, self._settings.response_topic)
+        for record in await self._reader.read_since(topic, call.started_at):
+            payload = _answer_of(call, record.value)
+            if payload is None:
+                continue
+            if payload.get("error_message"):
+                return ModelOwnMachineOutcome(
+                    status="failed", error=ERROR_FAILED, machine=call.runtime_id
+                )
+            model = payload.get("model_used")
+            return ModelOwnMachineOutcome(
+                status="answered",
+                model=model if isinstance(model, str) else None,
+                machine=call.runtime_id,
+                prompt_tokens=_token(payload, "prompt_tokens"),
+                completion_tokens=_token(payload, "completion_tokens"),
+                total_tokens=_token(payload, "total_tokens"),
+            )
+        if not await self._runtimes.holds(claims.tenant_id, call.runtime_id):
+            return ModelOwnMachineOutcome(status="failed", error=ERROR_OFFLINE)
+        if now >= call.started_at + timedelta(seconds=call.time_limit_s):
+            return ModelOwnMachineOutcome(
+                status="failed", error=ERROR_SILENT_PAST_LIMIT
+            )
+        return ModelOwnMachineOutcome(status="pending")
+
     async def _read(
         self, request: ModelBatchPullRequest, start: dict[str, dict[int, int]]
     ) -> _Page:
@@ -215,6 +288,7 @@ class HandlerGatewayBatchPull:
 
 __all__ = [
     "DESTINATION_HEADER",
+    "OWN_MACHINE_ROUTE",
     "HandlerGatewayBatchPull",
     "addressed_to",
     "wire_item",
