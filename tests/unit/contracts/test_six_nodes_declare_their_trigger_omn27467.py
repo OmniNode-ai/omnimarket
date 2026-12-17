@@ -123,4 +123,4 @@ def test_the_trigger_declaration_check_accepts_the_six_contracts() -> None:
         )
     )
     assert result.findings == ()
-    assert result.needing_trigger == 4
+    assert result.needing_trigger == 5

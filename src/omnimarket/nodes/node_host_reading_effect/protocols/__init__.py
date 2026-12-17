@@ -94,6 +94,12 @@ class ProtocolHostTableCopies(Protocol):
     ) -> ProtocolCopySource: ...
 
 
+class ProtocolRuntimeReadySource(Protocol):
+    """The text of one runtime's /ready body. A runtime that cannot be reached raises OSError."""
+
+    def read(self) -> str: ...
+
+
 __all__ = [
     "PathKind",
     "ProtocolAdvertisementSource",
@@ -102,4 +108,5 @@ __all__ = [
     "ProtocolHostFiles",
     "ProtocolHostInventory",
     "ProtocolHostTableCopies",
+    "ProtocolRuntimeReadySource",
 ]

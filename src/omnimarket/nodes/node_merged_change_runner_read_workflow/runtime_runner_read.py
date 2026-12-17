@@ -31,10 +31,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import TypeAdapter
 from temporalio.client import Client
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.floor_projection import ModelFloorProjectionReadOverlay
 from omnimarket.models.model_merged_change_reading import (
     ModelMcrChange,
     ModelMcrRunRecord,
@@ -45,6 +46,16 @@ from omnimarket.models.overlay_documents.model_contract_hotload_lane_overlay imp
 from omnimarket.models.temporal_run_bounds import (
     DEFAULT_EXECUTION_TIMEOUT,
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_backlog_slice import (
+    EPOCH,
+    HandlerBacklogSlice,
+    ProjectionRows,
+    backlog_lines,
+    merge_facts,
+    projection_rows,
+    resolve_merge_shas,
+    step_argv,
 )
 from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_derived_line import (
     derive_line,
@@ -74,7 +85,7 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runne
 )
 
 NODE = "node_merged_change_runner_read_workflow"
-BACKFILL_FROM = datetime(1970, 1, 1, tzinfo=UTC)
+BACKFILL_FROM = EPOCH
 
 
 def contract_config() -> dict[str, Any]:
@@ -90,17 +101,13 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _argv(template: list[str]) -> tuple[str, ...]:
-    return tuple(sys.executable if part == "{python}" else part for part in template)
-
-
 def build_plan(
     cfg: dict[str, Any],
     *,
     publish: bool = True,
     previous_build_at: datetime | None = None,
 ) -> ModelRunnerReadPlan:
-    steps = {name: _argv(list(argv)) for name, argv in cfg["steps"].items()}
+    steps = {name: step_argv(list(argv)) for name, argv in cfg["steps"].items()}
     return ModelRunnerReadPlan(
         steps=ModelRunnerReadSteps(**steps),
         line_concurrency=int(cfg["line_concurrency"]),
@@ -139,24 +146,45 @@ def cmd_lines(cfg: dict[str, Any], window: ModelRunnerReadWindow | None = None) 
         except RuntimeError as exc:
             resolution_failure = str(exc)
     home = Path(os.environ[str(cfg["home_env"])])
+
+    def lookup(repo: str, sha: str) -> ModelMergeFacts:
+        return merge_facts(home, repo, sha, int(cfg["git_timeout_seconds"]))
+
     result = select_window_lines(
         changes,
         window.previous_build_at,
         window.as_of,
-        lambda repo, sha: merge_facts(home, repo, sha, int(cfg["git_timeout_seconds"])),
+        lookup,
         resolution_failure=resolution_failure,
     )
+    keys = frozenset(line.key for line in lines.runners)
+
+    def record(found: Sequence[ModelDerivedLine]) -> ModelMcrRunRecord | None:
+        return read_run_record(cfg, found)
+
     derived = derived_selected_lines(
+        cfg, home, keys, window.previous_build_at, window.as_of, read_record=record
+    )
+    backlog = backlog_lines(
         cfg,
         home,
-        frozenset(line.key for line in lines.runners),
         window.previous_build_at,
         window.as_of,
-        read_record=lambda found: read_run_record(cfg, found),
+        rows=read_projection_rows(cfg, process_environment()),
+        declared={
+            line.key: line
+            for line in select_window_lines(
+                changes, EPOCH, window.previous_build_at, lookup
+            )
+        },
+        listing=list_merge_changes,
+        derive=lambda only, until: derived_selected_lines(
+            cfg, home, keys, EPOCH, until, only=only, read_record=record
+        ),
     )
+    selected = (*result, *derived, *backlog)
     sys.stdout.write(
-        json.dumps([line.model_dump(mode="json") for line in (*result, *derived)])
-        + "\n"
+        json.dumps([line.model_dump(mode="json") for line in selected]) + "\n"
     )
     return 0
 
@@ -182,11 +210,24 @@ def dormant_nodes(
     return frozenset(all_nodes - awake)
 
 
+def read_projection_rows(
+    cfg: dict[str, Any], environ: Mapping[str, str]
+) -> ProjectionRows | None:
+    spec = cfg["backlog"]
+    overlay = load_structured_overlay(
+        str(spec["overlay_id"]),
+        ModelFloorProjectionReadOverlay,
+        environ,
+        file_env=str(spec["overlay_file_env"]),
+    )
+    return projection_rows(cfg, overlay, environ)
+
+
 def read_run_record(
     cfg: dict[str, Any], lines: Sequence[ModelDerivedLine]
 ) -> ModelMcrRunRecord | None:
     """The dev runtime's run record for the lines' merges, from the reader node's ``--run-record`` step; None if unread."""
-    argv = [*_argv(cfg["steps"]["run_record"])]
+    argv = [*step_argv(cfg["steps"]["run_record"])]
     for line in lines:
         argv.extend(("--change", f"{line.key}={line.merge_sha}"))
     try:
@@ -205,6 +246,8 @@ def derived_evidence(
     record: ModelMcrRunRecord | None,
     lines: Sequence[ModelDerivedLine],
     contracts: Mapping[str, Mapping[str, Any]],
+    *,
+    shared_topics: frozenset[str] = frozenset(),
 ) -> dict[str, ModelDerivedRunEvidence]:
     """Each derived line's run evidence: the build fact of its merge and the output events of its contract's topics.
 
@@ -227,6 +270,7 @@ def derived_evidence(
             if unread
             else in_build.get((line.repo, line.number)),
             result_topics=tuple(topics),
+            shared_topics=tuple(t for t in topics if t in shared_topics),
             published=record.published,
             published_unread=record.published_unread,
         )
@@ -241,6 +285,7 @@ def derived_selected_lines(
     until: datetime,
     *,
     environ: Mapping[str, str] | None = None,
+    only: frozenset[str] | None = None,
     read_record: Callable[[Sequence[ModelDerivedLine]], ModelMcrRunRecord | None]
     | None = None,
 ) -> tuple[ModelRunnerSelectedLine, ...]:
@@ -258,6 +303,7 @@ def derived_selected_lines(
         until=until,
         timeout=int(cfg["git_timeout_seconds"]) * 6,
     )
+    changes = tuple(c for c in changes if only is None or c.key in only)
     nodes_dir = str(derived_cfg["nodes_dir"])
     root = home / repo / nodes_dir
     contracts: dict[str, dict[str, Any]] = {}
@@ -293,7 +339,12 @@ def derived_selected_lines(
         if line.source == "derived" and line.kind != "library" and not line.verdict
     ]
     evidence = (
-        derived_evidence(read_record(readable), readable, contracts)
+        derived_evidence(
+            read_record(readable),
+            readable,
+            contracts,
+            shared_topics=frozenset(derived_cfg["shared_result_topics"]),
+        )
         if read_record is not None and readable
         else {}
     )
@@ -310,27 +361,6 @@ def derived_selected_lines(
         )
         for line in derived_lines
     )
-
-
-def resolve_merge_shas(
-    cfg: dict[str, Any], changes: tuple[ModelMcrChange, ...]
-) -> tuple[ModelMcrChange, ...]:
-    argv = [*_argv(cfg["steps"]["read_line"]), "--resolve-only"]
-    for change in changes:
-        argv.extend(("--change", f"{change.repo}#{change.number}"))
-    try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            timeout=int(cfg["step_timeout_seconds"]),
-            check=True,
-        )
-        resolved = TypeAdapter(tuple[ModelMcrChange, ...]).validate_json(proc.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        raise RuntimeError(f"merge resolution failed: {type(exc).__name__}") from exc
-    if [(c.repo, c.number) for c in changes] != [(c.repo, c.number) for c in resolved]:
-        raise RuntimeError("merge resolution returned different runner rows")
-    return resolved
 
 
 def select_window_lines(
@@ -365,28 +395,6 @@ def select_window_lines(
             )
         )
     return tuple(selected)
-
-
-def merge_facts(home: Path, repo: str, sha: str, timeout: int) -> ModelMergeFacts:
-    """The merge commit's subject and commit time from the canonical clone; empty when either cannot be read."""
-    if not sha:
-        return ModelMergeFacts()
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(home / repo), "log", "-1", "--format=%cI%x00%s", sha],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ModelMergeFacts()
-    stamp, _, subject = proc.stdout.strip().partition("\x00")
-    if proc.returncode != 0 or not stamp:
-        return ModelMergeFacts()
-    return ModelMergeFacts(
-        title=subject, merged_at=datetime.fromisoformat(stamp).astimezone(UTC)
-    )
 
 
 def build_request(
@@ -668,4 +676,4 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["build_plan", "build_request", "main", "merge_facts"]
+__all__ = ["HandlerBacklogSlice", "build_plan", "build_request", "main", "merge_facts"]

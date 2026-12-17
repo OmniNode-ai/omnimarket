@@ -27,6 +27,8 @@ class EnumHostProbe(StrEnum):
     JOIN_J1 = "join-j1"
     #: The declared copies of the lab host table agree on every field of every host (OMN-24558).
     HOST_TABLE_COPIES = "host-table-copies"
+    #: The dev runtime's /ready body: boot wired count, parse counts per contract, time to ready (OMN-21592).
+    RUNTIME_READY = "runtime-ready"
 
 
 class EnumCanaryEnding(StrEnum):

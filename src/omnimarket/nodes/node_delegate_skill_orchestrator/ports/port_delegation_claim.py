@@ -46,6 +46,7 @@ It is also keyed on envelope id rather than correlation id.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from collections.abc import Callable
@@ -55,6 +56,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 from uuid import UUID, uuid4
 
+from omnimarket.models.delegation.wire.model_delegate_skill_request import (
+    ModelDelegateSkillRequest,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_reap_context import (
     ModelDelegationReapContext,
 )
@@ -127,6 +131,48 @@ class ModelDelegationReapOutcome:
 
     won: bool
     terminal: dict[str, object]
+
+
+# OMN-27774: what makes two commands the same operation on the same input. The
+# correlation, the trace, the session and the delivery clock say who asked and when, never
+# what was asked; the timeout and wait choose how long to wait for the answer.
+_IDENTITY_EXCLUDED_FIELDS = frozenset(
+    {
+        "correlation_id",
+        "trace_id",
+        "span_id",
+        "published_at",
+        "session_id",
+        "requested_timeout_seconds",
+        "wait",
+    }
+)
+
+
+def request_input_identity(request: ModelDelegateSkillRequest) -> str:
+    """Digest of a command's operation and input, independent of its correlation.
+
+    OMN-27774: a correlation is the retry identity and callers reuse it, so it
+    cannot say whether a later command asks for the same thing as an earlier
+    one. A true replay carries the same digest; a different command on a reused
+    correlation does not.
+    """
+    canonical = json.dumps(
+        request.model_dump(mode="json", exclude=set(_IDENTITY_EXCLUDED_FIELDS)),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@runtime_checkable
+class ProtocolDelegationCorrelationGuardPort(Protocol):
+    """Find a command that holds the same correlation with a different input."""
+
+    def conflicting_delivery(
+        self, *, delivery_id: UUID, correlation_id: UUID, input_identity: str
+    ) -> UUID | None: ...
 
 
 @runtime_checkable
@@ -293,11 +339,15 @@ class DelegationClaimPort:
                 reap_context.model_dump_json(),
                 mine,
             )
-        rows = self._insert_only(str(delivery_id), str(correlation_id), "", mine)
+        # OMN-27775: the verdict token is per attempt, not a bare instant. Two
+        # in-flight deliveries that read the same clock tick would otherwise
+        # both see their own value come back and both dispatch.
+        token = f"{mine}#{uuid4().hex}"
+        rows = self._insert_only(str(delivery_id), str(correlation_id), "", token)
         if not rows:
             return ModelDelegationClaimOutcome(won=False)
         row = rows[0]
-        if str(row.get(_CLAIMED_AT_COLUMN, "")) == mine:
+        if str(row.get(_CLAIMED_AT_COLUMN, "")) == token:
             return ModelDelegationClaimOutcome(won=True)
         raw = row.get("terminal_json")
         if not raw:
@@ -374,6 +424,48 @@ class DelegationClaimPort:
                 datetime.now(UTC).isoformat(),
             )
         return outcome
+
+    def conflicting_delivery(
+        self, *, delivery_id: UUID, correlation_id: UUID, input_identity: str
+    ) -> UUID | None:
+        """The first other delivery on this correlation whose input differs.
+
+        OMN-27774: finished commands count as well as pending ones, because a
+        delayed completion of either can still arrive on the shared
+        correlation. A claim with no stored request cannot name its input and
+        is left alone.
+        """
+        for row in self._database().query(
+            CLAIMS_TABLE, {"correlation_id": str(correlation_id)}
+        ):
+            key = str(row.get(_DELIVERY_COLUMN, ""))
+            if key.startswith(
+                (REAP_CONTEXT_PREFIX, TERMINAL_SLOT_PREFIX, LATE_EVIDENCE_PREFIX)
+            ):
+                continue
+            try:
+                other = UUID(key)
+            except ValueError:
+                continue
+            if other == delivery_id:
+                continue
+            contexts = self._database().query(
+                CLAIMS_TABLE, {_DELIVERY_COLUMN: f"{REAP_CONTEXT_PREFIX}{other}"}
+            )
+            if not contexts:
+                continue
+            try:
+                context = ModelDelegationReapContext.model_validate_json(
+                    str(contexts[0].get("terminal_json", ""))
+                )
+            except ValueError:
+                continue
+            if (
+                context.request is not None
+                and request_input_identity(context.request) != input_identity
+            ):
+                return other
+        return None
 
     def _pending_claims(
         self, filters: dict[str, object]

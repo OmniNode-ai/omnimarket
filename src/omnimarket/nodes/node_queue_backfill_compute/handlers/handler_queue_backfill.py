@@ -33,6 +33,22 @@ def _lane(source: str, key: str) -> str:
     return f"q-{source}-{slug}"
 
 
+def _brief(request: ModelQueueBackfillRequest, text: str) -> list[str]:
+    read = [f"Read at: {request.read_at}"] if request.read_at else []
+    return [*read, text]
+
+
+def _site_brief(
+    request: ModelQueueBackfillRequest, text: str, fact: ModelTicketFact
+) -> list[str]:
+    return [
+        *_brief(request, text),
+        f"fix-site: {_clean(fact.fix_site)}",
+        f"ticket-criteria: {fact.id}",
+        *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
+    ]
+
+
 class HandlerQueueBackfill:
     def handle(self, request: ModelQueueBackfillRequest) -> ModelQueueBackfillResult:
         lines: list[ModelQueueLine] = []
@@ -99,16 +115,22 @@ class HandlerQueueBackfill:
                     )
                 )
                 continue
+            if not row.ticket.fix_site.strip():
+                skipped.append(ModelSkipped(ticket=row.ticket.id, reason="NEEDS-SITE"))
+                continue
             if admit(row.ticket):
+                text = _clean(
+                    f"tracker row {row.row_id} reads {row.label.strip().upper()} "
+                    f"with no owner and no queue line: {row.next_step}"
+                )
                 lines.append(
                     ModelQueueLine(
                         lane=_lane("tracker", row.ticket.id),
                         source="tracker",
                         ticket=row.ticket.id,
-                        text=_clean(
-                            f"tracker row {row.row_id} reads {row.label.strip().upper()} "
-                            f"with no owner and no queue line: {row.next_step}"
-                        ),
+                        text=text,
+                        repo=row.ticket.repo.strip() or "-",
+                        brief=_site_brief(request, text, row.ticket),
                     )
                 )
 
@@ -167,6 +189,12 @@ class HandlerQueueBackfill:
             else:
                 unread.append(f"SOURCE-UNREAD source={u.source} reason={u.reason}")
 
+        lines = [
+            line
+            if line.brief
+            else line.model_copy(update={"brief": _brief(request, line.text)})
+            for line in lines
+        ]
         empty = "QUEUE-EMPTY" if not lines and not unread else None
         return ModelQueueBackfillResult(
             lines=lines, skipped=skipped, unread_lines=unread, queue_empty_line=empty
