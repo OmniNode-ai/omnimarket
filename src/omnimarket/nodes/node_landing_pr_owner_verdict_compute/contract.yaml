@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_landing_pr_owner_verdict_compute
+node_type: compute
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  The landing PR owner verdict (OMN-27767). Maps one controller tick (pr_reasons, worker_gated,
+  landing_classes.deferred and the lease table) to one owner cell and one action cell per open PR.
+  worker_running, pending_ci, queued and ready read controller; head_cap, no_result_file and
+  escalation_exhausted read no live owner with the action needs a push; external:<ref> reads wait for <ref>;
+  goal_paused reads goal list; a PR in landing_classes.deferred reads deferred by class budget. A tick older
+  than the limit (600 s) is refused and its age named. Reads no file, runs no process, has no clock.
+input_model:
+  name: ModelLandingPrOwnerVerdictRequest
+  module: omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict
+output_model:
+  name: ModelLandingPrOwnerVerdictResult
+  module: omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict
+handler:
+  module: omnimarket.nodes.node_landing_pr_owner_verdict_compute.handlers.handler_landing_pr_owner_verdict
+  class: HandlerLandingPrOwnerVerdict
+  input_model: omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict.ModelLandingPrOwnerVerdictRequest
+  output_model: omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict.ModelLandingPrOwnerVerdictResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_landing_pr_owner_verdict_compute.handlers.handler_landing_pr_owner_verdict:HandlerLandingPrOwnerVerdict
+  handlers:
+    - operation: read_landing_pr_owner_verdict
+      topic: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
+      handler:
+        name: HandlerLandingPrOwnerVerdict
+        module: omnimarket.nodes.node_landing_pr_owner_verdict_compute.handlers.handler_landing_pr_owner_verdict
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+inputs:
+  now: {type: str, required: true, description: ISO-Z time of the read.}
+  tick_at: {type: str, required: true, description: ISO-Z time the controller wrote the tick.}
+  pr_reasons: {type: object, required: true}
+  worker_gated: {type: object, required: false}
+  deferred: {type: list, required: false}
+  leases: {type: object, required: false}
+  prs: {type: list, required: false}
+outputs:
+  status: {type: str}
+  age_seconds: {type: int}
+  refusal: {type: str}
+  rows: {type: list}
+terminal_event: onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.landing-pr-owner-verdict-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.landing-pr-owner-verdict-completed.v1, operation: DESCRIBE}
+metadata:
+  transport_type: inmemory
+  description: The landing PR owner verdict
+  author: OmniNode Team
+  created: "2026-12-17"
+  related_tickets: [OMN-27767]

@@ -1,0 +1,50 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27767"
+title: "A landing PR owner verdict node reads the controller tick and gives each open PR an owner cell and an action cell"
+summary: "Binds the pure compute node (AC1, AC2): one tick maps to one owner cell and one action cell per PR, and a tick older than 10 minutes is refused with its age. AC3 (the live read on the controller host) is not claimed here."
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27767-owner-verdict"
+    statement: "Each open PR of one controller tick reads one owner cell and one action cell, and a stale tick is refused."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a pure compute node maps one tick pr_reasons, worker_gated, landing_classes.deferred and lease table to one owner cell and one action cell per PR, where worker_running, pending_ci, queued and ready read controller and never no live owner, head_cap, no_result_file and escalation_exhausted read needs a push, external:<ref> reads wait for <ref>, goal_paused reads goal list, and a PR named in landing_classes.deferred reads deferred by class budget -- falsifier: uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q on a fixture built from the recorded 2026-12-16T23:45:08Z tick sample fails at the merge base (no such node) and passes on the change"
+      - id: "AC2"
+        statement: "AC2: a verdict read refuses a tick older than 10 minutes and names its age -- falsifier: uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -k stale_tick -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: "tests"
+    description: "The owner verdict tests pass."
+    command: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27767-owner-verdict"
+    description: "Binds AC1: the owner verdict maps the recorded tick sample."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27767-stale-tick"
+    description: "Binds AC2: a tick older than 10 minutes is refused and its age named."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -k stale_tick -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27767-integration-proof"
+    description: "The pushed head, run on a lab host through the node runtime, passes the owner verdict tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-rtownerverdict-0927c -- uv run --frozen pytest tests/nodes/node_landing_pr_owner_verdict_compute -q --no-cov
+        cwd: "."
