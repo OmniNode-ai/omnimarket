@@ -446,9 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", default=".", help="Repository to grade.")
     parser.add_argument(
-        "--base",
-        default=None,
-        help="Changed set is 'git diff --name-only <base>...HEAD'.",
+        "--base", help="Changed set is 'git diff --name-only <base>...HEAD'."
     )
     parser.add_argument(
         "--changed-file",
@@ -513,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
             released = resolve_released_tag(root, args.tag_anchor)
             refs = [released[0]]
         else:
-            pins = _read_pins(root, args)
+            pins = _read_pins(root, args, HandlerWireConsumerPin())
             refs = [pin.tag for pin in pins]
         graded_by_ref: list[tuple[list[Finding], list[str]]] = []
         with tempfile.TemporaryDirectory(prefix="wire-compat-") as raw:
@@ -550,14 +548,16 @@ def main(argv: list[str] | None = None) -> int:
     return code
 
 
-def _read_pins(root: Path, args: argparse.Namespace) -> tuple[ModelPinBaseline, ...]:
+def _read_pins(
+    root: Path, args: argparse.Namespace, resolver: HandlerWireConsumerPin
+) -> tuple[ModelPinBaseline, ...]:
     """Hand the consumers' own pin files to the pin handler; return its baselines."""
     request = ModelWireConsumerPinRequest(
         repo_root=str(root),
         consumers=consumer_files(args.consumer_pyproject, args.consumer_lock),
         required=tuple(args.required_consumer or PINNED_CONSUMERS),
     )
-    return HandlerWireConsumerPin().handle(request).baselines
+    return resolver.handle(request).baselines
 
 
 def _report_release(

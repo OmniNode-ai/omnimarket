@@ -2,10 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Emit the 24 committed task bundles for the delegation ladder (OMN-18300).
 
-The bundles are committed, not generated at run time. This script exists so the
-generation is auditable and so a reviewer can see exactly how each prompt was
-assembled from its fixture, not so the prompts are rebuilt before each run --
-rebuilding them would defeat the point of a fixed input bundle.
+The bundles are committed. This script shows how each prompt was assembled
+from its fixtures. Runtime uses those fixed bundles directly.
 
 Run: ``python benchmarks/delegation_ladder/build_bundles.py``
 
@@ -62,6 +60,7 @@ from benchmarks.delegation_ladder.models import (
     ModelTaskBundle,
 )
 from benchmarks.delegation_ladder.scorers import (
+    fixture_path,
     git_text,
     materialise_tree,
     run_tree_test,
@@ -97,7 +96,7 @@ DECLARED_STEPS: dict[str, int] = {
 
 
 def _fixture(name: str) -> str:
-    return (FIXTURES / name).read_text(encoding="utf-8")
+    return fixture_path(FIXTURES, name).read_text(encoding="utf-8")
 
 
 def _ledger_slice(task_id: str) -> str:
