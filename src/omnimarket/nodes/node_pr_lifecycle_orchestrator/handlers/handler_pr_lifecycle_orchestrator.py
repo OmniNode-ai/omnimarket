@@ -3648,7 +3648,8 @@ class HandlerPrLifecycleOrchestrator:
           - Publish ``onex.cmd.omnimarket.repo-health-classify.v1`` (all non-None
             origins) so node_repo_health_classify_compute can record the origin.
           - Additionally publish ``onex.cmd.omnimarket.repo-health-repair-start.v1``
-            only when origin is REPO_BASELINE (the repair lane is triggered).
+            only when origin is REPO_BASELINE (the repair lane is triggered, run by
+            node_repo_health_repair_effect).
 
         Decision rules per plan §3.3 (OMN-13586):
           - repo_baseline  → classify cmd + repair-start cmd
