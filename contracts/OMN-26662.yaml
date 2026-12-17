@@ -3,6 +3,7 @@ ticket_id: OMN-26662
 title: 'The factory floor page works: why it stopped is measured, and it serves the live floor record again with its own freshness shown'
 summary: "The factory_floor record step spent its time in the compute node, which scanned every ledger row once per line twice (the stop scan and the task map). On a lab host with the live ledger, 1,139 lines took 240 s in the stop scan and 66 s in the task map; the same run took 18.7 s once the ledger is indexed once per request. The step limit is unchanged. The December recurrence was in the optional running projection. Bound it independently, carry its evidence with the count, resolve the process health series at its configured path and distinguish a failed publication from the previous success. Live adoption and alarm operation require separate checks."
 is_seam_ticket: false
+delivers: [AC1, AC2]
 interface_change: false
 interfaces_touched: []
 requirements:
