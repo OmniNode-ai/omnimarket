@@ -71,12 +71,27 @@ class FakeReader:
 # ---------------------------------------------------------------------------
 
 
+IMAGES = {
+    "image_runtime": "registry.example.invalid/runtime",
+    "image_api": "registry.example.invalid/api",
+    "image_infra_migrate": "registry.example.invalid/infra-migrate",
+    "image_cloud_migrate": "registry.example.invalid/cloud-migrate",
+}
+
+
 @dataclass
 class FakeRunner:
-    """Records every call and answers by the executable (argv[0]) the store names."""
+    """Records every call and answers by the executable (argv[0]) the store names.
+
+    ``running`` is the tag of every declared image the namespace runs unless ``running_by_image`` names one;
+    ``tags_by_repository`` overrides ``tags`` for one registry repository.
+    """
 
     tags: tuple[str, ...] = (NEWER_TAG, OLDER_TAG)
     running: str = OLDER_TAG
+    running_by_image: dict[str, str] = field(default_factory=dict)
+    tags_by_repository: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    extra_images: tuple[str, ...] = ("postgres:16.4-alpine",)
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
     calls: list[tuple[tuple[str, ...], dict[str, str], str | None]] = field(
         default_factory=list
@@ -92,17 +107,17 @@ class FakeRunner:
         self.calls.append((argv, dict(env), stdin))
         exe = argv[0]
         if exe == EXE_REGISTRY:
+            repository = argv[-1].split("/v2/", 1)[1].removesuffix("/tags/list")
+            tags = self.tags_by_repository.get(repository, self.tags)
             return ModelCommandResult(
-                returncode=0, stdout=json.dumps({"tags": list(self.tags)})
+                returncode=0, stdout=json.dumps({"tags": list(tags)})
             )
         if exe == EXE_KUBECTL:
-            item = {
-                "spec": {
-                    "template": {
-                        "spec": {"containers": [{"image": f"runtime:{self.running}"}]}
-                    }
-                }
-            }
+            containers = [
+                {"image": f"{image}:{self.running_by_image.get(image, self.running)}"}
+                for image in IMAGES.values()
+            ] + [{"image": image} for image in self.extra_images]
+            item = {"spec": {"template": {"spec": {"containers": containers}}}}
             return ModelCommandResult(
                 returncode=0, stdout=json.dumps({"items": [item]})
             )
@@ -128,10 +143,7 @@ def _full_store() -> dict[str, str]:
         "check_command": EXE_CHECK,
         "status_command": EXE_STATUS,
         "namespace": "lab-dev",
-        "image_runtime": "registry.example.invalid/runtime",
-        "image_api": "registry.example.invalid/api",
-        "image_infra_migrate": "registry.example.invalid/infra-migrate",
-        "image_cloud_migrate": "registry.example.invalid/cloud-migrate",
+        **IMAGES,
     }
     assert set(values) == set(keys)
     return {keys[name]: value for name, value in values.items()}
@@ -281,3 +293,98 @@ def test_unset_deploy_credential_key_fails_and_names_key() -> None:
     # No apply-command call was made
     apply_calls = _find_apply_calls(runner, apply_cmd)
     assert len(apply_calls) == 0
+
+
+# ---------------------------------------------------------------------------
+# OMN-27589 binding: the merge build's tag shape, per-image tags and per-image rollback
+# ---------------------------------------------------------------------------
+
+SECONDS_TAG = "20261217T150159Z-46578dc8"
+CLOUD_ONLY_TAG = "20261214T1345Z-06b13144"
+
+
+def _flag_value(argv: tuple[str, ...], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def test_seconds_stamped_merge_build_tag_is_rolled_to() -> None:
+    """The merge build stamps HHMMSS; the decision must rank it, not roll to an older HHMM tag."""
+    runner = FakeRunner(tags=(SECONDS_TAG, NEWER_TAG, OLDER_TAG))
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None, event
+    assert event.outcome == "completed", event
+    argv = _find_apply_calls(runner, EXE_APPLY)[0][0]
+    assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
+
+
+def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
+    """A merge build never pushes the cloud-migrate bundle: it keeps its own newest tag, never a tag it lacks."""
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        tags_by_repository={"cloud-migrate": (CLOUD_ONLY_TAG, "latest")},
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None, event
+    assert event.outcome == "completed", event
+    argv = _find_apply_calls(runner, EXE_APPLY)[0][0]
+    assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
+    assert _flag_value(argv, "--api-image").endswith(f":{SECONDS_TAG}")
+    assert _flag_value(argv, "--cloud-migrate-image") == (
+        f"{IMAGES['image_cloud_migrate']}:{CLOUD_ONLY_TAG}"
+    )
+
+
+def test_rollback_restores_each_image_it_ran_before() -> None:
+    """Mixed running tags come back per image after a failed check, not one previous tag for all four."""
+    api_tag = "20261216T200334Z-fab0c85a"
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG, api_tag),
+        running_by_image={IMAGES["image_api"]: api_tag},
+        check_json=json.dumps({"signin_ok": True, "answer_ok": False}),
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    rollback = _find_apply_calls(runner, EXE_APPLY)[1][0]
+    assert _flag_value(rollback, "--runtime-image").endswith(f":{OLDER_TAG}")
+    assert _flag_value(rollback, "--api-image").endswith(f":{api_tag}")
+
+
+def test_third_party_images_take_no_part_in_the_decision() -> None:
+    """The database, broker and sign-in server images are not the roll's: no tag-absent alarm, no from-tag."""
+    runner = FakeRunner(
+        tags=(NEWER_TAG,),
+        running=NEWER_TAG,
+        extra_images=("postgres:16.4-alpine", "quay.io/keycloak/keycloak:26.3.3"),
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert "no roll" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_namespace_running_no_declared_image_is_a_failed_read() -> None:
+    runner = FakeRunner(running_by_image={}, extra_images=("postgres:16.4-alpine",))
+    store = _full_store()
+    keys = load_lab_rollout_keys()
+    for logical in IMAGES:
+        store[keys[logical]] = f"registry.example.invalid/other-{logical}"
+    handler, runner = _build(store=store, runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert "workloads could not be read" in event.detail
+
+
+def test_check_runs_with_the_deploy_kubeconfig() -> None:
+    handler, runner = _build()
+    handler.handle(tick(T0))
+    checks = [c for c in runner.calls if c[0][0] == EXE_CHECK]
+    assert checks
+    assert "KUBECONFIG" in checks[0][1]
+    assert checks[0][0][-1] == "lab-dev"

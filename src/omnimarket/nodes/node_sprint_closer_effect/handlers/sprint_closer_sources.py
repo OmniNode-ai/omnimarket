@@ -14,8 +14,9 @@ import re
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 from typing import Protocol, cast
@@ -27,7 +28,19 @@ from omnimarket.handlers.floor_projection.integration_rows import (
     read_integration_publications,
 )
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
+    merged_from_watcher,
+    open_prs,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
+    read_watcher_state,
+    watcher_state_path,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
+    load_scope_overlay,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
     FINGERPRINT_PREFIX,
     SprintCloserDecision,
@@ -152,6 +165,9 @@ class LinearIssue:
     state: str
     assignee: str | None
     comment_bodies: tuple[str, ...] = ()
+    child_count: int | None = (
+        None  # None where the write node's read does not answer it
+    )
 
     @property
     def closed(self) -> bool:
@@ -254,6 +270,11 @@ class LinearTicketNode:
             state=str(out.get("ticket_status") or ""),
             assignee=str(out["assignee"]) if out.get("assignee") else None,
             comment_bodies=(last,) if last else (),
+            child_count=(
+                int(str(out["child_count"]))
+                if out.get("child_count") is not None
+                else None
+            ),
         )
 
     def comment(self, ticket_id: str, body: str) -> None:
@@ -349,6 +370,20 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
+    # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
+    pr_state: Callable[[], Mapping[str, object] | None] | None = None
+    overlay: ModelCloseoutScopeOverlay | None = None
+
+    def _pr_facts(
+        self, ticket_id: str
+    ) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+        """The merged and open PRs naming the ticket; merged is None when the watcher state was not read."""
+        state = self.pr_state() if self.pr_state and self.overlay else None
+        if state is None or self.overlay is None:
+            return None, ()
+        merged = merged_from_watcher(state).get(ticket_id, [])
+        opened = open_prs(state, self.overlay).get(ticket_id, [])
+        return tuple(sorted(set(merged))), tuple(sorted(set(opened)))
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
@@ -374,6 +409,7 @@ class LiveSprintCloserSources:
         contract_ref, contract_error, checks = self.dod.run(ticket_id)
         if not checks and contract_error is None:
             contract_error = "dod_verify reported no checks"
+        merged_prs, open_pr_ids = self._pr_facts(ticket_id)
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
             title=issue.title,
@@ -389,6 +425,9 @@ class LiveSprintCloserSources:
                 ticket_id,
                 self.integration_rows() if self.integration_rows else None,
             ),
+            merged_prs=merged_prs,
+            open_prs=open_pr_ids,
+            child_count=issue.child_count,
         )
         decision = SprintCloserDecision(plan.actor, last_fingerprint(bodies)).handle(
             evidence
@@ -450,6 +489,13 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             group_prefix="node_sprint_closer_effect.integration_rows",
         )
 
+    overlay = load_scope_overlay()
+    watcher_path = watcher_state_path(home_root)
+
+    def read_pr_state() -> Mapping[str, object] | None:
+        state, _why = read_watcher_state(watcher_path, datetime.now(UTC), overlay)
+        return state
+
     return LiveSprintCloserSources(
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
@@ -458,4 +504,6 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
         ),
         integration_rows=read_rows,
+        pr_state=read_pr_state,
+        overlay=overlay,
     )
