@@ -27,6 +27,9 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutConfigError,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
     ModelLabRolloutSettings,
@@ -152,7 +155,7 @@ class HandlerLabRolloutScheduled:
                 overlay,
                 roll,
                 EnumRolloutVerdict.FAILED,
-                f"the roll was refused: {type(exc).__name__}",
+                f"the roll was refused: {type(exc).__name__}{self._named(exc)}",
             )
         try:
             check = ports.check.check(overlay.namespace)
@@ -184,6 +187,11 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    @staticmethod
+    def _named(exc: Exception) -> str:
+        """The settings-store key a config error names; its message carries a key name, never a value."""
+        return f" ({exc})" if isinstance(exc, LabRolloutConfigError) else ""
 
     def _failed_read(
         self,

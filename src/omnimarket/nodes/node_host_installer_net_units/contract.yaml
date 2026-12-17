@@ -33,6 +33,11 @@ entrypoint:
 execution:
   deterministic: false
   side_effects: true
+# A host's root-owned units change when a person or a lane installs one, never on a timer: the command below is the whole trigger.
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_installer_net_units --help
+    owner: OmniNode Platform Team
 # The overlay file this node reads: `<overlay_root>/<units_file>`, schema `host_net_units.v1`. A request that names no `units_file`
 # reads `units_file` below; the overlays repository names `overlay.yaml` so that its ci loads the document through
 # ModelNetUnitsOverlay. The whole document is validated through that model before a unit is looked up.
@@ -63,6 +68,14 @@ unit_kinds:
     destination_suffix: .slice
     needs_service: false
     needs_slice: true
+  # A systemd-resolved drop-in (OMN-19998): the lab gateway's DNS service stopped answering every lab host at once on 2026-12-16, and
+  # a host whose only resolver was the gateway resolved nothing. A global `DNS=` entry is queried in parallel with the link's servers.
+  # The unit's service is restarted after a change (install and uninstall) and is never disabled or stopped.
+  resolved-dropin:
+    destination_roots: [/etc/systemd/resolved.conf.d/]
+    destination_suffix: .conf
+    needs_service: false
+    restarts_service: systemd-resolved.service
 # `render: interface` fills this placeholder with the interface that carries the lowest-metric IPv4 default route
 # (`ip -4 route show default`), which must also carry an IPv4 address (`ip -4 -o addr show dev <it>`).
 render:
