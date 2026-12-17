@@ -11,12 +11,13 @@ by a merge. The facts come in as arguments; nothing here reads a file, a clone, 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from omnimarket.models.lab_fill.model_lab_fill_closer import (
     EnumLabFillCloserReason,
     ModelLabFillBuiltReport,
     ModelLabFillCloserRoute,
+    ModelLabFillTerminalRow,
 )
 
 CLOSER_NODE = "node_dod_closeout_sweep_compute"
@@ -28,6 +29,9 @@ DOD_VERIFY_KIND = "dod-verify"
 BUILT_OUTCOMES = frozenset({"skipped-already-built", "already-built"})
 _TICKET = re.compile(r"OMN-[0-9]+")
 _NUMBERED_SQUASH = re.compile(r"\(#([0-9]+)\)\s*$")
+# A brief line recording that the repository change which cleared a refusing hook merged: "Gate cleared: <hook id> <repo>#<n>".
+_GATE_CLEARED = re.compile(r"^Gate cleared:\s*(\S+)\s+(\S+#[0-9]+)\s*$", re.MULTILINE)
+BLOCKED_OUTCOME = "blocked"
 
 
 def built_reports_from_ledger(
@@ -58,6 +62,68 @@ def built_reports_from_ledger(
             for ticket in tickets
         )
     return tuple(sorted(reports, key=lambda r: (r.reported_at, r.ticket)))
+
+
+def terminal_rows_from_ledger(
+    lines: Iterable[str],
+) -> tuple[ModelLabFillTerminalRow, ...]:
+    """Every TERMINAL among the ledger rows, one per ticket its ticket cell names, oldest first (OMN-27371).
+
+    The blocker is the ``blocker=`` cell; a row without one carries an empty blocker."""
+    rows: list[ModelLabFillTerminalRow] = []
+    for line in lines:
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) < 3 or cells[1] != "TERMINAL":
+            continue
+        values = dict(cell.split("=", 1) for cell in cells[2:] if "=" in cell)
+        rows.extend(
+            ModelLabFillTerminalRow(
+                ticket=ticket,
+                lane=values.get("lane", ""),
+                at=cells[0],
+                outcome=values.get("outcome", "").lower(),
+                blocker=values.get("blocker", ""),
+            )
+            for ticket in sorted(set(_TICKET.findall(values.get("ticket", ""))))
+        )
+    return tuple(sorted(rows, key=lambda r: (r.at, r.ticket)))
+
+
+def cleared_prs(brief: str) -> tuple[str, ...]:
+    """The pull requests (``repo#number``) the brief's ``Gate cleared:`` lines name."""
+    return tuple(sorted({m[2] for m in _GATE_CLEARED.finditer(brief)}))
+
+
+def _names_hook(text: str, hook: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(hook)}(?![\w-])", text) is not None
+
+
+def gate_blocked(
+    rows: Sequence[ModelLabFillTerminalRow],
+    hook_ids: Iterable[str],
+    brief: str,
+    merged_prs: Iterable[str],
+    merged_at: Mapping[str, str],
+) -> tuple[str, str] | None:
+    """The hook and blocker text that refuse a re-send, or None when the line may go (OMN-27371).
+
+    ``rows`` are one ticket's TERMINAL rows. A re-send is refused when the newest ended blocked and its blocker names a
+    hook id of the line's repository (``hook_ids``), unless the brief carries ``Gate cleared: <hook id> <repo>#<n>`` for
+    that hook with the pull request in ``merged_prs`` and merged after the block's own timestamp. Reads nothing."""
+    if not rows:
+        return None
+    newest = max(rows, key=lambda r: r.at)
+    if newest.outcome != BLOCKED_OUTCOME:
+        return None
+    hook = next((h for h in sorted(hook_ids) if _names_hook(newest.blocker, h)), None)
+    if hook is None:
+        return None
+    merged = set(merged_prs)
+    for match in _GATE_CLEARED.finditer(brief):
+        pr = match[2]
+        if match[1] == hook and pr in merged and merged_at.get(pr, "") > newest.at:
+            return None
+    return hook, newest.blocker
 
 
 def merges_from_clone_log(

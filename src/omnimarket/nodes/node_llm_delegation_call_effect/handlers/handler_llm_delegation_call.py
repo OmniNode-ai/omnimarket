@@ -27,7 +27,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -359,6 +359,17 @@ def _resolve_endpoint(endpoint_ref: str) -> str:
     if not value.startswith(("http://", "https://")):
         raise ValueError("endpoint_ref must be a resolved http(s) endpoint URL")
     return value
+
+
+def forget_endpoint_health(endpoint_urls: Iterable[str]) -> None:
+    """Drop the cached health verdicts of these urls.
+
+    A verdict belongs to the endpoint that earned it. A caller that has just bound fresh endpoints on loopback ports, as a
+    readiness leg does, calls this first: the OS reuses a freed port, so a url a stopped rung used earlier can hold a
+    ``False`` verdict that would skip the healthy server now behind it.
+    """
+    for url in endpoint_urls:
+        _health_cache.pop(url, None)
 
 
 def _is_endpoint_healthy(endpoint_url: str) -> bool:
