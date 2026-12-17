@@ -14,7 +14,11 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    LEASE_PREFIX,
     HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ModelStateRead,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
@@ -463,7 +467,8 @@ def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
     lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
     assert lanes.claimed == {"q-dead", "q-live"}
     assert lanes.running == {"q-live"}
-    assert life <= timedelta(seconds=int(cfg["window_seconds"])) * 3
+    lookback = fill.load_queue_config(str(tmp_path))["bounds"]["claim_lookback_seconds"]
+    assert life <= timedelta(seconds=int(lookback))
 
 
 def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
@@ -502,7 +507,7 @@ def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
 
 def test_the_lookback_is_read_one_window_at_a_time_and_joined(tmp_path: Path) -> None:
     """The ledger node refuses an answer over its byte bound, so no single read may cover the whole lookback."""
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
     reader = tmp_path / "windows.py"
     reader.write_text(
         "import json, sys\n"
@@ -834,13 +839,17 @@ def _plan_after(
     *,
     restarts: int = 0,
     extra_env: dict[str, str] | None = None,
+    kind: str = "",
 ) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore]:
     """The queue-plan verb over a store whose q-a was placed an hour ago and closed, with ``rows`` as the ledger."""
     cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
     store = InMemoryFloorStateStore()
     root = ["--registry-root", str(tmp_path)]
     source = tmp_path / "queue.tsv"
-    source.write_text(LOADABLE, encoding="utf-8")
+    source.write_text(
+        LOADABLE.replace("\\nRead at:", f"\\n{kind}\\nRead at:") if kind else LOADABLE,
+        encoding="utf-8",
+    )
     settings = tmp_path / "settings.json"
     settings.write_text(
         lane_queue.ModelLaneQueueSettings(
@@ -874,10 +883,7 @@ def _plan_after(
 
 
 def _state(store: InMemoryFloorStateStore) -> str:
-    queue = HandlerFloorFillWorkQueue(
-        store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
-    )
-    return str((queue.row("q-a") or {}).get("state"))
+    return str(_row_of(store, datetime.now(UTC)).get("state"))
 
 
 def _terminal(at: datetime, outcome: str, text: str = CRASH_TEXT) -> dict[str, str]:
@@ -887,26 +893,6 @@ def _terminal(at: datetime, outcome: str, text: str = CRASH_TEXT) -> dict[str, s
 
 def _claim(at: datetime) -> dict[str, str]:
     return _ledger_row("CLAIM", "q-a", at, "ticket=OMN-1")
-
-
-def test_a_lane_that_claimed_and_then_crashed_is_sent_again_once(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    now = datetime.now(UTC)
-    rows = [
-        _claim(now - timedelta(minutes=50)),
-        _terminal(now - timedelta(minutes=40), "failed"),
-    ]
-    plan, store = _plan_after(tmp_path, capsys, rows)
-    assert "q-a" in plan.take
-    assert plan.already_claimed == ()
-    row = (
-        HandlerFloorFillWorkQueue(
-            store=store, now=lambda: now, lease_ttl_seconds=600
-        ).row("q-a")
-        or {}
-    )
-    assert row["restarts"] == 1
 
 
 def test_a_lane_that_crashed_after_its_resend_is_refused_with_the_count(
@@ -920,23 +906,27 @@ def test_a_lane_that_crashed_after_its_resend_is_refused_with_the_count(
     plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
     assert "q-a" not in plan.take
     assert plan.gave_up == ("q-a",)
-    row = (
-        HandlerFloorFillWorkQueue(
-            store=store, now=lambda: now, lease_ttl_seconds=600
-        ).row("q-a")
-        or {}
-    )
+    row = _row_of(store, now)
     assert row["reason"] == "crashed after 2 sends"
 
 
-@pytest.mark.parametrize("outcome", ["done", "handed-off", "blocked"])
-def test_a_lane_that_ended_with_a_result_is_never_reopened(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], outcome: str
+@pytest.mark.parametrize(
+    ("outcome", "text"),
+    [
+        ("done", CRASH_TEXT),
+        ("handed-off", CRASH_TEXT),
+        ("blocked", CRASH_TEXT),
+        ("", ""),
+        ("failed", "a check failed"),
+    ],
+)
+def test_a_lane_that_ended_with_a_result_or_no_lane_error_is_never_reopened(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], outcome: str, text: str
 ) -> None:
     now = datetime.now(UTC)
     rows = [
         _claim(now - timedelta(minutes=50)),
-        _terminal(now - timedelta(minutes=40), outcome),
+        _terminal(now - timedelta(minutes=40), outcome, text),
     ]
     plan, store = _plan_after(tmp_path, capsys, rows)
     assert "q-a" not in plan.take
@@ -953,20 +943,6 @@ def test_a_claim_after_the_crash_makes_the_lane_claimed_again(
         _claim(now - timedelta(minutes=50)),
         _terminal(now - timedelta(minutes=40), "failed"),
         _claim(now - timedelta(minutes=30)),
-    ]
-    plan, store = _plan_after(tmp_path, capsys, rows)
-    assert "q-a" not in plan.take
-    assert plan.never_started == ()
-    assert _state(store) == "done"
-
-
-def test_a_terminal_with_no_outcome_text_is_left_alone(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    now = datetime.now(UTC)
-    rows = [
-        _claim(now - timedelta(minutes=50)),
-        _terminal(now - timedelta(minutes=40), "", ""),
     ]
     plan, store = _plan_after(tmp_path, capsys, rows)
     assert "q-a" not in plan.take
@@ -1013,28 +989,29 @@ def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send(
     assert _state(store) == "done"
 
 
-_EXIT70_OUTPUT = (
-    "REMOTE-LANE-PR-HEAD-UNREADABLE watcher state is absent on this host\n"
-    "FAILED remote-lane lane=q-a host=host-a status=pr-head-unreadable exit=70 duration_s=1.2\n"
-    "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
-)
+_EXIT70_HEAD = "REMOTE-LANE-PR-HEAD-UNREADABLE watcher state is absent on this host"
+
+
+def _not_placed(status: str, head: str) -> str:
+    return (
+        f"{head}\nFAILED remote-lane lane=q-a host=host-a status={status} exit=70 duration_s=1.2\n"
+        "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+    )
 
 
 def test_a_not_placed_exit_70_carries_the_runner_s_own_cause() -> None:
-    verdict = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=0, max_attempts=3)
-    assert "pr-head-unreadable" in verdict.reason
-    assert "REMOTE-LANE-PR-HEAD-UNREADABLE" in verdict.reason
-    assert "NOT-PLACED" in verdict.reason
-    final = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=2, max_attempts=3)
+    output = _not_placed("pr-head-unreadable", _EXIT70_HEAD)
+    verdict = judge("b", "-", 70, output, attempts=0, max_attempts=3)
+    for word in ("pr-head-unreadable", "REMOTE-LANE-PR-HEAD-UNREADABLE", "NOT-PLACED"):
+        assert word in verdict.reason
+    final = judge("b", "-", 70, output, attempts=2, max_attempts=3)
     assert final.action == "refuse"
     assert "pr-head-unreadable" in final.reason
 
 
 def test_a_not_placed_exit_70_for_an_unresolved_repo_names_it() -> None:
-    output = (
-        "cannot resolve OmniNode-ai/omnimarket default branch\n"
-        "FAILED remote-lane lane=q-a host=host-a status=repo-unresolved exit=70 duration_s=0.4\n"
-        "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+    output = _not_placed(
+        "repo-unresolved", "cannot resolve OmniNode-ai/omnimarket default branch"
     )
     assert (
         "repo-unresolved"
@@ -1064,6 +1041,7 @@ def _document_of(store: InMemoryFloorStateStore) -> lane_queue.ModelLaneQueueLin
 @pytest.mark.parametrize(
     ("outcome", "text"),
     [
+        ("failed", CRASH_TEXT),
         ("partial", ""),
         ("needs-pr-open", ""),
         ("failed", LANE_ERROR_TEXT),
@@ -1085,19 +1063,6 @@ def test_a_lane_that_ended_unfinished_is_sent_again_once(
     assert plan.never_started == ("q-a",)
 
 
-def test_a_failed_lane_with_no_lane_error_text_is_left_alone(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    now = datetime.now(UTC)
-    rows = [
-        _claim(now - timedelta(minutes=50)),
-        _terminal(now - timedelta(minutes=40), "failed", "a check failed"),
-    ]
-    plan, store = _plan_after(tmp_path, capsys, rows)
-    assert "q-a" not in plan.take
-    assert _state(store) == "done"
-
-
 def test_a_lane_that_ended_partial_after_its_resend_is_refused_and_one_status_row_is_written(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1106,21 +1071,8 @@ def test_a_lane_that_ended_partial_after_its_resend_is_refused_and_one_status_ro
         _claim(now - timedelta(minutes=50)),
         _terminal(now - timedelta(minutes=40), "partial", ""),
     ]
-    written = tmp_path / "status-rows.txt"
-    writer = tmp_path / "writer.py"
-    writer.write_text(
-        "import sys\n"
-        f"open({str(written)!r}, 'a').write(sys.stdin.read())\n"
-        'print(\'{"status": "accepted", "message": "ok"}\')\n',
-        encoding="utf-8",
-    )
-    plan, store = _plan_after(
-        tmp_path,
-        capsys,
-        rows,
-        restarts=1,
-        extra_env={"ONEX_LEDGER_BUS_APPEND_COMMAND": f"{sys.executable} {writer}"},
-    )
+    written, env = _status_writer(tmp_path)
+    plan, store = _plan_after(tmp_path, capsys, rows, restarts=1, extra_env=env)
     assert "q-a" not in plan.take
     assert plan.gave_up == ("q-a",)
     assert _row_of(store, now)["reason"] == "ended-partial after 2 sends"
@@ -1134,6 +1086,53 @@ def test_a_lane_that_ended_partial_after_its_resend_is_refused_and_one_status_ro
         "outcome=partial",
     ):
         assert cell in lines[0]
+
+
+def _status_writer(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    written = tmp_path / "status-rows.txt"
+    writer = tmp_path / "writer.py"
+    writer.write_text(
+        "import sys\n"
+        f"open({str(written)!r}, 'a').write(sys.stdin.read())\n"
+        'print(\'{"status": "accepted", "message": "ok"}\')\n',
+        encoding="utf-8",
+    )
+    return written, {"ONEX_LEDGER_BUS_APPEND_COMMAND": f"{sys.executable} {writer}"}
+
+
+def _partial_with_kind(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore, list[str]]:
+    """The plan after a ``kind`` line's lane ended partial, and the STATUS rows the fill wrote."""
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "partial", ""),
+    ]
+    written, env = _status_writer(tmp_path)
+    plan, store = _plan_after(tmp_path, capsys, rows, extra_env=env, kind=kind)
+    text = written.read_text(encoding="utf-8") if written.exists() else ""
+    return plan, store, text.splitlines()
+
+
+def test_fill_uses_controller_admission_analysis_partial_is_final(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan, store, lines = _partial_with_kind(tmp_path, capsys, "kind: analysis")
+    assert "q-a" not in plan.take
+    assert plan.never_started == plan.gave_up == ()
+    assert _state(store) == "done"
+    assert len(lines) == 1
+    assert "state=queue-ended" in lines[0]
+    assert "outcome=partial" in lines[0]
+
+
+def test_fill_uses_controller_admission_fix_partial_still_reopens(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan, _, lines = _partial_with_kind(tmp_path, capsys, "kind: fix")
+    assert plan.never_started == ("q-a",)
+    assert lines == []
 
 
 def test_the_resent_brief_carries_the_ended_row_and_continues_its_pull_request(
@@ -1174,3 +1173,260 @@ def test_a_resent_brief_with_no_named_cells_carries_the_row_text(
     line = _document_of(store)
     assert "pushed no PR yet" in line.brief
     assert line.pr == "-"
+
+
+# The plan's ledger read, from the recorded 2026-12-16 run (OMN-24927): each bus read took 11 to 120 s whatever its
+# window, the lookback was three reads at once on every run, and the reader answered them one after the other, so the
+# plan ran 187 to 272 s against a 320 s start deadline and the 60 s retry read all three again.
+def _counting_reader(tmp_path: Path, fail_hour: str = "") -> tuple[str, Path]:
+    log = tmp_path / "calls.log"
+    reader = tmp_path / "counting.py"
+    reader.write_text(
+        "import json, sys\n"
+        "q = json.load(sys.stdin)\n"
+        f"open({str(log)!r}, 'a').write(q['since'] + '\\n')\n"
+        f"if {fail_hour!r} and q['since'][11:13] == {fail_hour!r}:\n"
+        "    sys.exit('Error: Work-ledger read refused (TimeoutError)')\n"
+        "lane = 'l' + q['since'][11:13]\n"
+        "row = {'row_type': 'CLAIM', 'row_lane': lane, 'row_timestamp': q['since'],\n"
+        "       'raw_row': q['since'] + ' | CLAIM | lane=' + lane + ' | actor=script:onex-remote-lane'}\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': [row]}))\n"
+    )
+    return f"{sys.executable} {reader}", log
+
+
+def _calls(log: Path) -> list[str]:
+    return log.read_text().split() if log.exists() else []
+
+
+def _queue_cache() -> HandlerFloorFillWorkQueue:
+    return HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
+    )
+
+
+def test_a_closed_hour_is_read_once_and_the_next_plan_reads_only_the_open_hour(
+    tmp_path: Path,
+) -> None:
+    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
+    command, log = _counting_reader(tmp_path)
+    environ = {cfg["command_env"]: command}
+    cache = _queue_cache()
+    until = T0 + timedelta(hours=3, minutes=20)
+    first = fill.lane_rows(cfg, T0, until, environ, cache=cache)
+    assert len(_calls(log)) == 4
+    log.unlink()
+    second = fill.lane_rows(cfg, T0, until + timedelta(minutes=5), environ, cache=cache)
+    assert _calls(log) == ["2026-12-14T23:00:00Z"]
+    assert second.claimed == first.claimed == {"l20", "l21", "l22", "l23"}
+    assert second.running == first.running
+
+
+def test_the_hours_that_were_read_stay_stored_when_one_hour_is_refused(
+    tmp_path: Path,
+) -> None:
+    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
+    command, _ = _counting_reader(tmp_path, fail_hour="22")
+    environ = {cfg["command_env"]: command}
+    cache = _queue_cache()
+    until = T0 + timedelta(hours=3, minutes=20)
+    with pytest.raises(fill.LaneQueueInputError, match="TimeoutError"):
+        fill.lane_rows(cfg, T0, until, environ, cache=cache)
+    healthy, log2 = _counting_reader(tmp_path)
+    log2.unlink()
+    lanes = fill.lane_rows(cfg, T0, until, {cfg["command_env"]: healthy}, cache=cache)
+    assert sorted(_calls(log2)) == ["2026-12-14T22:00:00Z", "2026-12-14T23:00:00Z"]
+    assert lanes.claimed == {"l20", "l21", "l22", "l23"}
+
+
+def test_the_queue_plan_run_again_reads_fewer_windows_than_the_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    command, log = _counting_reader(tmp_path)
+    store = InMemoryFloorStateStore()
+    root = ["--registry-root", str(tmp_path)]
+    source = tmp_path / "queue.tsv"
+    source.write_text(LOADABLE, encoding="utf-8")
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json()
+    )
+    assert _run(["queue-load", "--file", str(source), *root], store, {}) == 0
+    assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    environ = {cfg["command_env"]: command, fill.ENV_STEP_KEY: "run-1/plan"}
+    assert _run(["queue-plan", *root], store, environ) == 0
+    cold = len(_calls(log))
+    log.unlink()
+    environ[fill.ENV_STEP_KEY] = "run-2/plan"
+    assert _run(["queue-plan", *root], store, environ) == 0
+    warm = len(_calls(log))
+    capsys.readouterr()
+    assert warm <= 3 < cold
+    assert cold >= 18
+
+
+def test_a_cold_plan_never_has_more_bus_reads_in_flight_than_the_contract_allows(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    log = tmp_path / "flight.log"
+    reader = tmp_path / "flight.py"
+    reader.write_text(
+        "import json, sys, time\n"
+        "q = json.load(sys.stdin)\n"
+        f"open({str(log)!r}, 'a').write('+\\n')\n"
+        "time.sleep(0.4)\n"
+        f"open({str(log)!r}, 'a').write('-\\n')\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': []}))\n"
+    )
+    until = T0 + timedelta(hours=3)
+    fill.lane_rows(cfg, T0, until, {cfg["command_env"]: f"{sys.executable} {reader}"})
+    flying = peak = 0
+    for mark in log.read_text().split():
+        flying += 1 if mark == "+" else -1
+        peak = max(peak, flying)
+    assert peak <= int(cfg["max_parallel_reads"])
+    assert len(log.read_text().split()) == 2 * 3 * 3600 // int(cfg["window_seconds"])
+
+
+class _CountingStore(InMemoryFloorStateStore):
+    """Counts the loads of each lease key: the live store answers one key at a time, about 30 ms each."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loads: dict[str, int] = {}
+
+    def load(self, key: str) -> ModelStateRead:
+        self.loads[key] = self.loads.get(key, 0) + 1
+        return super().load(key)
+
+
+def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
+    """2026-12-16 on the lab fill host: 722 keys took 24 s a sweep and the plan swept four times, about 88 s of the plan."""
+    store = _CountingStore()
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: T0, lease_ttl_seconds=600
+    )
+    lines = "".join(
+        f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}\tsonnet\n" for n in range(40)
+    )
+    queue.enqueue_documents(lane_queue.read_lines(lines))
+    store.loads.clear()
+    plan = lane_queue.plan_tick(
+        queue, placer="run-1", room=5, claimed=set(), now=T0, bounds=BOUNDS
+    )
+    assert plan.leased == 5
+    assert plan.pending == 40
+    sweeps = max(store.loads.get(f"{LEASE_PREFIX}q-{n}", 0) for n in range(40))
+    assert sweeps <= 2
+
+
+def test_a_crash_read_from_a_kept_hour_keeps_its_reason_and_its_note(
+    tmp_path: Path,
+) -> None:
+    cfg = {
+        **fill.load_queue_config(str(tmp_path))["lane_rows"],
+        "window_seconds": 3600,
+    }
+    reader = tmp_path / "ended.py"
+    reader.write_text(
+        "import json, sys\n"
+        "q = json.load(sys.stdin)\n"
+        "stamp = q['since'][:11] + '20:10:00Z'\n"
+        "rows = []\n"
+        "if q['since'][11:13] == '20':\n"
+        "    rows = [{'row_type': 'TERMINAL', 'row_lane': 'lx', 'row_timestamp': stamp,\n"
+        "             'raw_row': stamp + ' | TERMINAL | lane=lx | outcome=needs-pr-open | blocker=pushed no PR yet'}]\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': rows}))\n"
+    )
+    environ = {cfg["command_env"]: f"{sys.executable} {reader}"}
+    cache = _queue_cache()
+    until = T0 + timedelta(hours=3, minutes=20)
+    first = fill.lane_rows(cfg, T0, until, environ, cache=cache)
+    second = fill.lane_rows(cfg, T0, until + timedelta(minutes=5), environ, cache=cache)
+    assert first.why == second.why == {"lx": "ended-needs-pr-open"}
+    assert second.notes["lx"] == {"blocker": "pushed no PR yet"}
+
+
+def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_stop_the_plan() -> (
+    None
+):
+    """2026-12-16 23:40Z on the lab fill host: a line stored before the intake rules, reopened by its lane's end, raised in
+    the plan and every attempt of the run exited 65, so the run leased nothing."""
+    ledger_brief = "read NOT RUNNING at layer 0 in the integration ledger and fix it"
+    queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(),
+        now=lambda: T0 - timedelta(hours=1),
+        lease_ttl_seconds=600,
+    )
+    # Stored before the intake rules existed, so the loader's own refusal is not in the way.
+    queue.enqueue_documents(
+        {
+            "q-old": f"q-old\tOMN-1\tomnimarket\tlab\t-\t{ledger_brief}\tsonnet\n",
+            "q-ok": "q-ok\tOMN-2\tomnimarket\tlab\t-\tfix b\tsonnet\n",
+        }
+    )
+    assert queue.lease("q-old", "run-0")
+    assert queue.complete("q-old", "run-0")
+    plan = lane_queue.plan_tick(
+        HandlerFloorFillWorkQueue(
+            store=queue._store,
+            now=lambda: T0,
+            lease_ttl_seconds=600,
+        ),
+        placer="run-1",
+        room=5,
+        claimed=set(),
+        now=T0,
+        bounds=BOUNDS,
+        crashed={"q-old": T0 - timedelta(minutes=5)},
+        why={"q-old": "ended-partial"},
+        notes={"q-old": {"blocker": "red check"}},
+    )
+    assert plan.take == ("q-ok",)
+    assert plan.malformed == ("q-old",)
+
+
+def test_a_slot_is_kept_the_moment_it_is_read_not_when_the_whole_lookback_is(
+    tmp_path: Path,
+) -> None:
+    """2026-12-17 00:00Z on the lab fill host: a cold plan ran past its start deadline and was killed, so none of the slots it
+    had read were kept and the next run was cold again."""
+    cfg = {
+        **fill.load_queue_config(str(tmp_path))["lane_rows"],
+        "window_seconds": 3600,
+    }
+    log = tmp_path / "order.log"
+    reader = tmp_path / "slow_last.py"
+    reader.write_text(
+        "import json, sys, time\n"
+        "q = json.load(sys.stdin)\n"
+        "last = q['since'][11:13] == '23'\n"
+        "if last:\n"
+        "    time.sleep(1.5)\n"
+        f"open({str(log)!r}, 'a').write('read ' + q['since'][11:13] + '\\n')\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': []}))\n"
+    )
+
+    class _LoggingCache(HandlerFloorFillWorkQueue):
+        def put_document(self, item: str, text: str) -> None:
+            with log.open("a") as out:
+                out.write(f"put {item[-9:-7]}\n")
+            super().put_document(item, text)
+
+    cache = _LoggingCache(
+        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
+    )
+    until = T0 + timedelta(hours=3, minutes=20)
+    fill.lane_rows(
+        cfg, T0, until, {cfg["command_env"]: f"{sys.executable} {reader}"}, cache=cache
+    )
+    order = log.read_text().split("\n")
+    assert order.index("put 20") < order.index("read 23")

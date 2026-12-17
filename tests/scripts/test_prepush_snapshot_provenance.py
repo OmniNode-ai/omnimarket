@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -189,5 +190,8 @@ def test_prepared_cache_hit_is_manifest_bound_and_does_not_resync(
     assert elapsed < 5.0
     manifest = json.loads((second / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["sha"] == sha
-    assert manifest["lock_sha256"] == installer._lock_hash(second / "tree" / "uv.lock")
+    assert (
+        manifest["lock_sha256"]
+        == hashlib.sha256((second / "tree" / "uv.lock").read_bytes()).hexdigest()
+    )
     assert not (cache / "unexpected-network-resolution-marker").exists()

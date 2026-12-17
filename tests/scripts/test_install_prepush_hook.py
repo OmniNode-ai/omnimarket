@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -381,26 +382,52 @@ def test_unknown_adapter_is_still_refused(tmp_path: Path) -> None:
     assert "someone else" in adapter.read_text(encoding="utf-8")
 
 
-def _prepare_as_script(path_dir: Path) -> subprocess.CompletedProcess[str]:
+_LANDING_WRAPPER = (
+    "#!/usr/bin/env bash\n"
+    "# OMN-26868: pre-push file range = the PR's own diff "
+    "(merge-base with the base branch to the pushed commit)\n"
+)
+
+
+def _repo_with_hook(tmp_path: Path, text: str) -> Path:
+    repo = _write_fixture_repo(tmp_path)
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.write_text(text, encoding="utf-8")
+    hook.chmod(0o755)
+    return repo
+
+
+def _bin_dir(tmp_path: Path, *, uv: Path | None = None) -> Path:
+    """A PATH holding git and, when given, a uv shim; never the real uv."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(shutil.which("git") or "git")
+    if uv is not None:
+        shim = bin_dir / "uv"
+        shim.write_text(f'#!/bin/sh\necho "$@" >> {uv}\nexit 0\n', encoding="utf-8")
+        shim.chmod(0o755)
+    return bin_dir
+
+
+def _prepare_as_script(
+    path_dir: Path, repo: Path, tmp_path: Path
+) -> subprocess.CompletedProcess[str]:
     """Run --prepare as a script under an interpreter that cannot import omnimarket."""
     return subprocess.run(
         [sys.executable, "-I", "-S", installer.__file__, "--prepare", "abc123"],
         capture_output=True,
         text=True,
         check=False,
-        env={"PATH": str(path_dir)},
+        cwd=repo,
+        env={"PATH": str(path_dir), "HOME": str(tmp_path / "home")},
     )
 
 
 def test_prepare_reexecs_under_uv(tmp_path: Path) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    repo = _repo_with_hook(tmp_path, f"#!/bin/sh\n# {installer.BOOTSTRAP_MARKER}\n")
     calls = tmp_path / "calls.txt"
-    shim = bin_dir / "uv"
-    shim.write_text(f'#!/bin/sh\necho "$@" >> {calls}\nexit 0\n', encoding="utf-8")
-    shim.chmod(0o755)
 
-    result = _prepare_as_script(bin_dir)
+    result = _prepare_as_script(_bin_dir(tmp_path, uv=calls), repo, tmp_path)
 
     assert result.returncode == 0, result.stderr
     assert calls.read_text(encoding="utf-8") == (
@@ -409,11 +436,49 @@ def test_prepare_reexecs_under_uv(tmp_path: Path) -> None:
 
 
 def test_prepare_without_uv_refuses(tmp_path: Path) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
+    repo = _repo_with_hook(tmp_path, f"#!/bin/sh\n# {installer.BOOTSTRAP_MARKER}\n")
 
-    result = _prepare_as_script(empty)
+    result = _prepare_as_script(_bin_dir(tmp_path), repo, tmp_path)
 
     assert result.returncode == 1
     assert "uv" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_prepare_skips_without_bootstrap(tmp_path: Path) -> None:
+    repo = _repo_with_hook(tmp_path, _LANDING_WRAPPER)
+
+    result = _prepare_as_script(_bin_dir(tmp_path), repo, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("skipped:")
+    assert result.stdout.count("\n") == 1
+    assert not (tmp_path / "home").exists()
+
+
+def test_prepare_runs_with_bootstrap(tmp_path: Path) -> None:
+    repo = _repo_with_hook(tmp_path, f"#!/bin/sh\n# {installer.BOOTSTRAP_MARKER}\n")
+    calls = tmp_path / "calls.txt"
+
+    result = _prepare_as_script(_bin_dir(tmp_path, uv=calls), repo, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        f"run --frozen python {installer.__file__} --prepare abc123"
+    ]
+
+
+def test_install_names_the_landing_wrapper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo_with_hook(tmp_path, _LANDING_WRAPPER)
+    hook = repo / ".git" / "hooks" / "pre-push"
+    before = hook.read_bytes()
+    monkeypatch.chdir(repo)
+
+    assert installer.main(["--install"]) == 1
+
+    assert hook.read_bytes() == before
+    err = capsys.readouterr().err
+    assert "landing step owns" in err
+    assert "nothing is to be installed or deleted" in err

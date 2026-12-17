@@ -122,7 +122,13 @@ def compute_selection(
     if not any(path == TEST_PREFIX for path in selected):
         selected = sorted(set(selected) | config.narrowed_extra_paths(changed_files))
     # OMN-23296: shard count and weight bound come from estimated test time.
-    decision = HandlerTestSelectionSelector(None, load_policy()).handle(
+    return _narrowed(HandlerTestSelectionSelector(None, policy), selected, root)
+
+
+def _narrowed(
+    selector: HandlerTestSelectionSelector, selected: list[str], root: Path
+) -> ModelTestSelection:
+    decision = selector.handle(
         ModelSelectorRequest(selected_paths=tuple(selected), repo_root=str(root))
     )
     if decision.split_count is None:
@@ -158,11 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(__file__).parent / "test_selection_adjacency.yaml",
     )
     parser.add_argument("--base-ref", default=None)
-    parser.add_argument(
-        "--feature-flag",
-        choices=("on", "off"),
-        default="on",
-    )
+    parser.add_argument("--feature-flag", choices=("on", "off"), default="on")
     args = parser.parse_args(argv)
 
     changed = [
