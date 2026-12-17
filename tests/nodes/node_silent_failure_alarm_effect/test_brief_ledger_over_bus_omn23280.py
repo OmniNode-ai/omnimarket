@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.ledger_row_grammar import GOVERNED_LEDGER_NAMES
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.job_exit_brief import (
     prepare_job_brief,
@@ -73,7 +74,7 @@ def test_the_brief_reads_the_ledger_over_the_bus_with_no_ledger_file_declared(
     friction = next(r for r in rows if "class=job-exit" in r)
     assert "lane job-exit-fix dispatched for episode" in friction
     assert "--ledger was not given" not in friction
-    [snapshot] = (tmp_path / "briefs").glob("*.ledger-window.md")
+    [snapshot] = (tmp_path / "briefs").glob(f"*.ledger/{min(GOVERNED_LEDGER_NAMES)}")
     assert "marker=window-row-over-the-bus" in snapshot.read_text(encoding="utf-8")
 
 
