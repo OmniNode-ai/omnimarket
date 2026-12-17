@@ -565,6 +565,71 @@ units:
       LAB_WORK_HOST_NAME: "{host_name}"
     evidence_file: .local/state/omni/lane-closeout-sweep/last-run.json
     state_directory: .onex_state/lane-closeout-sweep
+  # The lane result sweep on a lab host (node_lane_result_sweep_effect, OMN-24262): the second trigger beside the runtime tick.
+  # The receipts a lane's runner writes sit on the disk of the host that ran the lane, where no container mounts them, so each
+  # host sweeps its own: the tick takes its look-back from the schedule overlay's window_seconds and, with the sweep overlay's
+  # run_receipts route set, closes each finished lane's open CLAIM. The ledger read and append commands and the receipts directory
+  # are the sweep overlay's environment names; their values are settings-store entries, none is held here. The 240 s limit is under the 300 s interval.
+  lane-result-sweep:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.lane-result-sweep
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 300
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    run_timeout_s: 240
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_result_sweep_effect.runtime_lane_result_sweep_tick
+    entry_file: src/omnimarket/nodes/node_lane_result_sweep_effect/runtime_lane_result_sweep_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+      - LAB_WORK_HOST_NAME
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      LAB_WORK_HOST_NAME: "{host_name}"
+    evidence_file: .local/state/omni/lane-result-sweep/last-run.json
+    state_directory: .onex_state/lane-result-sweep
+    log_directory: .local/state/omni/lane-result-sweep
+    launchd_root: .local/state/omni/lane-result-sweep
+  lane-result-sweep-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-lane-result-sweep
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 240
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_result_sweep_effect.runtime_lane_result_sweep_tick
+    entry_file: src/omnimarket/nodes/node_lane_result_sweep_effect/runtime_lane_result_sweep_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+      - LAB_WORK_HOST_NAME
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      LAB_WORK_HOST_NAME: "{host_name}"
+    evidence_file: .local/state/omni/lane-result-sweep/last-run.json
+    state_directory: .onex_state/lane-result-sweep
   # The overlay environment probe on a lab host (node_host_installer_overlay_env_probe, OMN-26549): its contract declares direct
   # invocation by the host installer as its only trigger, and until this unit nothing called it. Every 900 s and at load one tick
   # reads the overlays under ONEX_SKILL_OVERLAY_ROOTS for this host (LAB_WORK_HOST_NAME), probes each node that has an overlay,
@@ -3147,6 +3212,13 @@ units:
     # ONEX_SKILL_OVERLAY_ROOTS; with no root every reading exits 1 and the workflow can only alarm. An overlay root is
     # never a worktree.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26962: the settings the worker's steps read from the store (node_umbrella_ticket_compute's umbrella_tickets, which the
+    # lane queue plan loads) are read from the host's snapshot of the store, the directory the overlay store reader keeps under the
+    # home. It is appended as the last root, so every root declared above still answers first. The unit declared none, so the queue
+    # plan found no copy of the setting, fell through to a missing overlay file and exited 69 (measured on a lab host 2026-12-16).
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_TEMPORAL_ADDRESS: "127.0.0.1:7233"
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"

@@ -172,3 +172,11 @@ def test_the_escalation_rows_are_ported_with_the_escalation_plan_node() -> None:
         "cause_refused",
     ):
         assert ported.get(kind) == ["node_pr_landing_escalation_plan_compute"], kind
+
+
+def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
+    """Falsifier (OMN-27691 AC3): the tick_state row that is not ported with its node."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    assert rows["tick_state"]["status"] == "ported"
+    assert "node_pr_landing_bus_tick_effect" in _row_nodes(rows["tick_state"])
+    assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()

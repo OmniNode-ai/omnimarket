@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -234,6 +235,10 @@ def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
     return "\n".join(parts)
 
 
+# Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
+_PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
+
+
 class ControllerDecisionsUnreadableError(RuntimeError):
     """The landing controller's decisions.jsonl exists but could not be read: no count is guessed."""
 
@@ -368,19 +373,24 @@ class HandlerSilentFailureAlarm:
             )
         )
 
-        controller_merged, controller_deferred, deferral = (
-            self._read_controller_decisions(
-                options.controller_state_dir / "decisions.jsonl",
-                now,
-                options.controller_merge_window,
-            )
+        (
+            controller_merged,
+            controller_enqueued,
+            controller_deferred,
+            deferral,
+            gate_mix,
+        ) = self._read_controller_decisions(
+            options.controller_state_dir / "decisions.jsonl",
+            now,
+            options.controller_merge_window,
         )
         merges_alarm = self._controller_merges.handle(
             ModelControllerMergesRequest(
                 now=now,
-                merged_in_window=controller_merged,
+                merged_in_window=controller_merged + controller_enqueued,
                 deferred_in_window=controller_deferred,
                 newest_deferral_detail=deferral,
+                gate_mix=gate_mix,
                 window_minutes=options.controller_merge_window,
             )
         )
@@ -860,6 +870,7 @@ class HandlerSilentFailureAlarm:
             f"quiet_host={verdicts[QUIET]} results={verdicts[RESULTS]} "
             f"controller_merges={verdicts[CONTROLLER_MERGES]} "
             f"controller_merged={controller_merged} "
+            f"controller_enqueued={controller_enqueued} "
             f"merges_1h={'unread' if merges is None else merges} placed_1h={placed} "
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
@@ -1634,14 +1645,19 @@ class HandlerSilentFailureAlarm:
     @staticmethod
     def _read_controller_decisions(
         path: Path, now: datetime, window_minutes: int
-    ) -> tuple[int, int, str]:
-        """(merged, deferred, newest deferral detail) of the controller's own kind=merge rows in the
-        window before ``now``; decisions.jsonl that cannot be read raises
+    ) -> tuple[int, int, int, str, str]:
+        """(merged, enqueued, distinct PRs held on controller-route gates, newest such deferral's detail,
+        gate mix) of the controller's own kind=merge rows in the window before ``now``.
+
+        A queue repo's merge is outcome=enqueued, so it counts as acted beside merged. A deferral on a
+        PR-route gate (CRITERIA_DRIFT, needs-proof) is the controller rightly holding a PR that has to
+        change and is not counted. decisions.jsonl that cannot be read raises
         ``ControllerDecisionsUnreadableError``, never a count of zero. An absent
         file is a controller that has decided nothing here: no deferral, so no alarm (a controller
         that stopped is the tick-liveness alarm's finding)."""
         since = now - timedelta(minutes=window_minutes)
-        merged = deferred = 0
+        merged = enqueued = 0
+        held: dict[str, str] = {}
         newest: tuple[datetime, str] | None = None
         try:
             with path.open(encoding="utf-8") as lines:
@@ -1655,22 +1671,35 @@ class HandlerSilentFailureAlarm:
                     at = _parse_stamp(str(row.get("ts") or ""))
                     if at is None or not since < at <= now:
                         continue
-                    if row.get("outcome") == "merged":
+                    outcome = row.get("outcome")
+                    if outcome == "merged":
                         merged += 1
-                    elif row.get("outcome") == "deferred":
-                        deferred += 1
+                    elif outcome == "enqueued":
+                        enqueued += 1
+                    elif outcome == "deferred":
+                        detail = one_line(row.get("detail") or "", "no detail recorded")
+                        lowered = detail.lower()
+                        if any(m in lowered for m in _PR_ROUTE_GATES):
+                            continue
+                        held[str(row.get("subject") or "unknown")] = (
+                            detail.split(":", 1)[0].strip()[:60] or "no detail recorded"
+                        )
                         if newest is None or at >= newest[0]:
-                            detail = one_line(
-                                row.get("detail") or "", "no detail recorded"
-                            )
                             newest = (at, detail[:300])
         except FileNotFoundError:
-            return 0, 0, ""
+            return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        return merged, deferred, newest[1] if newest else ""
+        mix = Counter(held.values()).most_common()
+        return (
+            merged,
+            enqueued,
+            len(held),
+            newest[1] if newest else "",
+            ", ".join(f"{gate} x{n}" for gate, n in mix),
+        )
 
     def _gate_decision(
         self, text: str

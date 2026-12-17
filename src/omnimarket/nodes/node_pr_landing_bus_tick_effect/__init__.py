@@ -7,6 +7,9 @@ from pathlib import Path
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick import (
     HandlerPrLandingBusTick,
 )
+from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_tick_state import (
+    HandlerPrLandingTickState,
+)
 
 
 class NodePrLandingBusTickEffect(HandlerPrLandingBusTick):
@@ -15,4 +18,8 @@ class NodePrLandingBusTickEffect(HandlerPrLandingBusTick):
     contract_path = Path(__file__).with_name("contract.yaml")
 
 
-__all__ = ["HandlerPrLandingBusTick", "NodePrLandingBusTickEffect"]
+__all__ = [
+    "HandlerPrLandingBusTick",
+    "HandlerPrLandingTickState",
+    "NodePrLandingBusTickEffect",
+]

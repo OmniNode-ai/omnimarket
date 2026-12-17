@@ -30,7 +30,19 @@ handler:
   input_model: omnimarket.models.landing_bus_tick.ModelLandingBusTickRequest
 
 # HandlerPrLandingBusTick takes the overlay, the host name, the topic log and the decider as constructor parameters, so
-# the unit's runtime composes it, not handler_routing.
+# the unit's runtime composes it. HandlerPrLandingTickState (OMN-27691) is bound here for the tick state operation.
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick:HandlerPrLandingBusTick"
+  handlers:
+    - operation: "serve_landing_tick"
+      handler:
+        name: "HandlerPrLandingBusTick"
+        module: "omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick"
+    - operation: "record_landing_tick_state"
+      handler:
+        name: "HandlerPrLandingTickState"
+        module: "omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_tick_state"
 
 descriptor:
   node_archetype: effect
@@ -55,6 +67,8 @@ terminal_event: onex.evt.omnimarket.pr-landing-bus-tick-completed.v1
 # every request and the lease picks the one that serves it. It is never a handler subscription: the runtime wires none.
 runtime_dispatch:
   external_trigger: true
+  # OMN-27691: the command the tick state handler serves; declared here, never a subscription (the bus tick request stays a pass read)
+  command_topic: onex.cmd.omnimarket.pr-landing-tick-state-requested.v1
   on_demand:
     command: uv run python -m omnimarket.nodes.node_pr_landing_bus_tick_effect
     owner: OmniNode Platform Team
@@ -73,6 +87,17 @@ bus_tick:
   lease_node: node_lease_receipt_reducer
   decision_node: node_pr_landing_tick_compute
 
+# OMN-27691: the tick state the landing controller keeps in files of one host (sidecar memories, strict-slot record,
+# decisions and outcomes log, tick receipt), recorded as records of these topics by handlers/handler_pr_landing_tick_state.py
+# (handle(ModelLandingTickStateRequest) -> ModelLandingTickStateResult). Every read is a fold over the newest records.
+tick_state:
+  request_topic: onex.cmd.omnimarket.pr-landing-tick-state-requested.v1
+  sidecar_topic: onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1
+  strict_slot_topic: onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1
+  log_topic: onex.evt.omnimarket.pr-landing-tick-log-recorded.v1
+  receipt_topic: onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1
+  marker_topic: onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1
+
 event_bus:
   subscribe_topics: []
   publish_topics:
@@ -82,6 +107,12 @@ event_bus:
     - onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1
     # listed so boot provisioning creates the request topic; the unit's pass reads it, never a subscription
     - onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
+    - onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1
+    - onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1
+    - onex.evt.omnimarket.pr-landing-tick-log-recorded.v1
+    - onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1
+    - onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1
+    - onex.cmd.omnimarket.pr-landing-tick-state-requested.v1
 
 # Each serving host's pass runs as the host reconciler principal (the host's own machine identity, the one the host
 # units publish as). It writes and reads back the tick's five topics (every read is a fold over what the hosts wrote)
@@ -106,6 +137,24 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-log-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-log-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-log-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-tick-state-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-tick-state-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-tick-state-requested.v1, operation: DESCRIBE}
 
 externally_consumed_topics:
   - onex.evt.omnimarket.pr-landing-bus-tick-completed.v1
@@ -113,6 +162,12 @@ externally_consumed_topics:
   - onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1
   - onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1
   - onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
+  - onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1
+  - onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1
+  - onex.evt.omnimarket.pr-landing-tick-log-recorded.v1
+  - onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1
+  - onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1
+  - onex.cmd.omnimarket.pr-landing-tick-state-requested.v1
 
 consumed_events:
   - event_type: ModelLandingBusTickRequest
