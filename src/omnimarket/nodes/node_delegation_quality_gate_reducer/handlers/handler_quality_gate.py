@@ -108,6 +108,10 @@ from omnimarket.delegation.reasoning_preamble import (
     segment_reasoning_preamble,
 )
 from omnimarket.delegation.response_contract_conformance import (
+    ResponseAmbiguityError,
+    parse_json_refusing_duplicate_keys,
+)
+from omnimarket.delegation.response_contract_conformance import (
     locate_schema_conforming_json as _schema_conforming_json_in,
 )
 from omnimarket.delegation.response_contract_conformance import (
@@ -2776,12 +2780,17 @@ def _evaluate_response_contract(
 
     embedded = False
     try:
-        candidate = json.loads(content)
+        candidate = parse_json_refusing_duplicate_keys(content)
+    except ResponseAmbiguityError as ambiguity:
+        return _ambiguous_response_result(gate_input, ambiguity)
     except json.JSONDecodeError as exc:
         # OMN-7942/OMN-18278: the answer may sit behind an untagged reasoning
         # preamble no boundary rule claims. Search for a JSON value that
         # satisfies the declared schema before refusing.
-        located = _schema_conforming_json_in(content, response_contract)
+        try:
+            located = _schema_conforming_json_in(content, response_contract)
+        except ResponseAmbiguityError as ambiguity:
+            return _ambiguous_response_result(gate_input, ambiguity)
         if located is None:
             return ModelQualityGateResult(
                 correlation_id=gate_input.correlation_id,
@@ -3243,7 +3252,28 @@ def _deliverable_locatable_without_a_boundary(
     """
     if response_contract is None:
         return False
-    return _schema_conforming_json_in(content, response_contract) is not None
+    try:
+        return _schema_conforming_json_in(content, response_contract) is not None
+    except ResponseAmbiguityError:
+        # A deliverable was located; the contract check reports the ambiguity.
+        return True
+
+
+def _ambiguous_response_result(
+    gate_input: ModelQualityGateInput, ambiguity: ResponseAmbiguityError
+) -> ModelQualityGateResult:
+    """OMN-27778: refuse an ambiguous graded span in the first parse."""
+    return ModelQualityGateResult(
+        correlation_id=gate_input.correlation_id,
+        passed=False,
+        fail_category="fail_deterministic",
+        quality_score=0.0,
+        failure_reasons=(
+            f"AMBIGUOUS_RESPONSE: {ambiguity.kind.value} in the graded span; "
+            f"span={ambiguity.span!r}",
+        ),
+        fallback_recommended=True,
+    )
 
 
 def _unresolved_preamble_result(
