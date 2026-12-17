@@ -8,6 +8,10 @@ manifest lists as free is a routing tier's flat rate, not a price. Any other
 run is unpriced (None): the metering fold counts it in runs_unknown_spend and
 gives it no saving. Stored rows are classified here, at read time, and never
 rewritten (D1).
+
+OMN-27474 AC2 (operator rulings 2026-12-17): a zero or missing cost on a free
+model (":free", or zero in the manifest) or on a ``free_local`` route is
+measured spend $0, so the run folds as measured with its saving.
 """
 
 from __future__ import annotations
@@ -249,19 +253,47 @@ def _projection_priced_overlay_spend(
     return None
 
 
+def _free_run(row: Mapping[str, object]) -> bool:
+    """True for a run on a free model or on our own local models (OMN-27474 AC2).
+
+    Operator rulings 2026-12-17, "yes free = $0" and "yes local models also $0".
+    A model is free when its id ends in ":free" or the pricing manifest prices it
+    at zero (``_declared_free``). A route is free when the row records the
+    ``free_local`` tier type, or, recording no tier type, names a tier the routing
+    registry declares ``free_local`` (the ``local`` route on our own GPUs). As in
+    ``historical_unpriced_zero``, a recorded tier type that is not ``free_local``
+    is not made free by today's registry.
+    """
+    names = (row.get("model_name"), row.get("delegated_to"), row.get("routed_model"))
+    if any(_declared_free(str(n).strip()) for n in names if n and str(n).strip()):
+        return True
+    tier_type = str(row.get("cost_tier_type") or "").strip().casefold()
+    if tier_type:
+        return tier_type == EnumTierCostType.FREE_LOCAL.value
+    tier = str(row.get("cost_tier_name") or "").strip().casefold()
+    if not tier:
+        return False
+    cost = resolve_tier_cost(tier)
+    return cost is not None and cost.cost_type is EnumTierCostType.FREE_LOCAL
+
+
 def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     """The row's ``cost_usd`` as spend, or None when no named price stands behind it.
 
     BYOK rows may also be named by their provider catalogue or models.dev entry,
-    using the row's ``delegated_to`` backend id.
+    using the row's ``delegated_to`` backend id. A run on a free model or a
+    ``free_local`` route with a zero or missing cost is measured spend $0
+    (OMN-27474 AC2); a positive cost on one is still no price.
     """
     raw = row.get("cost_usd")
     if raw is None:
-        return None
+        return Decimal("0") if _free_run(row) else None
     try:
         spend = Decimal(str(raw))
     except (InvalidOperation, ValueError):
         return None
+    if spend == 0 and _free_run(row):
+        return Decimal("0")
     model = str(row.get("model_name") or row.get("delegated_to") or "")
     # The manifest keys some models in lower case (qwen3.6-35b-a3b) while runs
     # record the served name (Qwen3.6-35B-A3B).

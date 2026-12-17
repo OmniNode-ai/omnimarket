@@ -1,0 +1,258 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-27474 AC2: a run on a free model, or on our own local models, is measured at $0.
+
+Operator rulings 2026-12-17: "yes free = $0" and "yes local models also $0". They
+replace the 2026-12-05 rule that a model off the price list stays "Not measured".
+
+Measured 2026-12-17: on dev.dash.omninode.ai all 19 runs of the test tenant used
+free OpenRouter models and the metering summary read 0 of 19 measured; the local
+store read 16 of 1,703 runs measured and 1,643 unknown spend, every run on the
+``local`` route (Qwen4-35B-A3B on our own GPUs). ``priced_spend`` named a price
+source only from the pricing manifest, a BYOK backend or the overlay ``metered``
+source, so a zero cost on a ``:free`` model or a ``free_local`` route was never
+spend, although ``historical_unpriced_zero`` beside it already reads both as free.
+
+Failure modes this file is written against:
+
+* a ``:free`` customer-key run with tokens and a zero cost folds as unknown spend
+  (the cloud bug);
+* a run on the ``local`` route with a zero or missing cost folds as unknown spend
+  (the local bug), including because the local SQLite read never selects the
+  route columns;
+* a positive stored cost on a free model or route is taken as spend;
+* a paid model off the price list becomes measured $0;
+* a failed run with no tokens counts as measured;
+* a measured free run carries no saving against the baseline.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from omnibase_core.enums.enum_credential_source import EnumCredentialSource
+from omnibase_core.models.delegation.wire.model_delegation_result import (
+    ModelDelegationResult,
+)
+
+from omnimarket.models.priced_spend import priced_spend
+from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_summary import (
+    HandlerMeteringSummary,
+)
+from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
+    METERING_USAGE_COLUMN,
+    metering_record_from_row,
+)
+from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary import (
+    ModelCounterfactualBaseline,
+    ModelMeteringRecord,
+    ModelMeteringSummary,
+    ModelMeteringSummaryRequest,
+    ModelMeteringWindow,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
+    ModelTaskDelegatedEvent,
+    _canonical_result_to_task_delegated_payload,
+    _measure_actual_cost,
+)
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from omnimarket.projection.sqlite_metering_reader import read_metering_records
+
+pytestmark = pytest.mark.unit
+
+OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+CREATED = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+FREE_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+LOCAL_MODEL = "Qwen4-35B-A3B"
+#: The dev baseline read 2026-12-17: claude-sonnet-5-5 at $2.00 in / $10.00 out per million.
+BASELINE = ModelCounterfactualBaseline(
+    model="claude-sonnet-5-5",
+    price_in_per_1k=Decimal("0.002"),
+    price_out_per_1k=Decimal("0.010"),
+    as_of="2026-12-17",
+    pricing_manifest_version="1.0.0",
+    source="pricing_manifest",
+)
+
+
+def _free_terminal(prompt: int, completion: int) -> dict[str, object]:
+    """One completed customer-key run on a free OpenRouter model, as dev stored them."""
+    result = ModelDelegationResult(
+        correlation_id=uuid4(),
+        task_type="summarization",
+        model_used=FREE_MODEL,
+        endpoint_url=OPENROUTER,
+        route="byok-openrouter",
+        provider="openrouter",
+        credential_source=EnumCredentialSource.CUSTOMER_KEY,
+        content="answer",
+        quality_passed=True,
+        quality_score=1.0,
+        latency_ms=15636,
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+        fallback_to_claude=False,
+        cumulative_attempt_cost=0.0,
+        final_attempt_cost=0.0,
+        cost_tier_name="tenant_overlay",
+        tenant_id=str(UUID("b5143306-28e4-4e8d-a8c2-f4a25b9cd23b")),
+        escalation_history=(
+            {
+                "tier_name": "tenant_overlay",
+                "model_used": FREE_MODEL,
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "cost_usd": 0.0,
+                "backend_ref": "byok-openrouter",
+                "acceptance_decision": "accept",
+            },
+        ),
+    )
+    return result.model_dump(mode="json")
+
+
+def _stored_cloud_row(terminal: dict[str, object]) -> dict[str, object]:
+    """The columns the shared (Postgres) metering read takes, as the projection stores them."""
+    event = ModelTaskDelegatedEvent(
+        **_canonical_result_to_task_delegated_payload(terminal)
+    )
+    measurement = _measure_actual_cost(event)
+    return {
+        "correlation_id": event.correlation_id,
+        "created_at": CREATED,
+        "delegated_to": event.delegated_to,
+        "model_name": event.model_name,
+        "task_type": event.task_type,
+        "tokens_input": event.tokens_input,
+        "tokens_output": event.tokens_output,
+        "cost_usd": measurement.cost_usd,
+        "cost_savings_usd": measurement.cost_savings_usd,
+        "cost_tier_name": measurement.cost_tier_name,
+        "cost_measurement_source": measurement.cost_measurement_source,
+        METERING_USAGE_COLUMN: "measured",
+    }
+
+
+def _local_row(
+    *,
+    cost: float | None,
+    tokens: tuple[int, int] = (1200, 300),
+    model: str = LOCAL_MODEL,
+    tier: str = "local",
+    cause: str | None = None,
+) -> dict[str, object]:
+    """One row as the local store holds it (read 2026-12-17: tier ``local``, no tier type)."""
+    return {
+        "correlation_id": str(uuid4()),
+        "created_at": CREATED.isoformat(),
+        "delegated_to": model,
+        "model_name": model,
+        "task_type": "research",
+        "tokens_input": tokens[0],
+        "tokens_output": tokens[1],
+        "cost_usd": cost,
+        "cost_savings_usd": 0.0,
+        "cost_tier_name": tier,
+        "cost_tier_type": None,
+        "terminal_failure_cause": cause,
+    }
+
+
+def _fold(records: list[ModelMeteringRecord]) -> ModelMeteringSummary:
+    return HandlerMeteringSummary().handle(
+        ModelMeteringSummaryRequest(
+            window=ModelMeteringWindow(
+                label="all", start=None, end=datetime(2026, 12, 18, tzinfo=UTC)
+            ),
+            records=tuple(records),
+            baseline=BASELINE,
+        )
+    )
+
+
+def _fold_rows(rows: list[dict[str, object]]) -> ModelMeteringSummary:
+    return _fold([r for r in map(metering_record_from_row, rows) if r is not None])
+
+
+def test_free_customer_key_runs_fold_as_measured_zero_spend_with_savings() -> None:
+    rows = [_stored_cloud_row(_free_terminal(400 + i, 120 + i)) for i in range(12)]
+
+    summary = _fold_rows(rows)
+
+    assert summary.runs_total == 12
+    assert summary.runs_unknown_spend == 0
+    assert summary.runs_measured == 12
+    assert summary.spend_usd == Decimal("0")
+    assert summary.savings_usd is not None
+    assert summary.savings_usd > 0
+
+
+@pytest.mark.parametrize("cost", [0.0, None])
+def test_a_local_route_run_folds_as_measured_zero_spend(cost: float | None) -> None:
+    assert priced_spend(_local_row(cost=cost)) == Decimal("0")
+
+    summary = _fold_rows([_local_row(cost=cost)])
+
+    assert summary.runs_measured == 1
+    assert summary.runs_unknown_spend == 0
+    assert summary.spend_usd == Decimal("0")
+    assert summary.savings_usd is not None
+    assert summary.savings_usd > 0
+
+
+def test_a_positive_cost_on_a_free_model_or_route_is_not_spend() -> None:
+    cloud = _stored_cloud_row(_free_terminal(400, 120))
+    cloud["cost_usd"] = 0.0042
+    cloud["cost_measurement_source"] = "no_cost_model"
+    assert priced_spend(cloud) is None
+    assert priced_spend(_local_row(cost=0.0042)) is None
+
+
+def test_a_paid_model_off_the_price_list_stays_unknown() -> None:
+    row = _local_row(
+        cost=0.0, model="acme/model-nobody-prices-omn27474", tier="cheap_cloud"
+    )
+    assert priced_spend(row) is None
+    summary = _fold_rows([row])
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
+
+
+def test_a_failed_run_with_no_tokens_is_not_measured() -> None:
+    summary = _fold_rows([_local_row(cost=None, tokens=(0, 0), cause="timeout")])
+    assert summary.runs_measured == 0
+    assert summary.runs_unknown_tokens == 1
+
+
+def test_the_local_store_read_carries_the_route_to_the_spend_check(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "delegation.sqlite"
+    SqliteDatabaseAdapter(db_path).query("delegation_events")
+    rows = [_local_row(cost=0.0), _local_row(cost=None)]
+    conn = sqlite3.connect(db_path)
+    try:
+        for row in rows:
+            keys = ", ".join(row)
+            marks = ", ".join("?" for _ in row)
+            conn.execute(
+                f"INSERT INTO delegation_events ({keys}) VALUES ({marks})",
+                tuple(row.values()),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    records = read_metering_records(db_path=db_path)
+
+    assert len(records) == 2
+    assert [r.spend_usd for r in records] == [Decimal("0"), Decimal("0")]
+    summary = _fold(list(records))
+    assert summary.runs_measured == 2
+    assert summary.spend_usd == Decimal("0")
