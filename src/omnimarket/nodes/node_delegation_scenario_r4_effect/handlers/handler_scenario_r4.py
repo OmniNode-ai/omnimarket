@@ -243,7 +243,7 @@ class HandlerScenarioR4(ReadinessScenarioBase):
                 bool(outcome.attempts)
                 and outcome.attempts[-1].backend_id == healthy
                 and outcome.attempts[-1].accepted,
-                "the healthy rung was not the accepted attempt",
+                _healthy_not_accepted(outcome, healthy),
             )
             check(
                 f"{leg.name}_inside_ceiling",
@@ -328,6 +328,18 @@ class HandlerScenarioR4(ReadinessScenarioBase):
             "; ".join(absent_leg_problems),
         )
         return "; ".join(problems) or "every assertion held"
+
+
+def _healthy_not_accepted(outcome: ModelLegOutcome, healthy: str) -> str:
+    """Name the rung that failed with its cause and HTTP status, so a red row says which attempt broke."""
+    failed = [a for a in outcome.attempts if a.backend_id == healthy and not a.accepted]
+    if not failed:
+        return f"the healthy rung {healthy} was not the accepted attempt"
+    last = failed[-1]
+    return (
+        f"the healthy rung {healthy} was not the accepted attempt: "
+        f"{last.failure_class} HTTP {last.http_status}"
+    )
 
 
 def build_runner(

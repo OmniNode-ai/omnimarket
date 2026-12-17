@@ -56,6 +56,35 @@ def window_instant_sql(quoted: str, column_type: str | None) -> str:
     )
 
 
+def window_text_prefilter_sql(
+    quoted: str, column_type: str | None, window_param: str
+) -> str | None:
+    """A cheap lexical bound that runs before the range-checked cast (OMN-27729).
+
+    An ISO-8601 text instant starts with its ``YYYY-MM-DD`` date, so a value whose
+    date is more than one day before the window start (the zone offset is at most
+    16 hours) cannot be inside the window and is skipped without the cast's
+    pattern match. ``window_param`` is the bound window-seconds parameter.
+    None for a column that is itself a timestamp.
+    """
+    if not is_text_type(column_type):
+        return None
+    cutoff = (
+        f"to_char((now() - ({window_param}::double precision * interval '1 second') "
+        "- interval '1 day') AT TIME ZONE 'utc', 'YYYY-MM-DD')"
+    )
+    return f"{quoted} >= {cutoff}"
+
+
+def window_where_clauses(
+    instant: str, quoted: str, column_type: str | None, index: int
+) -> list[str]:
+    """The WHERE terms of a windowed read: lexical prefilter, then range check."""
+    prefilter = window_text_prefilter_sql(quoted, column_type, f"${index}")
+    bound = f"{instant} >= now() - (${index}::double precision * interval '1 second')"
+    return [bound] if prefilter is None else [prefilter, bound]
+
+
 async def freshness_column_type(
     connection: Any, relation: str, column: str
 ) -> str | None:

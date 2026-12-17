@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_work_ledger_reader_effect.models import ModelPointAnswer
+from omnimarket.nodes.node_work_ledger_reader_effect.models import (
+    ModelPointAnswer,
+    ModelPointQuery,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.runtime_work_ledger_reader import (
     main,
 )
@@ -33,8 +36,18 @@ def _env(tmp_path: Path) -> dict[str, str]:
     return {"ONEX_LEDGER_READER_OVERLAY": str(moved)}
 
 
+class _TailProbedRead(PagedPointRead):
+    """Pages for the read; one fresh answer for the live-tail probe (OMN-23280)."""
+
+    def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+        if query.limit == 1:
+            self.requests.append(query)
+            return ModelPointAnswer(lines=("tail",), matched=1, watermark=WATERMARK)
+        return super().read(query)
+
+
 def _read() -> PagedPointRead:
-    return PagedPointRead(
+    return _TailProbedRead(
         [ModelPointAnswer(lines=("row",), matched=1, watermark=WATERMARK)]
     )
 
@@ -54,7 +67,7 @@ def test_since_2000_hours_back_is_not_refused_by_the_window_cap(
         point_read=read,
     )
     assert code in (0, 1), capsys.readouterr().err
-    [query] = read.requests
+    query = read.requests[0]
     assert query.since == since
     assert query.until == until
 
