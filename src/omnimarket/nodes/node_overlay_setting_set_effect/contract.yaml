@@ -175,6 +175,22 @@ settable_settings:
     path: umbrella_tickets
     document_model: "omnimarket.models.overlay_documents.model_umbrella_ticket_overlay:ModelUmbrellaTicketOverlay"
     first_document: {}
+  # OMN-27747: the name of the environment variable that holds the lane run receipts directory the lane result sweep reads to close
+  # a finished lane's CLAIM. The row holds the variable's name, never a path; the unit environment that sets the variable is its own install.
+  - overlay_id: node_lane_result_sweep_effect
+    loader_asserted: false
+    key: run_receipts.directory_env
+    path: run_receipts/directory_env
+    document_model: "omnimarket.nodes.node_lane_result_sweep_effect.overlay:ModelLaneResultSweepOverlay"
+  # OMN-27663: the assignee names whose tickets a lane write is admitted for. The ticket node reads the list from the store
+  # (ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES still wins); with no record the set is empty and a write to another's ticket stays refused.
+  - overlay_id: node_ticket_write_admission
+    loader_asserted: false
+    key: admitted_assignees
+    path: admitted_assignees
+    document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.

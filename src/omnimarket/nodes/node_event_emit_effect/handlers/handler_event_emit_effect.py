@@ -411,6 +411,18 @@ class KafkaEventPublisher:
             except Exception:
                 logger.warning("Failed to close Kafka publish session", exc_info=True)
 
+    @property
+    def max_request_size(self) -> int:
+        """The producer's request limit as the bus config resolves it.
+
+        Read from the same settings-driven config the publish uses
+        (``KAFKA_MAX_REQUEST_SIZE``), never a number in this module (OMN-27212).
+        """
+        config = self._bus_config_cls(
+            bootstrap_servers=self._bootstrap_servers,
+        ).apply_environment_overrides()
+        return int(config.max_request_size)
+
     def _build_default_bus(self) -> Any:
         # OMN-16049: do NOT seed ``environment`` from a bespoke, omniclaude-
         # namespaced variable. ``os.environ.get(..., "")`` returned "" on every
@@ -963,7 +975,9 @@ class HandlerEventEmitEffect:
             # the broker is reachable, so the pre-existing backlog still gets its
             # opportunistic drain.
             drained_count = 0
+            requeued_count = 0
             if not publish_failed:
+                requeued_count = self._requeue_size_refusals(adapter, spool)
                 drained_count, backlog_quarantined, publish_failed = (
                     self._drain_backlog(
                         adapter,
@@ -973,6 +987,7 @@ class HandlerEventEmitEffect:
                     )
                 )
                 quarantined_count += backlog_quarantined
+        self._write_size_alarm(spool)
 
         failure_count: int | None = None
         circuit_open = False
@@ -995,7 +1010,58 @@ class HandlerEventEmitEffect:
             drained_count=drained_count,
             dropped_count=dropped_count,
             quarantined_count=quarantined_count,
+            requeued_count=requeued_count,
             correlation_id=result_correlation_id,
+        )
+
+    def _requeue_size_refusals(
+        self, adapter: ProtocolPublishAdapter, spool: SpoolOutbox
+    ) -> int:
+        """Return size-quarantined records to pending once the limit admits them."""
+        limit = getattr(adapter, "max_request_size", None)
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            return 0
+        try:
+            return spool.requeue_quarantined(
+                "payload_too_large", fits_within_bytes=limit
+            )
+        except OSError:
+            logger.warning("Requeue of size-refused records failed", exc_info=True)
+            return 0
+
+    def _write_size_alarm(self, spool: SpoolOutbox) -> None:
+        """Keep one alarm row, with a count, while records wait for a bigger limit.
+
+        One file, rewritten in place: the count is the number of records now
+        quarantined for size, so the alarm clears itself (file removed) when the
+        last one is resent (OMN-27212).
+        """
+        alarm = spool.spool_dir / "alarms" / "payload_too_large.alarm.json"
+        count = spool.quarantined_count_for("payload_too_large")
+        try:
+            if count == 0:
+                alarm.unlink(missing_ok=True)
+                return
+            alarm.parent.mkdir(parents=True, exist_ok=True)
+            tmp = alarm.with_suffix(f".tmp-{os.getpid()}")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "alarm": "payload_too_large",
+                        "count": count,
+                        "updated_at": datetime.now(UTC).isoformat(),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, alarm)
+        except OSError:
+            logger.warning("Could not write the size-refusal alarm", exc_info=True)
+            return
+        logger.error(
+            "ALARM payload_too_large: %d record(s) refused for size are kept "
+            "quarantined and resent when the producer limit admits them",
+            count,
         )
 
     @staticmethod
