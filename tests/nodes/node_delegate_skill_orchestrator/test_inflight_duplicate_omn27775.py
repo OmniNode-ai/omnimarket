@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -53,7 +53,7 @@ def _clock(monkeypatch: pytest.MonkeyPatch, *, tied: bool) -> None:
 
     class _Clock(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> _Clock:  # type: ignore[override]
+        def now(cls, tz: Any = None) -> Any:
             if not tied:
                 ticks["n"] += 1
             moment = _INSTANT + timedelta(microseconds=ticks["n"])
@@ -98,7 +98,7 @@ async def _deliver_twice(port: _RecordingPort) -> list[object]:
 
 
 def _as_port(port: _RecordingPort) -> ProtocolDelegationDispatchPort:
-    return port  # type: ignore[return-value]
+    return cast(ProtocolDelegationDispatchPort, port)
 
 
 @pytest.mark.parametrize("tied", [True, False], ids=["tied_clock", "distinct_clock"])
