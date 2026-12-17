@@ -150,6 +150,33 @@ settable_settings:
     key: run_receipts.directory_env
     path: run_receipts/directory_env
     document_model: "omnimarket.nodes.node_lane_result_sweep_effect.overlay:ModelLaneResultSweepOverlay"
+  # OMN-27659: the private hosted minutes watch's deployment values: the included minutes and the alert fraction (the threshold), and the alert
+  # channel library and env file it alerts through (paths on the operator host, never a secret). The watch reads them from the store on every run;
+  # the overlay file only bootstraps while the store holds no record. The first set of each creates the record.
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: included_minutes
+    path: included_minutes
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: alert_fraction
+    path: alert_fraction
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: alert_channel_lib
+    path: alert_channel_lib
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: alert_channel_env_file
+    path: alert_channel_env_file
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
   # OMN-27663: the assignee names whose tickets a lane write is admitted for. The ticket node reads the list from the store
   # (ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES still wins); with no record the set is empty and a write to another's ticket stays refused.
   - overlay_id: node_ticket_write_admission

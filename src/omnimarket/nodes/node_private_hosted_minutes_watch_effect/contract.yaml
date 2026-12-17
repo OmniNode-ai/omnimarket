@@ -46,6 +46,10 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.private-hosted-minutes-watch-requested.v1
+  # Every hour and at load, the host timer of node_host_installer_registry_units runs runtime_private_hosted_minutes_watch_tick for the
+  # UTC day before. The included minutes, the alert fraction and the alert target are the settings store's (settable_settings).
+  host_unit:
+    unit: private-hosted-minutes-watch-systemd
 
 externally_consumed_topics:
   - onex.evt.omnimarket.private-hosted-minutes-watch-completed.v1

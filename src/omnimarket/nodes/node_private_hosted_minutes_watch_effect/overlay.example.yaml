@@ -2,3 +2,6 @@
 # <root>/node_private_hosted_minutes_watch_effect/overlay.yaml.
 included_minutes: 50000
 alert_fraction: 0.8
+# The alert target (paths on the operator host, never a secret); without alert_channel_lib no alert is sent:
+# alert_channel_lib: /path/to/alert-channel.sh
+# alert_channel_env_file: /path/to/alerts.env

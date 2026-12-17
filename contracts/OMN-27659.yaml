@@ -1,0 +1,53 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27659"
+title: "A scheduled node alerts the cloud owner when private-repository hosted minutes pass 80 percent of 50,000"
+summary: "Binds AC1 and AC2 in omnimarket: the existing private hosted minutes watch node gets a declared hourly schedule in the host installer registry, its threshold and alert target come from declared settable_settings rows, and a usage reading at or over 80 percent of 50,000 minutes alerts once naming the minutes used and the limit. AC3 (one alert run read from the scheduled job on a host) is not claimed here."
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27659-watch-scheduled-threshold-from-store"
+    statement: "private-hosted-minutes-watch-systemd runs the watch tick every hour and at load; the included minutes, the alert fraction and the alert target are settable_settings of the overlay store, and the environment names none of them."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the threshold case is tested first on a recorded usage sample and the test is red at the merge base -- falsifier: uv run pytest on the threshold test at the merge base passes"
+      - id: "AC2"
+        statement: "AC2: a usage reading at 80 percent or more raises one alert that names the minutes used and the limit -- falsifier: uv run pytest on the sample at 40,001 minutes raises no alert"
+evidence_requirements:
+  - kind: "tests"
+    description: "The threshold, settings and scheduled-unit tests pass."
+    command: "uv run pytest tests/unit/nodes/node_private_hosted_minutes_watch_effect tests/nodes/node_host_installer_registry_units/test_private_hosted_minutes_watch_unit.py -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27659-threshold-alert-from-store"
+    description: "Binds AC1 and AC2: the 40,001 and 40,000 minute samples each alert once through the stored target naming minutes and limit, and the 39,999 sample does not; the four settings are declared settable. These tests fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_private_hosted_minutes_watch_effect/test_threshold_alert_and_settings.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_private_hosted_minutes_watch_unit.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27659-integration-proof"
+    description: "The pushed head, run on a lab host, passes the watch's threshold, settings and scheduled-unit tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-owminuteswatch-1840c -- uv run --frozen pytest tests/unit/nodes/node_private_hosted_minutes_watch_effect tests/nodes/node_host_installer_registry_units/test_private_hosted_minutes_watch_unit.py -q --no-cov -p no:cacheprovider
+        cwd: "."
+  - id: "dod-omn27659-deploy-probe"
+    description: "Deploy probe: the checked-out commit carries the watch's scheduled tick module, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_private_hosted_minutes_watch_effect/runtime_private_hosted_minutes_watch_tick.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "WATCH_STATE" > /dev/null'
+        cwd: "."
