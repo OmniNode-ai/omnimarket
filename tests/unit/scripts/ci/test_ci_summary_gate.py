@@ -2071,7 +2071,6 @@ class TestExternalSweepExclusions:
         assert set(shipped) == {
             "AC1 exact revision row on PostgreSQL 16",
             "auto-tag",
-            DELEGATION_HEALTH_CONTEXT,
         }
         assert gate.validate_sweep_exclusions(shipped) == []
         active, expired = gate.active_sweep_exclusions(shipped, now=self.NOW)
@@ -2757,8 +2756,8 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         rows: list[dict[str, object]],
         event: str,
     ) -> tuple[int, str]:
-        # Inside the exclusion window (added 2026-11-17, expires 2026-12-17).
-        observation = datetime(2026, 11, 18, 12, tzinfo=UTC)
+        # After the exclusion expired (2026-12-17) and its entry was deleted.
+        observation = datetime(2026, 12, 18, 12, tzinfo=UTC)
 
         class FixedClock(datetime):
             @classmethod
@@ -2804,16 +2803,13 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
             if name != DELEGATION_HEALTH_CONTEXT
         ]
 
-    def test_the_context_is_excluded_not_registered(self) -> None:
+    def test_the_context_has_no_list_entry_and_no_exclusion(self) -> None:
+        # The dated exclusion expired 2026-12-17 and is deleted; the context is in
+        # no required list either.
         assert DELEGATION_HEALTH_CONTEXT not in EXPECTED_EXTERNAL_CONTEXTS
         assert DELEGATION_HEALTH_CONTEXT not in gate.EXTERNAL_CONTEXT_PRODUCERS
         shipped = gate.load_resolved_registry(gate.REGISTRY_FILE)[0]
-        entry = shipped[DELEGATION_HEALTH_CONTEXT]
-        assert (entry.ticket, entry.added, entry.expires) == (
-            "OMN-25514",
-            "2026-11-17",
-            "2026-12-17",
-        )
+        assert DELEGATION_HEALTH_CONTEXT not in shipped
 
     @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
     def test_a_head_without_the_row_reads_green(
@@ -2828,26 +2824,36 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         assert code == EXIT_SUCCESS, report
         assert DELEGATION_HEALTH_CONTEXT not in report
 
-    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-    def test_a_head_with_a_red_row_reads_green_and_excluded(
+    def test_a_merge_group_head_with_a_red_row_reads_green(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        event: str,
     ) -> None:
         rows = [
             *self._required_rows(),
             _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, event)
+        code, _ = self._main(tmp_path, monkeypatch, rows, "merge_group")
         report = capsys.readouterr().out
         assert code == EXIT_SUCCESS, report
-        if event == "pull_request":
-            assert f"exclusions applied: {DELEGATION_HEALTH_CONTEXT}" in report
-        else:
-            # Layer 5 does not sweep a queue head; layer 4 no longer asks.
-            assert "default-deny sweep: not applicable to this event" in report
+        # Layer 5 does not sweep a queue head; layer 4 no longer asks.
+        assert "default-deny sweep: not applicable to this event" in report
+
+    def test_a_pull_request_head_with_a_red_row_is_swept_like_any_other(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        rows = [
+            *self._required_rows(),
+            _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
+        ]
+        code, _ = self._main(tmp_path, monkeypatch, rows, "pull_request")
+        report = capsys.readouterr().out
+        assert code == EXIT_FAILURE, report
+        assert DELEGATION_HEALTH_CONTEXT in report
 
     def test_control_another_red_row_still_fails(
         self,
