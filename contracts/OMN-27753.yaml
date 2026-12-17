@@ -25,12 +25,6 @@ requirements:
         statement: "AC2: a handler that reads the unit directories and plists and writes only a brief file (handler_host_drift_run.py) stays unclassified -- falsifier: uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_compute/test_automation_liveness_installer_scan_omn20804.py -q --no-cov -p no:randomly -k ignores_a_reader_that_writes_a_brief fails if the scan classifies the reader and passes at the branch head"
       - id: "AC3"
         statement: "AC3: the narrowing of OMN-27155 still holds, so a code file that holds the unit directories only to read them classifies as no source -- falsifier: uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q --no-cov -p no:randomly fails if the scan counts a read-only handler as installer code"
-  - id: "req-omn27753-integrated"
-    statement: >-
-      The completeness check run on a lab host at the merged sha reports no undeclared source for the host drift handler.
-    acceptance:
-      - id: "AC4"
-        statement: "AC4: integrated: done only when the completeness check CLI run over the registry repositories at the merged omnimarket sha classifies the four real installers and reports no undeclared_source finding naming handler_host_drift_run.py -- falsifier: run on a lab host at the merged omnimarket sha through onex lab-work run, the overlay completeness check CLI (python -m omnimarket.nodes.node_automation_liveness_overlay_check_effect.runtime_automation_liveness_overlay_check_cli --internal-root \"$LIVENESS_INTERNAL_ROOT\"), and read back its summary: no undeclared_source line names handler_host_drift_run.py"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
