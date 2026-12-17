@@ -2150,10 +2150,13 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 21600
-      # Leave the original run budget after the readiness wait of up to 850 s.
-      run_timeout_s: 1800
-      run_at_load: true
-      description: every 21600 s and at load
+      # The readiness wait of up to 850 s, then the send step's wait out of an organic flight (600 s) and of the probe minimum interval
+      # (300 s), then the run's own two waits (240 s each): 2230 s, so 2400 s (OMN-27757).
+      run_timeout_s: 2400
+      # A calendar slot (00, 06, 12 and 18 UTC), not a run at load: a run at load refires on every unit reload, and every clone sync that
+      # installs a new head reloads the units, so R8 ran about 33 times a day against 4 by schedule and ran inside lane work (OMN-27757).
+      run_at_load: false
+      description: every 21600 s on the calendar slot grid
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
@@ -2197,8 +2200,9 @@ units:
       start_interval: 3600
       # Leave the original run budget after the readiness wait of up to 850 s.
       run_timeout_s: 1800
-      run_at_load: true
-      description: every 3600 s and at load
+      # A calendar slot (every hour on the hour), not a run at load: see scenario-r8-systemd (OMN-27757).
+      run_at_load: false
+      description: every 3600 s on the calendar slot grid
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
