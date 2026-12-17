@@ -26,7 +26,8 @@ description: >
   the declared write-facts source in one batched read, fills pr_node_id and
   failed_run_ids into the tick's facts (a read at another head fills nothing),
   reads liveness for open PR heads without a current verdict when read_liveness
-  is enabled, and records the filled facts of that tick: appended to the recorder and
+  is enabled, reads each open PR's merged-tree fact from its local clone and expects it of every PR when
+  merged_tree_clone_root is set (OMN-27385), and records the filled facts of that tick: appended to the recorder and
   published on the overlay's record topic. During the cutover period it also carries the old
   controller's finished tick onto the facts (its state, bounded to the pull requests the tick holds, and the external
   blockers its sidecar holds as judged) and publishes the controller's decision rows (kind, subject, outcome, reason),

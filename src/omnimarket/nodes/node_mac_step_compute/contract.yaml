@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeMacStepCompute
+#
+# The pure judge of the open Mac steps (OMN-19998):
+#
+#   handle(ModelMacStepRequest) -> ModelMacStepResult
+#
+# The lab-fill send gate refuses a brief that names a Mac-only step and writes one typed STATUS row
+# (kind=mac-step, step=<id>) for it. Given ledger rows and the current time, this node returns the
+# steps no one has taken: a mac-step row with no later CLAIM carrying item=mac-step:<id> and no
+# TERMINAL that closes that CLAIM, oldest first, capped, each with a stand-alone lane brief and a
+# stale flag past a set age. The orchestrator's own hourly script calls the handler in process and
+# starts the lanes; that stage is a separate change, so the contract declares no topic and no
+# runtime profile.
+name: "node_mac_step_compute"
+contract_name: "node_mac_step_compute"
+node_name: "node_mac_step_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  The pure judge of the open Mac steps. A refused Mac step used to stay free text, so no one read it
+  and its active-work row read DROPPED. The send gate now writes a typed mac-step row per queue id;
+  this node reads the ledger rows and returns the steps with no later CLAIM item=mac-step:<id> and
+  no TERMINAL closing that CLAIM, oldest first, capped, each with a stand-alone lane brief (the step
+  text, its ticket, the closing rule) and a stale flag past a set age. Deterministic; no clock, no
+  I/O, no side effect: the caller passes the current time.
+input_model:
+  name: "ModelMacStepRequest"
+  module: "omnimarket.models.mac_step.model_mac_step"
+  description: "The ledger rows to read, the current time, the cap and the stale age."
+output_model:
+  name: "ModelMacStepResult"
+  module: "omnimarket.models.mac_step.model_mac_step"
+  description: "The open Mac steps, oldest first, and how many were open before the cap."
+handler:
+  module: "omnimarket.nodes.node_mac_step_compute.handlers.handler_mac_step"
+  class: "HandlerMacStep"
+  input_model: "omnimarket.models.mac_step.model_mac_step.ModelMacStepRequest"
+  output_model: "omnimarket.models.mac_step.model_mac_step.ModelMacStepResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_mac_step_compute.handlers.handler_mac_step:HandlerMacStep"
+  handlers:
+    - operation: "judge_open_mac_steps"
+      handler:
+        name: "HandlerMacStep"
+        module: "omnimarket.nodes.node_mac_step_compute.handlers.handler_mac_step"
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure judge; the orchestrator's hourly script calls the handler in process and no bus topic reaches it.
+  external_trigger: The caller hands the ledger rows and the current time to the handler.
+  on_demand:
+    command: the orchestrator's hourly script builds HandlerMacStep in process, passes it the ledger rows and the current time, and starts one workflow lane per returned step
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_profiles: []
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Pure judge of the open Mac steps a lab lane refused."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-16"
+  tags:
+    - compute
+    - mac-step
+    - workflow-lane
+    - pure
