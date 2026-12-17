@@ -16,6 +16,7 @@ capabilities:
 dependencies:
   - node_mac_step_compute
   - node_lab_fill_effect
+  - node_work_ledger_reader_effect
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "mac-step", "ledger"]

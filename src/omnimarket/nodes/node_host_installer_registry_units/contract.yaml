@@ -1478,6 +1478,42 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/c11-negative-paths-check/last-run.json
     state_directory: .onex_state/c11-negative-paths-check
+  # The Mac-step surfacing tick (node_mac_step_surface_effect, OMN-27737), every 600 s on a Linux lab host: one pass reads the ledger rows of
+  # the last day over the bus and appends one MSG to the orchestrator for each open kind=mac-step row no earlier surfacing MSG names. The
+  # ledger is read and appended over the bus; the unit names no ledger file. The start check runs the module's own probe, which reads and
+  # writes nothing.
+  mac-step-surface:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-mac-step-surface
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 600
+      run_timeout_s: 120
+      run_at_load: false
+      description: every 600 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_mac_step_surface_effect.runtime_mac_step_surface_tick
+    entry_file: src/omnimarket/nodes/node_mac_step_surface_effect/runtime_mac_step_surface_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      ONEX_LAB_FILL_LEDGER_BUS_LANE: dev
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    evidence_file: .local/state/omni/mac-step-surface/last-run.json
+    state_directory: .onex_state/mac-step-surface
   # The C12 provider catalogue check cadence (node_c12_check_trigger_effect, OMN-26963), every 1800 s on a Linux lab host: a systemd user
   # service and timer. One tick publishes one command on onex.cmd.platform.c12-provider-catalogue-check.v1; omnibase_infra's
   # node_c12_provider_catalogue_effect runs the probe and publishes its verdict on onex.evt.platform.c12-provider-catalogue-checked.v1. The deployed container name

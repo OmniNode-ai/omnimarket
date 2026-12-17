@@ -12,7 +12,7 @@
 # operator-decision) and appends one kind=mac-step STATUS row, a resend answering duplicate.
 # surface_open reads the open steps from the ledger rows through node_mac_step_compute and appends one
 # MSG to the orchestrator per open step no earlier surfacing MSG names. Ledger writes go through the
-# injected appender port, so the contract declares no bus topic.
+# injected appender port; the command topic and the host unit give the node its callers.
 name: "node_mac_step_surface_effect"
 contract_name: "node_mac_step_surface_effect"
 node_name: "node_mac_step_surface_effect"
@@ -56,17 +56,32 @@ handler_routing:
       handler:
         name: "HandlerMacStepSurface"
         module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
+terminal_event: onex.evt.omnimarket.mac-step-surface-completed.v1
 runtime_dispatch:
-  addressable: false
-  invocation_mode: local
-  reason: Ledger writes go through the injected bus appender port; no topic reaches the node.
-  external_trigger: The caller hands a step, or the recorded ledger rows and the time, to the handler.
-  on_demand:
-    command: a finder or the hourly tick builds HandlerMacStepSurface with the ledger appender and calls handle
-    owner: OmniNode Platform Team
+  command_topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
+  # A finder calls record_step with one `onex run-node` call; the host unit mac-step-surface runs surface_open once per tick,
+  # reading the ledger rows over the bus and appending one MSG per open step (the unit is declared in the host installer contract).
+  host_unit:
+    unit: mac-step-surface
+  terminal_events:
+    success: onex.evt.omnimarket.mac-step-surface-completed.v1
 event_bus:
-  subscribe_topics: []
-  publish_topics: []
+  subscribe_topics:
+    - onex.cmd.omnimarket.mac-step-surface-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.mac-step-surface-completed.v1
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
+    producer: "onex run-node by a finder (record_step) and by the mac-step-surface host unit tick (surface_open), not a node contract"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mac-step-surface-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mac-step-surface-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mac-step-surface-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mac-step-surface-completed.v1, operation: DESCRIBE}
+externally_consumed_topics:
+  - onex.evt.omnimarket.mac-step-surface-completed.v1
 dependencies:
   - name: ProtocolLabFillStatusAppender
     dependency_type: protocol
@@ -80,11 +95,11 @@ dependencies:
     dependency_type: protocol
     description: Judge port the handler resolves from the container.
     required: true
-runtime_profiles: []
+runtime_profiles: [effects]
 descriptor:
   node_archetype: effect
   purity: side_effecting
-  runtime_profiles: []
+  runtime_profiles: [effects]
   idempotent: true
   timeout_ms: 60000
 metadata:
