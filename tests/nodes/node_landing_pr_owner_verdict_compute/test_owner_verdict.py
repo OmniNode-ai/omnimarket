@@ -11,6 +11,7 @@ from omnimarket.nodes.node_landing_pr_owner_verdict_compute.handlers.handler_lan
 )
 from omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict import (
     ModelLandingPrOwnerVerdictRequest,
+    ModelLandingPrOwnerVerdictResult,
 )
 
 TICK_AT = "2026-12-16T23:45:08Z"
@@ -44,11 +45,11 @@ def _request(**over: object) -> ModelLandingPrOwnerVerdictRequest:
         "prs": sorted(REASONS),
     }
     base.update(over)
-    return ModelLandingPrOwnerVerdictRequest(**base)  # type: ignore[arg-type]
+    return ModelLandingPrOwnerVerdictRequest.model_validate(base)
 
 
-def _cells(result: object) -> dict[str, tuple[str, str]]:
-    return {r.pr: (r.owner, r.action) for r in result.rows}  # type: ignore[attr-defined]
+def _cells(result: ModelLandingPrOwnerVerdictResult) -> dict[str, tuple[str, str]]:
+    return {r.pr: (r.owner, r.action) for r in result.rows}
 
 
 def test_controller_words_read_controller_never_no_live_owner() -> None:
