@@ -237,9 +237,9 @@ def test_at_least_ten_valid_lines_from_a_full_input() -> None:
     assert len(result.lines) >= 10
     for line in result.lines:
         cells = line.tsv.split("\t")
-        assert len(cells) == 4
+        assert len(cells) == 7
         assert cells[0] == line.lane
-        assert cells[2] == line.ticket
+        assert cells[1] == line.ticket
         assert "\n" not in line.tsv
 
 
@@ -249,7 +249,13 @@ def tracker_row(
     return {
         "row_id": row_id,
         "label": label,
-        "ticket": ticket(tid, state),
+        "ticket": ticket(
+            tid,
+            state,
+            repo="omnimarket",
+            fix_site="omnimarket@dev:src/omnimarket/x.py",
+            criteria=["AC1: x"],
+        ),
         "next_step": f"next step of {row_id}",
         **kw,
     }

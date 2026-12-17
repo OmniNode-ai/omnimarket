@@ -47,3 +47,20 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27744 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect -q --no-cov -k "owner_msg_addresses_live_lane or addressee_not_live or key_counts_current_addressee"
     cwd: .
+- id: dod-omn27744-new-request-id
+  description: 'Binds AC3: a key already sent to another lane escalates to the live lane under its own request id, against a ledger that refuses a second row under one request id; the test fails at the merge base, where the request id is built from the key alone.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_reading_writer_effect/test_owner_addressee_omn27744.py -q -n 0 --no-cov -p no:cacheprovider -k new_request_id
+    cwd: .
+- id: dod-omn27744-request-id-integration-proof
+  description: Run the request-id test and the owner-addressee tests on a lab host at the pushed head. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27744-reqid --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_owner_addressee_omn27744.py -q --no-cov -k new_request_id
+    cwd: .
