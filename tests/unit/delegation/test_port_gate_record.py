@@ -30,7 +30,9 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 )
 from omnimarket.models.delegation.wire.model_quality_gate_record import (
     ModelQualityGateRecord,
+    quality_gate_record_key,
 )
+from omnimarket.nodes import node_event_emit_effect
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
     _attempt_records,
 )
@@ -52,6 +54,7 @@ from tests.bus_lane_guard import resolve_test_bus_broker
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
 
+_REAL_PUBLISH = EmitEffectTopicPublisher.publish
 TOPIC = "onex.evt.omnibase-infra.quality-gate-result.v1"
 ANSWER = "### ANSWER\n```python\ndef add(a, b):\n    return a + b\n```"
 _BACKEND = ModelResolvedDelegationBackend(
@@ -226,27 +229,83 @@ def test_port_gate_record_published(
     assert event["correlation_id"] == str(correlation_id)
     (record,) = _attempt_gate_records(result)
     assert ModelQualityGateRecord.model_validate(event["payload"]) == record
-    assert event["event_id"] == f"delegate-skill-gate-record-{record.record_key}"
+    assert (
+        event["event_id"]
+        == f"delegate-skill-gate-record-{correlation_id}-{record.attempt_index}"
+    )
 
 
-def test_port_gate_record_published_inmemory_bus_carries_same_record(
+def test_port_gate_record_emit_identity(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The in-memory emit path delivers the JSON the attempt record holds."""
-    sent: list[tuple[str, bytes]] = []
+    """Use the real publisher and a temporary outbox. No network transport."""
+    sent: list[node_event_emit_effect.ModelEmitRequest] = []
+    delivered: list[tuple[str, str | None]] = []
 
-    class _InMemoryPublisher(EmitEffectTopicPublisher):
-        """What the emit effect does on the in-memory bus: the payload as JSON."""
+    class _RecordingTransport:
+        def publish(
+            self,
+            topic: str,
+            payload: object,
+            *,
+            key: str | None,
+            correlation_id: str | None,
+            content_event_id: str | None = None,
+            timeout_seconds: float | None = None,
+        ) -> None:
+            if topic == TOPIC:
+                assert isinstance(payload, dict)
+                delivered.append((payload["record_key"], key))
 
-        def publish(self, **kwargs: object) -> bool:
-            sent.append((str(kwargs["topic"]), json.dumps(kwargs["payload"]).encode()))
-            return True
+    effect = node_event_emit_effect.HandlerEventEmitEffect(
+        spool_dir=tmp_path / "outbox", publish_adapter=_RecordingTransport()
+    )
 
-    result = _dispatch(_port(monkeypatch, tmp_path, _InMemoryPublisher()), uuid4())
-    ((topic, value),) = [(t, v) for t, v in sent if t == TOPIC]
+    class _RecordingEffect:
+        def handle(self, request: node_event_emit_effect.ModelEmitRequest) -> None:
+            if request.topic == TOPIC:
+                sent.append(request)
+                effect.handle(request)
+
+    # The suite replaces publish globally. Bind the local effect first, then
+    # validate the real arguments, resolve the registry and spool the event.
+    monkeypatch.setattr(
+        node_event_emit_effect, "HandlerEventEmitEffect", _RecordingEffect
+    )
+    monkeypatch.setattr(EmitEffectTopicPublisher, "publish", _REAL_PUBLISH)
+    publisher = EmitEffectTopicPublisher()
+    correlation = uuid4()
+    result = _dispatch(_port(monkeypatch, tmp_path, publisher), correlation)
     (record,) = _attempt_gate_records(result)
-    assert topic == TOPIC
-    assert ModelQualityGateRecord.model_validate(json.loads(value)) == record
+    (first,) = sent
+    assert first.correlation_id == str(correlation)
+    assert first.partition_key == str(correlation)
+    assert (
+        ModelQualityGateRecord.model_validate_json(json.dumps(first.payload)) == record
+    )
+    assert record.record_key == f"{correlation}:0"
+
+    assert publish_quality_gate_record(publisher, record)
+    assert sent[-1].event_id == first.event_id
+    for run, index in ((correlation, 1), (uuid4(), 0)):
+        other = record.model_copy(
+            update={
+                "correlation_id": run,
+                "attempt_index": index,
+                "record_key": quality_gate_record_key(run, index),
+            }
+        )
+        assert publish_quality_gate_record(publisher, other)
+        assert sent[-1].payload == other.model_dump(mode="json")
+    assert len(sent) == 4
+    assert len({request.event_id for request in sent}) == 3
+    assert delivered == [
+        (
+            ModelQualityGateRecord.model_validate(request.payload).record_key,
+            request.partition_key,
+        )
+        for request in sent
+    ]
 
 
 @pytest.mark.kafka

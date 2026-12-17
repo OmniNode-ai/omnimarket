@@ -110,7 +110,7 @@ def publish_quality_gate_record(
                 topic=topic,
                 event_type=QUALITY_GATE_RESULT_EVENT_TYPE,
                 payload=record.model_dump(mode="json"),
-                event_id=f"delegate-skill-gate-record-{record.record_key}",
+                event_id=f"delegate-skill-gate-record-{correlation}-{record.attempt_index}",
                 correlation_id=correlation,
                 partition_key=correlation,
             )

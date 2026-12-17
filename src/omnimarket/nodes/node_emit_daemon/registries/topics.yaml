@@ -925,6 +925,17 @@ events:
     partition_key_field: correlation_id
     required_fields: [tenant_id, correlation_id, step_sequence, step_kind, started_at, outcome]
 
+  # The delegate-skill port sends the typed decision, keyed by run. Keep the
+  # original record key in the payload. No additional fan-out or hook producer.
+  omnibase-infra.quality-gate-result:
+    node_owned: true
+    fan_out:
+      - topic: "onex.evt.omnibase-infra.quality-gate-result.v1"
+        tier: telemetry
+        description: "The checks and decision for one in-process delegation attempt"
+    partition_key_field: correlation_id
+    required_fields: [record_key, correlation_id, attempt_index, task_type, passed, deciding_rule]
+
   # OMN-26905: the one cost record each harness attempt leaves, published by
   # HandlerHarnessCostPublisher through node_event_emit_effect on the topic the llm
   # delegation contract declares. No transform: the record carries ids, enums, counts,
