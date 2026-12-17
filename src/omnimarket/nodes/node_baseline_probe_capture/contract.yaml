@@ -99,7 +99,7 @@ outputs:
 env_dependencies:
   LLM_CODER_URL:
     required: false
-    description: "vLLM Qwen3-Coder-30B endpoint URL (probed during system_health check)"
+    description: "vLLM coder endpoint URL (probed during system_health check)"
   LLM_CODER_FAST_URL:
     required: false
     description: "vLLM fast model endpoint URL (probed during system_health check)"
@@ -143,7 +143,7 @@ env_dependencies:
 
 config:
   LLM_CODER_URL:
-    description: "vLLM Qwen3-Coder-30B endpoint URL (probed during system_health check)"
+    description: "vLLM coder endpoint URL (probed during system_health check)"
     required: false
   LLM_CODER_FAST_URL:
     description: "vLLM fast model endpoint URL (probed during system_health check)"
