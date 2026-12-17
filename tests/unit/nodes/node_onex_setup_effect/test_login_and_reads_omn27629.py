@@ -209,17 +209,21 @@ def test_p7_welcome_asks_for_sign_in_only_while_it_is_required(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     words = tui_design().words
+    set_up = _status(models=1, providers=1)
     monkeypatch.setattr(sign_in_cli, "sign_in_required", lambda: True)
-    assert next_step(_status()).plain == words["next_signed_out"]
+    assert next_step(set_up).plain == words["next_signed_out"]
+    # Nothing set up yet: the first setup step comes before the sign-in line.
+    assert next_step(_status()).plain == words["next_none"]
     monkeypatch.setattr(sign_in_cli, "sign_in_required", lambda: False)
-    assert next_step(_status()).plain != words["next_signed_out"]
+    assert next_step(set_up).plain != words["next_signed_out"]
+    assert next_step(set_up).plain == words["next_models"]
     assert next_step(_status()).plain == words["next_none"]
 
     def broken() -> bool:
         raise RuntimeError("unreadable rule")
 
     monkeypatch.setattr(sign_in_cli, "sign_in_required", broken)
-    assert next_step(_status()).plain == words["next_signed_out"]
+    assert next_step(set_up).plain == words["next_signed_out"]
 
 
 class _RacyGroup(click.Group):

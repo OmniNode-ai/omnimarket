@@ -74,7 +74,7 @@ NEXT = {
     "provider": "Next: type /model to choose which models onex tries first.",
     "models": "Next: type /delegation and turn it on, so Claude Code can use your models.",
     "ready": "You're set. Use Claude Code as usual.",
-    "signed_out": "Sign in with /login to start.",
+    "signed_out": "Type a task to run it here. Sign in with /login for cloud and your dashboard.",
 }
 
 
@@ -88,7 +88,7 @@ def saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _status(state: str) -> ModelTuiStatus:
     signed = state != "signed_out"
     delegation: DelegationState = "hook" if state == "ready" else "off"
-    models = 0 if state in ("none", "provider", "signed_out") else 2
+    models = 0 if state in ("none", "provider") else 2
     return ModelTuiStatus(
         model=QWEN if models else None,
         models=models,
@@ -347,6 +347,32 @@ async def test_the_next_step_shows_on_every_launch_not_the_first_only() -> None:
             assert NEXT["models"] in "\n".join(screen_lines(the_app))
 
 
+@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+async def test_signed_out_with_no_provider_is_told_to_add_one_first(
+    size: tuple[int, int],
+) -> None:
+    """OMN-27629: signed out with nothing set up, typing a task cannot work yet,
+    so the line names the first setup step, not the sign-in line."""
+    bare = ModelTuiStatus(
+        models=0, providers=0, delegation="off", signed_in=False, account=None
+    )
+
+    async def status() -> ModelTuiStatus:
+        return bare
+
+    async def load_usage() -> Any:
+        return sup.no_usage()
+
+    the_app = OnexTui(
+        root=_root, runner=sup.Backend(), load_status=status, load_usage=load_usage
+    )
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        shown = "\n".join(screen_lines(the_app))
+        assert NEXT["none"] in shown, shown
+        assert NEXT["signed_out"] not in shown, shown
+
+
 async def test_the_next_step_follows_a_new_status_and_leaves_with_the_welcome() -> None:
     the_app = _home("none")
     async with the_app.run_test(size=(120, 40)) as pilot:
@@ -386,6 +412,8 @@ def test_the_next_step_names_only_commands_that_exist() -> None:
         assert "/models" not in words
     assert design.words["next_none"] == NEXT["none"]
     assert design.words["next_ready"] == NEXT["ready"]
+    assert design.words["next_signed_out"] == NEXT["signed_out"]
+    assert len(NEXT["signed_out"]) <= 78  # one row, never cut at 80 columns
 
 
 # R1-12 ------------------------------------------------------------------------

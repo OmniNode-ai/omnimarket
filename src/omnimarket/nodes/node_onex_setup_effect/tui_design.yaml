@@ -1703,7 +1703,8 @@ words:
   next_provider: "Next: type /model to choose which models onex tries first."
   next_models: "Next: type /delegation and turn it on, so Claude Code can use your models."
   next_ready: "You're set. Use Claude Code as usual."
-  next_signed_out: "Sign in with /login to start."
+  # Signed out with a provider set up: local work runs; sign-in adds cloud (OMN-27629).
+  next_signed_out: "Type a task to run it here. Sign in with /login for cloud and your dashboard."
   summary_on: "Delegation on"
   summary_on_note: "Claude Code sends tasks to your models"
   summary_off: "Delegation off"
