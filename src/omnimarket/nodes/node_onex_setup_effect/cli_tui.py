@@ -12388,7 +12388,9 @@ class OnexTui(ToastApp):
             if len(line) + 3 + len(flow) <= self.size.width - 4:
                 line.append("   ")
                 line.append_text(flow)
-        self._main().query_one("#activity", Static).update(line)
+        # A tick can land after the main screen is torn down: nothing to draw.
+        with contextlib.suppress(NoMatches):
+            self._main().query_one("#activity", Static).update(line)
 
     async def action_show_help(self) -> None:
         await self._shortcut("help")
