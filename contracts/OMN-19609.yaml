@@ -282,3 +282,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_serve_body_in_node.py tests/unit/work_ledger_bus/test_database_serve_pair.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-runtime-hosted-append-node"
+    description: "The work-ledger append node the ONEX runtime hosts (node_work_ledger_runtime_append_effect) takes the store connection and the lock by injection, lands a request once on the injected store, runs the check-then-append step under the injected lock, lands one request once across two replicas that share a store and lock, and its contract declares an event_bus block and no runtime_dispatch block. The test file is new to this pull request and fails at the merge base, where the node does not exist. This change delivers none of AC1 to AC5 of the ledger publisher; binds_ac only pins the live labels, as the sibling items do, and proves none of them."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/test_golden_chain_work_ledger_runtime_append_effect.py -q -n 0 --no-cov --tb=line"
+        cwd: "."

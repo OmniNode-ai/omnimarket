@@ -22,10 +22,10 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 42
-  ported: 14
-  partial: 7
-  private_to_move: 3
-  to_build: 18
+  ported: 18
+  partial: 5
+  private_to_move: 2
+  to_build: 17
 rows:
 - kind: merge
   controller_step: perform (merge branch), pipeline_merges, clean green merge
@@ -103,16 +103,16 @@ rows:
   controller_step: cause_fix_queue_jumps (a declared cause fix moves to the head of its merge queue)
   effect: github_write
   recorded: 0
-  status: partial
-  nodes: [node_pr_landing_github_effect]
-  gap: disarm and enqueue exist; choosing the jump (declared fixes against the queue) does not
+  status: ported
+  nodes: [node_pr_landing_queue_plan_compute, node_pr_landing_github_effect]
+  gap: ""
 - kind: red_base_dequeue
   controller_step: red_base_dequeues (peers leave a queue whose base is red)
   effect: github_write
   recorded: 0
-  status: to_build
-  nodes: []
-  gap: the red-base gate clock and the dequeue choice are private
+  status: ported
+  nodes: [node_pr_landing_queue_plan_compute, node_pr_landing_github_effect]
+  gap: ""
 - kind: close_superseded
   controller_step: close_superseded (a worker's superseded verdict closes the PR with a comment)
   effect: github_write
@@ -298,9 +298,9 @@ rows:
   controller_step: green requeue (a green head the queue dropped is re-admitted)
   effect: local_state
   recorded: 7
-  status: private_to_move
-  nodes: []
-  gap: the private green requeue node answers the rows; the re-enqueue is merge's
+  status: ported
+  nodes: [node_landing_green_requeue_compute]
+  gap: ""
 - kind: hostile_report
   controller_step: hostile report (once per head, the reviewer's verdict reported)
   effect: ledger_write
@@ -326,6 +326,5 @@ rows:
   controller_step: the write-ahead state, sidecar memory, strict-slot record, decision log and tick receipt
   effect: local_state
   recorded: 0
-  status: partial
+  status: ported
   nodes: [node_pr_landing_bus_tick_effect]
-  gap: the bus tick records the node state on the bus; the sidecar memories (about 30 keys) the next tick reads are not

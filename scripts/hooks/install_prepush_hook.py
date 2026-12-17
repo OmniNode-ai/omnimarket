@@ -13,16 +13,20 @@ import shutil
 import stat
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
+if __name__ == "__main__" and find_spec("omnimarket") is None:
+    uv = None if "ONEX_INSTALLER_REEXEC" in os.environ else shutil.which("uv")
+    uv = uv or sys.exit("ERROR: omnimarket is not importable and uv cannot run it")
+    argv = [uv, "run", "--frozen", "python", __file__, *sys.argv[1:]]
+    os.execve(uv, argv, {**os.environ, "ONEX_INSTALLER_REEXEC": "1"})
 from omnimarket.nodes.node_prepush_snapshot_prune_effect import cache_root, prune_cache
 
 HOOK_NAME = "pre-push"
 LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
 BOOTSTRAP_MARKER = "OMN-17461 worktree-aware immutable pre-push bootstrap"
 ADAPTER_NAME = "prepush_snapshot_adapter.py"
-# Every adapter this installer has shipped opens with this docstring line, so it
-# names an earlier install by its own marker and not by exact bytes (OMN-27006).
 ADAPTER_MARKER = (
     "Mechanical helper installed beside the shared immutable pre-push hook."
 )
@@ -150,11 +154,7 @@ def _git(args: list[str], cwd: Path) -> str:
 
 def common_hook_path(*, cwd: Path) -> Path:
     common = Path(_git(["rev-parse", "--git-common-dir"], cwd))
-    return (
-        (common if common.is_absolute() else (cwd / common).resolve())
-        / "hooks"
-        / HOOK_NAME
-    )
+    return (cwd / common).resolve() / "hooks" / HOOK_NAME
 
 
 def _main_worktree(cwd: Path) -> Path:
@@ -180,24 +180,18 @@ def _atomic_write(path: Path, content: bytes, mode: int) -> None:
     os.replace(temporary, path)
 
 
-def _replaceable_adapter(path: Path) -> bool:
-    return not path.exists() or (
-        not path.is_symlink() and ADAPTER_MARKER in path.read_text(errors="replace")
-    )
-
-
 def install(*, cwd: Path) -> Path:
     root = Path(_git(["rev-parse", "--show-toplevel"], cwd)).resolve()
     path = common_hook_path(cwd=root)
     if not _replaceable(path, root):
         raise HookInstallError(f"refusing to replace unknown common hook {path}")
-    adapter_path = path.with_name(ADAPTER_NAME)
-    if not _replaceable_adapter(adapter_path):
-        raise HookInstallError(
-            f"refusing to replace unknown snapshot adapter {adapter_path}"
-        )
+    dest = path.with_name(ADAPTER_NAME)
+    if dest.exists() and (
+        dest.is_symlink() or ADAPTER_MARKER not in dest.read_text(errors="replace")
+    ):
+        raise HookInstallError(f"refusing to replace unknown snapshot adapter {dest}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(adapter_path, ADAPTER_SOURCE.read_bytes(), 0o755)
+    _atomic_write(dest, ADAPTER_SOURCE.read_bytes(), 0o755)
     _atomic_write(path, BOOTSTRAP.encode(), 0o755)
     return path
 
@@ -263,9 +257,6 @@ def _precommit_python() -> str:
             ).returncode
             == 0
         ):
-            # A virtualenv launcher is commonly a symlink to a base interpreter.
-            # Resolving it discards the virtualenv's site-packages, including the
-            # locked pre-commit installation this adapter must use.
             return candidate
     raise HookInstallError("pre-commit interpreter is unavailable for preparation")
 
