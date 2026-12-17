@@ -11,11 +11,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelCopyOverlay,
+    ModelDailyOverlay,
     ModelSnapshotOverlay,
 )
+
+#: Re-exported so a tick main catches the overlay refusal without reading the overlay reader itself.
+OverlayError = NodeOverlayError
 
 NODE_NAME = "node_work_ledger_copy_effect"
 OVERLAY_FILE_ENV = "ONEX_LEDGER_COPY_OVERLAY"
@@ -41,4 +48,21 @@ def load_snapshot_overlay(
         ModelSnapshotOverlay,
         environ,
         file_env=SNAPSHOT_OVERLAY_FILE_ENV,
+    )
+
+
+DAILY_OVERLAY_ID = "node_work_ledger_copy_effect_daily"
+DAILY_OVERLAY_FILE_ENV = "ONEX_LEDGER_DAILY_OVERLAY"
+
+
+def load_daily_overlay(
+    environ: Mapping[str, str] | None = None,
+) -> ModelDailyOverlay:
+    """The daily snapshot overlay: ``<root>/node_work_ledger_copy_effect_daily/overlay.yaml``
+    or the file ``ONEX_LEDGER_DAILY_OVERLAY`` names (OMN-27588)."""
+    return load_structured_overlay(
+        DAILY_OVERLAY_ID,
+        ModelDailyOverlay,
+        environ,
+        file_env=DAILY_OVERLAY_FILE_ENV,
     )

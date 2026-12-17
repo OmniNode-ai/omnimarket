@@ -623,6 +623,11 @@ jobs:
         run: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref "$BASE_SHA"
       - name: Lab boundary gate self-tests (OMN-27154)
         run: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q -n 0 -p no:randomly --no-cov
+      # OMN-27470: the no-account sign-in flag (contract setting account_optional_for_local_use, read through
+      # handlers/sign_in_settings.py) is proven at the launcher and first-run gates. SYNC with pre-commit hook
+      # 'account-optional-flag'.
+      - name: No-account sign-in flag falsifiers (OMN-27470)
+        run: uv run pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_omn27470.py tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py tests/ci/test_account_optional_wiring_omn27470.py -q -n 0 -p no:randomly --no-cov
       # OMN-14762 (F-18): keep the authoritative coverage-json invocation
       # (pytest-cov, config-driven) aligned with the shadow aggregator's
       # `coverage json -i` so a missing C-extension source can never red one gate
@@ -1344,6 +1349,15 @@ jobs:
       - name: Handler dispatch-entrypoint gate (OMN-14617 fan-out)
         run: PYTHONPATH=src uv run python -m omnimarket.validators.handler_dispatch_entrypoint src/omnimarket
 
+      # OMN-27602: omnibase_core's handler dependency injection check over the tracked source,
+      # at the tag the pre-commit hook 'handler-di-gate' pins; the baseline only shrinks.
+      # SYNC with pre-commit hook 'handler-di-gate'.
+      - name: Handler DI gate (OMN-27602)
+        run: |
+          git ls-files 'src/*.py' | xargs uv run --no-project --with 'omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@dev-20261215093528-3d3e0889e3e6' \
+            python -m omnibase_core.nodes.node_handler_di_check_effect.runtime_handler_di_check \
+            --baseline .onex_ratchets/handler_di_baseline.txt
+
       # ======================================================================
       # BRANCH-SAFETY GATE (OMN-14768 / friction F-11 + F-12; F-12 flip: OMN-14773)
       # Folded into the `lint` job — which is in ci.yml's required "CI Summary"
@@ -1411,8 +1425,18 @@ jobs:
       # no required job naming it. Runs inside lint-group-6, which `lint` and so
       # the required "CI Summary" rollup aggregate. SYNC with pre-commit hook
       # 'pin-supersede-rule'.
+      # OMN-27099: a stuck-class (five-whys / hard-issue) request must resolve a Claude API backend; the
+      # check runs its known-bad and known-good samples. SYNC with pre-commit hook 'hard-issue-route-check'.
+      - name: Hard-issue route check - src/omnimarket/handlers/routing/hard_issue_route_check.py (OMN-27099)
+        run: uv run --frozen python -m omnimarket.handlers.routing.hard_issue_route_check && uv run --frozen pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0 -p no:randomly
       - name: Pin supersede rule - src/omnimarket/nodes/node_dev_tag_pin_mover_compute/handlers/handler_dev_tag_pin_supersede.py (OMN-25728)
         run: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+
+      # OMN-26999: the daily report check's known-bad (a beta board count as readiness, no day comparison,
+      # no Milestone lead) and known-good samples. Runs inside lint-group-6, which `lint` and so the required
+      # "CI Summary" rollup aggregate. SYNC with pre-commit hook 'daily-report-check'.
+      - name: Daily report check - src/omnimarket/nodes/node_daily_report_check_compute/handlers/handler_daily_report_check.py (OMN-26999)
+        run: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py tests/nodes/node_daily_report_check_compute/test_registration.py tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly
 
   lint:
     needs:
@@ -2863,6 +2887,54 @@ jobs:
             echo "no base revision on this event; checking the tree against the baseline only"
           fi
           uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet "${args[@]}"
+
+  # OMN-26316: local-file bus-read scan, BLOCKING (RULING 2026-12-09T22:06:48Z). Refuses a source file under src/ that reads or
+  # writes a local file where a bus read exists (work ledger file, exception queue file, lane receipts, dispatch queue file) and is not
+  # on the committed list, a listed file that no longer does, and a list above the merge base's copy. SYNC with pre-commit hook
+  # `local-file-bus-read-scan`: same module, same list.
+  local-file-bus-read-scan:
+    name: Local File Bus Read Scan (OMN-26316)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Positive control (the scan refuses an added file and a grown list)
+        run: |
+          uv run pytest tests/ci/test_omn26316_local_file_bus_read_scan.py -q
+      - name: Refuse a new local-file reader and list growth
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          args=(check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt)
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git merge-base "$base" HEAD)"
+            if git cat-file -e "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" 2>/dev/null; then
+              git show "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" > "$RUNNER_TEMP/local_file_bus_read_base.txt"
+              args+=(--base-baseline "$RUNNER_TEMP/local_file_bus_read_base.txt")
+            else
+              echo "the merge base carries no baseline file; checking the tree against the baseline only"
+            fi
+          else
+            echo "no base revision on this event; checking the tree against the baseline only"
+          fi
+          uv run python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan "${args[@]}"
 
   # OMN-26770: release-identity compares versions on release refs and release PRs.
   # A branch and a feature PR can change packaged source at the published version.

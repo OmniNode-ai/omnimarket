@@ -120,6 +120,16 @@ repos:
       - id: commit-hygiene-message
         stages: [commit-msg]
         require_serial: true
+  # OMN-27602: the handler dependency injection check, at the newest omnibase_core tag that carries
+  # the call-site rule for a handler or bus a module builds for itself. A second block, so the pin of
+  # the validators below does not move. The baseline holds today's findings per file and only shrinks.
+  # SYNC with ci.yml step 'Handler DI gate (OMN-27602)': keep that tag equal to this rev.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261215093528-3d3e0889e3e6
+    hooks:
+      - id: handler-di-gate
+        require_serial: true
+        args: [--baseline, .onex_ratchets/handler_di_baseline.txt]
   # OMN-21940: five validators this repository used to run from its own script
   # copies. The rule code is omnibase_core's, at this rev; only the inputs stay here.
   # The rev is the first dev-merge tag whose check-release-identity runtime installs
@@ -134,7 +144,7 @@ repos:
       # G-NODE point 2 that this config did not run, scoped by directory glob to the stopped-line fill
       # plan's nodes so each is judged by them from its first commit, with no baseline entry. Wired here:
       # the handler-shape ratchet and binding conformance. Not yet wired, because the remote lane start
-      # nodes fail them today: handler-di-gate, check-no-io-outside-effects and the contracts-and-DI
+      # nodes fail them today: check-no-io-outside-effects and the contracts-and-DI
       # validator (validator_contracts_and_di, which core publishes no hook for).
       - id: canonical-handler-shape-ratchet
         files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+|node_agent_performance_review_[^/]+)/.*\.py$
@@ -341,13 +351,15 @@ repos:
       # sanctioned delegation node package named in omnibase_core's policy.yaml.
       # Shrink-only baseline, declared here so the shape ratchet accepts it.
       # OMN-17427: the gate always scans the whole repository (a new call site can
-      # be a new caller of an old one), ~37s on every commit; the ci.yml
-      # direct-model-call-gate job runs the same scan on every PR. It runs once per
-      # push instead, with growth judged against the merge base (a pre-push tree
-      # equals HEAD, so --base HEAD would judge nothing).
+      # be a new caller of an old one), with growth judged against the merge base.
+      # OMN-26925: measured 374 s and 4.7 GB for a one-file change on a loaded lab
+      # host, so it runs in CI only: the ci.yml job direct-model-call-gate runs the
+      # same module at the same pin on every PR and is a strict CI Summary row
+      # (tests/ci/test_commit_hook_scope_omn26925.py). By hand:
+      # pre-commit run check-direct-model-call --hook-stage manual --all-files
       - id: check-direct-model-call
         require_serial: true
-        stages: [pre-push]
+        stages: [manual]
         entry: >-
           bash -c 'exec "$VIRTUAL_ENV/bin/python" -m omnibase_core.nodes.node_direct_model_call_check_effect.runtime_direct_model_call "$@" --base "$(git merge-base HEAD origin/dev)"' --
         args: [--repo, omnimarket, --baseline, .onex_ratchets/direct_model_call_baseline.yaml]
@@ -795,6 +807,15 @@ repos:
       # drift from the tree. The refusal prints the exact command that times and records the file.
       # The CI twin is the "Added test files are in the durations record" step of the lint job;
       # test_committed_record_leaves_fewer_than_fifty_test_files_unrecorded stays as the backstop.
+      # OMN-27470: CI twin is the 'No-account sign-in flag falsifiers' step of lint-group-2.
+      - id: account-optional-flag
+        name: No-account sign-in flag falsifiers (OMN-27470)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_omn27470.py tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py tests/ci/test_account_optional_wiring_omn27470.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/node_onex_sign_in_effect/.*|tests/nodes/node_onex_sign_in_effect/test_account_optional_flag.*|tests/ci/test_account_optional_wiring_omn27470\.py|\.github/workflows/ci\.yml|\.pre-commit-config\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: test-duration-record-check
         name: Added test files are in the durations record (OMN-23560)
         language: system
@@ -874,14 +895,15 @@ repos:
       # OMN-24432: effect-node bypass ratchet (RULING 2026-11-14T11:59:02Z). Counts the outside-world calls
       # (gh, GitHub API, git remotes, Slack, Linear, ssh to lab hosts, docker and kafka admin) that skip their
       # effect node and refuses a rise against .onex_ratchets/effect_bypass_ceiling.yaml. Shrink-only baseline;
-      # CI twin: ci.yml job 'effect-bypass-ratchet', which also holds the merge base's copy.
+      # CI twin: ci.yml job 'effect-bypass-ratchet', which also holds the merge base's copy. OMN-26925: the scan
+      # reads the whole repository (135 s for a one-file change on a loaded lab host), so it runs in CI only.
       - id: effect-bypass-ratchet
         name: No new bypass of an effect node (OMN-24432)
         language: system
         entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_effect_bypass_scan_effect check --repository omnimarket --root . --baseline .onex_ratchets/effect_bypass_ceiling.yaml
         pass_filenames: false
         always_run: true
-        stages: [pre-push]
+        stages: [manual]
 
       # OMN-27463 (RULING 2026-12-11T22:33:08Z): public nodes read settings through the injected settings store, never
       # an overlay root. A source file under src/ that reads an overlay root or its resolver, beyond the count in
@@ -892,6 +914,18 @@ repos:
         language: system
         entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet check --root . --baseline .onex_ratchets/overlay_root_read_ceiling.yaml
         files: ^(src/.*\.py|\.onex_ratchets/overlay_root_read_ceiling\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-26316 (RULING 2026-12-09T22:06:48Z): work moves onto the bus. A source file under src/ that reads or writes a
+      # local file where a bus read exists (work ledger file, exception queue file, lane receipts, dispatch queue file) and is
+      # not on src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt is refused; a listed file that no longer
+      # does must leave the list. Shrink-only. CI twin: ci.yml job 'local-file-bus-read-scan', which also holds the merge base's copy.
+      - id: local-file-bus-read-scan
+        name: No new source file reads a local file where a bus read exists (OMN-26316)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt
+        files: ^(src/.*\.py|src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline\.txt)$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -1090,13 +1124,14 @@ repos:
 
       # OMN-17427: lints every contract and Python file (~23s) on every commit;
       # the ci.yml topic-naming-lint job runs the same scans with the same baseline
-      # on every PR, so it runs once per push here.
+      # on every PR. OMN-26925: 172 s of a one-file preflight on a loaded lab host,
+      # so it runs in CI only (a strict CI Summary row).
       - id: topic-naming-lint
         name: Topic Naming Lint
         language: system
         entry: bash scripts/validation/run_topic_lint.sh
         pass_filenames: false
-        stages: [pre-push]
+        stages: [manual]
 
       # Same falsifiers as the required lint job in ci.yml.
       - id: view-seam-graph-declared
@@ -1542,6 +1577,27 @@ repos:
         language: system
         entry: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
         files: ^(src/omnimarket/nodes/node_dev_tag_pin_mover_compute/(handlers/handler_dev_tag_pin_supersede\.py|models/.*)|tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728\.py|tests/ci/test_pin_supersede_wired_omn25728\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-27099: the hard-issue route check and its known-bad / known-good samples. SYNC with the
+      # ci.yml lint-group-6 step "Hard-issue route check".
+      - id: hard-issue-route-check
+        name: Hard-issue route check (OMN-27099)
+        language: system
+        entry: uv run --frozen python -m omnimarket.handlers.routing.hard_issue_route_check && uv run --frozen pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0 -p no:randomly
+        files: ^(src/omnimarket/handlers/routing/hard_issue_route_check\.py|src/omnimarket/models/delegation/model_claude_api_overlay\.py|tests/unit/delegation/test_hard_issue_route_omn27099\.py|tests/ci/test_hard_issue_route_wired_omn27099\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-26999: the daily report check's known-bad and known-good samples, so the check that refuses a report
+      # carrying the beta board count as readiness is installed and acting. SYNC with the ci.yml lint-group-6 step
+      # "Daily report check".
+      - id: daily-report-check
+        name: Daily report check (OMN-26999)
+        language: system
+        entry: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py tests/nodes/node_daily_report_check_compute/test_registration.py tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_daily_report_check_compute/(handlers/handler_daily_report_check\.py|models/.*)|tests/nodes/node_daily_report_check_compute/.*\.(py|md)|tests/ci/test_daily_report_check_wired_omn26999\.py)$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -2492,11 +2548,14 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-26925: the suite (68 cases over real git clones, 118 s on a loaded lab host) ran for every file under
+      # src/. It runs here for the reconciler, its policy and the sync and registry inputs it scans; ci.yml runs
+      # the same command on every PR for a registry constant in any other source file.
       - id: retired-repository-reconcile
         name: Retired repository bundles and registry targets (OMN-21284)
         language: system
         entry: uv run --frozen pytest tests/test_retired_repository_reconcile.py -q -p no:randomly --no-cov -m 'not kafka'
-        files: ^(src/omnimarket/.*|scripts/.*|config/.*|[^/]+\.(yaml|yml|json)|tests/test_retired_repository_reconcile\.py|\.github/workflows/ci\.yml)$
+        files: ^(src/omnimarket/(nodes/node_host_reconcile_effect/.*|handlers/repository_retirement_policy\.py|models/model_(host_reconcile|repository_retirement)\.py|.*sync[^/]*\.py)|scripts/.*|config/.*|[^/]+\.(yaml|yml|json)|tests/test_(retired_repository_reconcile|host_reconcile_effect)\.py|\.github/workflows/ci\.yml)$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -2662,10 +2721,12 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-26925: the check reads src/**/*.py and nothing else, so no other change can move its verdict.
       - id: normalization-symmetry
         name: normalization-symmetry
-        entry: uv run python -m omnibase_core.nodes.node_normalization_symmetry_check_compute.runtime_normalization_symmetry_check
+        entry: uv run python -m omnimarket.handlers.scoped_normalization_symmetry
         language: system
+        files: ^src/.*\.py$
         pass_filenames: false
 
 
@@ -2756,9 +2817,20 @@ repos:
         stages: [commit-msg]
 
       # mypy type checking (OMN-11412: added missing mypy pre-commit hook)
+      # OMN-26925: every worktree and push snapshot starts with no .mypy_cache, and a cold check of the tree took
+      # 537 s on a loaded lab host (93 s cold, 8 s seeded on an idle one). An empty worktree takes the last
+      # passing cache of this clone; mypy itself rechecks each file whose content or dependencies differ, and
+      # reads an entry it cannot parse as missing. The archive is replaced by a rename, at most once a day, and
+      # only after a pass.
       - id: mypy-type-check
         name: mypy (type checking - strict)
-        entry: bash -c 'uv run mypy src/omnimarket --show-error-codes --no-error-summary'
+        entry: >-
+          bash -c 'seed="$(git rev-parse --git-common-dir)/onex-mypy-cache.tar";
+          if [ ! -d .mypy_cache ] && [ -f "$seed" ]; then tar -xf "$seed" 2>/dev/null; fi;
+          uv run mypy src/omnimarket --show-error-codes --no-error-summary; rc=$?;
+          if [ "$rc" -eq 0 ] && [ -z "$(find "$seed" -mtime -1 2>/dev/null)" ]; then
+          if tar -cf "$seed.$$" .mypy_cache; then mv -f "$seed.$$" "$seed"; else rm -f "$seed.$$"; fi; fi;
+          exit "$rc"'
         language: system
         types: [python]
         files: ^src/omnimarket/.*\.py$
