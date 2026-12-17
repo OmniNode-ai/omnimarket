@@ -16,9 +16,10 @@ import sys
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import yaml
 
@@ -152,6 +153,7 @@ class LinearIssue:
     state: str
     assignee: str | None
     comment_bodies: tuple[str, ...] = ()
+    child_count: int | None = None
 
     @property
     def closed(self) -> bool:
@@ -247,6 +249,7 @@ class LinearTicketNode:
     def read_issue(self, ticket_id: str) -> LinearIssue:
         out = self._request("read", ticket_id)
         last = self._comments().get(ticket_id)
+        children = out.get("child_count")
         return LinearIssue(
             identifier=str(out["ticket_id"]),
             title=str(out.get("title") or ""),
@@ -254,6 +257,7 @@ class LinearTicketNode:
             state=str(out.get("ticket_status") or ""),
             assignee=str(out["assignee"]) if out.get("assignee") else None,
             comment_bodies=(last,) if last else (),
+            child_count=children if isinstance(children, int) else None,
         )
 
     def comment(self, ticket_id: str, body: str) -> None:
@@ -349,6 +353,10 @@ class LiveSprintCloserSources:
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
+    # Ticket id -> <repo>#<n> of merged and of open PRs naming it, from the PR watcher state; None where unread.
+    pr_facts: (
+        Callable[[], tuple[dict[str, list[str]], dict[str, list[str]]] | None] | None
+    ) = None
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
@@ -374,6 +382,7 @@ class LiveSprintCloserSources:
         contract_ref, contract_error, checks = self.dod.run(ticket_id)
         if not checks and contract_error is None:
             contract_error = "dod_verify reported no checks"
+        pr_read = self.pr_facts() if self.pr_facts else None
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
             title=issue.title,
@@ -389,6 +398,9 @@ class LiveSprintCloserSources:
                 ticket_id,
                 self.integration_rows() if self.integration_rows else None,
             ),
+            merged_prs=tuple(pr_read[0].get(ticket_id, ())) if pr_read else None,
+            open_prs=tuple(pr_read[1].get(ticket_id, ())) if pr_read else (),
+            child_count=issue.child_count,
         )
         decision = SprintCloserDecision(plan.actor, last_fingerprint(bodies)).handle(
             evidence
@@ -425,6 +437,31 @@ def _contract_default(name: str) -> str:
     return str(entry["default"])
 
 
+def read_pr_facts(
+    home_root: Path,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]] | None:
+    """Merged and open PRs naming each ticket, from the PR watcher state; None when it cannot be read as current."""
+    # Imported here: the overlay module resolves a path at import, which the Temporal workflow sandbox refuses.
+    from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
+        merged_from_watcher,
+        open_prs,
+    )
+    from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
+        read_watcher_state,
+    )
+    from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
+        load_scope_overlay,
+    )
+
+    path = home_root / ".claude_scratch" / "pr-watcher" / "state.json"
+    overlay = load_scope_overlay()
+    state: dict[str, Any] | None
+    state, _why = read_watcher_state(path, datetime.now(UTC), overlay)
+    if state is None:
+        return None
+    return merged_from_watcher(state), open_prs(state, overlay)
+
+
 def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -458,4 +495,5 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
         ),
         integration_rows=read_rows,
+        pr_facts=lambda: read_pr_facts(home_root),
     )

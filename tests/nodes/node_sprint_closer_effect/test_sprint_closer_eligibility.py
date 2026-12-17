@@ -179,3 +179,90 @@ def test_parse_criteria_and_dod_mapping() -> None:
     assert ref is None
     assert checks == ()
     assert err == "CONTRACT_MISSING: none"
+
+
+# The merged_pr basis (OMN-25856): a merged PR that names the ticket closes it when no check ran.
+# Draft from the lab model (onex delegate run 4c649188-add5-45df-9ffa-20639ab1bc95), assertions reworked.
+def _pr_ev(**kw: object) -> ModelTicketEvidence:
+    base: dict[str, object] = {
+        "ticket_id": "OMN-1",
+        "criteria": (),
+        "checks": (),
+        "state": "In Progress",
+        "merged_prs": ("OmniNode-ai/omnimarket#7",),
+        "open_prs": (),
+        "child_count": 0,
+    }
+    base.update(kw)
+    return ModelTicketEvidence.model_validate(base)
+
+
+def test_merged_pr_closes() -> None:
+    el = decide_eligibility(_pr_ev())
+    assert el.verdict is EnumCloserVerdict.CLOSE
+    assert el.basis == "merged_pr"
+    assert any("OmniNode-ai/omnimarket#7" in e for e in el.evidence)
+
+
+def test_merged_pr_epic_is_left() -> None:
+    el = decide_eligibility(_pr_ev(child_count=2))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("epic" in m for m in el.missing)
+
+
+def test_merged_pr_with_open_pr_is_left() -> None:
+    el = decide_eligibility(_pr_ev(open_prs=("OmniNode-ai/omnimarket#9",)))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("open-pr" in m for m in el.missing)
+
+
+def test_no_merged_pr_is_left() -> None:
+    el = decide_eligibility(_pr_ev(merged_prs=()))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("no-merged-pr" in m for m in el.missing)
+
+
+def test_merged_pr_with_unread_children_is_left() -> None:
+    el = decide_eligibility(_pr_ev(child_count=None))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("child" in m for m in el.missing)
+
+
+def test_unread_merged_prs_keeps_old_behaviour() -> None:
+    el = decide_eligibility(_pr_ev(merged_prs=None))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("SEEN RUNNING" in m for m in el.missing)
+
+
+def test_checks_basis_unchanged_when_a_merged_pr_is_present() -> None:
+    el = decide_eligibility(
+        _ev(merged_prs=("OmniNode-ai/omnimarket#7",), child_count=0)
+    )
+    assert el.verdict is EnumCloserVerdict.CLOSE
+    assert el.basis == "checks"
+
+
+def test_failing_check_still_leaves_with_a_merged_pr() -> None:
+    checks = (ModelCheckResult(evidence_id="c1", status=FAIL, binds=("AC1",)),)
+    el = decide_eligibility(
+        _ev(
+            criteria=("AC1",),
+            checks=checks,
+            merged_prs=("OmniNode-ai/omnimarket#7",),
+            child_count=0,
+        )
+    )
+    assert el.verdict is EnumCloserVerdict.LEAVE
+
+
+def test_seen_running_basis_unchanged_without_a_merged_pr() -> None:
+    el = decide_eligibility(
+        _pr_ev(
+            merged_prs=None,
+            criteria=("AC1",),
+            criteria_ticked=("AC1",),
+            seen_running=("integration row r1",),
+        )
+    )
+    assert el.verdict is EnumCloserVerdict.CLOSE
+    assert el.basis == "seen_running"

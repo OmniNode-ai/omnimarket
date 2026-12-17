@@ -64,6 +64,16 @@ class ModelTicketEvidence(BaseModel):
     seen_running: tuple[str, ...] = Field(
         default=(), description="Integration readings naming the change SEEN RUNNING."
     )
+    merged_prs: tuple[str, ...] | None = Field(
+        default=None,
+        description="<repo>#<n> of each merged PR naming the ticket; None when the PR state was not read.",
+    )
+    open_prs: tuple[str, ...] = Field(
+        default=(), description="<repo>#<n> of each open PR naming the ticket."
+    )
+    child_count: int | None = Field(
+        default=None, description="Child tickets of the ticket; None when unread."
+    )
 
 
 class ModelEligibility(BaseModel):
@@ -72,7 +82,7 @@ class ModelEligibility(BaseModel):
     ticket_id: str
     verdict: EnumCloserVerdict
     basis: str = Field(
-        default="", description="checks | seen_running | empty when left."
+        default="", description="checks | seen_running | merged_pr | empty when left."
     )
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()

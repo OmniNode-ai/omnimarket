@@ -56,6 +56,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn25856_byok_writer_identity.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-ac4-closer-merged-pr-basis
+  description: The sprint closer's eligibility rule closes a ticket on the merged_pr basis when no check ran and a merged PR names it, calling the by-PR rule; an epic, a ticket with an open PR, a ticket with no merged PR and a ticket whose child tickets were not read are left with the named reason, and the checks and seen_running bases decide as before.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_eligibility.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-ac1-no-orphan-after-timeout
   description: A check whose shell starts a background child and waits is killed at its 1 s ceiling; the child's pid is read back and is not running 3 s later. The test fails on a collector that kills only the shell.
   source: manual
