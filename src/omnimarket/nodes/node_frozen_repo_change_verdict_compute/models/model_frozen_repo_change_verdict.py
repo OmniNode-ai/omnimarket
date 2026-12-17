@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class EnumChangeVerdict(StrEnum):
     FINISH = "FINISH"
-    PORT = "PORT"
+    MOVE_TO_MARKET = "PORT"
 
 
 class ModelChangedFile(BaseModel):

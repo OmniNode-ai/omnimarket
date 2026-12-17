@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from omnimarket.nodes.node_frozen_repo_change_verdict_compute import (
-    NodeFrozenRepoChangeVerdictCompute,
+    HandlerFrozenRepoChangeVerdict,
 )
 from omnimarket.nodes.node_frozen_repo_change_verdict_compute.models.model_frozen_repo_change_verdict import (
     EnumChangeVerdict,
@@ -28,7 +28,7 @@ def verdict(files, *, pr_open=False, opened_at=None):
         opened_at=opened_at,
         files=tuple(files),
     )
-    return NodeFrozenRepoChangeVerdictCompute().handle(request)
+    return HandlerFrozenRepoChangeVerdict().handle(request)
 
 
 def test_the_stranded_branch_is_port():
@@ -48,7 +48,7 @@ def test_the_stranded_branch_is_port():
             ),
         ]
     )
-    assert result.verdict is EnumChangeVerdict.PORT
+    assert result.verdict is EnumChangeVerdict.MOVE_TO_MARKET
     text = " ".join(result.reasons)
     assert "contracts/OMN-17009.yaml" in text
     assert "+67/-5" in text
@@ -70,7 +70,7 @@ def test_a_pull_request_opened_after_the_ruling_is_judged_by_its_lines():
         pr_open=True,
         opened_at="2026-12-15T12:30:00Z",
     )
-    assert result.verdict is EnumChangeVerdict.PORT
+    assert result.verdict is EnumChangeVerdict.MOVE_TO_MARKET
 
 
 def test_an_in_place_edit_with_added_not_above_deleted_is_finish():
@@ -98,7 +98,7 @@ def test_net_added_lines_without_a_new_file_is_port_naming_the_counts():
     result = verdict(
         [ModelChangedFile(path="a.py", status="modified", added=10, deleted=2)]
     )
-    assert result.verdict is EnumChangeVerdict.PORT
+    assert result.verdict is EnumChangeVerdict.MOVE_TO_MARKET
     assert "+10/-2" in " ".join(result.reasons)
 
 

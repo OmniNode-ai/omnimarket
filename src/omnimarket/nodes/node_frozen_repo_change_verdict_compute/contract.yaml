@@ -30,7 +30,7 @@
     ]
   },
   "entrypoint": {
-    "name": "NodeFrozenRepoChangeVerdictCompute",
+    "name": "HandlerFrozenRepoChangeVerdict",
     "module": "omnimarket.nodes.node_frozen_repo_change_verdict_compute"
   },
   "execution": {

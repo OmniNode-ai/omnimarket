@@ -44,7 +44,7 @@ class HandlerFrozenRepoChangeVerdict:
 
         if reasons:
             return ModelFrozenRepoChangeResult(
-                verdict=EnumChangeVerdict.PORT,
+                verdict=EnumChangeVerdict.MOVE_TO_MARKET,
                 reasons=tuple(reasons),
             )
 

@@ -21,15 +21,13 @@ from omnimarket.nodes.node_frozen_repo_change_verdict_compute.models.model_froze
     ModelFrozenRepoChangeRequest,
 )
 
-_EXIT_PORT = 3
 
-
-def main() -> int:
+def main(handler: HandlerFrozenRepoChangeVerdict) -> int:
     request = ModelFrozenRepoChangeRequest.model_validate_json(sys.stdin.read())
-    result = HandlerFrozenRepoChangeVerdict().handle(request)
+    result = handler.handle(request)
     sys.stdout.write(result.model_dump_json(indent=2) + "\n")
-    return _EXIT_PORT if result.verdict is EnumChangeVerdict.PORT else 0
+    return 3 if result.verdict is EnumChangeVerdict.MOVE_TO_MARKET else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(HandlerFrozenRepoChangeVerdict()))
