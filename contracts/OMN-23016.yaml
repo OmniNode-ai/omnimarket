@@ -11,8 +11,35 @@ delivers: []
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements: []
+requirements:
+  - id: req-omn23016-frozen-repo-check
+    statement: "A required check on frozen repositories refuses additive pull requests. This change delivers none of the three criteria: it adds the finish-or-port verdict node a lane asks; the repository checks and the required-check setting remain open on the ticket."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: on the first frozen repository, a check fails any pull request that adds a file or adds more lines than it removes, and passes deletions and moves out; the only bypass is a pull request body citing an existing operator RULING stamp, checked against the ledger, with failing controls for an additive change, a fake stamp and a pure deletion -- falsifier: uv run pytest of the check's tests"
+      - id: "AC2"
+        statement: "AC2: on the second frozen repository, the same check refuses new files (new skills, scripts, nodes, modules) and passes changes to existing files and their tests, with the same ruling-stamp bypass and failing controls -- falsifier: uv run pytest of the check's tests"
+      - id: "AC3"
+        statement: "AC3: the check runs on each repository's pull requests; making it required is the operator's repository setting, handed over as one command -- falsifier: the check-runs read on a planted additive pull request in each repository"
 evidence_requirements: []
+context:
+  ac_binding_provenance:
+    dod-omn23016-ac1-ac3-pinned:
+      - label: AC1
+        criterion_hash: c735b5c954778b69ff72c1492cf867f803e1f44ec3cfadec367a7de7c13ad546
+        proposed_by: lane=landing-L64768
+        accepted_by: lane=landing-L64768
+        accepted_at: "2026-12-17T01:30:00Z"
+      - label: AC2
+        criterion_hash: 8a554a04da812236f815dd365606a789c856119526575ad89e2caf34d14cf108
+        proposed_by: lane=landing-L64768
+        accepted_by: lane=landing-L64768
+        accepted_at: "2026-12-17T01:30:00Z"
+      - label: AC3
+        criterion_hash: 803eed70e77344494cc75c67b0b16ffb11f0674e922060d2aa6efbf39a7bb28f
+        proposed_by: lane=landing-L64768
+        accepted_by: lane=landing-L64768
+        accepted_at: "2026-12-17T01:30:00Z"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -29,6 +56,18 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "uv run pytest tests/nodes/node_frozen_repo_change_verdict_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn23016-ac1-ac3-pinned"
+    description: >-
+      AC1, AC2 and AC3 are the repository-check criteria and the required-check setting, delivered by changes in other
+      repositories; this verdict node delivers none of them. This item pins them at the live hash so the criteria-drift
+      check sees every live criterion bound. The hosted shape test fails when a live criterion has no pin at its hash, and
+      fails at the merge base, where the verdict node this change adds does not exist.
+    source: "manual"
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn23016_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn23016-integration-proof"
     description: >-
