@@ -17,11 +17,16 @@ RUNNING reading and no merged pull request is left, and ``missing`` names each r
 
 from __future__ import annotations
 
-from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
-    DECISION_CLOSE,
-    TicketFacts,
-    decide,
-)
+from temporalio import workflow
+
+# The package __init__ imports this module inside the Temporal workflow sandbox; the by-PR rules' package reads paths.
+with workflow.unsafe.imports_passed_through():
+    from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
+        DECISION_CLOSE,
+        TicketFacts,
+        decide,
+    )
+
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
     EnumCloserVerdict,
