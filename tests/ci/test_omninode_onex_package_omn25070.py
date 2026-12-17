@@ -133,7 +133,10 @@ def test_every_dependency_is_pinned_exactly() -> None:
     assert "omninode-memory==0.18.20" in dependencies
     # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
     # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
-    assert _project()["version"] == "0.0.5"
+    # Amended 2026-12-18 (OMN-27629 Amendment 7, AC44, operator): 0.0.5 is on PyPI
+    # (2026-12-17T20:11:10Z), so the OpenAI-Compatible name, Hopscotch out and the
+    # cloud task type picked automatically ship as 0.0.6.
+    assert _project()["version"] == "0.0.6"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:

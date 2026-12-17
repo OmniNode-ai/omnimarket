@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.5",
+  "onex_version": "0.0.6",
   "commands": [
     {
       "name": "/config",
@@ -399,6 +399,15 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.6",
+      "summary": "OpenAI-Compatible by name, Hopscotch gone, and the cloud picks the task type.",
+      "changes": [
+        "The provider for any hosted address with a key is now called OpenAI-Compatible everywhere onex names it.",
+        "Hopscotch is no longer offered when you add a provider. A key you saved for it earlier still reads.",
+        "Cloud work no longer needs a task type: onex picks one from your prompt, the same way local work does."
+      ]
+    },
     {
       "version": "0.0.5",
       "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",
