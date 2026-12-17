@@ -49,6 +49,7 @@ from omnimarket.models.temporal_run_bounds import (
 )
 from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_backlog_slice import (
     EPOCH,
+    HandlerBacklogSlice,
     ProjectionRows,
     backlog_lines,
     merge_facts,
@@ -667,4 +668,4 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["build_plan", "build_request", "main", "merge_facts"]
+__all__ = ["HandlerBacklogSlice", "build_plan", "build_request", "main", "merge_facts"]
