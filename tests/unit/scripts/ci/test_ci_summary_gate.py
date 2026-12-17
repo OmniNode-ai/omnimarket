@@ -2601,14 +2601,30 @@ def test_ci_summary_restores_every_gate_data_file_from_the_head() -> None:
     for filename in (
         "scripts/ci/ci_summary_external_producers.json",
         "scripts/ci/ci_summary_sweep_non_pr_events.json",
-        "scripts/ci/ci_summary_sweep_exclusions.json",
-        "scripts/ci/ci_summary_external_check_modes.contract.json",
-        "scripts/ci/ci_summary_external_check_modes.json",
         "scripts/ci/ci_summary_rules.json",
     ):
         assert text.count(filename) >= 2, (
             f"{filename} must appear in both the head sparse-checkout "
             "list and the restore cp line"
+        )
+
+
+def test_ci_summary_keeps_registries_from_the_base_sha() -> None:
+    # OMN-27658: a PR head must not declare its own sweep exclusion or check mode,
+    # so these files are never copied from the head checkout.
+    restore_lines = [
+        line
+        for line in CI_WORKFLOW.read_text().splitlines()
+        if line.strip().startswith("run: cp .ci-summary-head/")
+    ]
+    assert len(restore_lines) == 1
+    for filename in (
+        "scripts/ci/ci_summary_sweep_exclusions.json",
+        "scripts/ci/ci_summary_external_check_modes.contract.json",
+        "scripts/ci/ci_summary_external_check_modes.json",
+    ):
+        assert filename not in restore_lines[0], (
+            f"{filename} must stay from the base sha, not the head restore cp line"
         )
 
 

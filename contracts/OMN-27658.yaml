@@ -29,3 +29,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_ci_summary_base_registries_omn27658.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27658-base-registries-restore-list"
+    description: "Binds AC2: the head-restore list test names only the three head-sourced gate files and a second test keeps the three registries off the restore cp line; the second is red against the base ci.yml."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -k 'restores_every_gate or keeps_registries' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
