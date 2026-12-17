@@ -1,0 +1,57 @@
+schema_version: 1.0.0
+ticket_id: OMN-27766
+title: The lane open-pull-request check runs in omnimarket and agrees with its writers on covering pull requests, read-only lines and ended lanes
+summary: 'Binds AC1, AC2 and AC3: the open-pull-request check is ported into the lane placement node handlers with required_cells writing supersedes, analysis briefs warning, and the lane-end STATUS row ending a lane. AC4 (a lab fill pass after install) is not claimed here.'
+delivers:
+- AC1
+- AC2
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27766-open-pr-check
+  statement: The open-pull-request check in the lane placement node agrees with the writers of its cells.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: when a ticket is covered by two or more open pull requests of the line repository that no live lane holds, required_cells returns the first under continues and every other under supersedes, and the open-pull-request check of a brief carrying exactly those cells returns no refusal -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect -k required_cells_roundtrip -q fails at the merge base, where the second pull request comes back under cites and is refused, and passes on the change'
+  - id: AC2
+    statement: 'AC2: a brief marked kind: analysis gets the open-pull-request overlap and holder findings as warnings and no refusal, and a brief not so marked keeps every refusal it has today -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect -k analysis_overlap_is_a_warning -q fails at the merge base and passes on the change'
+  - id: AC3
+    statement: 'AC3: the holder read counts the runner lane-end STATUS row (text detached lane <lane> ended status=) that follows a lane newest CLAIM as that lane end, as a TERMINAL is counted, so a replay built from the recorded rows of q-hnd2488-2110 (CLAIM, then the 21:06:04Z no-host STATUS row) returns no holder -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect -k ended_status_releases -q fails at the merge base, where that lane reads live until 120 minutes after the STATUS row, and passes on the change'
+evidence_requirements:
+- kind: tests
+  description: The open-pull-request check tests pass.
+  command: uv run pytest tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27766-open-pr-check
+  description: 'Binds AC1, AC2 and AC3: the three replays pass, each with a control that keeps the old reading failing.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27766-integration-proof
+  description: The pushed head, run on a lab host, passes the open-pull-request check tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-rtopenprcheck-0927c -- uv run --frozen pytest tests/nodes/node_lane_placement_recovery_effect/test_open_pr_overlap.py -q --no-cov
+    cwd: .
+- id: dod-omn27766-deploy-probe
+  description: 'Deploy probe: the handler at the checked-out commit carries the lane-end STATUS reading, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lane_placement_recovery_effect/handlers/handler_open_pr_overlap.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def lane_ended_by_status" > /dev/null'
+    cwd: .
