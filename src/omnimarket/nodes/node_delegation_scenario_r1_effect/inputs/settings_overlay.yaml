@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Settings overlay of scenario R1 (OMN-27762): where each run variable is found. The customer key is the house OpenRouter key under
+# the name it already has (the one scenario R5 reads), looked up in the process environment, then the host environment file,
+# then the store folder below. No key is here, and no one sets a variable by hand. The model is the one the customer chooses
+# when registering the key (the product refuses a key registered with none).
+folder: /shared/env
+host_env_file: .omnibase/.env
+settings:
+  - {env: ONEX_SCENARIO_R1_KEY, secret: OPENROUTER_API_KEY}
+  - {env: ONEX_SCENARIO_R1_MODEL, value: "qwen/qwen3-coder:free"}

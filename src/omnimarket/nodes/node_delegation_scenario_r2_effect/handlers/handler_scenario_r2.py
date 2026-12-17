@@ -49,8 +49,12 @@ from omnimarket.models.model_delegation_scenario import (
     ModelScenarioResult,
     floor_to_slot,
 )
+from omnimarket.models.model_scenario_command_outcome import ModelCommandOutcome
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
+)
+from omnimarket.protocols.protocol_scenario_command_runner import (
+    ProtocolScenarioCommandRunner,
 )
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -104,25 +108,6 @@ class ModelScenarioR2Runtime(BaseModel):
     delegate_prompt: str = Field(min_length=1)
     #: Transport flags of the pinned delegation: a customer machine runs it in process, with no shared bus.
     delegate_args: tuple[str, ...] = ()
-
-
-class ModelCommandOutcome(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    returncode: int
-    stdout: str = ""
-    stderr: str = ""
-
-
-class ProtocolScenarioCommandRunner(Protocol):
-    def run(
-        self,
-        argv: Sequence[str],
-        *,
-        stdin: str | None,
-        home: Path,
-        timeout_seconds: int,
-    ) -> ModelCommandOutcome: ...
 
 
 CLI_MODULE = "omnibase_core.cli.cli_commands"
