@@ -2345,7 +2345,17 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}" --overlays-pair-branch "${OVERLAYS_PAIR_BRANCH:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
+      # OMN-26490: the CI job "Node Trigger Declaration Check" (contract-validation.yml) runs only after the push, so a lane first learned of
+      # a node that nothing runs from a red armed PR. This runs the same command before the push, against the same base.
+      - id: node-trigger-declaration-pre-push
+        name: A changed node that nothing runs declares what does (OMN-26490)
+        language: system
+        entry: uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev
         always_run: true
         pass_filenames: false
         stages: [pre-push]
