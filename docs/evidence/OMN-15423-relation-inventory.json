@@ -13006,7 +13006,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/096_delegation_savings_unpriced_calls.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/098_delegation_savings_measured_population.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/101_delegation_savings_unpriced_single_pass.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
