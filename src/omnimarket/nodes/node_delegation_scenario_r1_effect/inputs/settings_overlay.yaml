@@ -9,4 +9,4 @@ folder: /lab-provider-keys
 host_env_file: .omnibase/.env
 settings:
   - {env: ONEX_SCENARIO_R1_KEY, secret: OPENROUTER_API_KEY}
-  - {env: ONEX_SCENARIO_R1_MODEL, value: "qwen/qwen3-coder:free"}
+  - {env: ONEX_SCENARIO_R1_MODEL, value: "meta-llama/llama-3.1-8b-instruct"}
