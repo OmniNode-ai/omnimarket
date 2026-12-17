@@ -14,6 +14,7 @@ never gated.
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -31,6 +32,13 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
 PROBE_NOT_ADMITTED_PREFIX = "probe_not_admitted"
 _DEFAULT_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
 _KEY = "probe_admission"
+# OMN-27805: the workflow gateway forwards only prompt, task_type, source and max_tokens, so a
+# gateway-delivered delegation check carries no provenance. Its own prompt template
+# (gateway_checks.CHECK_PROMPT) is the one marker it does carry; the source value
+# ("external-client") and the tenant principal are shared with organic traffic.
+_GATEWAY_CHECK_PROMPT = re.compile(
+    r"Reply with exactly the word: alive\. Automated [A-Za-z0-9]+ delegation check\."
+)
 
 
 class ModelProbeAdmissionVerdict(BaseModel):
@@ -61,12 +69,11 @@ def load_probe_admission_config(
 
 
 def is_probe(request: ModelDelegateSkillRequest) -> bool:
-    """A probe is a request whose typed provenance is synthetic traffic."""
+    """A probe is synthetic by typed provenance, or a gateway-delivered delegation check."""
     provenance = request.provenance
-    return (
-        provenance is not None
-        and provenance.traffic_class is EnumDelegationTrafficClass.SYNTHETIC
-    )
+    if provenance is not None:
+        return provenance.traffic_class is EnumDelegationTrafficClass.SYNTHETIC
+    return _GATEWAY_CHECK_PROMPT.fullmatch(request.prompt) is not None
 
 
 def probe_check_key(request: ModelDelegateSkillRequest) -> str:
