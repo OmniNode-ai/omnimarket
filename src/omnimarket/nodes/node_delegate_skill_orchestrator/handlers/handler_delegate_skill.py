@@ -138,7 +138,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
     load_prompt_size_bound,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    ProtocolDelegationCorrelationGuardPort,
     ProtocolDelegationIdempotencyPort,
+    request_input_identity,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     HarnessDelegationDispatch,
@@ -2162,6 +2164,36 @@ class HandlerDelegateSkill:
         if delivery is None:
             return await self._dispatch_and_build_terminal(request)
         delivery_id = delivery.envelope_id
+
+        # OMN-27774: a correlation names one operation on one input. Another
+        # command that holds it with different content is refused before any
+        # dispatch, so no earlier completion on the shared correlation can
+        # answer this one. A true replay carries the same input and runs.
+        if isinstance(port, ProtocolDelegationCorrelationGuardPort):
+            other = port.conflicting_delivery(
+                delivery_id=delivery_id,
+                correlation_id=request.correlation_id,
+                input_identity=request_input_identity(request),
+            )
+            if other is not None:
+                return ModelDelegateSkillFailed(
+                    status="failed",
+                    correlation_id=request.correlation_id,
+                    task_type=request.task_type,
+                    tenant_id=_request_tenant_id(request),
+                    provenance=request.provenance,
+                    error_message=(
+                        "correlation_reused_by_different_command: "
+                        f"command_id={other} holds this correlation with "
+                        "different content, so no rung was run; issue the "
+                        "command on a new correlation_id"
+                    ),
+                    terminal_failure_cause=(
+                        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                    ),
+                    attempts_count=0,
+                    command_id=delivery_id,
+                )
 
         context = _request_reap_context(request)
         outcome = port.claim(
