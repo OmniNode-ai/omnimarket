@@ -483,7 +483,11 @@ def test_runtime_cli_uses_the_declared_bus_contract(
 
     options = world(tmp_path)
     config = tmp_path / "config.json"
-    config.write_text(options.model_dump_json())
+    config.write_text(
+        options.model_copy(
+            update={"host_id": sorted(options.host_aliases)[0]}
+        ).model_dump_json()
+    )
     assert (
         main(
             [
@@ -619,7 +623,11 @@ async def test_installed_node_discovery_and_bus_dispatch(tmp_path, monkeypatch) 
 
     options = world(tmp_path)
     config = tmp_path / "config.json"
-    config.write_text(options.model_dump_json())
+    config.write_text(
+        options.model_copy(
+            update={"host_id": sorted(options.host_aliases)[0]}
+        ).model_dump_json()
+    )
     monkeypatch.setenv("ONEX_SILENT_FAILURE_ALARM_CONFIG", str(config))
     contracts = tuple(
         c
