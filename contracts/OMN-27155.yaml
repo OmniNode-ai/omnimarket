@@ -24,9 +24,6 @@ requirements:
     statement: >-
       The installer scan counts a write verb only when its target is a unit-directory path, so a handler that only reads
       the unit directories is not installer code.
-    acceptance:
-      - id: "AC2"
-        statement: "AC2: a code file that holds the unit directories to read them and writes an unrelated file classifies as no source, and installers writing into a unit directory stay installer code -- falsifier: uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q --no-cov -p no:randomly fails at the merge base and passes at the branch head"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -77,3 +74,24 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_compute/test_automation_liveness_installer_scan_omn20804.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: dod-omn27155-criteria-reaccept
+    description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn27155-one-loop-tests"
+    source: manual
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_effect/test_overlay_check_store_one_loop_omn27155.py -q --no-cov -p no:randomly"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn27155-installer-scan-write-target"
+        label: "AC2"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries AC2 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-ovl8061proof-0630c"
+        retired_at: "2026-12-17T06:30:10Z"
+      - item: "dod-omn27155-installer-scan-declared-shapes"
+        label: "AC2"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries AC2 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-ovl8061proof-0630c"
+        retired_at: "2026-12-17T06:30:10Z"
