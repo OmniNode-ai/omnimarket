@@ -76,6 +76,15 @@ def window_text_prefilter_sql(
     return f"{quoted} >= {cutoff}"
 
 
+def window_where_clauses(
+    instant: str, quoted: str, column_type: str | None, index: int
+) -> list[str]:
+    """The WHERE terms of a windowed read: lexical prefilter, then range check."""
+    prefilter = window_text_prefilter_sql(quoted, column_type, f"${index}")
+    bound = f"{instant} >= now() - (${index}::double precision * interval '1 second')"
+    return [bound] if prefilter is None else [prefilter, bound]
+
+
 async def freshness_column_type(
     connection: Any, relation: str, column: str
 ) -> str | None:
