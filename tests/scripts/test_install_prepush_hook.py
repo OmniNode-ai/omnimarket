@@ -379,3 +379,41 @@ def test_unknown_adapter_is_still_refused(tmp_path: Path) -> None:
         _install(repo)
 
     assert "someone else" in adapter.read_text(encoding="utf-8")
+
+
+def _prepare_as_script(path_dir: Path) -> subprocess.CompletedProcess[str]:
+    """Run --prepare as a script under an interpreter that cannot import omnimarket."""
+    return subprocess.run(
+        [sys.executable, "-I", "-S", installer.__file__, "--prepare", "abc123"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": str(path_dir)},
+    )
+
+
+def test_prepare_reexecs_under_uv(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.txt"
+    shim = bin_dir / "uv"
+    shim.write_text(f'#!/bin/sh\necho "$@" >> {calls}\nexit 0\n', encoding="utf-8")
+    shim.chmod(0o755)
+
+    result = _prepare_as_script(bin_dir)
+
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text(encoding="utf-8") == (
+        f"run --frozen python {installer.__file__} --prepare abc123\n"
+    )
+
+
+def test_prepare_without_uv_refuses(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    result = _prepare_as_script(empty)
+
+    assert result.returncode == 1
+    assert "uv" in result.stderr
+    assert "Traceback" not in result.stderr
