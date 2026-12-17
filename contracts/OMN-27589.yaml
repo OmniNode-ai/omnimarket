@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds only AC4, the two nodes.
-delivers: ["AC4"]
+delivers: ["AC4", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: the lab rollout decision node picks the newest registry tag by build time and rolls the oldest running tag once, and the scheduled rollout effect node rolls the lab namespace to it, runs the check after the roll, rolls back on a failed check and alarms on an image older than 24 h or a tag absent from the registry -- falsifier: uv run pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q fails at the merge base, where neither node exists"
+  - id: "req-omn27589-ac5"
+    statement: "a failed lab rollout's STATUS row carries the failing command's stderr"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a failed lab rollout's STATUS row names the failing command, its exit code and the last 300 characters of its stderr on one line -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q -k stderr"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -82,4 +87,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_host_tick.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-failed-roll-row-carries-stderr"
+    description: >-
+      A failed lab rollout's STATUS row names the failing command, its exit code and the last 300 characters of its stderr
+      on one line, for a refused roll and for a failed rollback; a successful roll's row is unchanged. The stderr tests fail
+      at the merge base, where the command result holds no stderr.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly -k stderr"
         cwd: "."

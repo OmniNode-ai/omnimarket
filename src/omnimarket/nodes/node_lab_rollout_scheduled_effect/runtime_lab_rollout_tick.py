@@ -78,7 +78,9 @@ class SubprocessCommandPort:
             sys.stderr.write(
                 f"{Path(argv[0]).name} exited {done.returncode}: {done.stderr[-2000:]}\n"
             )
-        return ModelCommandResult(returncode=done.returncode, stdout=done.stdout)
+        return ModelCommandResult(
+            returncode=done.returncode, stdout=done.stdout, stderr=done.stderr
+        )
 
 
 def run_once(

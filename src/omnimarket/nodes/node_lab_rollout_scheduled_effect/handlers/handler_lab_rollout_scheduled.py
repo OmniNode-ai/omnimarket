@@ -28,6 +28,7 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
     LabRolloutConfigError,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
@@ -190,8 +191,16 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _named(exc: Exception) -> str:
-        """The settings-store key a config error names; its message carries a key name, never a value."""
-        return f" ({exc})" if isinstance(exc, LabRolloutConfigError) else ""
+        """A config error's settings-store key name, or a command error's name, exit code and stderr tail.
+
+        A config message carries a key name, never a value; a command message carries the command's own stderr
+        only, already folded to one line with the tail bounded to 300 characters where the command error is built.
+        """
+        if isinstance(exc, LabRolloutCommandError):
+            return f" ({exc})"
+        if isinstance(exc, LabRolloutConfigError):
+            return f" ({' '.join(str(exc).split())[:300]})"
+        return ""
 
     def _failed_read(
         self,
@@ -238,7 +247,9 @@ class HandlerLabRolloutScheduled:
             detail = f"{cause}; rolled back to {roll.from_tag}"
         except Exception as exc:
             verdict = EnumRolloutVerdict.FAILED
-            detail = f"{cause}; the rollback failed: {type(exc).__name__}"
+            detail = (
+                f"{cause}; the rollback failed: {type(exc).__name__}{self._named(exc)}"
+            )
         try:
             self._ports.status.write(self._row(overlay, roll, verdict, detail))
         except Exception as exc:

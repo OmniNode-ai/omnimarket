@@ -93,6 +93,9 @@ class FakeRunner:
     tags_by_repository: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra_images: tuple[str, ...] = ("postgres:16.4-alpine",)
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
+    fail_exe: str = ""
+    fail_stderr: str = ""
+    fail_after: int = 0
     calls: list[tuple[tuple[str, ...], dict[str, str], str | None]] = field(
         default_factory=list
     )
@@ -106,6 +109,11 @@ class FakeRunner:
     ) -> ModelCommandResult:
         self.calls.append((argv, dict(env), stdin))
         exe = argv[0]
+        if exe == self.fail_exe:
+            if self.fail_after > 0:
+                self.fail_after -= 1
+                return ModelCommandResult(returncode=0, stdout="")
+            return ModelCommandResult(returncode=1, stdout="", stderr=self.fail_stderr)
         if exe == EXE_REGISTRY:
             repository = argv[-1].split("/v2/", 1)[1].removesuffix("/tags/list")
             tags = self.tags_by_repository.get(repository, self.tags)
@@ -388,3 +396,74 @@ def test_check_runs_with_the_deploy_kubeconfig() -> None:
     assert checks
     assert "KUBECONFIG" in checks[0][1]
     assert checks[0][0][-1] == "lab-dev"
+
+
+# ---------------------------------------------------------------------------
+# OMN-27589 AC5: a failed command's STATUS row names the command, the exit code and the stderr tail
+# ---------------------------------------------------------------------------
+
+
+def _status_detail(runner: FakeRunner) -> tuple[str, str]:
+    rows = [json.loads(c[2] or "{}") for c in runner.calls if c[0][0] == EXE_STATUS]
+    assert rows, "no STATUS row was written"
+    return rows[-1]["verdict"], rows[-1]["detail"]
+
+
+def test_roll_refusal_row_carries_command_exit_code_and_stderr() -> None:
+    runner = FakeRunner(fail_exe=EXE_APPLY, fail_stderr="boom: no route to host")
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    verdict, detail = _status_detail(runner)
+    assert verdict == "failed"
+    assert EXE_APPLY in detail
+    assert "exited 1" in detail
+    assert "boom: no route to host" in detail
+
+
+def test_stderr_in_row_is_the_last_300_characters() -> None:
+    stderr = "HEAD" + "x" * 596 + "TAIL"
+    runner = FakeRunner(fail_exe=EXE_APPLY, fail_stderr=stderr)
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    _, detail = _status_detail(runner)
+    assert stderr[-300:] in detail
+    assert "HEAD" not in detail
+    assert stderr[-301:] not in detail
+
+
+def test_rollback_failure_row_carries_stderr() -> None:
+    runner = FakeRunner(
+        check_json=json.dumps({"signin_ok": False, "answer_ok": True}),
+        fail_exe=EXE_APPLY,
+        fail_stderr="rollback boom",
+        fail_after=1,
+    )
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    verdict, detail = _status_detail(runner)
+    assert verdict == "failed"
+    assert "the rollback failed" in detail
+    assert "exited 1" in detail
+    assert "rollback boom" in detail
+
+
+def test_stderr_with_newline_or_separator_yields_one_line_detail() -> None:
+    runner = FakeRunner(
+        fail_exe=EXE_APPLY, fail_stderr="line one\nline two | tail\r\nend"
+    )
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    _, detail = _status_detail(runner)
+    assert "\n" not in detail
+    assert "\r" not in detail
+    assert " | " not in detail
+    assert "line one" in detail
+    assert "tail" in detail
+
+
+def test_successful_roll_row_is_unchanged_without_stderr() -> None:
+    handler, runner = _build()
+    handler.handle(tick(T0))
+    verdict, detail = _status_detail(runner)
+    assert verdict == "rolled"
+    assert "exited" not in detail

@@ -54,7 +54,20 @@ class LabRolloutConfigError(RuntimeError):
 
 
 class LabRolloutCommandError(RuntimeError):
-    """A command a port ran exited non-zero."""
+    """A command a port ran exited non-zero; the message names the command, the exit code and its stderr tail."""
+
+
+STDERR_TAIL_CHARS = 300
+
+
+def stderr_tail(stderr: str) -> str:
+    """``: <last 300 characters of stderr>`` on one line, or an empty string when stderr holds nothing.
+
+    Runs of whitespace (newlines included) fold to one space and the row separator ``|`` becomes ``/``, so the
+    text can never split a STATUS row or its ` | ` cells. The command's own stderr only: no env value is added.
+    """
+    flat = " ".join(stderr.split()).replace("|", "/")
+    return f": {flat[-STDERR_TAIL_CHARS:]}" if flat else ""
 
 
 class ModelCommandResult(BaseModel):
@@ -62,6 +75,7 @@ class ModelCommandResult(BaseModel):
 
     returncode: int
     stdout: str = ""
+    stderr: str = ""
 
 
 class ProtocolLabSettingsReader(Protocol):
@@ -109,6 +123,7 @@ class LabRolloutContext:
         if result.returncode != 0:
             raise LabRolloutCommandError(
                 f"{Path(argv[0]).name} exited {result.returncode}"
+                f"{stderr_tail(result.stderr)}"
             )
         return result.stdout
 
