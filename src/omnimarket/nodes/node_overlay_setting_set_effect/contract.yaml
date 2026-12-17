@@ -143,19 +143,13 @@ settable_settings:
     path: umbrella_tickets
     document_model: "omnimarket.models.overlay_documents.model_umbrella_ticket_overlay:ModelUmbrellaTicketOverlay"
     first_document: {}
-  # OMN-24901: the prove-running workflow's deployment overlay (the host names a change's target is matched against, and the file that
-  # keeps each merge sha the read step has read). The workflow reads both from the store; the overlay file only bootstraps. The hosts
-  # list has a required key, so a first set of either key needs a record that holds it. A declared setting holds no secret.
+  # OMN-24901: the prove-running workflow's deployment overlay (the host names a change's target is matched against). The workflow reads
+  # it from the store; the overlay file only bootstraps. The hosts list has a required key, so a first set needs a record that holds it. A declared setting holds no secret.
   - overlay_id: node_prove_running_workflow
     loader_asserted: false
     key: hosts
     path: hosts
-    document_model: "omnimarket.nodes.node_prove_running_workflow.models:ModelProveRunningHostsOverlay"
-  - overlay_id: node_prove_running_workflow
-    loader_asserted: false
-    key: merge_sha_cache
-    path: merge_sha_cache
-    document_model: "omnimarket.nodes.node_prove_running_workflow.models:ModelProveRunningHostsOverlay"
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
   # OMN-27747: the name of the environment variable that holds the lane run receipts directory the lane result sweep reads to close
   # a finished lane's CLAIM. The row holds the variable's name, never a path; the unit environment that sets the variable is its own install.
   - overlay_id: node_lane_result_sweep_effect

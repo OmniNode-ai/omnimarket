@@ -34,9 +34,7 @@ from tests.unit.nodes.node_overlay_setting_set.support import (
 pytestmark = pytest.mark.unit
 
 OVERLAY_ID = "node_prove_running_workflow"
-MODEL = (
-    "omnimarket.nodes.node_prove_running_workflow.models:ModelProveRunningHostsOverlay"
-)
+MODEL = "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
 
 
 def _record() -> dict[str, Any]:
