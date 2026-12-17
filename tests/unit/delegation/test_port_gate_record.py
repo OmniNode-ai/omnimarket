@@ -312,13 +312,14 @@ def test_port_gate_record_emit_identity(
 def test_redpanda_overlay_returns_the_same_gate_record(
     tmp_path: Path,
 ) -> None:
-    """Redpanda gives back the record that was published (lab, -m kafka)."""
+    """Raw broker round trip only. This does not exercise runtime ingress."""
     from confluent_kafka import Consumer, Producer
 
     bootstrap = resolve_test_bus_broker()
+    correlation = uuid4()
     record = ModelQualityGateRecord(
-        record_key=f"{uuid4()}:0",
-        correlation_id=uuid4(),
+        record_key=quality_gate_record_key(correlation, 0),
+        correlation_id=correlation,
         attempt_index=0,
         task_type="code_generation",
         passed=True,
@@ -359,6 +360,7 @@ def test_redpanda_overlay_returns_the_same_gate_record(
     finally:
         consumer.close()
     assert found == record
+    assert found.record_key == quality_gate_record_key(correlation, found.attempt_index)
 
 
 def test_port_gate_record_without_bus(
