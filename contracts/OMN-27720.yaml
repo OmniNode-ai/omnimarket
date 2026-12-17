@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27720"
+title: "Fill producers pass every queue line through the queue door before writing it, and declare its site and ticket criteria"
+summary: >-
+  Adds two pure functions to the queue intake module, row_verdict and batch_verdicts, that return every refusal of a
+  queue line at once (site, criteria, public-repository lab names, launching-machine paths, a 24 hour park) and exactly
+  one verdict per row of a batch. The fill scripts that call them are a separate step: AC4 of the ticket, the integration, is not listed and stays open.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27720-row-verdict"
+    statement: >-
+      A producer can ask the whole-line verdict of a queue row before it writes the row, and a batch never loses a name.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every row fill_tick.py and red_feed.py build passes the door's site check -- falsifier: uv run pytest tests -q -k fill_line_site_door in omnimarket, failing when any recorded producer row (the three rows of batch-fill-233055.tsv named above, as fixtures) is refused with SITE-UNDECLARED"
+      - id: "AC2"
+        statement: "AC2: a continuing-pull-request row declares fix-site from a file the pull request changes and a ticket-criteria block copied from the live ticket; a ticket row declares it from the first path its own text names that exists at the base -- falsifier: uv run pytest tests -q -k fill_line_site_declared in omnimarket, failing when the fix-site cell is absent or names a path absent at its base"
+      - id: "AC3"
+        statement: "AC3: a row whose site cannot be resolved is not written to the queue; it is parked once with reason needs-site and counted on the FILL line, and is not rebuilt in the next 24 hours -- falsifier: uv run pytest tests -q -k fill_line_site_parked in omnimarket, failing unless a fill over a ticket with no resolvable site writes zero queue lines and one park row, and a second fill writes zero again"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27720-row-verdict-tests"
+    description: >-
+      row_verdict returns every refusal of a line in one call (site, criteria, public-repository lab names, launching
+      machine paths, umbrella ticket), a parked row answers one PARKED line for 24 hours and an edited brief is a new
+      key, and batch_verdicts returns exactly one pair per input row. At the merge base the functions do not exist and
+      the tests fail to import.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the row verdict tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries
+      the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov -p no:randomly"
+        cwd: "."
