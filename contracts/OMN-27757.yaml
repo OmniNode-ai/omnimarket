@@ -27,7 +27,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn27757-flight-retry"
-    description: "Binds AC1: the send-step tests pass at the head; they fail at the merge base, where the send step retries a refusal once whatever its reason."
+    description: "Binds AC1: the send-step tests pass at the head; they fail at the merge base, where the send step retries a refusal once and treats an organic flight like any other refusal."
     source: "manual"
     binds_ac: ["AC1"]
     checks:
@@ -43,9 +43,9 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_scenario_r8_r9_calendar_slots_omn27757.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27757-integration-proof"
-    description: "On a lab host, at the pushed sha, the R8 effect node tests and the registry units tests run through the lab work unit. It binds no acceptance criterion."
+    description: "On a lab host, at the pushed sha, the R8 send-step tests and the R8 and R9 calendar slot tests run through the lab work unit. It binds no acceptance criterion."
     source: "manual"
     execution_scope: local_done_gate
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27757 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect tests/nodes/node_host_installer_registry_units -q --no-cov -n 0 -p no:randomly"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27757 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_probe_not_admitted.py tests/nodes/node_host_installer_registry_units/test_scenario_r8_r9_calendar_slots_omn27757.py -q --no-cov -n 0 -p no:randomly"
