@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -20,6 +22,7 @@ from omnimarket.nodes.node_reading_writer_effect.handlers.handler_reading_writer
     HandlerReadingWriter,
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
+from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOutcome
 from tests.nodes.node_reading_writer_effect.reading_support import (
     RUN_AT,
     START,
@@ -165,3 +168,37 @@ def test_key_counts_current_addressee() -> None:
     history2 = [_live_row(), prior_msg_live, *_three_red_readings()]
     ledger2 = _third_run_after(history2)
     assert len([m for m in _msgs(ledger2) if "piece=6" in m]) == 1
+
+
+class _RequestBindingLedger(InMemoryLedger):
+    """Binds a request id to the digest of its first rows and refuses a second, different row under it, as the bus does."""
+
+    def __init__(self, lines: list[str]) -> None:
+        super().__init__(lines)
+        self.bound: dict[str, str] = {}
+
+    def append(self, rows: str, request_id: str) -> ModelAppendOutcome:
+        digest = hashlib.sha256(rows.encode()).hexdigest()
+        if self.bound.setdefault(request_id, digest) != digest:
+            return ModelAppendOutcome(
+                status="refused",
+                message=f"request id {request_id} already belongs to different rows or principal",
+            )
+        return super().append(rows, request_id)
+
+
+def test_key_sent_to_another_lane_escalates_with_a_new_request_id() -> None:
+    """A key first sent to a dead mailbox escalates to the live lane under its own request id and the WINDOW line is empty."""
+    key = f"piece-6-{reason_token(STALE_6)}"
+    old_request = str(uuid.uuid5(uuid.NAMESPACE_URL, f"unowned-reading|{key}"))
+    old_row = (
+        f"{stamp(RUN_AT - timedelta(hours=1))} | MSG | from=reading-writer | id=x "
+        f"| to=orchestrator | ticket=OMN-23588 | piece=6 | key={key} | old"
+    )
+    ledger = _RequestBindingLedger([_live_row(), *_three_red_readings()])
+    seeded = ledger.append(old_row + "\n", old_request)
+    assert seeded.ok
+    result = _hourly_run(ledger, 2)
+    live_msgs = [m for m in _msgs(ledger) if "piece=6" in m and f"to={LIVE} " in m]
+    assert len(live_msgs) == 1
+    assert result.escalation == ""

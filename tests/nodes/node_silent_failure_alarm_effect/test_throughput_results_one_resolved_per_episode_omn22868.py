@@ -116,6 +116,12 @@ def _options(tmp_path: Path) -> ModelSilentFailureAlarmOptions:
     return world(tmp_path).model_copy(update={"min_merges_per_hour": BOUND})
 
 
+def _recover(options: ModelSilentFailureAlarmOptions, start) -> None:
+    """Three consecutive healthy ticks, the number an episode needs to resolve (OMN-27751)."""
+    for minute in range(3):
+        _tick(options, start + timedelta(minutes=minute), merges=9)
+
+
 def test_recovery_then_a_new_shortfall_in_the_dedupe_window_is_a_new_episode(
     tmp_path: Path,
 ) -> None:
@@ -124,7 +130,7 @@ def test_recovery_then_a_new_shortfall_in_the_dedupe_window_is_a_new_episode(
     _tick(options, HOST_NOW, merges=1)
     assert len(_rows(options, "class=throughput-results")) == 1
 
-    _tick(options, HOST_NOW + timedelta(minutes=27), merges=9)
+    _recover(options, HOST_NOW + timedelta(minutes=27))
     assert len(_episodes(options)) == 1
 
     # Short again inside the dedupe window of the first FRICTION row: a new episode, its own row.
@@ -133,7 +139,7 @@ def test_recovery_then_a_new_shortfall_in_the_dedupe_window_is_a_new_episode(
         "a shortfall after a resolved row is a new episode and raises its own row"
     )
 
-    _tick(options, HOST_NOW + timedelta(minutes=42), merges=9)
+    _recover(options, HOST_NOW + timedelta(minutes=42))
     episodes = _episodes(options)
     assert len(episodes) == 2
     assert len(set(episodes)) == 2, f"one resolved row per episode, got {episodes}"

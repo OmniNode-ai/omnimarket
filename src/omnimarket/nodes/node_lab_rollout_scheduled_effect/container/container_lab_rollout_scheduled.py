@@ -61,10 +61,12 @@ def create_handler(
     """
     keys = load_lab_rollout_keys()
     ctx = LabRolloutContext(reader, keys, runner)
+    tags = ImageTagReader(ctx)
+    workloads = WorkloadReader(ctx)
     ports = LabRolloutPorts(
-        registry=ImageTagReader(ctx),
-        workloads=WorkloadReader(ctx),
-        applier=DeclaredApplier(ctx),
+        registry=tags,
+        workloads=workloads,
+        applier=DeclaredApplier(ctx, tags, workloads),
         check=DeclaredCheck(ctx),
         status=DeclaredStatusWriter(ctx),
     )

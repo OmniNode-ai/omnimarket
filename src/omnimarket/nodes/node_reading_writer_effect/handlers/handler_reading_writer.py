@@ -326,8 +326,8 @@ class HandlerReadingWriter:
         windows, not only consecutive ones) count when they share one red reason. A piece with no producer yet
         (``no-producer:``) is left alone. The MSG is keyed by piece and reason: a key already on the ledger appends
         nothing, and the request id is fixed by the key as a second guard. The MSG carries the ``id=`` cell the
-        ledger judge requires. Returns ``""``, or ``refused:<text>`` for the first append the ledger did not take, so
-        the run can print it; a read that fails changes no outcome: the readings are the node's output.
+        ledger judge requires. Returns ``""``, or ``refused:<text>`` for each append the ledger did not take, joined by ``;``, so
+        the run can print them; a read that fails changes no outcome: the readings are the node's output.
         """
         settings = load_escalation()
         runs = int(settings["consecutive_runs"])
@@ -353,7 +353,7 @@ class HandlerReadingWriter:
             kept = by_piece.setdefault(piece, {}).get(window)
             if kept is None or row.stamp > kept[0]:
                 by_piece[piece][window] = (row.stamp, row.cells)
-        refused = ""
+        refused: list[str] = []
         gate: str | None = None
         for piece in sorted(by_piece, key=lambda text: (len(text), text)):
             last = sorted(by_piece[piece].values(), key=lambda item: item[0])[-runs:]
@@ -395,11 +395,11 @@ class HandlerReadingWriter:
                     f"in its last {runs} readings and has no owner: take it as owned work"
                 )
             )
-            request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"unowned-reading|{key}"))
+            request_id = escalation_addressee.escalation_request_id(key, to)
             outcome = self._appender.append(msg + "\n", request_id)
-            if not outcome.ok and not refused:
-                refused = f"refused:{_clean(outcome.message or outcome.status)}"
-        return refused
+            if not outcome.ok:
+                refused.append(f"refused:{_clean(outcome.message or outcome.status)}")
+        return ";".join(refused)
 
     def _retry_failed(
         self,
