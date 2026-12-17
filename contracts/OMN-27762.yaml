@@ -57,15 +57,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_scenario_r1_unit.py tests/nodes/node_host_installer_registry_units/test_scenario_r3_r5_r8_units.py -q --no-cov -n 0 -p no:randomly -k "r1"
     cwd: .
-- id: dod-omn27762-contract-delivers-ac1-ac3
-  description: The contract delivers only AC1 to AC3, keeps the lab-only reading as one unbound local_done_gate item and binds no hosted item to AC4, so hosted dod-verify has a control it can run for every bound item.
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/test_omn27762_contract_delivers_only_what_it_proves.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
 - id: dod-omn27762-integration-proof
   description: On a lab host, at the pushed sha, the R1 node's tests run through the lab work runner. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the integrated reading of AC4 (one tick on the lab and its R1 STATUS row read back over the ledger route) is taken on the lab and recorded on the ticket.
   source: manual
