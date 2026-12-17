@@ -11,6 +11,7 @@ on the last call. The seam is ``httpx.MockTransport``: the real client runs.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -63,13 +64,13 @@ class _FakeClock:
         self.now += seconds
 
 
-def _client(handler: object) -> TransportCloudDelegation:
+def _client(
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> TransportCloudDelegation:
     return TransportCloudDelegation(
         base_url="https://dev.api.omninode.ai",
         api_key=SecretStr("onxk_testkey"),
-        http_client=httpx.Client(
-            transport=httpx.MockTransport(handler)  # type: ignore[arg-type]
-        ),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
     )
 
 
