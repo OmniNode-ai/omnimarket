@@ -53,6 +53,19 @@ def docker_less_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", which)
 
 
+@pytest.fixture
+def onex_less_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A PR writer on a bare PATH: every executable resolves except onex."""
+    real_which: Callable[..., str | None] = shutil.which
+
+    def which(cmd: str, mode: int = 1, path: str | None = None) -> str | None:
+        if Path(cmd).name == "onex":
+            return None
+        return real_which(cmd, mode=mode, path=path)
+
+    monkeypatch.setattr(shutil, "which", which)
+
+
 def _contract(check_value: str) -> str:
     return yaml.safe_dump(
         {
@@ -117,6 +130,41 @@ def test_no_dev_contract_is_refused_for_docker_on_a_docker_less_host() -> None:
 def test_omn20910_contract_passes_the_prerequisite_on_a_docker_less_host() -> None:
     text = (_CONTRACTS / f"{_TICKET}.yaml").read_text()
     assert contract_prerequisite(_TICKET, text) is None
+
+
+def test_onex_is_a_declared_verifier_host_tool() -> None:
+    assert "onex" in VERIFIER_HOST_TOOLS
+
+
+@pytest.mark.usefixtures("onex_less_host")
+def test_positive_control_onex_does_not_resolve_on_the_writer() -> None:
+    assert shutil.which("onex") is None
+    assert shutil.which("env") is not None
+
+
+@pytest.mark.usefixtures("onex_less_host")
+def test_onex_scm_check_passes_the_prerequisite_on_an_onex_less_host() -> None:
+    text = _contract("onex scm pr-view OmniNode-ai/omnimarket#1 | grep -q OPEN")
+    assert contract_prerequisite(_TICKET, text) is None
+
+
+@pytest.mark.usefixtures("onex_less_host")
+def test_prose_is_still_refused_on_an_onex_less_host() -> None:
+    failure = contract_prerequisite(
+        _TICKET, _contract("Verified the pull request manually on the lab")
+    )
+    assert failure is not None
+    assert "INVALID_CHECK_VALUE_NOT_A_COMMAND" in failure
+
+
+@pytest.mark.usefixtures("onex_less_host")
+def test_no_dev_contract_is_refused_for_onex_on_an_onex_less_host() -> None:
+    refused = []
+    for path in sorted(_CONTRACTS.glob("OMN-*.yaml")):
+        failure = contract_prerequisite(path.stem, path.read_text())
+        if failure is not None and "'onex'" in failure:
+            refused.append(failure)
+    assert refused == []
 
 
 def test_ratchet_is_wired_as_ci_step_and_pre_commit_hook() -> None:

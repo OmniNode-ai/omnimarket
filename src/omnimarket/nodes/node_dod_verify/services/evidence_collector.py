@@ -2190,9 +2190,14 @@ def _invalid_check_value_reason(
         return None
     if shutil.which(first, path=path) is not None:
         return None
+    declared = (
+        f" (verifier-host tools: {', '.join(sorted(verifier_host_tools))})"
+        if verifier_host_tools
+        else ""
+    )
     return (
         f"first token {first!r} is not a resolvable executable or a "
-        "recognized shell keyword — this looks like prose, not a command"
+        f"recognized shell keyword{declared} — this looks like prose, not a command"
     )
 
 
