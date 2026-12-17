@@ -163,12 +163,13 @@ def lab_wide_sends(
     """Whether this host records and sends a lab-wide alarm.
 
     A declared sender decides. With none declared and more than one available host in the host table, the
-    first sorted host id sends and the rest report not-sender; a lone host, or a host the table does not
-    name, sends (OMN-27751).
+    first sorted host id sends and the rest, a named host the table does not list included, report
+    not-sender; a lone host, a table with fewer than two available hosts, or a tick with no host id sends
+    (OMN-27751).
     """
     if declared is not None:
         return host == declared
     available = sorted(set(hosts) - unavailable)
-    if host is None or len(available) < 2 or host not in available:
+    if host is None or len(available) < 2:
         return True
     return host == available[0]

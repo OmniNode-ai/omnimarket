@@ -4,6 +4,7 @@
 
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -224,6 +225,12 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         value the configuration names is never replaced.
         """
         options = cls._load_environment()
+        if options.host_id is None:
+            # A configuration with no host id (the Mac's) names this machine by its own short name, so it is
+            # never an anonymous sender of lab-wide alarms (OMN-27751).
+            options = options.model_copy(
+                update={"host_id": socket.gethostname().split(".", 1)[0].lower()}
+            )
         runner = Path.home() / PLUGIN_UNDER_HOME / _RUNNER_UNDER_PLUGIN
         if options.dispatch_command is None and runner.is_file():
             return options.model_copy(

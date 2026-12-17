@@ -100,16 +100,16 @@ def test_lab_wide_alarm_declared_sender_still_sends_when_other_host_ticks_first(
     assert len([p for p in _posts(channel) if "QUIET HOST" in p.upper()]) == 1
 
 
-def test_lab_wide_alarm_control_hosts_the_table_does_not_name_every_one_sends(
+def test_lab_wide_alarm_hosts_the_table_does_not_name_send_nothing(
     tmp_path: Path,
 ) -> None:
-    """No declared sender and no derivable one (OMN-27751): hosts outside the host table each send."""
+    """No declared sender (OMN-27751): hosts outside the host table, the Mac among them, report not-sender."""
     channel = tmp_path / "channel.txt"
     first = _host(tmp_path, "x053", channel)
     second = _host(tmp_path, "x051", channel)
     _fire(first, HOST_NOW)
     _fire(second, HOST_NOW + timedelta(minutes=1))
-    assert len([p for p in _posts(channel) if "QUIET HOST" in p.upper()]) == 2
+    assert [p for p in _posts(channel) if "QUIET HOST" in p.upper()] == []
 
 
 def test_host_local_alarm_keeps_its_host_dedup_on_a_non_sender_host(

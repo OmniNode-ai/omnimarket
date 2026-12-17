@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -299,3 +300,26 @@ def test_no_umbrella_ticket_declared_maps_hold_no_umbrella() -> None:
     assert JOB_TICKETS == {"ai.omninode.landing-tick-orchestrator": "OMN-26609"}
     stamped = set(ALARM_CLASS_TICKETS.values()) | set(JOB_TICKETS.values())
     assert not (stamped & UMBRELLA_TICKETS)
+
+
+def test_one_sender_host_outside_the_table_reports_not_sender(tmp_path: Path) -> None:
+    """A host that names itself but is not in the host table (the Mac) never sends beside the lab hosts."""
+    channel = tmp_path / "channel.txt"
+    (tmp_path / "table").mkdir()
+    assert len(world(tmp_path / "table").host_aliases) >= 2
+    result = _fire(_host(tmp_path, "outsider", channel), HOST_NOW)
+    assert not [p for p in _posts(channel) if "QUIET HOST" in p.upper()]
+    assert "quiet_host=not-sender" in result.summary, result.summary
+
+
+def test_one_sender_host_id_defaults_to_this_hosts_name_when_the_config_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A configuration with no host_id (the Mac's) loads with the machine's own short name, never None."""
+    config = tmp_path / "alarm.json"
+    config.write_text(json.dumps({"registry_root": str(tmp_path)}))
+    monkeypatch.setenv("ONEX_SILENT_FAILURE_ALARM_CONFIG", str(config))
+    monkeypatch.setattr(socket, "gethostname", lambda: "Studio-Mac.local")
+    assert ModelSilentFailureAlarmOptions.from_environment().host_id == "studio-mac"
+    config.write_text(json.dumps({"registry_root": str(tmp_path), "host_id": "x051"}))
+    assert ModelSilentFailureAlarmOptions.from_environment().host_id == "x051"
