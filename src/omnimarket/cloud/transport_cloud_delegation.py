@@ -28,10 +28,11 @@ WHAT THIS DOES CLASSIFY -- and why, unlike ``gateway_transport_httpx``, it does
       because "not a real type" and "real type, deliberately not servable
       right now" call for different customer actions.
     * ``429`` -> back-pressure, raised as :class:`CloudDelegationThrottledError`.
-      On ``submit`` and ``receipt`` it stays what it always was: a refusal,
-      surfaced immediately, never retried, because retrying a quota denial
-      converts an instant, legible refusal into a timeout. On a STATUS POLL it
-      is not a verdict on the workflow at all -- see below.
+      On ``submit`` it is a refusal, surfaced immediately, never retried, because retrying a
+      quota denial converts an instant, legible refusal into a timeout. On a
+      STATUS POLL and on the ``receipt`` read of a workflow already seen
+      terminal it is not a verdict on the workflow at all -- see below
+      (OMN-27696, OMN-27740).
     * a connection failure -> distinguished from any refusal, because "your
       gateway refused you" and "your gateway is not there" have nothing in
       common operationally.
@@ -454,6 +455,8 @@ class TransportCloudDelegation:
         """
         started_at = monotonic_fn()
         base: float | None = None
+        refused = 0
+        waited = 0
         while True:
             response = self._request(
                 "GET",
@@ -467,9 +470,15 @@ class TransportCloudDelegation:
                     response, operation="fetch the delegation receipt"
                 )
             except CloudDelegationThrottledError as throttled:
+                refused += 1
                 remaining = budget_seconds - (monotonic_fn() - started_at)
                 if remaining <= 0.0:
-                    raise
+                    raise CloudDelegationThrottledError(
+                        f"{throttled.message} After the delegation finished, {refused} "
+                        f"receipt reads were refused and {waited} waited out "
+                        f"within the {budget_seconds:g}s left of its budget.",
+                        retry_after_seconds=throttled.retry_after_seconds,
+                    ) from throttled
                 base, wait = next_throttle_pause(
                     previous=base,
                     retry_after_seconds=throttled.retry_after_seconds,
@@ -478,6 +487,7 @@ class TransportCloudDelegation:
                     jitter_fn=jitter_fn,
                 )
                 sleep_fn(min(wait, remaining))
+                waited += 1
                 continue
             return ModelCloudDelegationReceipt.model_validate(self._json(response))
 
