@@ -391,6 +391,7 @@ def _told(
 
 
 END_MARK = "Previous end of this lane"
+_ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
 
 
@@ -434,7 +435,7 @@ def plan_tick(
     lane error), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
     never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
     and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
-    second time is refused and ``on_queue_ended(lane, ticket, outcome)`` is told once.
+    second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
@@ -469,6 +470,19 @@ def plan_tick(
             or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
             or not queue.reopen(lane, reason)
         ):
+            continue
+        if (
+            reason.startswith("ended-")
+            and _ANALYSIS_KIND.search(_line_of(queue, lane).brief)
+            and queue.lease(lane, placer)
+        ):
+            queue.complete(lane, placer, f"analysis-{reason}")
+            if on_queue_ended is not None:
+                on_queue_ended(
+                    lane,
+                    _cells_named(queue.document(lane) or "")[1],
+                    reason.removeprefix("ended-"),
+                )
             continue
         if int(row.get("restarts", 0)) < bounds.max_restarts:
             if crash_age is not None and reason != "crashed":
