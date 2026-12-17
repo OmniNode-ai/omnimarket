@@ -19,31 +19,15 @@ from omnimarket.nodes.node_metering_summary_compute import (
     ModelMeteringSummaryRequest,
     ModelMeteringWindow,
 )
+from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
+    RUN_SAVINGS_INPUT_COLUMNS as RUN_SAVINGS_INPUT_COLUMNS,
+)
 from omnimarket.nodes.node_projection_metering_summary import (
     baseline as baseline_pricing,
 )
 from omnimarket.projection import sqlite_metering_summary
 from omnimarket.projection.sqlite_metering_reader import normalise_occurred_at
 
-RUN_SAVINGS_INPUT_COLUMNS: Final[tuple[str, ...]] = (
-    "tenant_id",
-    "created_at",
-    "timestamp",
-    "task_type",
-    "delegated_to",
-    "model_name",
-    "tokens_input",
-    "tokens_output",
-    "cost_usd",
-    "terminal_failure_cause",
-    # OMN-27474 (operator rulings 2026-12-17, "yes free = $0" and "yes local models also
-    # $0"): priced_spend reads the route and the answering model to tell a free or local
-    # run. Each is a delegation_events column in Postgres (migrations 0018, 0052) and in
-    # every local store; a store without one is read without it.
-    "routed_model",
-    "cost_tier_name",
-    "cost_tier_type",
-)
 RUN_SAVINGS_DERIVED_COLUMNS: Final[tuple[str, ...]] = (
     "modelled_savings_usd",
     "savings_baseline_model",

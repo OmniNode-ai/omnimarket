@@ -110,6 +110,9 @@ from omnimarket.nodes.node_local_dashboard_serve_effect.money import (
     usage_aggregates,
     window_totals,
 )
+from omnimarket.nodes.node_projection_metering_summary.metering_whole_tenant_refresh import (
+    refresh_metering_whole_tenant,
+)
 from omnimarket.nodes.node_projection_read_effect.handlers.handler_projection_read import (
     HandlerProjectionRead,
 )
@@ -126,9 +129,6 @@ from omnimarket.projection.sqlite_database import (
     SqliteDatabaseAdapter,
     default_evidence_db_path,
     reconcile_existing_store,
-)
-from omnimarket.projection.sqlite_metering_summary import (
-    refresh_metering_whole_tenant,
 )
 from omnimarket.projection.table_reader import (
     ProtocolProjectionRowSource,

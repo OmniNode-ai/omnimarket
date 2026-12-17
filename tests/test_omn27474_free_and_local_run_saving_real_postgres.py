@@ -26,6 +26,9 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
+    RUN_SAVINGS_INPUT_COLUMNS,
+)
 from omnimarket.projection.runner import MessageMeta
 from tests.test_omn15909_real_postgres_projection_write_path_gate import (
     _provisioned_runner,
@@ -101,3 +104,20 @@ class TestFreeAndLocalRunSavingOnRealPostgres:
             assert rows["unpriced"] is not None
             assert rows["unpriced"]["modelled_savings_usd"] is None
             assert rows["unpriced"]["savings_measurement"] == "unknown_spend"
+
+    async def test_the_route_columns_the_saving_reads_are_delegation_events_columns(
+        self,
+    ) -> None:
+        """F4: the per-run saving reads the route columns, and the live migrated table has each one."""
+        route = {"routed_model", "cost_tier_name", "cost_tier_type"}
+        async with _provisioned_runner() as (_runner, admin_conn, schema):
+            columns = {
+                record["column_name"]
+                for record in await admin_conn.fetch(
+                    "SELECT column_name FROM information_schema.columns"
+                    " WHERE table_schema = $1 AND table_name = 'delegation_events'",
+                    schema,
+                )
+            }
+        assert route <= set(RUN_SAVINGS_INPUT_COLUMNS)
+        assert route <= columns, sorted(route - columns)

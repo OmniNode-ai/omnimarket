@@ -42,6 +42,9 @@ METERING_PRICE_SOURCE_COLUMNS = ("cost_tier_name", "cost_measurement_source")
 METERING_CAUSE_COLUMN = "terminal_failure_cause"
 #: The columns the shared Postgres read selects beyond METERING_COLUMNS.
 METERING_SHARED_STORE_COLUMNS = (METERING_CAUSE_COLUMN, *METERING_PRICE_SOURCE_COLUMNS)
+#: OMN-27474 AC2: the local read takes these where the store has them, the route
+#: columns among them, so a run on the free_local route reaches priced_spend with its route.
+METERING_LOCAL_OPTIONAL_COLUMNS = (*METERING_SHARED_STORE_COLUMNS, "cost_tier_type")
 RETURNED_TO_CALLER = "returned_to_caller"
 #: OMN-24615 AC1, AC5: the run's provider usage over its calls, where the reader
 #: has it. No call record (NULL) means its tokens are unknown, as usage-by-model-day
@@ -166,6 +169,7 @@ __all__ = [
     "METERING_CALLS_PRESENT",
     "METERING_CAUSE_COLUMN",
     "METERING_COLUMNS",
+    "METERING_LOCAL_OPTIONAL_COLUMNS",
     "METERING_PRICE_SOURCE_COLUMNS",
     "METERING_SHARED_STORE_COLUMNS",
     "METERING_USAGE_COLUMN",
