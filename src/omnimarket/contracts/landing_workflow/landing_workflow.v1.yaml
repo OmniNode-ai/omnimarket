@@ -110,6 +110,10 @@ steps:
   - id: running_read_due
     node: node_running_read_due_compute
     role: a merged runtime-affecting pull request's due row at merge plus 60 minutes (OMN-26491), and the alarm and Done hold for a due row with no run line
+  - id: tick_state
+    node: node_pr_landing_bus_tick_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-tick-state-requested.v1
+    role: replaces the controller step that writes the write-ahead state, the sidecar memories the next tick reads, the strict-slot record, the decisions and outcomes log and the tick receipt; the node keeps them as records on the bus, not files of one host (OMN-27691)
   - id: compare
     node: node_pr_landing_tick_observe_compute
     command_topic: onex.cmd.omnimarket.pr-landing-tick-observe-requested.v1
