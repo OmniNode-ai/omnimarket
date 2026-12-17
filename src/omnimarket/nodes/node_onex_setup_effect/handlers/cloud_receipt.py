@@ -247,6 +247,29 @@ def _another_environments_key(stored: str, target: _Environment) -> str:
     )
 
 
+def _write_receipt_files(
+    run_dir: Path, receipt: ModelCloudDelegationReceipt
+) -> dict[str, Path]:
+    """Write ``result.txt`` (only when there is content) and ``receipt.json``.
+
+    Shared by ``onex cloud delegate`` and ``onex cloud receipt`` (OMN-26622), so the
+    two commands write one run the same way.
+    """
+    run_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    if receipt.result_content is not None:
+        result_path = run_dir / "result.txt"
+        result_path.write_text(receipt.result_content, encoding="utf-8")
+        written["result"] = result_path
+    receipt_path = run_dir / "receipt.json"
+    receipt_path.write_text(
+        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    written["receipt"] = receipt_path
+    return written
+
+
 def _write_run_files(
     *,
     output_dir: Path,
@@ -271,21 +294,7 @@ def _write_run_files(
       to its request months later without the shell history.
     """
     run_dir = output_dir / workflow_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-
-    written: dict[str, Path] = {}
-
-    if receipt.result_content is not None:
-        result_path = run_dir / "result.txt"
-        result_path.write_text(receipt.result_content, encoding="utf-8")
-        written["result"] = result_path
-
-    receipt_path = run_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    written["receipt"] = receipt_path
+    written = _write_receipt_files(run_dir, receipt)
 
     run_path = run_dir / "run.json"
     run_path.write_text(
