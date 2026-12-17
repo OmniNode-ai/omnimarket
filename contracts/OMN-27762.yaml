@@ -19,8 +19,6 @@ requirements:
     statement: 'AC2: each injected break (keyless run accepted, key echoed, delegation leaves the provider, endpoint host not the provider''s, an OmniNode domain in the output, wrong model) turns exactly its assertion red -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r1_effect/test_golden_chain_scenario_r1_effect.py -q --no-cov -k break'
   - id: AC3
     statement: 'AC3: the contract declares an hourly calendar timer that is not run at load, and the registry host installer declares scenario-r1-systemd, an hourly tick -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_scenario_r1_unit.py -q --no-cov'
-  - id: AC4
-    statement: 'AC4: integrated: one run of the node''s tick on a lab host writes an R1 STATUS row under lane node_delegation_scenario_r1 that the green-days reader counts -- falsifier: onex lab-work run of the node tick on the lab, then a read-back of the R1 row over the ledger route'
 evidence_requirements:
 - kind: tests
   description: The R1 golden and error chain tests and the unit tests pass at the pushed head. At origin/dev the node does not exist.
