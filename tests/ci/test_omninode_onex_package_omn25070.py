@@ -630,8 +630,9 @@ def test_the_pairing_check_catches_an_unpaired_cap() -> None:
 def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
     """pip, unpinned, beside the public index, picks the release this package declares.
 
-    Fails at the merge base: pip backtracks the 0.0.5 metadata to 0.0.4 on
-    Python 3.12.
+    pip runs on Python 3.12 for the host it runs on. Fails at the merge base:
+    with no OpenTelemetry caps pip backtracks the 0.0.5 metadata and resolves
+    0.0.4 from the index.
     """
     uv = shutil.which("uv")
     assert uv is not None, "uv is not on PATH"
@@ -649,6 +650,8 @@ def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
             uv,
             "tool",
             "run",
+            "--python",
+            "3.12",
             "--from",
             "pip",
             "pip",
@@ -658,11 +661,6 @@ def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
             "--quiet",
             "--report",
             str(report),
-            "--python-version",
-            "3.12",
-            "--platform",
-            "manylinux_2_28_x86_64",
-            "--only-binary=:all:",
             "--find-links",
             str(tmp_path / "dist"),
             "omninode-onex",
