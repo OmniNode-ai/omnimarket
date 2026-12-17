@@ -267,11 +267,15 @@ def _manifest_lists_free(key: str) -> bool:
 def _tokens_recorded(row: Mapping[str, object]) -> bool:
     """True when the run recorded tokens in either direction; zero is the table's default, not a measurement."""
     for column in ("tokens_input", "tokens_output"):
-        try:
-            if int(row.get(column) or 0) != 0:
-                return True
-        except (TypeError, ValueError):
-            continue
+        value = row.get(column)
+        if isinstance(value, int | float | Decimal) and value != 0:
+            return True
+        if isinstance(value, str) and value.strip():
+            try:
+                if Decimal(value.strip()) != 0:
+                    return True
+            except InvalidOperation:
+                continue
     return False
 
 
