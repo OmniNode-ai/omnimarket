@@ -43,10 +43,11 @@ dod_evidence:
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-cx8localparse-1330c -- uv run --frozen pytest tests/unit/delegation -q --no-cov -k graded_span_preserved
         cwd: "."
   - id: "dod-omn27778-deploy-probe"
-    description: "Deploy probe: the conformance module at the checked-out commit carries the typed ambiguity refusal, which the merge base does not."
+    description: "Deploy probe: the ambiguity-error model at the checked-out commit carries the typed ambiguity refusal, which the merge base does not."
     source: "manual"
+    binds_ac: ["AC2"]
     checks:
       - check_type: "command"
         check_value: |-
-          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/delegation/response_contract_conformance.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class ResponseAmbiguityError" > /dev/null'
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_response_ambiguity_error.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class ResponseAmbiguityError" > /dev/null'
         cwd: "."
