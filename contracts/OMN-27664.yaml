@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-27664
+title: "Three record-summary task classes, their frozen bars and a versioned policy store exist in omnimarket, and a missing policy means no summaries"
+summary: "Adds the classes record_summary_structured, record_summary_workflow and record_summary_report with budgets, tier listing and frozen bars, and node_record_summary_policy_effect (reader, compare-and-swap writer, lab-first resolver). AC7 and AC8 are not claimed here."
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27664-record-summary-classes-and-policy-store
+    statement: "Three record-summary task classes with frozen bars exist, unreachable by free text, and a versioned policy store reads absent as no summaries, writes by compare-and-swap from three principals and holds lab first in the writer and the resolver."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: All three classes exist in the task class contract and the bars file and the bars hook passes -- falsifier: uv run pre-commit run delegation-routing-overlay-bars --all-files fails with bar_missing when one class bar is deleted and with hash_mismatch when a bar is edited without its hash"
+      - id: "AC2"
+        statement: "AC2: The classes are dispatchable offline and no class is reachable by free text -- falsifier: uv run pytest tests/unit/delegation/test_task_type_backend_coverage_omn16442.py tests/unit/delegation/test_tier_order_backend_coverage_omn17427.py -q fails when one class execution budget or tier listing is deleted, and the routing-fixture replay test counts 0 prompts resolving to a new class"
+      - id: "AC3"
+        statement: "AC3: The existing summarization block is byte-identical -- falsifier: git diff -U0 over the contract shows no changed line inside the summarization block and uv run pytest tests/unit/delegation/test_lab_first_routing_omn17427.py -q passes"
+      - id: "AC4"
+        statement: "AC4: A missing policy document means no summaries -- falsifier: uv run pytest tests/nodes/node_record_summary_policy_effect -q includes a test where the reader answers policy_absent and a fake client counts zero calls"
+      - id: "AC5"
+        statement: "AC5: The store is versioned and authorized from exactly three principals -- falsifier: uv run pytest tests/nodes/node_record_summary_policy_effect -q includes a stale expected_revision write refused with zero rows changed and one negative test per principal (operator, promotion path, safety principal) plus an unlisted principal refused"
+      - id: "AC6"
+        statement: "AC6: Lab first holds in the writer and the resolver -- falsifier: uv run pytest tests/nodes/node_record_summary_policy_effect -q includes a cloud-first document refused by the writer while the class rubric is unmeasured and the same row injected past the writer refused by the resolver with refused_lab_first and zero client calls"
+evidence_requirements:
+  - kind: tests
+    description: The record-summary class and policy store tests, which fail on the merge base (the classes and the node do not exist) and pass with the change.
+    command: uv run pytest tests/unit/delegation/test_record_summary_classes_omn27664.py tests/nodes/node_record_summary_policy_effect -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27664-ac1
+    description: "The three record_summary classes have a bar each in task_class_bars.v1.yaml with its frozen hash; the bars check passes on the shipped files, answers bar_missing when a class bar is deleted and hash_mismatch when a bar is edited without its hash."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/delegation/test_record_summary_classes_omn27664.py -q --no-cov -k 'exists or bar or hash or overlay_check'"
+        cwd: .
+  - id: dod-omn27664-ac2
+    description: "Each class has an execution budget and a tier listing (the two coverage suites pass) and resolves offline with explicit admission; no recorded delegation prompt resolves to a new class (its selection has empty phrases)."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: 'uv run pytest tests/unit/delegation/test_record_summary_classes_omn27664.py tests/unit/delegation/test_task_type_backend_coverage_omn16442.py tests/unit/delegation/test_tier_order_backend_coverage_omn17427.py -q --no-cov'
+        cwd: .
+  - id: dod-omn27664-ac3
+    description: "The summarization block of the contract is byte-identical (sha256 pinned in the test) and the lab-first routing suite passes with the new classes unmeasured."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/delegation/test_record_summary_classes_omn27664.py tests/unit/delegation/test_lab_first_routing_omn17427.py -q --no-cov -k 'byte_identical or lab_first or route_lab_first'"
+        cwd: .
+  - id: dod-omn27664-ac4
+    description: "A store with no document reads policy_absent and the resolver makes zero client calls; a present document dispatches one call, so the zero is not vacuous."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_record_summary_policy_effect -q --no-cov -k 'absent'"
+        cwd: .
+  - id: dod-omn27664-ac5
+    description: "A stale expected_revision write is refused with the store unchanged; the operator, promotion path and safety principal each have a negative test and an unlisted principal is refused."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_record_summary_policy_effect -q --no-cov -k 'stale or principal or operator or promotion or safety'"
+        cwd: .
+  - id: dod-omn27664-ac6
+    description: "The writer refuses a cloud-first document while the class is unmeasured; the same row inserted past the writer is refused by the resolver with refused_lab_first and zero client calls."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_record_summary_policy_effect -q --no-cov -k 'cloud_first or injected_past'"
+        cwd: .
+  - id: dod-omn27664-integration-proof-lab
+    description: "Runs the record-summary class and policy store tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27664 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q --no-cov -p no:randomly tests/unit/delegation/test_record_summary_classes_omn27664.py tests/nodes/node_record_summary_policy_effect'
+        cwd: .

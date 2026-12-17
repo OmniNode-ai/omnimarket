@@ -894,6 +894,9 @@ execution_budgets:
   review: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   code_review: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   summarization: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
+  record_summary_structured: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
+  record_summary_workflow: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
+  record_summary_report: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   agent_delegation: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   escalation: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   brief_drafting: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
@@ -2585,6 +2588,138 @@ task_classes:
         - local
         - cheap_frontier
         - cheap_cloud
+  record_summary_structured:
+    transitions: *transitions_default
+    # OMN-27664: internal class, never resolved from a prompt (empty phrases); no measurement yet, so lab first.
+    lab_rubric:
+      verdict: unmeasured
+    complexity_contract: {output_kind: prose, verification: grounding, execution_required: false}
+    gateway_exposure: internal
+    output_contract: {output_shape: markdown, start_marker: "### ANSWER"}
+    selection:
+      priority: 0
+      phrases: []
+    required_capabilities:
+      - natural_language_generation
+    pricing_ceiling_per_1k_tokens: 0.002
+    latency_sla_p99_ms: 10000
+    cloud_routing_policy: allowed
+    definition_of_done:
+      deterministic:
+        - response_non_empty
+      heuristic:
+        - no_refusal
+        - concise
+        - accurate_summary
+        - within_sentence_limit
+        - within_word_limit
+        - semantic_adequacy
+        - identifiers_grounded
+        - numbers_grounded
+        - claims_grounded
+        - operator_voice
+    quality_gate:
+      score_source: quality_gate_graded_score
+      required_bar: 0.8
+      request_override_bounds:
+        min: 0.6
+        max: 1.0
+    escalation_policy:
+      max_escalations: 0
+      max_config_swaps: 1
+      max_split_depth: 2
+      unit_attempts_per_unit: 2
+      shrink_unit_prompt: "The text below is one part of a longer document. Summarize this part only, faithfully and concisely.\n\n{source}"
+      tier_order:
+        - local
+  record_summary_workflow:
+    transitions: *transitions_default
+    # OMN-27664: internal class, never resolved from a prompt (empty phrases); no measurement yet, so lab first.
+    lab_rubric:
+      verdict: unmeasured
+    complexity_contract: {output_kind: prose, verification: grounding, execution_required: false}
+    gateway_exposure: internal
+    output_contract: {output_shape: markdown, start_marker: "### ANSWER"}
+    selection:
+      priority: 0
+      phrases: []
+    required_capabilities:
+      - natural_language_generation
+    pricing_ceiling_per_1k_tokens: 0.002
+    latency_sla_p99_ms: 10000
+    cloud_routing_policy: allowed
+    definition_of_done:
+      deterministic:
+        - response_non_empty
+      heuristic:
+        - no_refusal
+        - concise
+        - accurate_summary
+        - within_sentence_limit
+        - within_word_limit
+        - semantic_adequacy
+        - identifiers_grounded
+        - numbers_grounded
+        - claims_grounded
+        - operator_voice
+    quality_gate:
+      score_source: quality_gate_graded_score
+      required_bar: 0.8
+      request_override_bounds:
+        min: 0.6
+        max: 1.0
+    escalation_policy:
+      max_escalations: 0
+      max_config_swaps: 1
+      max_split_depth: 2
+      unit_attempts_per_unit: 2
+      shrink_unit_prompt: "The text below is one part of a longer document. Summarize this part only, faithfully and concisely.\n\n{source}"
+      tier_order:
+        - local
+  record_summary_report:
+    transitions: *transitions_default
+    # OMN-27664: internal class, never resolved from a prompt (empty phrases); no measurement yet, so lab first.
+    lab_rubric:
+      verdict: unmeasured
+    complexity_contract: {output_kind: prose, verification: grounding, execution_required: false}
+    gateway_exposure: internal
+    output_contract: {output_shape: markdown, start_marker: "### ANSWER"}
+    selection:
+      priority: 0
+      phrases: []
+    required_capabilities:
+      - natural_language_generation
+    pricing_ceiling_per_1k_tokens: 0.002
+    latency_sla_p99_ms: 10000
+    cloud_routing_policy: allowed
+    definition_of_done:
+      deterministic:
+        - response_non_empty
+      heuristic:
+        - no_refusal
+        - concise
+        - accurate_summary
+        - within_sentence_limit
+        - within_word_limit
+        - semantic_adequacy
+        - identifiers_grounded
+        - numbers_grounded
+        - claims_grounded
+        - operator_voice
+    quality_gate:
+      score_source: quality_gate_graded_score
+      required_bar: 0.8
+      request_override_bounds:
+        min: 0.6
+        max: 1.0
+    escalation_policy:
+      max_escalations: 0
+      max_config_swaps: 1
+      max_split_depth: 2
+      unit_attempts_per_unit: 2
+      shrink_unit_prompt: "The text below is one part of a longer document. Summarize this part only, faithfully and concisely.\n\n{source}"
+      tier_order:
+        - local
   agent_delegation:
     transitions: *transitions_default
     complexity_contract: {output_kind: structured, verification: exact_match, execution_required: false}

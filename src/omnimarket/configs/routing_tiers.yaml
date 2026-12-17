@@ -117,6 +117,10 @@ tiers:
           # miss retries on its same-model sibling like every other class here.
           - summarization
           - tail_summary
+          # OMN-27664: the record-summary classes share summarization's lab rung.
+          - record_summary_structured
+          - record_summary_workflow
+          - record_summary_report
         # OMN-13599: AI-PC local-coder is the preferred local code backend when
         # its Tailscale hostname overlay is present. OMN-23631: the packaged
         # fast-path threshold is gone; the overlay's per-class ceiling is the one input limit.

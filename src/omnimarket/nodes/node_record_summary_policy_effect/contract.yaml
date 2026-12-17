@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Record-summary policy EFFECT (OMN-27664)
+#
+# The versioned record-summary policy document: a reader (a missing document
+# means no summaries), a compare-and-swap writer authorized from exactly three
+# principals, and a resolver that repeats the lab-first check at request time.
+# Exemplar: node_house_routing_overlay_effect.
+---
+name: node_record_summary_policy_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+runtime_profiles: [effects]
+
+description: >
+  EFFECT: reads, writes and resolves the versioned record-summary policy
+  document. A missing document reads as policy_absent (no summaries, never a
+  built-in default). A write is one insert of revision expected_revision + 1,
+  refused with no row changed when the revision is stale, from any principal
+  other than the operator, the promotion path (with a matching verdict
+  reference) or the safety principal (which may only lower a stage), and for a
+  production target. A document whose first rung for a class is not a lab
+  backend is refused by the writer, and again by the resolver
+  (refused_lab_first, zero client calls), while the class's lab_rubric verdict
+  is pass or unmeasured.
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: "record_summary.policy.handle"
+      handler:
+        name: HandlerRecordSummaryPolicy
+        module: omnimarket.nodes.node_record_summary_policy_effect.handlers.handler_record_summary_policy
+      description: "Write, read or resolve the record-summary policy document."
+      input_model:
+        name: ModelRecordSummaryPolicyRequest
+        module: omnimarket.nodes.node_record_summary_policy_effect.models.model_record_summary_policy_io
+        description: "A write, a read or a resolve."
+
+handler:
+  module: omnimarket.nodes.node_record_summary_policy_effect.handlers.handler_record_summary_policy
+  class: HandlerRecordSummaryPolicy
+  input_model: omnimarket.nodes.node_record_summary_policy_effect.models.model_record_summary_policy_io.ModelRecordSummaryPolicyRequest
+
+input_model:
+  name: ModelRecordSummaryPolicyRequest
+  module: omnimarket.nodes.node_record_summary_policy_effect.models.model_record_summary_policy_io
+  description: "Typed write, read or resolve request."
+output_model:
+  name: ModelRecordSummaryPolicyReceipt
+  module: omnimarket.nodes.node_record_summary_policy_effect.models.model_record_summary_policy_io
+  description: "Outcome, revision, behavior hash, the document read, and rows changed."
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 30000
+  runtime_profiles:
+    - effects
+
+# No command, terminal or DLQ topic is declared yet: a topic use added to a node
+# contract needs a broker permission row, and those rows live in private
+# deployment settings. The bus wiring (topics plus grants) is the follow-on to
+# this change; the handler is reachable meanwhile through its handler_routing.
+
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+
+metadata:
+  transport_type: kafka
+  description: "Record-summary policy store effect node"
+  author: "OmniNode Platform Team"
+  tags:
+    - "effect"
+    - "delegation"
+    - "record-summary"
+    - "policy"
+  related_tickets:
+    - "OMN-27664"

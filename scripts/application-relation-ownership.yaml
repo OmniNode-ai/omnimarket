@@ -761,6 +761,13 @@ db_io:
       migration: src/omnimarket/nodes/node_delegation_routing_reducer/migrations/0001_create_delegation_routing_tenant_overlay.sql
       access: read_write
       role: tenant_routing_overlay
+    # OMN-27664: the versioned record-summary policy store (one row per revision).
+    - name: record_summary_policy
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_record_summary_policy_effect/migrations/0001_create_record_summary_policy.sql
+      access: read_write
+      role: record_summary_policy_store
     # OMN-16777: the per-(consumer_group, topic) throughput read model and the
     # per-topic production tally that separates STARVED from IDLE. Platform
     # operational facts about consumer groups and topics — no customer-owned
