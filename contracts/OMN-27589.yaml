@@ -70,3 +70,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_lab_rollout_samples.py tests/ci/test_lab_rollout_samples_wired.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27589-host-tick-caller"
+    description: >-
+      The host tick runs the scheduled rollout handler once with every declared settings-store key read through the host
+      store reader, the apply command archives the overlay at a ref and runs the overlay's apply script there, and the
+      check and status commands take the rollout wait as an argument. The test file fails at the merge base, where the
+      tick, apply, check and status modules do not exist.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_host_tick.py -q --no-cov -p no:randomly"
+        cwd: "."

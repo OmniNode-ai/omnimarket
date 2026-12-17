@@ -5290,6 +5290,7 @@
         "node_delegation_events_defect_scan_scheduled_effect",
         "node_factory_floor_publish_effect",
         "node_hook_delegate_effect",
+        "node_lab_rollout_scheduled_effect",
         "node_lab_secret_store_override_effect",
         "node_llm_delegation_call_effect",
         "node_local_dashboard_serve_effect",
