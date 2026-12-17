@@ -69,6 +69,7 @@ dod_evidence:
     and a second run appends none; the window comes from the schedule overlay. The runtime-tick trigger is unchanged, so the scheduled node tests of AC1 still pass. The systemd and launchd units render from the contract with
     the tick module. The tick module does not exist at the merge base, so the import fails there (the failing control).
   source: manual
+  execution_scope: hosted_and_local
   binds_ac:
   - AC1
   checks:
