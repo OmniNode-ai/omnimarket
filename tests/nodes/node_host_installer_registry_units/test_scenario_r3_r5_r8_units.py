@@ -50,7 +50,7 @@ UNITS = {
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r8_effect/runtime_scenario_r8_tick.py",
         "module": "omnimarket.nodes.node_delegation_scenario_r8_effect.runtime_scenario_r8_tick",
         "start_interval": 21600,
-        "run_timeout_s": 1800,
+        "run_timeout_s": 2400,
     },
     "scenario-r9-systemd": {
         "label": "onex-delegation-scenario-r9",
