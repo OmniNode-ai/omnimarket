@@ -61,7 +61,9 @@ def _recorded_outcome(spec: ModelLegSpec) -> ModelLegOutcome:
     )
 
 
-def test_nodeport_404_leg_result_names_the_rung_that_failed(tmp_path: Path) -> None:
+def test_nodeport_404_leg_result_names_the_rung_that_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     handler, _rows, _events = build(tmp_path, ScriptedLegTransport)
     real = handler._run_leg
 
@@ -70,7 +72,7 @@ def test_nodeport_404_leg_result_names_the_rung_that_failed(tmp_path: Path) -> N
             return _recorded_outcome(spec)
         return real(spec)
 
-    handler._run_leg = replay  # type: ignore[method-assign]
+    monkeypatch.setattr(handler, "_run_leg", replay)
 
     result = handler.handle(ModelScenarioR4RunCommand())
 

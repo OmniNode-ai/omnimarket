@@ -13,6 +13,7 @@ import pytest
 
 from omnimarket.handlers import delegation_readiness_loopback as loopback
 from omnimarket.handlers.delegation_readiness_probe import (
+    Behaviour,
     LoopbackStubServers,
     ModelLegSpec,
     ModelRungScript,
@@ -46,7 +47,7 @@ def foreign() -> Iterator[ThreadingHTTPServer]:
     thread.join(timeout=5)
 
 
-def _leg(*behaviours: str) -> ModelLegSpec:
+def _leg(*behaviours: Behaviour) -> ModelLegSpec:
     return ModelLegSpec(
         name="foreign_port",
         prompt="p",
@@ -55,7 +56,7 @@ def _leg(*behaviours: str) -> ModelLegSpec:
             ModelRungScript(
                 backend_id=f"r-{index}",
                 model_id="m",
-                behaviour=behaviour,  # type: ignore[arg-type]
+                behaviour=behaviour,
             )
             for index, behaviour in enumerate(behaviours)
         ),
@@ -72,7 +73,9 @@ def test_endpoints_replaces_foreign_port_for_healthy_rung(
     real = loopback._new_server
     handed: list[int] = []
 
-    def first_port_is_foreign(host: str, handler: type[BaseHTTPRequestHandler]):  # type: ignore[no-untyped-def]
+    def first_port_is_foreign(
+        host: str, handler: type[BaseHTTPRequestHandler]
+    ) -> ThreadingHTTPServer:
         if not handed:
             handed.append(int(foreign.server_address[1]))
             return foreign_as_stub(foreign)
@@ -95,7 +98,7 @@ def foreign_as_stub(foreign: ThreadingHTTPServer) -> ThreadingHTTPServer:
 
     class Alias(ThreadingHTTPServer):
         def __init__(self) -> None:
-            self.server_address = foreign.server_address  # type: ignore[assignment]
+            self.server_address = foreign.server_address
 
         def serve_forever(self, poll_interval: float = 0.5) -> None:
             return None
