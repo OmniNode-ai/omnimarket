@@ -49,9 +49,10 @@ class ModelRemoteLaneResultRequest(BaseModel):
         default=(
             "no-text-or-code",
             "route-refused:<status>",
-            "route-unavailable:<run id>",
+            "route-unavailable:<run id uuid>",
             "read-only-lane",
-            "not-attempted:<why>",
+            "not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>",
+            "lane-authored:<why> with pr= or diff=",
         ),
         description="The ledger's declared delegation_reason set, named in a refusal.",
     )
