@@ -72,14 +72,13 @@ RETIRED_HOOK_ID = "prepush-smart-tests"
 # The pre-push stage after OMN-18162, by hook id, in file order. The plan
 # records the pre-change count for this repo as 2 (type check, smart tests).
 # The ticket contract check (OMN-20864) is a non-test pre-push hook.
-# OMN-17427 moved the two whole-repo scans that ci.yml already runs on every PR
-# (direct model call, topic naming lint) from every commit to every push; neither
-# runs a test runner.
+# OMN-26925 moved three whole-repo scans that ci.yml runs on every PR as strict
+# CI Summary rows (direct model call 374 s, effect bypass 135 s, topic naming
+# lint 172 s for a one-file change on a loaded host) from every push to CI only;
+# tests/ci/test_commit_hook_scope_omn26925.py holds the CI half.
 EXPECTED_PRE_PUSH_HOOK_IDS: tuple[str, ...] = (
-    "check-direct-model-call",
-    "effect-bypass-ratchet",
-    "topic-naming-lint",
     "overlay-pair-pre-push",
+    "node-trigger-declaration-pre-push",
     "ticket-contract-prerequisite",
     "mypy-type-check",
     "main-target-guard",

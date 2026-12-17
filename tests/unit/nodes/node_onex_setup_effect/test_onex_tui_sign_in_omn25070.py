@@ -386,10 +386,12 @@ async def test_a_second_sign_in_does_not_start_while_one_waits() -> None:
         app.call_later(app._run_prompt, "/login")
         assert await _until(pilot, lambda: ("login", "--code") in runner.calls)
         app.call_later(app._run_prompt, "/login")
-        assert await _until(
-            pilot, lambda: tui_design().words["task_running"] in _log_text(app)
-        )
+        for _ in range(10):
+            await pilot.pause()
+        # OMN-27629: the sign-in screen is up, so the second /login starts nothing
+        # and opens no second screen.
         assert runner.calls.count(("login", "--code")) == 1
+        assert sum(isinstance(s, cli_tui.SignInScreen) for s in app.screen_stack) == 1
         runner.finish.set()
         await app.workers.wait_for_complete()
 

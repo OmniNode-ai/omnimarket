@@ -29,6 +29,7 @@ FLOOR_FILL = "omnimarket.nodes.node_floor_fill_temporal_workflow"
 ITEM_OWNER = (
     "omnimarket.nodes.node_item_owner_dispatch_effect.runtime_item_owner_worker"
 )
+LANDING = "omnimarket.nodes.node_landing_temporal_workflow"
 QUEUES = {
     "onex-item-owner",
     "onex-merged-change-runner-read",
@@ -36,6 +37,7 @@ QUEUES = {
     "onex-worktree-prune",
     "onex-fill-tick",
     "onex-floor-fill",
+    "onex-landing-pass",
 }
 
 
@@ -74,6 +76,7 @@ def test_the_contract_declares_the_reader_closer_prune_and_lab_fill_queues() -> 
         LAB_FILL,
         ITEM_OWNER,
         FLOOR_FILL,
+        LANDING,
     }
 
 
@@ -82,7 +85,15 @@ def test_one_command_per_declared_worker_the_checkout_carries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(
-        tmp_path, PRIMARY, READER, CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL
+        tmp_path,
+        PRIMARY,
+        READER,
+        CLOSER,
+        PRUNE,
+        LAB_FILL,
+        ITEM_OWNER,
+        FLOOR_FILL,
+        LANDING,
     )
     settings = _settings(monkeypatch)
     commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
@@ -95,6 +106,7 @@ def test_one_command_per_declared_worker_the_checkout_carries(
         LAB_FILL,
         ITEM_OWNER,
         FLOOR_FILL,
+        LANDING,
     ]
     for command in commands:
         assert command[:5] == ["uv", "run", "--frozen", "--project", str(project)]
@@ -113,7 +125,9 @@ def test_a_worker_whose_module_the_checkout_lacks_is_left_out_and_named(
         _settings(monkeypatch), project, "uv", "/omni"
     )
     assert [c[c.index("-m") + 1] for c in commands] == [PRIMARY, CLOSER]
-    assert sorted(skipped) == sorted([READER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL])
+    assert sorted(skipped) == sorted(
+        [READER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL, LANDING]
+    )
 
 
 @pytest.mark.unit
@@ -132,7 +146,7 @@ def test_a_checkout_without_the_primary_still_serves_the_other_queues(
         PRUNE,
         ITEM_OWNER,
     ]
-    assert skipped == [PRIMARY, LAB_FILL, FLOOR_FILL]
+    assert skipped == [PRIMARY, LAB_FILL, FLOOR_FILL, LANDING]
 
 
 @pytest.mark.unit
@@ -158,7 +172,7 @@ def test_the_probe_names_what_the_unit_would_serve(
     assert probe["probe"] == "ok"
     assert probe["serves"] == [PRIMARY, READER]
     assert sorted(probe["skipped"]) == sorted(
-        [CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL]
+        [CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL, LANDING]
     )
 
 
