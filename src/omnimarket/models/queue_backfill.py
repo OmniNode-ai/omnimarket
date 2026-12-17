@@ -17,6 +17,9 @@ class ModelTicketFact(BaseModel):
     state: str = "Backlog"
     collaborator: bool = False
     umbrella: bool = False
+    repo: str = ""
+    fix_site: str = ""
+    criteria: list[str] = Field(default_factory=list)
 
 
 class ModelUnreadSource(BaseModel):
@@ -77,6 +80,7 @@ class ModelQueueBackfillRequest(BaseModel):
     exception_classes: list[ModelExceptionClass] = Field(default_factory=list)
     live_claim_tickets: list[str] = Field(default_factory=list)
     queued_tickets: list[str] = Field(default_factory=list)
+    read_at: str = ""
 
 
 class ModelQueueLine(BaseModel):
@@ -86,10 +90,17 @@ class ModelQueueLine(BaseModel):
     source: Literal["readiness", "tracker", "sprint", "ruling", "exception"]
     ticket: str
     text: str
+    repo: str = "-"
+    # The brief cell lines; empty means the text alone. Joined by backslash and n in the file.
+    brief: list[str] = Field(default_factory=list)
 
     @property
     def tsv(self) -> str:
-        return "\t".join((self.lane, self.source, self.ticket, self.text))
+        """The queue file's 7 columns: name, ticket, repo, lab, pr, brief, model."""
+        brief = "\\n".join(self.brief or [self.text])
+        return "\t".join(
+            (self.lane, self.ticket, self.repo or "-", "lab", "-", brief, "sonnet")
+        )
 
 
 class ModelSkipped(BaseModel):
