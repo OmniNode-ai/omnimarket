@@ -2511,17 +2511,17 @@ jobs:
   # splits deselect them (`not tui_pilot`): under `--cov=src` on a shard they read 1.4 to
   # 2.6 s against the one-second limits of the timing tests, and without coverage the same
   # tests read 0.2 to 0.3 s on a lab host (the PR body carries both readings). They run here
-  # without coverage, one process, in three groups. No postgres service: no pilot test
+  # without coverage, one process, in nine groups. No postgres service: no pilot test
   # opens a database.
   tui-pilot:
-    name: TUI Pilot (OMN-27617) (Split ${{ matrix.group }}/3)
+    name: TUI Pilot (OMN-27617) (Split ${{ matrix.group }}/${{ strategy.job-total }})
     needs: [repo-evidence-preflight, zone-filter]
     if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Clone omnibase_core
@@ -2539,7 +2539,7 @@ jobs:
       - name: Run tui_pilot-marked tests
         run: |
           uv run pytest tests/unit/nodes/node_onex_setup_effect -m "tui_pilot" \
-            --no-cov -n 0 --splits 3 --group ${{ matrix.group }} \
+            --no-cov -n 0 --splits 9 --group ${{ matrix.group }} \
             -v --tb=short -p no:randomly \
             --timeout=300 --timeout-method=thread \
             --junitxml=tui-pilot-${{ matrix.group }}.xml
@@ -3100,6 +3100,24 @@ jobs:
               sys.exit(1)
           print(f"WIRE_COMPAT_CONTROLS_RAN: {executed} executed, 0 skipped")
           PY
+
+  lab-rollout-samples:
+    # OMN-27589: the lab rollout decision refuses a namespace on an older build than the newest registry tag
+    # (known-bad) and admits one on the current build (known-good). CI Summary fails on any red job here.
+    needs: repo-evidence-preflight
+    if: always()
+    name: Lab Rollout Samples (OMN-27589)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run the known-bad and known-good rollout samples
+        run: uv run pytest tests/ci/test_lab_rollout_samples.py -q -p no:randomly --no-cov
 
   event-registry-drift:
     needs: repo-evidence-preflight
@@ -4915,6 +4933,25 @@ jobs:
       vocabulary_ref: ${{ github.sha }}
       context_name: merge-hold-gate / evaluate
 
+  # OMN-26651: the hard-coded model guard runs on every omnimarket pull request,
+  # over the whole tracked tree, against config/hardcoded_model_config_baseline.yaml.
+  # omnimarket hosts hardcoded-model-config-reusable.yml and calls it locally
+  # (`uses: ./...`), so a change to the reusable is exercised by the pull request that
+  # makes it. On a pull request the reusable also passes --base <base sha>, so a
+  # baseline that carries an entry the base branch did not is refused: entries only
+  # leave. core_ref is the omnibase_core commit the guard is installed from; it is the
+  # commit the .pre-commit-config.yaml hook rev names, and the wiring test asserts the
+  # two agree. Registered in STRICT_GATE_JOBS (scripts/ci/ci_summary_rules.json) as
+  # "hardcoded-model-config / hardcoded-model-config", the caller job key plus the
+  # reusable's inner job name, so a skipped or absent conclusion fails CI Summary.
+  # Unconditional: no `if:`, no `needs:`.
+  hardcoded-model-config:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/hardcoded-model-config-reusable.yml
+    with:
+      core_ref: 095ea7558cf0584f84ef4ba71319ef66ec0369e1
+
   # Canonical-file-shape ratchet (OMN-20304). Operator ruling 2026-10-01: no
   # new scripts, plugins or exceptions in any repository. Refuses a new code
   # file outside src/<pkg>/{nodes,handlers,models,protocols,contracts,enums}/,
@@ -5594,18 +5631,18 @@ jobs:
             scripts/ci/ci_summary_gate.py
             scripts/ci/ci_summary_external_producers.json
             scripts/ci/ci_summary_sweep_non_pr_events.json
-            scripts/ci/ci_summary_sweep_exclusions.json
-            scripts/ci/ci_summary_external_check_modes.contract.json
-            scripts/ci/ci_summary_external_check_modes.json
             scripts/ci/ci_summary_rules.json
             src/omnimarket/__init__.py
             src/omnimarket/nodes/__init__.py
             src/omnimarket/nodes/node_ci_summary_registry_compute/
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # OMN-27658: the sweep exclusions and the check-modes contract and overlay are
+      # never restored from the head; they stay as the base-sha checkout left them, so a
+      # PR head cannot declare its own outside_service entry.
       - name: Restore head gate script
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        run: cp .ci-summary-head/scripts/ci/ci_summary_gate.py .ci-summary-head/scripts/ci/ci_summary_external_producers.json .ci-summary-head/scripts/ci/ci_summary_sweep_non_pr_events.json .ci-summary-head/scripts/ci/ci_summary_sweep_exclusions.json .ci-summary-head/scripts/ci/ci_summary_rules.json .ci-summary-head/scripts/ci/ci_summary_external_check_modes.contract.json .ci-summary-head/scripts/ci/ci_summary_external_check_modes.json scripts/ci/
+        run: cp .ci-summary-head/scripts/ci/ci_summary_gate.py .ci-summary-head/scripts/ci/ci_summary_external_producers.json .ci-summary-head/scripts/ci/ci_summary_sweep_non_pr_events.json .ci-summary-head/scripts/ci/ci_summary_rules.json scripts/ci/
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:

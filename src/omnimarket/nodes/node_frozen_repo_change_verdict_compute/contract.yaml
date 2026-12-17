@@ -1,0 +1,129 @@
+{
+  "name": "node_frozen_repo_change_verdict_compute",
+  "node_type": "COMPUTE_GENERIC",
+  "node_version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "description": "Answer finish-or-port for a change aimed at a frozen repository: an open pull request opened before the ruling time finishes there; otherwise an added file or more added than deleted lines is ported to omnimarket as a node. The one command a lane runs: uv run python -m omnimarket.nodes.node_frozen_repo_change_verdict_compute < change.json (exit 0 FINISH, 3 PORT).",
+  "input_model": {
+    "name": "ModelFrozenRepoChangeRequest",
+    "module": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.models.model_frozen_repo_change_verdict"
+  },
+  "output_model": {
+    "name": "ModelFrozenRepoChangeResult",
+    "module": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.models.model_frozen_repo_change_verdict"
+  },
+  "handler_routing": {
+    "routing_strategy": "operation_match",
+    "default_handler": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.handlers.handler_frozen_repo_change_verdict:HandlerFrozenRepoChangeVerdict",
+    "handlers": [
+      {
+        "operation": "handle",
+        "handler": {
+          "name": "HandlerFrozenRepoChangeVerdict",
+          "module": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.handlers.handler_frozen_repo_change_verdict"
+        },
+        "topic": "onex.cmd.omnimarket.frozen-repo-change-verdict-requested.v1"
+      }
+    ]
+  },
+  "entrypoint": {
+    "name": "HandlerFrozenRepoChangeVerdict",
+    "module": "omnimarket.nodes.node_frozen_repo_change_verdict_compute"
+  },
+  "execution": {
+    "deterministic": true,
+    "side_effects": false,
+    "caller": "a lane or closeout that holds a change aimed at a frozen repository"
+  },
+  "contract_version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "version": {
+    "major": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "handler": {
+    "module": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.handlers.handler_frozen_repo_change_verdict",
+    "class": "HandlerFrozenRepoChangeVerdict",
+    "input_model": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.models.model_frozen_repo_change_verdict.ModelFrozenRepoChangeRequest",
+    "output_model": "omnimarket.nodes.node_frozen_repo_change_verdict_compute.models.model_frozen_repo_change_verdict.ModelFrozenRepoChangeResult"
+  },
+  "event_bus": {
+    "subscribe_topics": [
+      "onex.cmd.omnimarket.frozen-repo-change-verdict-requested.v1"
+    ],
+    "publish_topics": [
+      "onex.evt.omnimarket.frozen-repo-change-verdict-completed.v1"
+    ]
+  },
+  "runtime_dispatch": {
+    "command_topic": "onex.cmd.omnimarket.frozen-repo-change-verdict-requested.v1"
+  },
+  "descriptor": {
+    "node_archetype": "compute",
+    "purity": "pure",
+    "runtime_profiles": [
+      "main"
+    ],
+    "idempotent": true,
+    "timeout_ms": 5000
+  },
+  "replay": {
+    "requires_validator_version": true,
+    "timestamp_authority": "ingest_sequence",
+    "deterministic": true
+  },
+  "terminal_event": "onex.evt.omnimarket.frozen-repo-change-verdict-completed.v1",
+  "metadata": {
+    "transport_type": "inmemory"
+  },
+  "externally_consumed_topics": [
+    "onex.evt.omnimarket.frozen-repo-change-verdict-completed.v1"
+  ],
+  "runtime_profiles": [
+    "main"
+  ],
+  "broker_acl_grants": [
+    {
+      "principal": "${ONEX_ACL_RUNTIME_PRINCIPAL}",
+      "grants": [
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.cmd.omnimarket.frozen-repo-change-verdict-requested.v1",
+          "operation": "READ"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.cmd.omnimarket.frozen-repo-change-verdict-requested.v1",
+          "operation": "DESCRIBE"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.evt.omnimarket.frozen-repo-change-verdict-completed.v1",
+          "operation": "WRITE"
+        },
+        {
+          "resource_type": "TOPIC",
+          "pattern": "LITERAL",
+          "name": "onex.evt.omnimarket.frozen-repo-change-verdict-completed.v1",
+          "operation": "DESCRIBE"
+        },
+        {
+          "resource_type": "CLUSTER",
+          "pattern": "LITERAL",
+          "name": "kafka-cluster",
+          "operation": "IDEMPOTENT_WRITE"
+        }
+      ]
+    }
+  ]
+}

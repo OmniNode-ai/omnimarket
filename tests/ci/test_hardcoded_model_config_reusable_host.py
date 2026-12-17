@@ -127,3 +127,27 @@ def test_core_ref_validation_runs_before_checkout(workflow: dict[str, Any]) -> N
             check=False,
         )
         assert result.returncode == expected, result.stdout + result.stderr
+
+
+CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26651.yaml"
+
+
+@pytest.mark.unit
+def test_contract_integration_proof_check_does_not_start_with_bare_onex() -> None:
+    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    item = next(
+        entry
+        for entry in contract["dod_evidence"]
+        if entry["id"] == "dod-omn26651-integration-proof"
+    )
+    checks = item["checks"]
+    assert checks, "integration proof must declare at least one check"
+    for check in checks:
+        value = check["check_value"]
+        assert not value.startswith("onex "), (
+            f"check_value starts with bare 'onex ' which the PR-opening writer "
+            f"does not resolve: {value!r}"
+        )
+        assert "onex lab-work run" in value, (
+            f"check_value must contain 'onex lab-work run': {value!r}"
+        )

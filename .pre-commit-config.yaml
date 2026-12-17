@@ -26,6 +26,15 @@ repos:
     hooks:
       # OMN-26638: no store address, port, database, key prefix or implementation kind is written into the settings-store
       # surface of source or contracts; the wiring gives every value. The CI gate is tests/settings_store/test_no_reader_backend_choice.py.
+      # OMN-27589: the lab rollout decision refuses a namespace on an older build and admits one on the current build.
+      # The CI gate is the lab-rollout-samples job in .github/workflows/ci.yml.
+      - id: lab-rollout-samples
+        name: Lab rollout known-bad and known-good samples (OMN-27589)
+        entry: uv run --frozen pytest tests/ci/test_lab_rollout_samples.py -q --no-cov -p no:randomly
+        language: system
+        files: ^(src/omnimarket/(handlers/lab_rollout_decision\.py|models/lab_rollout/.*|nodes/node_lab_rollout_.*)|tests/ci/test_lab_rollout_samples\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: settings-store-address-check
         name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
         entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
@@ -216,6 +225,19 @@ repos:
     hooks:
       - id: check-public-runner-placement
         args: [--repo, omnimarket, --visibility, public]
+        require_serial: true
+  # OMN-26651: the hard-coded model guard (check-hardcoded-model-config-compute) over the
+  # staged lines, ratcheted against config/hardcoded_model_config_baseline.yaml, which only
+  # shrinks. The rev is the omnibase_core commit whose judged families are M, E, E-LAN, T, N
+  # (model ids, inference endpoints, lab-subnet and private addresses, tier aliases, engine
+  # names; D and R also read the private vocabulary); the next core commit that adds the
+  # operational-literal families O, G, F, P, S, H and B is not adopted until their findings
+  # are cleared. CI twin: job hardcoded-model-config in .github/workflows/ci.yml, whose
+  # core_ref is the commit this tag names; keep them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261029152335-095ea7558cf0
+    hooks:
+      - id: check-hardcoded-model-config-compute
         require_serial: true
   # Stub implementation detection + receipt-honesty gate + transport-mock lint
   # sourced from omnibase_core. Rev bumped to OMN-13026 (transport-mock-lint).
@@ -2336,7 +2358,17 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}" --overlays-pair-branch "${OVERLAYS_PAIR_BRANCH:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
+      # OMN-26490: the CI job "Node Trigger Declaration Check" (contract-validation.yml) runs only after the push, so a lane first learned of
+      # a node that nothing runs from a red armed PR. This runs the same command before the push, against the same base.
+      - id: node-trigger-declaration-pre-push
+        name: A changed node that nothing runs declares what does (OMN-26490)
+        language: system
+        entry: uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev
         always_run: true
         pass_filenames: false
         stages: [pre-push]

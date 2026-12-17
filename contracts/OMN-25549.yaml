@@ -33,3 +33,11 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25549 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_cloud_ingest_https_front_unit.py -q --no-cov -p no:randomly
+  - id: dod-omn25549-door-overlay-settable
+    description: The focused test file holds that the batch ingest door's whole overlay is a declared setting of the settings store writer, that a document missing its claims is refused with nothing written, and that an undeclared key of the door is still refused. It fails at the merge base, where only the tenants key of the door is declared and the store record the door loads could not be created. It names AC3 only because the hook requires a listed label and delivers stays empty; the lab proof of the door (AC3 onward) needs the record this setting creates.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_batch_ingest_document.py -q --no-cov -p no:randomly
+        cwd: .

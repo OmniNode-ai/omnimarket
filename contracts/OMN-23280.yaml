@@ -108,5 +108,31 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23280 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_alarm_dispatch_command.py -q --no-cov
     cwd: .
+- id: dod-omn23280-closed-range-probe
+  description: >-
+    A row-at read, or a rows read whose until is older than the watermark bound, is judged fresh by one limit=1 read of the
+    live tail: ok when the probe is fresh, stale when it is not, and an open window keeps the watermark rule. The named
+    break is the merge base, which judges the closed read by the watermark of the rows at or before until, so the two
+    fresh-probe cases fail there.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_closed_range_probe_omn23280.py -q --no-cov
+    cwd: .
+- id: dod-omn23280-brief-snapshot-lab-name
+  description: >-
+    The alarm writes the brief's ledger snapshot as <brief>.ledger/ROLLING_WORK_LEDGER.md, the name the lab check unit gives
+    the ledger it rebuilds, so the brief's pasted citations resolve there. The named break is the merge base, which wrote
+    <brief>.ledger-window.md, so the lab-layout test and the brief-ledger test looking for the new path fail there. Where the omni plugin is installed
+    the lab-layout test also runs the real lane_brief.py check over the copied snapshot.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_lab_layout_omn23280.py tests/nodes/node_silent_failure_alarm_effect/test_brief_ledger_over_bus_omn23280.py -q --no-cov
+    cwd: .
 delivers:
 - AC1
