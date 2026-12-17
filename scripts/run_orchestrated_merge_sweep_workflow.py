@@ -16,7 +16,8 @@ import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -85,6 +86,22 @@ _MERGE_SWEEP_CONTRACT_PATH = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _SweepFactories:
+    """Build each step on demand so planning never constructs a live effect."""
+
+    sweep: Callable[[], NodeMergeSweep] = NodeMergeSweep
+    triage: Callable[[], HandlerTriageOrchestrator] = HandlerTriageOrchestrator
+    classify: Callable[[], HandlerSweepOutcomeClassify] = HandlerSweepOutcomeClassify
+    arm: Callable[[], HandlerAutoMergeArmEffect] = HandlerAutoMergeArmEffect
+    rerun: Callable[[], HandlerCiRerunEffect] = HandlerCiRerunEffect
+    rebase: Callable[[], HandlerRebaseEffect] = HandlerRebaseEffect
+    reducer: Callable[[], HandlerMergeSweepStateReducer] = HandlerMergeSweepStateReducer
+
+
+_DEFAULT_FACTORIES = _SweepFactories()
+
+
 def _default_state_dir() -> str:
     configured = os.environ.get("ONEX_STATE_DIR")
     if configured:
@@ -144,31 +161,10 @@ def _load_open_prs(repos: Iterable[str]) -> list[ModelPRInfo]:
     return prs
 
 
-def _classify_open_prs(
-    prs: list[ModelPRInfo],
-    *,
-    require_approval: bool,
-    merge_method: str,
-    max_total_merges: int,
-    skip_polish: bool,
-    state_dir: Path,
-    use_lifecycle_ordering: bool,
-) -> ModelMergeSweepResult:
-    request = ModelMergeSweepRequest(
-        prs=prs,
-        require_approval=require_approval,
-        merge_method=merge_method,
-        max_total_merges=max_total_merges,
-        skip_polish=skip_polish,
-        failure_history=_load_failure_history(str(state_dir)),
-        use_lifecycle_ordering=use_lifecycle_ordering,
-    )
-    return NodeMergeSweep().handle(request)
-
-
 async def _triage(
     classification: ModelMergeSweepResult,
     *,
+    orchestrator: HandlerTriageOrchestrator,
     run_id: Any,
     correlation_id: Any,
     execute: bool,
@@ -181,7 +177,7 @@ async def _triage(
         emit_pr_polish_commands=True,
         dry_run=not execute,
     )
-    output = await HandlerTriageOrchestrator().handle(request)
+    output = await orchestrator.handle(request)
     return tuple(output.events)
 
 
@@ -358,44 +354,32 @@ def _polish_completed_to_input(
 def _effect_event_to_input(event: Any) -> ModelSweepOutcomeInput:
     payload = event.model_dump(mode="python")
     if "armed" in payload:
-        return ModelSweepOutcomeInput(
-            event_type=EnumSweepOutcomeEventType.ARMED,
-            pr_number=event.pr_number,
-            repo=event.repo,
-            correlation_id=event.correlation_id,
-            run_id=event.run_id,
-            total_prs=event.total_prs,
-            armed=event.armed,
-            error=event.error,
-        )
-    if "rerun_triggered" in payload:
-        return ModelSweepOutcomeInput(
-            event_type=EnumSweepOutcomeEventType.CI_RERUN_TRIGGERED,
-            pr_number=event.pr_number,
-            repo=event.repo,
-            correlation_id=event.correlation_id,
-            run_id=event.run_id,
-            total_prs=event.total_prs,
-            rerun_triggered=event.rerun_triggered,
-            error=event.error,
-        )
-    if "success" in payload and "conflict_files" in payload:
-        return ModelSweepOutcomeInput(
-            event_type=EnumSweepOutcomeEventType.REBASE_COMPLETED,
-            pr_number=event.pr_number,
-            repo=event.repo,
-            correlation_id=event.correlation_id,
-            run_id=event.run_id,
-            total_prs=event.total_prs,
-            success=event.success,
-            conflict_files=event.conflict_files,
-            error=event.error,
-        )
-    raise TypeError(f"unsupported effect event: {type(event).__name__}")
+        event_type = EnumSweepOutcomeEventType.ARMED
+        outcome = {"armed": event.armed}
+    elif "rerun_triggered" in payload:
+        event_type = EnumSweepOutcomeEventType.CI_RERUN_TRIGGERED
+        outcome = {"rerun_triggered": event.rerun_triggered}
+    elif "success" in payload and "conflict_files" in payload:
+        event_type = EnumSweepOutcomeEventType.REBASE_COMPLETED
+        outcome = {"success": event.success, "conflict_files": event.conflict_files}
+    else:
+        raise TypeError(f"unsupported effect event: {type(event).__name__}")
+    return ModelSweepOutcomeInput(
+        event_type=event_type,
+        pr_number=event.pr_number,
+        repo=event.repo,
+        correlation_id=event.correlation_id,
+        run_id=event.run_id,
+        total_prs=event.total_prs,
+        error=event.error,
+        **outcome,
+    )
 
 
-def _classify_outcome(request: ModelSweepOutcomeInput) -> ModelSweepOutcomeClassified:
-    result = HandlerSweepOutcomeClassify().handle(request)
+def _classify_outcome(
+    request: ModelSweepOutcomeInput, classifier: HandlerSweepOutcomeClassify
+) -> ModelSweepOutcomeClassified:
+    result = classifier.handle(request)
     _log(
         "node_sweep_outcome_classify",
         f"{result.repo}#{result.pr_number} source={result.source_event_type} "
@@ -412,12 +396,13 @@ async def _execute_command(
     state_dir: Path,
     total_prs: int,
     keep_worktrees: bool,
+    factories: _SweepFactories = _DEFAULT_FACTORIES,
 ) -> list[ModelSweepOutcomeClassified]:
-    if isinstance(command, ModelPrPolishStartCommand):
-        if not execute:
-            _log(type(command).__name__, f"planned {_dump_model(command)}")
-            return []
+    if not execute:
+        _log(type(command).__name__, f"planned {_dump_model(command)}")
+        return []
 
+    if isinstance(command, ModelPrPolishStartCommand):
         worktree, created_by_script, created_branch = _prepare_polish_worktree(
             command.repo or "", command.pr_number or 0
         )
@@ -446,12 +431,9 @@ async def _execute_command(
         _classify_outcome(
             _polish_completed_to_input(
                 command, completed, run_id=run_id, total_prs=total_prs
-            )
+            ),
+            factories.classify(),
         )
-        return []
-
-    if not execute:
-        _log(type(command).__name__, f"planned {_dump_model(command)}")
         return []
 
     if isinstance(command, ModelAutoMergeArmCommand):
@@ -459,7 +441,8 @@ async def _execute_command(
             "node_merge_sweep_auto_merge_arm_effect",
             f"executing {command.repo}#{command.pr_number}",
         )
-        output = await HandlerAutoMergeArmEffect().handle(command)
+        arm = factories.arm()
+        output = await arm.handle(command)
     elif isinstance(command, ModelCiRerunCommand):
         # node_ci_rerun_effect is canonical thin shape (OMN-14242): handle()
         # returns the typed ModelCiRerunTriggeredEvent directly, not a
@@ -469,9 +452,12 @@ async def _execute_command(
             "node_ci_rerun_effect",
             f"executing {command.repo}#{command.pr_number} run={command.run_id_github}",
         )
-        completion = await HandlerCiRerunEffect().handle(command)
+        rerun = factories.rerun()
+        completion = await rerun.handle(command)
         _log("node_ci_rerun_effect", _dump_model(completion))
-        return [_classify_outcome(_effect_event_to_input(completion))]
+        return [
+            _classify_outcome(_effect_event_to_input(completion), factories.classify())
+        ]
     elif isinstance(command, ModelRebaseCommand):
         _log(
             "node_rebase_effect",
@@ -480,9 +466,14 @@ async def _execute_command(
         # node_rebase_effect is canonical thin shape (OMN-14242): handle()
         # returns the typed completion event directly, not a ModelHandlerOutput
         # envelope — the runtime wraps it.
-        rebase_event = await HandlerRebaseEffect().handle(command)
+        rebase = factories.rebase()
+        rebase_event = await rebase.handle(command)
         _log("node_rebase_effect", _dump_model(rebase_event))
-        return [_classify_outcome(_effect_event_to_input(rebase_event))]
+        return [
+            _classify_outcome(
+                _effect_event_to_input(rebase_event), factories.classify()
+            )
+        ]
     else:
         _log(type(command).__name__, f"no live effect wired {_dump_model(command)}")
         return []
@@ -490,11 +481,15 @@ async def _execute_command(
     outcomes = []
     for event in output.events:
         _log(output.handler_id, _dump_model(event))
-        outcomes.append(_classify_outcome(_effect_event_to_input(event)))
+        outcomes.append(
+            _classify_outcome(_effect_event_to_input(event), factories.classify())
+        )
     return outcomes
 
 
-async def _run_workflow(args: argparse.Namespace) -> int:
+async def _run_workflow(
+    args: argparse.Namespace, *, factories: _SweepFactories = _DEFAULT_FACTORIES
+) -> int:
     run_id = uuid4()
     correlation_id = uuid4()
     repos = [r.strip() for r in args.repos.split(",") if r.strip()] or _DEFAULT_REPOS
@@ -506,15 +501,17 @@ async def _run_workflow(args: argparse.Namespace) -> int:
         f"correlation_id={correlation_id}",
     )
     prs = _load_open_prs(repos)
-    classification = _classify_open_prs(
-        prs,
+    request = ModelMergeSweepRequest(
+        prs=prs,
         require_approval=args.require_approval,
         merge_method=args.merge_method,
         max_total_merges=args.max_total_merges,
         skip_polish=args.skip_polish,
-        state_dir=state_dir,
+        failure_history=_load_failure_history(str(state_dir)),
         use_lifecycle_ordering=args.use_lifecycle_ordering,
     )
+    sweep = factories.sweep()
+    classification = sweep.handle(request)
     _log(
         "node_merge_sweep_compute",
         f"status={classification.status} classified={len(classification.classified)}",
@@ -527,6 +524,7 @@ async def _run_workflow(args: argparse.Namespace) -> int:
 
     events = await _triage(
         classification,
+        orchestrator=factories.triage(),
         run_id=run_id,
         correlation_id=correlation_id,
         execute=args.execute,
@@ -535,7 +533,7 @@ async def _run_workflow(args: argparse.Namespace) -> int:
     for event in events:
         _log("node_merge_sweep_triage_orchestrator", _dump_model(event))
 
-    reducer = HandlerMergeSweepStateReducer()
+    reducer = factories.reducer()
     state = ModelMergeSweepState(
         run_id=run_id,
         total_prs=len({(event.repo, event.pr_number) for event in events}),
@@ -552,6 +550,7 @@ async def _run_workflow(args: argparse.Namespace) -> int:
             state_dir=state_dir,
             total_prs=state.total_prs,
             keep_worktrees=args.keep_worktrees,
+            factories=factories,
         )
         for outcome in outcomes:
             state, intents = reducer.delta(state, outcome)

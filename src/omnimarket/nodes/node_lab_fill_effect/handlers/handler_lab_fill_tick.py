@@ -828,6 +828,7 @@ class HandlerLabFillTick:
                 lanes_left=max(1, lanes_left),
                 fact_hosts=request.fact_hosts,
                 host_reach=request.host_reach,
+                frozen_repos=request.frozen_repos,
             )
         )
 

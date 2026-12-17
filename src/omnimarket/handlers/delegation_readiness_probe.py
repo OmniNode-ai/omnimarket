@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import TracebackType
@@ -44,6 +45,11 @@ from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
 from omnimarket.enums.enum_usage_source import EnumUsageSource
+from omnimarket.handlers.delegation_readiness_loopback import (
+    STUB_TOKEN_HEADER,
+    free_refusing_port,
+    start_verified_server,
+)
 from omnimarket.handlers.execution_budget_overlay import EXECUTION_BUDGET_OVERLAY_ID
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_FILE_NAME,
@@ -212,12 +218,6 @@ _FAILURE_FOR_BEHAVIOUR: dict[str, EnumDelegationFailureClass] = {
 }
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 class ScriptedLegTransport:
     """The in-memory default: every rung answers its scripted typed reply; the effect is a pure function."""
 
@@ -316,15 +316,12 @@ class LoopbackStubServers:
         urls: dict[str, str] = {}
         for rung in leg.rungs:
             if rung.behaviour == "stopped":
-                port = _free_port()
+                port = free_refusing_port(self._host)
             else:
-                server = ThreadingHTTPServer(
-                    (self._host, 0), _stub_handler(rung, leg.answer)
+                server, thread, port = start_verified_server(
+                    self._host,
+                    partial(_stub_handler, rung, leg.answer),
                 )
-                server.daemon_threads = True
-                port = int(server.server_address[1])
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
                 self._servers.append(server)
                 self._threads.append(thread)
             urls[rung.backend_id] = f"http://{self._host}:{port}/v1/chat/completions"
@@ -346,7 +343,9 @@ class LoopbackStubServers:
         self._threads.clear()
 
 
-def _stub_handler(rung: ModelRungScript, answer: str) -> type[BaseHTTPRequestHandler]:
+def _stub_handler(
+    rung: ModelRungScript, answer: str, token: str
+) -> type[BaseHTTPRequestHandler]:
     class Stub(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             return None
@@ -356,6 +355,7 @@ def _stub_handler(rung: ModelRungScript, answer: str) -> type[BaseHTTPRequestHan
             try:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
+                self.send_header(STUB_TOKEN_HEADER, token)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)

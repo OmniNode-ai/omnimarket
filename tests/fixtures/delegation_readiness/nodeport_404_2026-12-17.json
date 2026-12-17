@@ -1,0 +1,15 @@
+{
+  "leg": "slow_then_healthy",
+  "recorded_at": "2026-12-17T03:27:58Z",
+  "nodeport_rule_line": "-A KUBE-NODEPORTS -p tcp -m comment --comment \"kube-system/traefik:web\" -m tcp --dport 36467 -j KUBE-EXT-UQMCRMJZLI3FTLDP",
+  "response_404": {
+    "status": 404,
+    "content_type": "text/plain; charset=utf-8",
+    "body": "404 page not found\n"
+  },
+  "run_trace": [
+    {"step": "provider_call", "attempt": 1, "backend_id": "r4-slow", "failure_cause": "timeout", "http_status": null, "duration_ms": 1591},
+    {"step": "provider_call", "attempt": 2, "backend_id": "r4-healthy", "failure_cause": "provider_model_not_found", "http_status": 404, "duration_ms": 100}
+  ],
+  "terminal": {"status": "failed", "failure_cause": "returned_to_caller"}
+}

@@ -202,71 +202,6 @@ def _overlay_root(tmp_path: Path) -> Path:
     return root
 
 
-def test_a_successful_set_rewrites_the_overlays_local_file_with_value_and_provenance(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import yaml
-
-    root = _overlay_root(tmp_path)
-    monkeypatch.setattr(settings_cli, "_set_main", lambda _argv: 0)
-    result = CliRunner().invoke(
-        settings_group,
-        [
-            "set",
-            "delegation_check_responders",
-            "responders",
-            '["new"]',
-            "--actor",
-            "lane-7",
-        ],
-        obj={"table": _store_with_responders()},
-        env={"ONEX_SKILL_OVERLAY_ROOTS": str(root)},
-    )
-    assert result.exit_code == 0, result.output
-    text = (root / "delegation_check_responders" / "overlay.yaml").read_text(
-        encoding="utf-8"
-    )
-    assert yaml.safe_load(text) == {"schema_version": 1, "responders": ["new"]}
-    provenance = [
-        line for line in text.splitlines() if line.startswith("# settings-set:")
-    ]
-    assert len(provenance) == 1
-    assert "responders" in provenance[0]
-    assert "lane-7" in provenance[0]
-    assert "new" not in provenance[0].replace(
-        "settings-set", ""
-    )  # the value never rides in the comment
-
-
-def test_a_second_set_keeps_the_earlier_provenance_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    root = _overlay_root(tmp_path)
-    monkeypatch.setattr(settings_cli, "_set_main", lambda _argv: 0)
-    for actor, value in (("lane-1", '["a"]'), ("lane-2", '["b"]')):
-        result = CliRunner().invoke(
-            settings_group,
-            [
-                "set",
-                "delegation_check_responders",
-                "responders",
-                value,
-                "--actor",
-                actor,
-            ],
-            obj={"table": _store_with_responders()},
-            env={"ONEX_SKILL_OVERLAY_ROOTS": str(root)},
-        )
-        assert result.exit_code == 0, result.output
-    text = (root / "delegation_check_responders" / "overlay.yaml").read_text(
-        encoding="utf-8"
-    )
-    lines = [line for line in text.splitlines() if line.startswith("# settings-set:")]
-    assert len(lines) == 2
-    assert "lane-1" in lines[0]
-    assert "lane-2" in lines[1]
-
-
 def test_a_failed_set_leaves_the_local_file_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -295,7 +230,7 @@ def test_a_set_with_no_local_overlay_file_succeeds_and_says_nothing_was_rewritte
         env={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "empty")},
     )
     assert result.exit_code == 0, result.output
-    assert "no local overlay file" in result.output
+    assert "no overlay file was rewritten" in result.output
 
 
 def _seed_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

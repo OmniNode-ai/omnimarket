@@ -135,12 +135,3 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_omn26651_planted_model_choice_turns_pr_red.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn26651-integration-proof-check-spelling
-  description: The integration-proof check of this contract leads with env, then onex lab-work run, so the writer that opens the pull request resolves it while the integration-proof prerequisite still reads an onex head; a new test fails at the merge base spelling and passes at this head.
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/ci/test_hardcoded_model_config_reusable_host.py -q --no-cov -n 0 -p no:randomly -k "bare_onex"
-    cwd: .

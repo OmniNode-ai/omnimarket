@@ -78,6 +78,7 @@ RETIRED_HOOK_ID = "prepush-smart-tests"
 # tests/ci/test_commit_hook_scope_omn26925.py holds the CI half.
 EXPECTED_PRE_PUSH_HOOK_IDS: tuple[str, ...] = (
     "overlay-pair-pre-push",
+    "node-trigger-declaration-pre-push",
     "ticket-contract-prerequisite",
     "mypy-type-check",
     "main-target-guard",
