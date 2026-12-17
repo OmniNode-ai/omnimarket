@@ -43,7 +43,7 @@ dod_evidence:
     binds_ac: ["AC5"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_silent_failure_alarm_handler_di_baseline_omn27751.py -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/test_silent_failure_alarm_handler_di_ratchet_omn27751.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27751-deploy-probe"
     description: "Deploy probe: the alarm's sender helper at the checked-out commit carries the derived sender, which the merge base does not."
