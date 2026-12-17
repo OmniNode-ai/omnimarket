@@ -8,7 +8,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from omnimarket.models.lab_fill.model_lab_fill_closer import ModelLabFillBuiltReport
+from omnimarket.models.lab_fill.model_lab_fill_closer import (
+    ModelLabFillBuiltReport,
+    ModelLabFillTerminalRow,
+)
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -112,6 +115,10 @@ class FakeMerged:
 
     by_ticket: Mapping[str, Sequence[str]] = field(default_factory=dict)
     built: Sequence[ModelLabFillBuiltReport] = ()
+    # OMN-27371: the ticket's TERMINAL rows, the hook ids per repo and the merge time per pull request.
+    terminals: Sequence[ModelLabFillTerminalRow] = ()
+    hook_ids: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    merged_times: Mapping[str, str] = field(default_factory=dict)
     fail: str = ""
     calls: list[str] = field(default_factory=list)
 
@@ -123,6 +130,15 @@ class FakeMerged:
 
     def built_reports(self, ticket: str) -> Sequence[ModelLabFillBuiltReport]:
         return tuple(r for r in self.built if r.ticket == ticket)
+
+    def terminal_rows(self, ticket: str) -> Sequence[ModelLabFillTerminalRow]:
+        return tuple(r for r in self.terminals if r.ticket == ticket)
+
+    def repo_hook_ids(self, repo: str) -> Sequence[str]:
+        return self.hook_ids.get(repo, ())
+
+    def merged_at(self, prs: Sequence[str], state_path: str) -> Mapping[str, str]:
+        return {p: self.merged_times[p] for p in prs if p in self.merged_times}
 
 
 @dataclass
