@@ -42,3 +42,10 @@ allowed:
   # Fixed, repo-specific experiment result accompanying machine-readable fixtures
   # and transcripts. Operational routing details remain in private lane evidence.
   - "experiments/qwen_tool_calls/results/2026-10-21/report.md"
+
+  # Committed evidence of the OMN-26661 code harness proof: the stopped-run table,
+  # the known-good replay reading, and (when taken) the control proof and rerun
+  # results. contracts/OMN-26661.yaml names each path in a local Done gate check
+  # (`test -s docs/evals/code-harness/<file>.md`), so they are inputs to a gate,
+  # not documentation about one.
+  - "docs/evals/code-harness/*.md"

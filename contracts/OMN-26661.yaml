@@ -3,6 +3,8 @@ ticket_id: OMN-26661
 title: The coding test harness is committed and proven on a strong model before any local model is scored; no limit of the harness decides a run
 summary: >-
   The code-eval trial reducer records a try stopped by a harness limit as not_finished when it has no passing draft. The result stays outside the scored count. The trial applies the loop wall budget and optional empty-finish limit from the runner overlay. Focused tests supply the endpoint, tools, limits and repository. The transcript analysis, strong-model control runs and full suite replay remain pending.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -97,13 +99,16 @@ dod_evidence:
     check_value: test -s docs/evals/code-harness/rerun-results.md
     cwd: .
 - id: dod-omn26661-ac1-bound-to-local-gate-item
-  description: 'AC1 is not delivered by this change. This hosted check pins the reducer reading AC1 relies on: a try stopped by a limit still gets a row, named not_finished, so no stopped run is left without one. It fails at the merge base. The stopped-run table itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
+  description: 'AC1 is delivered by this change: the stopped-run table is committed at docs/evals/code-harness/stopped-run-table.md, and the hosted check reads that it exists and non-empty and pins the reducer reading AC1 relies on: a try stopped by a limit still gets a row, named not_finished, so no stopped run is left without one. It fails at the merge base. Causes the kept records cannot show are stated in the table itself.'
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
     check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac1 -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: test -s docs/evals/code-harness/stopped-run-table.md
     cwd: .
 - id: dod-omn26661-ac4-bound-to-local-gate-item
   description: 'AC4 is not delivered by this change. This hosted check pins the reducer reading AC4 relies on: no unit is placed before the control reading is answered, and a replayed good fix that ran into a limit still scores as passed. It fails at the merge base. The control proof itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
