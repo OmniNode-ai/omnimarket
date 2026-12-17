@@ -51,18 +51,15 @@ from omnimarket.nodes.node_merge_sweep_triage_orchestrator.models.model_triage_r
 )
 
 _log = logging.getLogger(__name__)
+_CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
-def rerun_run_request(repository: str, run_id: int) -> ModelGithubHttpRequest:
+def _rerun_run_request(repository: str, run_id: int) -> ModelGithubHttpRequest:
     """POST re-run of a whole workflow run, every job, as a new attempt."""
     owner, name = split_repository(repository)
     return ModelGithubHttpRequest(
-        method="POST",
-        path=f"/repos/{owner}/{name}/actions/runs/{run_id}/rerun",
+        method="POST", path=f"/repos/{owner}/{name}/actions/runs/{run_id}/rerun"
     )
-
-
-_CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
 class HandlerCiRerunEffect:
@@ -210,7 +207,7 @@ class HandlerCiRerunEffect:
             refusal = whole_run_rerun_refusal(run, jobs_body.get("jobs"))
             if refusal is not None:
                 return False, refusal
-            response = transport.send_sync(rerun_run_request(repo, run_id))
+            response = transport.send_sync(_rerun_run_request(repo, run_id))
         except _GithubCallError as exc:
             return False, str(exc)
         except GithubLandingTransportError as exc:
