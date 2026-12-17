@@ -55,6 +55,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.review-request-sent.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.review-request-requested.v1
+  on_demand:
+    command: onex node node_review_request_effect, which runs the request_reviews operation for the open PRs the watcher state says need a person
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.review-request-requested.v1
