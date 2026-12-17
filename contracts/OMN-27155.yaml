@@ -66,3 +66,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27155-installer-scan-declared-shapes"
+    description: >-
+      The installer scan keeps the declared installers classified as installer code for the shapes the first narrowing
+      missed (an attribute target, a unit path built from components, a systemctl call through an argument list, a path
+      table in Python and in shell) and keeps a reader that writes a brief unclassified.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_compute/test_automation_liveness_installer_scan_omn20804.py -q --no-cov -p no:randomly"
+        cwd: "."
