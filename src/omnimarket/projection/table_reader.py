@@ -80,6 +80,7 @@ from omnimarket.handlers.projection_window_instant import (
     log_undated_rows,
     undated_rows_sql,
     window_instant_sql,
+    window_text_prefilter_sql,
 )
 from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.tenant_isolation import TENANT_GUC
@@ -283,6 +284,11 @@ def build_window_query(
         window_instant = window_instant_sql(
             quote_identifier(window_column), window_type
         )
+        prefilter = window_text_prefilter_sql(
+            quote_identifier(window_column), window_type, f"${len(params)}"
+        )
+        if prefilter is not None:
+            where.append(prefilter)
         where.append(
             f"{window_instant} >= "
             f"now() - (${len(params)}::double precision * interval '1 second')"
