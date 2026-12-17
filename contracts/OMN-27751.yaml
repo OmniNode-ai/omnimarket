@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27751"
 title: "The silent-failure alarm raises each lab-wide condition from one host, keeps one episode at its edge, records a job-exit episode before it dispatches and stamps each class with a ticket a lane can claim"
-summary: "Binds AC1 to AC4: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, no umbrella ticket stamped. AC5 is carried by the handler DI ratchet CI job and the diff stat in the pull request body, and AC6 (the lab run on two hosts and the Mac) is not claimed here."
+summary: "Binds AC1 to AC4: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, no umbrella ticket stamped. AC5 (the handler DI ratchet) is carried by the handler ratchet CI job and is not a criterion of this contract, and AC6 (the lab run on two hosts and the Mac) is not claimed here."
 delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
@@ -18,8 +18,6 @@ requirements:
         statement: "AC3: the job-exit state is written right after the fold returns and again at the end, so a tick whose dispatch raises after an episode opens leaves that episode in the state file and the next tick opens no second episode for the label -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -k state_before_dispatch, failing at the merge base"
       - id: "AC4"
         statement: "AC4: no alarm class and no job-exit row stamps an umbrella ticket (OMN-17427, OMN-19998, OMN-20655) or a ticket whose title names the detector's own build -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -k no_umbrella_ticket, failing at the merge base"
-      - id: "AC5"
-        statement: "AC5: the handler DI ratchet count stays at or below 23 and the handler loses at least as many lines as it gains -- falsifier: uv run pytest tests -q -k handler_di_baseline plus git diff --stat against the merge base"
 evidence_requirements:
   - kind: "tests"
     description: "The one-sender, one-episode tests pass."
