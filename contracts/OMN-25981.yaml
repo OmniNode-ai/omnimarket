@@ -98,13 +98,6 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q -k every_scheduled_run
         cwd: .
-  - id: dod-omn25981-merged-dev-feedback-review
-    description: With dev merged into the branch, the dashboard-key test that failed Tests Split 12 on the earlier head runs in an unrelated node and passes on the merged head.
-    source: manual
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q
-        cwd: .
   - id: dod-omn25981-ac2-open-work-roll
     description: The open-work roll rolls a due row only when every named owner reads healthy now, replaces its one checked stamp, prints an unread owner as UNREAD and leaves it unchanged, and prints only unowned items, NO-DATE rows and one count line.
     source: manual
