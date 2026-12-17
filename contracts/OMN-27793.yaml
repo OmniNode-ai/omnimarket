@@ -35,11 +35,11 @@ dod_evidence:
   binds_ac:
   - AC1
 - id: dod-omn27793-ac2
-  description: The pyasn1 floor is read from uv.lock and pyproject.toml, with no work contract in the path.
+  description: The pyasn1 floor test reads uv.lock and pyproject.toml and no work contract is in its path.
   source: manual
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/test_omn16375_pyasn1_floor.py -q
+    check_value: uv run pytest tests/nodes/test_work_contract_environment_pin_omn27793.py::test_pyasn1_floor_is_checked_against_the_lock_not_the_contracts tests/test_omn16375_pyasn1_floor.py -q
     cwd: ${OMNI_HOME}/omnimarket
   binds_ac:
   - AC2

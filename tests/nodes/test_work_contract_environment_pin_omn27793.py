@@ -50,3 +50,10 @@ def test_corpus_loads_with_no_pin_on_the_lock() -> None:
         if contract.acceptance.kind != "schema":
             pins += (contract.acceptance.spec.environment,)
         assert "uv.lock" not in {pin.path for pin in pins}, contract.contract_id
+
+
+def test_pyasn1_floor_is_checked_against_the_lock_not_the_contracts() -> None:
+    source = (ROOT / "tests/test_omn16375_pyasn1_floor.py").read_text()
+    assert "work_contracts" not in source
+    assert "pin_digest" not in source
+    assert '"uv.lock"' in source
