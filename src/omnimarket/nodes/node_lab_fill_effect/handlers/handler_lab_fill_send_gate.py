@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
-from omnimarket.handlers.rules_lab_fill_closer import closer_route
+from omnimarket.handlers.rules_lab_fill_closer import closer_route, gate_blocked
 
 from ..models.model_lab_fill_send_gate import (
     EnumLabFillSendVerdict,
@@ -45,6 +46,18 @@ def brief_mac_terms(brief: str, patterns: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def frozen_destination(
+    brief: str, repo: str, frozen_repos: Mapping[str, str]
+) -> str | None:
+    """The destination of a frozen repo's new work, or None when the repo is not frozen or the brief continues a PR or is patch-only."""
+    short = repo.split("/")[-1]
+    if not short or short not in frozen_repos:
+        return None
+    if "continues-pr=" in brief or "patch-only=" in brief:
+        return None
+    return frozen_repos[short]
+
+
 def _reaches(
     host: str, needed: tuple[str, ...], reach: dict[str, tuple[str, ...]]
 ) -> bool:
@@ -79,6 +92,33 @@ class HandlerLabFillSendGate:
                 merged_prs=route.prs,
                 lane=route.lane,
                 evidence=route.evidence,
+            )
+        destination = frozen_destination(
+            request.brief, request.repo, request.frozen_repos
+        )
+        if destination is not None:
+            return ModelLabFillSendGateResult(
+                verdict=EnumLabFillSendVerdict.REPO_FROZEN,
+                detail=(
+                    f"repo {request.repo} takes no new work; "
+                    f"move it to {destination}, or send a brief that is patch-only= or continues-pr="
+                ),
+            )
+        blocked = gate_blocked(
+            request.terminal_rows,
+            request.repo_hook_ids,
+            request.brief,
+            request.merged_prs,
+            request.merged_at,
+        )
+        if blocked is not None:
+            hook, blocker = blocked
+            return ModelLabFillSendGateResult(
+                verdict=EnumLabFillSendVerdict.GATE_BLOCKED,
+                detail=(
+                    f"the ticket's newest TERMINAL ended blocked on hook {hook}: {blocker}; "
+                    f"fix the cause or add a line 'Gate cleared: {hook} <repo>#<n>' naming a PR merged after the block"
+                ),
             )
         mac_terms = brief_mac_terms(request.brief, request.mac_bound_patterns)
         if mac_terms:
