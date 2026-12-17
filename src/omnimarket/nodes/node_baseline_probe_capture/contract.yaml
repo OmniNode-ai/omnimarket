@@ -190,6 +190,9 @@ event_bus:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.baseline-capture-start.v1
+  on_demand:
+    command: the CLI and skill dispatcher publishes onex.cmd.omnimarket.baseline-capture-start.v1 when an operator asks for a baseline capture
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # OMN-27213: the runtime principal's grants for this node's own two topics, the operations the broker permission coverage
