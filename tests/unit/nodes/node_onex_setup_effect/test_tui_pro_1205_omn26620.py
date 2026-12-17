@@ -200,11 +200,11 @@ async def _models(pilot) -> None:
 
 
 def _local_app():
-    local = model_entry("Qwen4-35B-A3B", provider="local", url=_ADDRESS)
+    local = model_entry("Local-4-35B-A3B", provider="local", url=_ADDRESS)
     return app(
         Backend(),
         chosen=lambda: ModelTuiSelection(
-            entries=(local,), first=("local", "Qwen4-35B-A3B"), first_url=_ADDRESS
+            entries=(local,), first=("local", "Local-4-35B-A3B"), first_url=_ADDRESS
         ),
     )
 

@@ -50,7 +50,7 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-QWEN = "Qwen3.8-27B"
+QWEN = "Local-8-27B"
 #: The parts f25's welcome draws, by widget id.
 PARTS = ("#guide-wrap", "#guide", "#diagram-title", "#diagram", "#prompt")
 

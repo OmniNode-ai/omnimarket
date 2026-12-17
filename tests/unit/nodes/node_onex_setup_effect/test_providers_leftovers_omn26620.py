@@ -118,7 +118,7 @@ async def test_keys_window_has_its_own_hint(size: tuple[int, int]) -> None:
 
 
 def _only_openrouter():
-    entry = model_entry("google/gemini-3-flash")
+    entry = model_entry("google/swift-3-flash")
     return selection().model_copy(
         update={"entries": (entry,), "first": ("openrouter", entry.model_id)}
     )

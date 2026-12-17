@@ -139,7 +139,7 @@ async def test_the_first_model_and_models_are_there_on_open(
                 await _flip(pilot)
                 assert "/reload-plugins" in _words(made), screen_text(made)
             words = _words(made)
-            assert "Tasks try Qwen3.8-27B first." in words, screen_text(made)
+            assert "Tasks try Local-8-27B first." in words, screen_text(made)
             assert "Models ▸" in words, screen_text(made)
 
 

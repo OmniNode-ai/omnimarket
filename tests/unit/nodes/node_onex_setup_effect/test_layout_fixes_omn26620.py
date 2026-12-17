@@ -62,7 +62,7 @@ def _seed_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                 "2026-12-05T02:09:00+00:00",
                 "Walk task 1",
                 "Saved reply 1",
-                "Qwen3.8-27B",
+                "Local-8-27B",
                 "local",
                 None,
                 "real",
@@ -203,7 +203,7 @@ async def test_resume_opened_task_has_one_line_spacing(
         )
         date_row = lines[card.y][rpanel.x + 1 : rpanel.right - 1]
         assert date_row.startswith("  "), (size, date_row)
-        assert "Qwen3.8-27B" in date_row, (size, date_row)
+        assert "Local-8-27B" in date_row, (size, date_row)
         assert rpanel.bottom == hint.y - 1, (size, rpanel, hint)
         assert not lines[rpanel.bottom - 2][rpanel.x + 1 : rpanel.right - 1].strip(), (
             size,

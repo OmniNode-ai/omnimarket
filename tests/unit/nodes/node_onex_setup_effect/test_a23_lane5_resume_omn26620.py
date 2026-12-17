@@ -70,7 +70,7 @@ async def test_search_shows_once_there_are_past_tasks(
         at=datetime(2026, 12, 4, 9, 0, tzinfo=UTC),
         prompt="explain a regex",
         answer="done",
-        model="Qwen3.8-27B",
+        model="Local-8-27B",
         ok=True,
         saved_usd=None,
     )

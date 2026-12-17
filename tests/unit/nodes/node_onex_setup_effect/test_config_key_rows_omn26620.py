@@ -61,7 +61,7 @@ def _panel(**kw: Any) -> str:
     }
     base.update(kw)
     shown: Text = details(
-        "OpenRouter", [GivenModel("z-ai/glm-5.4", "ready", None)], **base
+        "OpenRouter", [GivenModel("z-ai/zeta-5.4", "ready", None)], **base
     )
     return " ".join(shown.plain.split())
 

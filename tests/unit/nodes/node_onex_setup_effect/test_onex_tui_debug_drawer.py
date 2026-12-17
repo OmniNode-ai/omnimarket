@@ -35,7 +35,7 @@ pytestmark = pytest.mark.unit
 _ATTEMPTS = [
     {
         "backend_id": "local-h201-4090-chat",
-        "model_id": "Qwen3.8-27B",
+        "model_id": "Local-8-27B",
         "tier": "local",
         "acceptance_decision": "climb",
         "acceptance_reason": "provider_call_failed",
@@ -43,7 +43,7 @@ _ATTEMPTS = [
     },
     {
         "backend_id": "local-omnipc2-chat",
-        "model_id": "Qwen3.8-27B",
+        "model_id": "Local-8-27B",
         "tier": "local",
         "acceptance_decision": "accept",
         "acceptance_reason": "accepted",
@@ -55,7 +55,7 @@ _DOCUMENT = json.dumps(
         "run_id": "06dab229-ccef-47c0-9f90-5b9dae6e3d15",
         "result": {
             "response": "done",
-            "model_name": "Qwen3.8-27B",
+            "model_name": "Local-8-27B",
             "metrics": {"latency_ms": 1200},
             "terminal_payload": {"payload": {"attempts": _ATTEMPTS}},
         },

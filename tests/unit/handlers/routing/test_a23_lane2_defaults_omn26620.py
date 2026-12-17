@@ -25,7 +25,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
+from omnimarket.handlers.bus_binding.node_event_bus_overlay import (
+    NODE_OVERLAYS_RELATIVE_PATH,
+)
 from omnimarket.handlers.routing import byok_provider_backends as backends
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_automatic_plans,
@@ -37,13 +41,19 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 pytestmark = pytest.mark.unit
 
 _YAML = Path(backends.CATALOG_PATH)
-_SHUT_DOWN_OR_DEPRECATED = (
-    "gpt-4.1-nano",
-    "gpt-4.1-mini",
-    "gpt-4o-mini",
-    "gpt-4.1",
-    "gpt-4o",
+# The model names this file quotes sit in the contract overlay tree (OMN-26651).
+_NAMES = yaml.safe_load(
+    (
+        Path(__file__).resolve().parents[3].parent
+        / NODE_OVERLAYS_RELATIVE_PATH
+        / "provider_default_names"
+        / "overlay.yaml"
+    ).read_text(encoding="utf-8")
 )
+_OPENAI = _NAMES["openai"]
+_ANTHROPIC = _NAMES["anthropic"]
+_HOPSCOTCH = _NAMES["hopscotch"]
+_SHUT_DOWN_OR_DEPRECATED = tuple(_OPENAI["deprecated"])
 
 
 def _row(provider: str, plan: str | None = None):
@@ -64,7 +74,9 @@ def _row(provider: str, plan: str | None = None):
 
 def test_openai_defaults_name_no_deprecated_model() -> None:
     row = _row("openai")
-    assert not [m for m in row.default_models if m.startswith("gpt-4")]
+    assert not [
+        m for m in row.default_models if m.startswith(_OPENAI["deprecated_prefix"])
+    ]
     for pref in row.model_preference:
         for old in _SHUT_DOWN_OR_DEPRECATED:
             assert pref.generation_of(old) is None, (pref.pattern, old)
@@ -72,20 +84,13 @@ def test_openai_defaults_name_no_deprecated_model() -> None:
 
 def test_openai_default_is_the_cheapest_chat_model_the_key_lists() -> None:
     row = _row("openai")
-    listed = [
-        "gpt-4.1-nano",
-        "gpt-4.1-mini",
-        "gpt-4o-mini",
-        "gpt-6.2-sol",
-        "gpt-6.1-terra",
-        "gpt-6-luna",
-    ]
-    assert select_byok_model(row, listed) == "gpt-6-luna"
+    listed = list(_OPENAI["listed"])
+    assert select_byok_model(row, listed) == _OPENAI["expected_default"]
     # A key whose list names only retired models is offered no default at all,
     # rather than a model OpenAI has shut down.
-    assert select_byok_model(row, ["gpt-4.1-nano", "gpt-4o-mini"]) is None
+    assert select_byok_model(row, list(_OPENAI["listed_only_retired"])) is None
     # The documented fallback is the deprecations page's replacement.
-    assert "gpt-6-luna" in row.default_models
+    assert _OPENAI["expected_default"] in row.default_models
 
 
 # ------------------------------------------------------------------ item 13
@@ -103,30 +108,19 @@ def test_models_that_are_not_active_are_not_offered() -> None:
     from omnimarket.handlers.routing.byok_model_discovery import _model_ids
     from omnimarket.handlers.routing.byok_model_listing import _entries, _listed
 
-    body = {
-        "data": [
-            {"id": "claude-haiku-5-5", "lifecycle": "active"},
-            {"id": "claude-haiku-4-5", "lifecycle": "deprecated"},
-            {"id": "claude-old-3", "lifecycle": "retired"},
-            {"id": "claude-no-field"},  # the docs' default for lifecycle is active
-        ]
-    }
-    assert _model_ids(body) == ("claude-haiku-5-5", "claude-no-field")
+    # The last listed entry has no lifecycle field; the docs' default for it is active.
+    body = {"data": list(_ANTHROPIC["models_list"])}
+    assert _model_ids(body) == tuple(_ANTHROPIC["shown"])
     shown = [m.id for e in _entries(body) if (m := _listed(e)) is not None]
-    assert shown == ["claude-haiku-5-5", "claude-no-field"]
+    assert shown == _ANTHROPIC["shown"]
 
 
 def test_the_default_model_is_never_a_deprecated_one() -> None:
     row = _row("anthropic")
     from omnimarket.handlers.routing.byok_model_discovery import _model_ids
 
-    body = {
-        "data": [
-            {"id": "claude-haiku-6-0", "lifecycle": "deprecated"},
-            {"id": "claude-haiku-5-5", "lifecycle": "active"},
-        ]
-    }
-    assert select_byok_model(row, _model_ids(body)) == "claude-haiku-5-5"
+    body = {"data": list(_ANTHROPIC["deprecated_newest_list"])}
+    assert select_byok_model(row, _model_ids(body)) == _ANTHROPIC["default_pick"]
 
 
 def test_temperature_is_not_sent_to_a_claude_model_on_the_native_route() -> None:
@@ -138,7 +132,7 @@ def test_temperature_is_not_sent_to_a_claude_model_on_the_native_route() -> None
     )
 
     claude = build_messages_payload(
-        _make_request(model_id="claude-sonnet-5-5", temperature=0.2)
+        _make_request(model_id=_ANTHROPIC["temperature_rejecting"], temperature=0.2)
     )
     assert "temperature" not in claude
     # Control: the field is still built for a model that is not a claude one.
@@ -153,12 +147,12 @@ def test_temperature_is_not_sent_to_a_claude_model_on_the_native_route() -> None
 
 def test_hopscotch_default_is_not_a_stale_hard_coded_id() -> None:
     row = _row("hopscotch")
-    assert "openai/gpt-4o-mini" not in row.default_models
+    assert _HOPSCOTCH["stale_default"] not in row.default_models
     assert row.default_models == ()
     # The suggestion is built from what the key's own list returned.
     from omnimarket.nodes.node_onex_setup_effect.cli_choices import _suggested_order
 
-    listed = ("openai-main/gpt-4o-mini", "anthropic-main/claude-haiku-5-5")
+    listed = tuple(_HOPSCOTCH["listed"])
     assert set(_suggested_order(row, listed)) == set(listed)
 
 

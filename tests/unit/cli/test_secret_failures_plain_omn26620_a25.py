@@ -123,7 +123,7 @@ def test_review_gateway_refused_options_show_one_sentence(
             "--tenant",
             "t1",
             "--model",
-            "claude-sonnet-5-5",
+            "hosted-review-5",
             "--bind",
             "127.0.0.1:99999",
             "--privacy-overlay",

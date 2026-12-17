@@ -55,7 +55,7 @@ _BY_MODEL: list[dict[str, str | int]] = [
         "savings_usd": "2.25",
     },
     {
-        "model": "Qwen4-35B-A3B",
+        "model": "Local-4-35B-A3B",
         "runs": 100,
         "runs_measured": 40,
         "tokens_in": 3000,
@@ -187,13 +187,13 @@ async def test_one_table_lists_each_model_once(size: tuple[int, int]) -> None:
         await settle(pilot)
         panel = panels(the_app)["By model"]
         said = text_in(the_app, panel)
-        assert said.count("Qwen4-35B-A3B") == 1
+        assert said.count("Local-4-35B-A3B") == 1
         assert said.count(QWEN) == 1
         flat = _flat(said)
         for head in ("Tasks", "Tokens", "Spent", "Saved"):
             assert head in flat
         assert f"{QWEN} 200 6.8k $0.00 $2.25" in flat
-        assert "Qwen4-35B-A3B 100 3.4k $0.00* $0.75*" in flat
+        assert "Local-4-35B-A3B 100 3.4k $0.00* $0.75*" in flat
         assert "measured" not in flat.split("* ")[0]
         assert "* counts only the tasks whose cost was measured." in flat
         table = the_app.screen.query_one("#usage-models").region
