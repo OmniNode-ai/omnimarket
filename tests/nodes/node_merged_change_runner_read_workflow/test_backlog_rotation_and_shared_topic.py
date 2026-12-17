@@ -3,6 +3,7 @@
 """The backlog slice rotates by least recent reading, and a shared schedule topic is not a node's own run (OMN-25484)."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -48,7 +49,7 @@ def test_fifty_earlier_merges_without_readers_do_not_starve_the_later_ones():
         as_of = T0 + timedelta(days=1, hours=window)
         lines = backlog_lines(
             cfg,
-            None,  # type: ignore[arg-type]
+            Path("."),
             BOUNDARY,
             as_of,
             rows=rows,
