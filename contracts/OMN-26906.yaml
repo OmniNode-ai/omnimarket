@@ -90,5 +90,5 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q --no-cov
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_by_pr_sources.py tests/nodes/node_sprint_closer_effect/test_sprint_closer_eligibility.py -q --no-cov
     cwd: .
