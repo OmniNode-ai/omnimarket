@@ -44,3 +44,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27655 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_closeout_orchestrator/test_summary_length_cap.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27655-tui-pilot-nine-groups"
+    description: >-
+      The TUI Pilot job runs nine groups, not three, so one pilot process is about a third as long (the two red
+      groups read on one pull request ran 1,182 and 1,638 s; each failed different wall-clock tests and passed the
+      rest). The new test fails at the merge base, where the job has three groups.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_tui_pilot_split_omn27617.py -k \"short_enough or matrix_runs_every\" -q --no-cov -p no:randomly"
+        cwd: "."

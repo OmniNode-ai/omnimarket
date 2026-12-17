@@ -116,60 +116,52 @@ class LaneQueueInputError(Exception):
     """An input of the pass could not be read; the text names the source."""
 
 
-def refusal_appender(
-    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+def _status_appender(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+    row_of: Callable[[str, str, str, datetime], str],
+    kind: str,
+    what: str,
 ) -> Callable[[str, str, str], None]:
-    """Append one STATUS row for a line that ended refused, through the append command the step environment carries.
-
-    A row the ledger cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry.
-    """
+    """Append one STATUS row (``row_of``) through the append command the step environment carries; a row the ledger
+    cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry."""
     route = config["ledger_append"]
     command = shlex.split(environ.get(str(route["command_env"]), ""))
     host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
 
-    def append(lane: str, ticket: str, reason: str) -> None:
+    def append(lane: str, ticket: str, detail: str) -> None:
+        lost = f"lane-queue LEDGER-ROW-LOST {lane} {what}"
         if not command:
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} refused: {route['command_env']} is not set\n"
-            )
+            sys.stderr.write(f"{lost}: {route['command_env']} is not set\n")
             return
-        row = refusal_status_row(lane, ticket, reason, now())
-        outcome = CommandLedgerAppender(
+        row = row_of(lane, ticket, detail, now())
+        result = CommandLedgerAppender(
             command, str(route["lane"]), host, int(route["timeout_seconds"])
-        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-refused:{row}")))
-        if outcome.status not in ("accepted", "duplicate"):
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} refused: append {outcome.status}: {outcome.message}\n"
-            )
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:{kind}:{row}")))
+        if result.status not in ("accepted", "duplicate"):
+            sys.stderr.write(f"{lost}: append {result.status}: {result.message}\n")
 
     return append
+
+
+def refusal_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row for a line that ended refused."""
+    return _status_appender(
+        config, environ, now, refusal_status_row, "queue-refused", "refused"
+    )
 
 
 def ended_appender(
     config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
 ) -> Callable[[str, str, str], None]:
-    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended unfinished a second time, through the same
-    append command as a refused line; a row the ledger cannot take is named on stderr and never undoes the settled line."""
-    route = config["ledger_append"]
-    command = shlex.split(environ.get(str(route["command_env"]), ""))
-    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
-
-    def append(lane: str, ticket: str, outcome: str) -> None:
-        if not command:
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: {route['command_env']} is not set\n"
-            )
-            return
-        row = ended_status_row(lane, ticket, outcome, now())
-        result = CommandLedgerAppender(
-            command, str(route["lane"]), host, int(route["timeout_seconds"])
-        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-ended:{row}")))
-        if result.status not in ("accepted", "duplicate"):
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: append {result.status}: {result.message}\n"
-            )
-
-    return append
+    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended with no re-send: unfinished a second
+    time, or an analysis line that ended on its first TERMINAL."""
+    return _status_appender(
+        config, environ, now, ended_status_row, "queue-ended", "ended"
+    )
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
