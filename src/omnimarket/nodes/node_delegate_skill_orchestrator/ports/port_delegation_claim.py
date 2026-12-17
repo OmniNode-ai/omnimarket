@@ -339,11 +339,15 @@ class DelegationClaimPort:
                 reap_context.model_dump_json(),
                 mine,
             )
-        rows = self._insert_only(str(delivery_id), str(correlation_id), "", mine)
+        # OMN-27775: the verdict token is per attempt, not a bare instant. Two
+        # in-flight deliveries that read the same clock tick would otherwise
+        # both see their own value come back and both dispatch.
+        token = f"{mine}#{uuid4().hex}"
+        rows = self._insert_only(str(delivery_id), str(correlation_id), "", token)
         if not rows:
             return ModelDelegationClaimOutcome(won=False)
         row = rows[0]
-        if str(row.get(_CLAIMED_AT_COLUMN, "")) == mine:
+        if str(row.get(_CLAIMED_AT_COLUMN, "")) == token:
             return ModelDelegationClaimOutcome(won=True)
         raw = row.get("terminal_json")
         if not raw:
