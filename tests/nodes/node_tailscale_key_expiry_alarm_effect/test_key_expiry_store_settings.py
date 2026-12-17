@@ -41,7 +41,7 @@ pytestmark = pytest.mark.unit
 
 NOW = datetime(2026, 11, 19, 13, tzinfo=UTC)
 NODES = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
-KEYS = {"owner", "channel_library", "host_aliases"}
+KEYS = {"owner", "channel_library", "host_aliases", "watching_host"}
 
 
 def _document(*peers: tuple[str, str, str | None]) -> dict[str, Any]:
@@ -156,3 +156,16 @@ def test_alarm_is_delivered_through_the_alarm_delivery_node(tmp_path: Path) -> N
     assert "owner=pool-owner" in request.alarms[0].detail
     (row,) = (tmp_path / "alarms").glob("*.json")
     assert json.loads(row.read_text())["message_ref"] == "1795093200.000001"
+
+
+def test_store_document_may_hold_the_watching_host() -> None:
+    from omnimarket.models.overlay_documents.model_key_expiry_alarm_overlay import (
+        ModelKeyExpiryAlarmOverlay,
+    )
+
+    assert (
+        ModelKeyExpiryAlarmOverlay.model_validate(
+            {"schema_version": 1, "watching_host": "lab-watcher"}
+        ).watching_host
+        == "lab-watcher"
+    )
