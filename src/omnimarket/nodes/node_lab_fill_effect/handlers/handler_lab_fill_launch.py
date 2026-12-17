@@ -33,6 +33,7 @@ from ..models import (
     ModelLabFillLaunchRequest,
     ModelLabFillLaunchResult,
 )
+from ..models.model_lab_fill_mac_step import ModelLabFillMacStepRequest
 from ..models.model_lab_fill_send_gate import (
     EnumLabFillSendVerdict,
     ModelLabFillSendGateRequest,
@@ -45,9 +46,14 @@ from ..protocols import (
     ProtocolLabFillLaneLauncher,
     ProtocolLabFillLiveChecks,
     ProtocolLabFillMergedWork,
+    ProtocolLabFillStatusAppender,
 )
 from .handler_lab_fill_send_gate import HandlerLabFillSendGate
 from .helpers_lab_fill_effect import default_clock, iso_utc
+from .helpers_lab_fill_mac_step import (
+    UNWIRED_LEDGER_APPENDER,
+    record_mac_step,
+)
 
 APPROVED_KINDS = ("process-fix", "partial-node", "wiring")
 _DELEGATION_MARK = "3a.9 Delegation"
@@ -100,6 +106,16 @@ def runner_args(
         args += priority_class_args(ticket_text)
     args.append("--detach")
     return args
+
+
+def _step_id(request: ModelLabFillLaunchRequest) -> str:
+    """The queue id a Mac step is written under: the dispatch item's id, else its approved row, else its lane."""
+    raw = (
+        request.queue_id
+        or (request.launch.approved_row.id if request.launch.approved_row else "")
+        or request.launch.lane
+    )
+    return re.sub(r"[^A-Za-z0-9_.:-]", "-", raw).lstrip("-.:_") or request.launch.lane
 
 
 def resolve_approved_row(
@@ -156,6 +172,7 @@ class HandlerLabFillLaunch:
         runner: ProtocolLabFillLaneLauncher | None = None,
         clock: ProtocolLabFillClock | None = None,
         merged: ProtocolLabFillMergedWork | None = None,
+        appender: ProtocolLabFillStatusAppender = UNWIRED_LEDGER_APPENDER,
     ) -> None:
         from ..protocols.local_lab_fill_adapters import (
             LocalApprovedWork,
@@ -172,6 +189,8 @@ class HandlerLabFillLaunch:
         self._blocks = blocks if blocks is not None else LocalBriefBlocks()
         self._runner = runner if runner is not None else LocalLaneLauncher()
         self._clock = default_clock(clock)
+        # The ledger appender the mac-step row goes through: the one the status handler uses.
+        self._appender = appender
 
     def handle(self, request: ModelLabFillLaunchRequest) -> ModelLabFillLaunchResult:
         started = self._clock.now_epoch_s()
@@ -187,6 +206,7 @@ class HandlerLabFillLaunch:
             elapsed_s: int | None = None,
             routed_to: str = "",
             merged_prs: tuple[str, ...] = (),
+            mac_step: str = "",
         ) -> ModelLabFillLaunchResult:
             return ModelLabFillLaunchResult(
                 lane=launch.lane,
@@ -202,6 +222,7 @@ class HandlerLabFillLaunch:
                 ),
                 routed_to=routed_to,
                 merged_prs=merged_prs,
+                mac_step=mac_step,
             )
 
         if refusal := lane_model_refusal(launch.engine):
@@ -288,12 +309,32 @@ class HandlerLabFillLaunch:
             )
         )
         if gate.verdict is not EnumLabFillSendVerdict.SEND:
+            mac_step = ""
+            if gate.verdict is EnumLabFillSendVerdict.MAC_BOUND:
+                # The step would stay free text and read DROPPED; write it as a typed row the open-step reader sees.
+                mac_step = record_mac_step(
+                    ModelLabFillMacStepRequest(
+                        step_id=_step_id(request),
+                        lane=launch.lane,
+                        ticket=launch.ticket,
+                        repo=launch.repo or "",
+                        terms=gate.mac_terms,
+                        brief=brief,
+                    ),
+                    self._appender,
+                    self._clock,
+                    timeout_s=max(
+                        float(request.min_lane_s),
+                        slice_s - (self._clock.now_epoch_s() - started),
+                    ),
+                ).outcome
             return result(
                 detached=False,
                 skipped=gate.verdict.value,
                 detail=gate.detail[:300],
                 routed_to=gate.routed_to,
                 merged_prs=gate.merged_prs,
+                mac_step=mac_step,
             )
         if gate.host and gate.host != launch.host:
             launch = launch.model_copy(update={"host": gate.host, "placement": None})

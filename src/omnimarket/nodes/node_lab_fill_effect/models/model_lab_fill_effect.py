@@ -129,6 +129,8 @@ class ModelLabFillLaunchRequest(BaseModel):
     frozen_repos: Mapping[str, str] = Field(
         default_factory=lambda: dict(DEFAULT_FROZEN_REPOS)
     )
+    # OMN-19998: the dispatch item's queue id; a Mac-bound refusal writes one mac-step row under it.
+    queue_id: str = ""
 
 
 class ModelLabFillLaunchResult(BaseModel):
@@ -146,6 +148,8 @@ class ModelLabFillLaunchResult(BaseModel):
     # OMN-23277: the node that owns a merged ticket's close-out, and the merged pull requests that sent it there.
     routed_to: str = ""
     merged_prs: tuple[str, ...] = ()
+    # OMN-19998: for a Mac-bound refusal, how the typed mac-step row fared (appended, duplicate, error, ...).
+    mac_step: str = ""
 
 
 class ModelLabFillReceiptLane(BaseModel):

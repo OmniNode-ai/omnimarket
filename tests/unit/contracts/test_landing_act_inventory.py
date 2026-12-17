@@ -127,6 +127,21 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
         assert row["recorded"] == expected, row["kind"]
 
 
+QUEUE_ROWS = {
+    "queue_jump": "node_pr_landing_queue_plan_compute",
+    "red_base_dequeue": "node_pr_landing_queue_plan_compute",
+    "green_requeue": "node_landing_green_requeue_compute",
+}
+
+
+def test_landing_act_inventory_queue_rows_are_ported_with_their_node() -> None:
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind, node in QUEUE_ROWS.items():
+        assert rows[kind]["status"] == "ported", kind
+        assert node in rows[kind]["nodes"], kind
+        assert (NODES / node).is_dir(), node
+
+
 GHOPS_KINDS = (
     "close_superseded",
     "cancelled_rerun",

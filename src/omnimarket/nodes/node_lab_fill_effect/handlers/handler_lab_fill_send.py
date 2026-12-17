@@ -12,13 +12,18 @@ from omnimarket.nodes.node_lab_fill_plan_compute.handlers.handler_lab_fill_lane_
 from ..models import ModelLabFillLaunchRequest, ModelLabFillLaunchResult
 from ..models.model_lab_fill_send import ModelLabFillSendRequest
 from .handler_lab_fill_launch import HandlerLabFillLaunch
+from .helpers_lab_fill_mac_step import appender_or_unwired
 
 
 class HandlerLabFillSend:
     """The whole send step; the launch handler holds the gate, the brief rules and the runner."""
 
     def __init__(self, launch: HandlerLabFillLaunch | None = None) -> None:
-        self._launch = launch if launch is not None else HandlerLabFillLaunch()
+        self._launch = (
+            launch
+            if launch is not None
+            else HandlerLabFillLaunch(appender=appender_or_unwired())
+        )
 
     def handle(self, request: ModelLabFillSendRequest) -> ModelLabFillLaunchResult:
         render = ModelLabFillLaneRenderRequest.model_validate(request.render)
@@ -40,5 +45,6 @@ class HandlerLabFillSend:
                 needs_hosts=request.needs_hosts,
                 host_reach=request.host_reach,
                 frozen_repos=request.frozen_repos,
+                queue_id=render.item.id or "",
             )
         )

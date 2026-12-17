@@ -92,3 +92,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_reader_concurrency.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27462-keyed-read-own-lane"
+    description: >-
+      A keyed read (a rows read naming a ticket, pr or lane and cut to a limit, or a latest-state read) is sent to
+      the point lane by command_topic_for_request and never queues behind window scans on the window topic; a scan
+      stays on the window lane. It binds AC2 for the lane-keyed read path only; AC4 is read on the lab after the deploy.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_keyed_read_lane_omn27462.py -q --no-cov"
+        cwd: "."
