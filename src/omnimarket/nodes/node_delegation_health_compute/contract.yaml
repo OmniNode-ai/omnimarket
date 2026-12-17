@@ -61,6 +61,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.delegation-health-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.delegation-health-requested.v1
+  on_demand:
+    command: uv run onex node node_delegation_health_compute --input <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.delegation-health-requested.v1

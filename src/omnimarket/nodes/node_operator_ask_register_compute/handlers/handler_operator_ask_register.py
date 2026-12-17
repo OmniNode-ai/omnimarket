@@ -1,0 +1,188 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Operator ask register (OMN-27725): one action per person-held row.
+
+Pure: reads no file, runs no process, has no clock (the caller supplies ``now`` and the ledger rows).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from omnimarket.nodes.node_operator_ask_register_compute.models.model_operator_ask_register import (
+    ModelOperatorAskAction,
+    ModelOperatorAskRegisterRequest,
+    ModelOperatorAskRegisterResult,
+    ModelOperatorAskRow,
+    ModelOperatorLedgerRow,
+)
+
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+OPERATOR = "operator"
+ANSWER_TYPES = frozenset({"RULING", "OPERATOR-CONSENT"})
+
+
+def _at(stamp: str) -> datetime:
+    return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+
+
+def _fmt(moment: datetime) -> str:
+    return moment.strftime(_STAMP)
+
+
+def _is_ask(entry: ModelOperatorLedgerRow) -> bool:
+    return entry.type == "MSG" and entry.to == OPERATOR and bool(entry.question)
+
+
+def _latest_ask(
+    row: ModelOperatorAskRow, ledger: list[ModelOperatorLedgerRow]
+) -> ModelOperatorLedgerRow | None:
+    asks = [
+        e
+        for e in ledger
+        if _is_ask(e)
+        and (e.id == row.last_ask_id if row.last_ask_id else e.row_id == row.row_id)
+    ]
+    return max(asks, key=lambda e: e.ts) if asks else None
+
+
+def _question(row: ModelOperatorAskRow) -> str:
+    return (
+        f"Row {row.row_id} ({row.subject}) waits on you: "
+        f"do you approve running `{row.command}`, or rule otherwise?"
+    )
+
+
+def _ask(
+    row: ModelOperatorAskRow,
+    now: datetime,
+    hours: int,
+    action: Literal["ASK", "RE_ASK"],
+    age: int = 0,
+) -> ModelOperatorAskAction:
+    return ModelOperatorAskAction(
+        row_id=row.row_id,
+        action=action,
+        addressee=OPERATOR,
+        question=_question(row),
+        command=row.command,
+        asked_at=_fmt(now),
+        due_at=_fmt(now + timedelta(hours=hours)),
+        age_seconds=age,
+    )
+
+
+def _standing(
+    row: ModelOperatorAskRow,
+    ledger: list[ModelOperatorLedgerRow],
+    before: datetime,
+) -> ModelOperatorLedgerRow | None:
+    found = [
+        e
+        for e in ledger
+        if e.type in ANSWER_TYPES
+        and row.ticket
+        and e.ticket == row.ticket
+        and _at(e.ts) <= before
+    ]
+    return max(found, key=lambda e: e.ts) if found else None
+
+
+def _standing_action(
+    row: ModelOperatorAskRow, ruling: ModelOperatorLedgerRow
+) -> ModelOperatorAskAction:
+    if ruling.parks:
+        return ModelOperatorAskAction(
+            row_id=row.row_id,
+            action="PARKED",
+            cites=ruling.ts,
+            detail=f"{ruling.type} {ruling.ts}: {ruling.text}".strip(),
+        )
+    return ModelOperatorAskAction(
+        row_id=row.row_id,
+        action="DERIVED",
+        cites=ruling.ts,
+        detail=f"{ruling.type} {ruling.ts} answers it: {ruling.text}".strip(),
+    )
+
+
+class HandlerOperatorAskRegister:
+    """Maps person-held rows and the ledger's ask and answer rows to one action per row."""
+
+    def handle(
+        self, request: ModelOperatorAskRegisterRequest
+    ) -> ModelOperatorAskRegisterResult:
+        now = _at(request.now)
+        hours = request.reask_hours
+        actions = [self._one(row, request, now, hours) for row in request.rows]
+        return ModelOperatorAskRegisterResult(actions=actions)
+
+    def _one(
+        self,
+        row: ModelOperatorAskRow,
+        request: ModelOperatorAskRegisterRequest,
+        now: datetime,
+        hours: int,
+    ) -> ModelOperatorAskAction:
+        if row.step_done:
+            return ModelOperatorAskAction(
+                row_id=row.row_id, action="CLOSE", detail="the step is done"
+            )
+        if row.step in ("collaborator", "cloud_owner"):
+            return ModelOperatorAskAction(
+                row_id=row.row_id,
+                action="ROUTE_OTHER",
+                addressee=row.owner,
+                command=row.command,
+                question=f"Row {row.row_id} ({row.subject}) is your step: {row.command}",
+            )
+        if row.step in ("ticketing_write", "lab_doable"):
+            return ModelOperatorAskAction(
+                row_id=row.row_id,
+                action="WORKER",
+                command=row.command,
+                detail="no person needed: place a line",
+            )
+        ledger = request.ledger
+        ask = _latest_ask(row, ledger)
+        if ask is None:
+            ruling = _standing(row, ledger, now)
+            if ruling is not None:
+                return _standing_action(row, ruling)
+            return _ask(row, now, hours, "ASK")
+        asked_at = _at(ask.ts)
+        for entry in ledger:
+            answered = (entry.type == "ACK" and entry.re == ask.id) or (
+                entry.type in ANSWER_TYPES
+                and row.ticket
+                and entry.ticket == row.ticket
+                and _at(entry.ts) > asked_at
+            )
+            if answered:
+                return ModelOperatorAskAction(
+                    row_id=row.row_id,
+                    action="CLOSE",
+                    cites=entry.ts,
+                    asked_at=ask.ts,
+                    detail=f"{entry.type} {entry.ts} answers ask {ask.id}",
+                )
+        ruling = _standing(row, ledger, asked_at)
+        if ruling is not None:
+            return _standing_action(row, ruling)
+        due = asked_at + timedelta(hours=hours)
+        age = int((now - asked_at).total_seconds())
+        if now < due:
+            return ModelOperatorAskAction(
+                row_id=row.row_id,
+                action="WAITING",
+                addressee=OPERATOR,
+                asked_at=ask.ts,
+                due_at=_fmt(due),
+                age_seconds=age,
+                detail=f"asked {ask.id}; re-ask at {_fmt(due)}",
+            )
+        return _ask(row, now, hours, "RE_ASK", age)
+
+
+__all__ = ["HandlerOperatorAskRegister"]
