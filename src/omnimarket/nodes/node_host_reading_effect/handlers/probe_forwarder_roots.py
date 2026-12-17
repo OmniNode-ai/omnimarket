@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from omnimarket.handlers.reading_text import reason_token
 from omnimarket.models.model_host_reading import EnumHostProbe, ModelProbeReading
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
-from omnimarket.nodes.node_runtime_bus_forward_effect.models.model_workspace_roots import (
+from omnimarket.models.model_workspace_roots import (
     OMNI_HOME_ENV,
     OMNIBASE_PATH_ENV,
     WORKSPACE_CONFIG_ROOT_ENV,
