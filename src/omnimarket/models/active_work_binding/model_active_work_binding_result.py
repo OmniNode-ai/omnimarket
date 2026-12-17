@@ -27,6 +27,7 @@ class ModelActiveWorkBindingResult(BaseModel):
 
     unbound: tuple[ModelUnboundRow, ...] = ()
     bound: tuple[ModelBoundRow, ...] = ()
+    terminal_failure_cause: str | None = None
 
     @property
     def exit_code(self) -> int:

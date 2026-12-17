@@ -140,7 +140,7 @@ def test_exit_code_lists_rows(tmp_path: Path) -> None:
         [
             sys.executable,
             "-m",
-            "omnimarket.nodes.node_active_work_binding_compute",
+            "omnimarket.nodes.node_active_work_binding_compute.runtime_active_work_binding",
             "--tracker",
             str(tracker),
             "--claims",
@@ -181,7 +181,7 @@ def test_exit_code_lists_rows(tmp_path: Path) -> None:
         [
             sys.executable,
             "-m",
-            "omnimarket.nodes.node_active_work_binding_compute",
+            "omnimarket.nodes.node_active_work_binding_compute.runtime_active_work_binding",
             "--tracker",
             str(tracker_bound),
             "--claims",
@@ -196,3 +196,23 @@ def test_exit_code_lists_rows(tmp_path: Path) -> None:
     )
     assert result2.returncode == 0
     assert result2.stdout.strip() == ""
+
+
+def test_terminal_topics_declared_in_contract() -> None:
+    """The contract's success and failure terminals are the ones the runtime publishes."""
+    import yaml
+
+    contract_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_active_work_binding_compute/contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    terminals = contract["runtime_dispatch"]["terminal_events"]
+    assert (
+        terminals["success"]
+        == "onex.evt.omnimarket.active-work-binding-check-completed.v1"
+    )
+    assert (
+        terminals["failure"]
+        == "onex.evt.omnimarket.active-work-binding-check-failed.v1"
+    )

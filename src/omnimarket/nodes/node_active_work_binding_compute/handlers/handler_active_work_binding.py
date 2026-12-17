@@ -81,7 +81,13 @@ class HandlerActiveWorkBinding:
         unbound: list[ModelUnboundRow] = []
         bound: list[ModelBoundRow] = []
         for row in request.rows:
-            reason = self._binding(row, request)
+            try:
+                reason = self._binding(row, request)
+            except (ValueError, KeyError) as exc:
+                # The failure terminal publishes a result that carries a cause.
+                return ModelActiveWorkBindingResult(
+                    terminal_failure_cause=f"row {row.row_id}: {exc}"
+                )
             if reason is None:
                 unbound.append(
                     ModelUnboundRow(
