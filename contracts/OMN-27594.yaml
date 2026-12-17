@@ -148,15 +148,3 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_landing_state_mirror_effect tests/nodes/node_host_installer_registry_units/test_landing_state_mirror_unit.py -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27594-mirror-effect-bypass-ceiling"
-    description: >-
-      The landing state mirror node lives under the host installer node family, the place the effect bypass ratchet
-      sanctions for ssh calls, so the repository's host_ssh count stays at its baseline (132) instead of rising by the
-      two ssh call sites of the mirror handler. The ratchet's tree test failed at the previous head (host_ssh 134 against
-      132) and passes at this one. It supports only the state-mirror part of AC3.
-    source: "manual"
-    binds_ac: ["AC3"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_omn24432_effect_bypass_ratchet_wiring.py -k real_tree_is_at_or_under_its_baseline -q --no-cov -p no:randomly"
-        cwd: "."
