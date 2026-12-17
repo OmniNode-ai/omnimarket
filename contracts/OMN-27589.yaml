@@ -48,11 +48,12 @@ dod_evidence:
     description: >-
       The known-bad sample (a namespace on an older build than the newest registry tag) is refused with a roll and a
       staleness alarm, and the known-good sample (a namespace on the newest build) is admitted with neither. A required
-      CI job and a pre-commit hook run them. The age limit in the samples is a request field, not a hard-coded value.
+      CI job and a pre-commit hook run them; the wiring test fails at the merge base, where neither exists. The age limit
+      in the samples is a request field, not a hard-coded value.
     source: "manual"
     binds_ac: ["AC4"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/ci/test_lab_rollout_samples.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/ci/test_lab_rollout_samples.py tests/ci/test_lab_rollout_samples_wired.py -q --no-cov -p no:randomly"
         cwd: "."
