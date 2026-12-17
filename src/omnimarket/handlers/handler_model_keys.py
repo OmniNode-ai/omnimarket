@@ -109,7 +109,7 @@ class LastUsableModelRefusedError(ModelKeyRefusedError):
 LOCAL_HOW = (
     "A Local Provider is any server that speaks the OpenAI API, on this computer, "
     "your network or your tailnet. Add it by its endpoint address: onex models add "
-    "local --url <endpoint address> --model <name>. A Local Provider takes no key; "
+    "local --url <address> --model <name>. A Local Provider takes no key; "
     "a server that needs one is added as openai_compatible. "
     "ONEX never installs a server or downloads models."
 )

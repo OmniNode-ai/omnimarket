@@ -108,7 +108,7 @@ def test_onex_models_add_help_leaves_hopscotch_out() -> None:
     )
     assert shown.returncode == 0, shown.stderr
     said = " ".join(shown.stdout.split())
-    providers = re.search(r"PROVIDER is ([a-z_, -]+? or local):", said)
+    providers = re.search(r"PROVIDER is ([a-z_, -]+? or openai_compatible):", said)
     assert providers is not None, shown.stdout
     named = re.split(r",\s*|\s+or\s+", providers.group(1))
     assert "openai" in named  # the control: the list was read
@@ -345,7 +345,10 @@ def test_config_offers_hopscotch_before_local() -> None:
     assert "hopscotch" in names
     declared = {entry.provider for entry in cli_tui.setup_provider_traits().picker}
     assert names.index("hopscotch") < names.index("local")
-    assert [name for name in names if name in declared][-1] == "local"
+    assert [name for name in names if name in declared][-2:] == [
+        "local",
+        "openai_compatible",
+    ]
     entry = next(e for e in offered if e.provider == "hopscotch")
     assert entry.label == "Hopscotch"
     assert "platform.hopscotchlabs.ai" in entry.hint
