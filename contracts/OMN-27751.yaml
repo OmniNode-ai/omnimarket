@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27751"
 title: "The silent-failure alarm raises each lab-wide condition from one host, keeps one episode at its edge, records a job-exit episode before it dispatches and stamps each class with a ticket a lane can claim"
-summary: "Binds AC1 to AC4: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, no umbrella ticket stamped. AC5 is carried by the handler DI ratchet CI job and the diff stat in the pull request body, and AC6 (the lab run on two hosts and the Mac) is not claimed here."
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+summary: "Binds AC1 to AC5: one derived sender for lab-wide alarms, three healthy ticks to resolve, job-exit state written before dispatch, each alarm class and job stamped with the open ticket that owns it (a job with no map entry names none), and the handler shorter than at the merge base inside the DI ratchet ceiling. AC6 (the lab run on two hosts and the Mac) is integrated and is read after the merge, not claimed here."
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,12 +30,20 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn27751-one-sender-one-episode"
-    description: "Binds AC1 to AC4: the four tests, one per part, pass at the head and fail at the merge base."
+    description: "Binds AC1 to AC4: the tests, one group per part, pass at the head and fail at the merge base."
     source: "manual"
     binds_ac: ["AC1", "AC2", "AC3", "AC4"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27751-handler-di-baseline"
+    description: "Binds AC5: the alarm handler is shorter than the 1769 lines it had at the merge base and its handler DI ratchet count is at or below 23. The line test fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_silent_failure_alarm_handler_di_baseline_omn27751.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27751-deploy-probe"
     description: "Deploy probe: the alarm's sender helper at the checked-out commit carries the derived sender, which the merge base does not."

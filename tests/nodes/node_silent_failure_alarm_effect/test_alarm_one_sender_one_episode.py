@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 
 BOUND = 5
 OPEN_PRS = 12
-UMBRELLA_TICKETS = {"OMN-17427", "OMN-19998", "OMN-20655"}
+UMBRELLA_TICKETS = {"OMN-17427", "OMN-19998", "OMN-20655", "OMN-27751"}
 
 
 def _host(
@@ -254,3 +254,48 @@ def test_no_umbrella_ticket_drainer_class_names_its_owner() -> None:
     )
 
     assert handler_drainer_alarm.TICKET == "OMN-23976"
+
+
+def _job_rows(tmp_path: Path, label: str) -> list[str]:
+    tmp_path.mkdir(parents=True)
+    options = world(tmp_path).model_copy(
+        update={
+            "launchctl": str(_launchctl(tmp_path, label)),
+            "brief_dir": tmp_path / "briefs",
+            "dispatch_command": ("true",),
+        }
+    )
+    result = HandlerSilentFailureAlarm(options).handle(
+        ModelSilentFailureAlarmRequest(now=HOST_NOW, apply=False)
+    )
+    return [row for row in result.rows if "class=job-exit" in row]
+
+
+def test_no_umbrella_ticket_job_map_stamps_the_owner_of_each_job(
+    tmp_path: Path,
+) -> None:
+    """A mapped job stamps its owner; a job with no map entry names no ticket and says so."""
+    mapped = _job_rows(tmp_path / "mapped", "ai.omninode.landing-tick-orchestrator")
+    assert mapped, "the mapped job opened no episode"
+    assert all("ticket=OMN-26609" in row for row in mapped), mapped
+    unmapped = _job_rows(tmp_path / "unmapped", "ai.omninode.lab-alarm-broker-lag")
+    assert unmapped, "the unmapped job opened no episode"
+    for row in unmapped:
+        assert "owner=none" in row, row
+        assert "ticket=" not in row, row
+
+
+def test_no_umbrella_ticket_declared_maps_hold_no_umbrella() -> None:
+    """The alarm config's declared maps stamp the owners of the classes and jobs and no umbrella."""
+    from omnimarket.nodes.node_silent_failure_alarm_effect.models.model_silent_failure_alarm_options import (
+        ALARM_CLASS_TICKETS,
+        JOB_TICKETS,
+    )
+
+    assert ALARM_CLASS_TICKETS == {
+        "controller-merges": "OMN-26950",
+        "drainer-dead": "OMN-23976",
+    }
+    assert JOB_TICKETS == {"ai.omninode.landing-tick-orchestrator": "OMN-26609"}
+    stamped = set(ALARM_CLASS_TICKETS.values()) | set(JOB_TICKETS.values())
+    assert not (stamped & UMBRELLA_TICKETS)
