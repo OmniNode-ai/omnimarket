@@ -7,21 +7,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import shutil
 import stat
 import subprocess
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
-if (
-    __name__ == "__main__"
-    and "ONEX_INSTALLER_REEXEC" not in os.environ
-    and importlib.util.find_spec("omnimarket") is None
-):
-    uv = shutil.which("uv") or sys.exit("ERROR: uv is not on PATH; omnimarket needs it")
+if __name__ == "__main__" and find_spec("omnimarket") is None:
+    uv = None if "ONEX_INSTALLER_REEXEC" in os.environ else shutil.which("uv")
+    uv = uv or sys.exit("ERROR: omnimarket is not importable and uv cannot run it")
     argv = [uv, "run", "--frozen", "python", __file__, *sys.argv[1:]]
     os.execve(uv, argv, {**os.environ, "ONEX_INSTALLER_REEXEC": "1"})
 from omnimarket.nodes.node_prepush_snapshot_prune_effect import cache_root, prune_cache
@@ -188,16 +185,13 @@ def install(*, cwd: Path) -> Path:
     path = common_hook_path(cwd=root)
     if not _replaceable(path, root):
         raise HookInstallError(f"refusing to replace unknown common hook {path}")
-    adapter_path = path.with_name(ADAPTER_NAME)
-    if adapter_path.exists() and (
-        adapter_path.is_symlink()
-        or ADAPTER_MARKER not in adapter_path.read_text(errors="replace")
+    dest = path.with_name(ADAPTER_NAME)
+    if dest.exists() and (
+        dest.is_symlink() or ADAPTER_MARKER not in dest.read_text(errors="replace")
     ):
-        raise HookInstallError(
-            f"refusing to replace unknown snapshot adapter {adapter_path}"
-        )
+        raise HookInstallError(f"refusing to replace unknown snapshot adapter {dest}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(adapter_path, ADAPTER_SOURCE.read_bytes(), 0o755)
+    _atomic_write(dest, ADAPTER_SOURCE.read_bytes(), 0o755)
     _atomic_write(path, BOOTSTRAP.encode(), 0o755)
     return path
 
