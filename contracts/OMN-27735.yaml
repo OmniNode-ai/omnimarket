@@ -34,3 +34,20 @@ dod_evidence:
       - check_type: test_passes
         check_value: "uv run --frozen pytest tests/unit/delegation/test_port_gate_record.py -q --no-cov -k emit_identity"
         cwd: "."
+  - id: "dod-omn27735-integration-proof"
+    description: >-
+      Run the real publisher, request validation, registry and temporary outbox at the pushed
+      revision on a lab host. The recording transport captures the result without a live broker.
+      The lab receipt identifies the revision and host for AC3.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27735 --kind test --timeout 540 --
+          env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q --no-cov --color=no -m "not kafka"
+          tests/unit/delegation/test_port_gate_record.py tests/unit/delegation/test_port_gate_record_consumer.py
+          tests/unit/nodes/node_event_emit_effect/test_topic_resolver.py
+          tests/unit/nodes/node_event_emit_effect/test_contract_compliance.py
+        cwd: "."
