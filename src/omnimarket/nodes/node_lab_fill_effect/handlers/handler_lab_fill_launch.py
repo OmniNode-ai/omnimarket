@@ -17,6 +17,7 @@ from pathlib import Path
 from omnimarket.handlers.handler_internal_release_path_guard import (
     HandlerInternalReleasePathGuard,
 )
+from omnimarket.handlers.rules_lab_fill_closer import cleared_prs
 from omnimarket.models.lab_fill import ModelLabFillApprovedRow, ModelLabFillLaunch
 from omnimarket.models.model_internal_release_path_guard import (
     ModelInternalReleasePathGuardRequest,
@@ -269,6 +270,20 @@ class HandlerLabFillLaunch:
                 self._merged.merged_prs(launch.ticket, request.watcher_state_path)
             )
             built = tuple(self._merged.built_reports(launch.ticket))
+            terminals = tuple(self._merged.terminal_rows(launch.ticket))
+            hook_ids: tuple[str, ...] = ()
+            merged_at: Mapping[str, str] = {}
+            # The repo's hooks and the cleared PRs' merge times are read only for a ticket whose newest TERMINAL is blocked.
+            if launch.repo and any(
+                t.at == max(r.at for r in terminals) and t.outcome == "blocked"
+                for t in terminals
+            ):
+                hook_ids = tuple(self._merged.repo_hook_ids(launch.repo))
+                named = cleared_prs(brief)
+                if named:
+                    merged_at = self._merged.merged_at(
+                        named, request.watcher_state_path
+                    )
         except LabFillPortError as exc:
             # An unread merge state is not a clear one: a lane sent blind may redo merged work.
             return result(
@@ -286,6 +301,11 @@ class HandlerLabFillLaunch:
                 fact_hosts=request.fact_hosts,
                 needs_hosts=request.needs_hosts,
                 host_reach=request.host_reach,
+                repo=launch.repo or "",
+                frozen_repos=request.frozen_repos,
+                terminal_rows=terminals,
+                repo_hook_ids=hook_ids,
+                merged_at=merged_at,
             )
         )
         if gate.verdict is not EnumLabFillSendVerdict.SEND:

@@ -1052,6 +1052,9 @@ _CI_YML_STRUCTURALLY_COVERED_KEYS: frozenset[str] = frozenset(
         # on a docs-only PR, and the L3 default-deny sweep fails CI Summary on a failed or
         # cancelled leg; naming the legs in a gate tuple changes the bytes the recorded-head replay pins.
         "tui-pilot",
+        # OMN-27589: the lab rollout samples. A failed job is caught by the L3 default-deny sweep; naming it
+        # in a gate tuple changes the bytes the recorded-head replay pins.
+        "lab-rollout-samples",
         # Overlay Main Load: unconditional, no skip path other than the fork
         # guard; covered by the L3 default-deny sweep, not individually named
         # (naming it in STRICT_GATE_JOBS changes the bytes the recorded-head
