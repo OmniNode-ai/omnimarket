@@ -37,6 +37,10 @@ env_dependencies:
     required: false
     default: ""
     description: "Number of the overlay-repo pull request that pairs with this push (read by the pre-push subcommand); empty names none"
+  OVERLAYS_PAIR_BRANCH:
+    required: false
+    default: ""
+    description: "A prepared branch of the named overlay-repo clone that pairs with a first push when no overlay-repo pull request exists yet (read by the pre-push subcommand); empty names none"
 
 descriptor:
   node_archetype: effect
