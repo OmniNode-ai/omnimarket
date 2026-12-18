@@ -317,13 +317,33 @@ class ProcessUvCache:
         return int(match.group(0))
 
     def prune(self, uv_binary: str, cache_dir: str, ci: bool, timeout_s: float) -> None:
+        # uv takes the cache lock shared for the whole life of every `uv run` and exclusive for a prune, so a prune waits
+        # until no uv process uses the cache. A lab host always has one (measured on a lab host 2026-12-18: two `uv run`
+        # processes held the lock shared), so the prune waited out uv's own 300 s lock timeout and failed every pass.
+        # The wait is bounded here and an in-use cache is a reading, not a failure; `--force` is never passed, because
+        # it removes entries a running install may be reading.
         env = {**os.environ, "UV_CACHE_DIR": cache_dir}
+        env["UV_LOCK_TIMEOUT"] = str(PRUNE_LOCK_WAIT_S)
         argv = [os.path.expanduser(uv_binary), "cache", "prune"]
         if ci:
             argv.append("--ci")
         proc = _run(argv, timeout_s=timeout_s, env=env)
         if proc.returncode != 0:
+            if _IN_USE.search(proc.stderr):
+                raise UvCacheInUseError(proc.stderr[-200:])
             raise OSError(proc.stderr[:200])
+
+
+#: How long a prune waits for the uv cache lock before it reads the cache as in use (seconds).
+PRUNE_LOCK_WAIT_S = 30
+#: What uv prints when it gave up waiting for the cache lock (uv 0.11 and 0.12).
+_IN_USE = re.compile(
+    r"Timeout \(\d+s\) when waiting for lock|Cache is currently in-use"
+)
+
+
+class UvCacheInUseError(OSError):
+    """``uv cache prune`` found the cache in use by another uv process and did not prune it."""
 
 
 class ScanIncompleteError(OSError):
