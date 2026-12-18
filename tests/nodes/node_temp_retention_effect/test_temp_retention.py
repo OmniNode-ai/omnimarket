@@ -874,13 +874,12 @@ def lock_host(root: Path, patterns: tuple[str, ...]) -> ModelTempRetentionHost:
     )
 
 
-def test_an_entry_holding_a_lock_file_is_kept_and_without_the_pattern_it_is_not(
+def test_a_top_level_lock_file_is_kept_and_without_the_pattern_it_is_not(
     tmp_path: Path,
 ) -> None:
     root = make_tmp(tmp_path)
-    entry = root / "job"
-    (entry / "state").mkdir(parents=True)
-    (entry / "state" / "build.lock").write_text("")
+    entry = root / "uv-setuptools-0123456789abcdef.lock"
+    entry.write_text("")
     age(entry, 72)
     kept = run_pass(
         lock_host(root, (r".*\.lock",)),
@@ -893,7 +892,7 @@ def test_an_entry_holding_a_lock_file_is_kept_and_without_the_pattern_it_is_not(
     assert entry.exists()
     assert kept.removed_count == 0
     assert kept.kept_count == 1
-    # The failing control: the same tree under a row with no lock pattern is removed.
+    # The failing control: the same file under a row with no lock pattern is removed.
     control = run_pass(
         lock_host(root, ()),
         bounds(),
@@ -904,6 +903,55 @@ def test_an_entry_holding_a_lock_file_is_kept_and_without_the_pattern_it_is_not(
     )
     assert not entry.exists()
     assert control.removed_count == 1
+
+
+def test_a_lock_named_file_deep_inside_an_old_entry_does_not_keep_it(
+    tmp_path: Path,
+) -> None:
+    """OMN-26097 (2026-12-18): 371 pytest-tmp folders of ended lanes held 11.6M inodes on the runs mount
+    because each held a repository copy whose uv.lock matched '.*\\.lock'. A name inside an entry is not a lock:
+    only the entry's own name, or a file a live process holds locked, keeps it."""
+    root = make_tmp(tmp_path)
+    entry = root / "pytest-tmp-rlane-q-ended-0001c-abc123.ctx"
+    repo = entry / "pytest-of-lane" / "pytest-0" / "repo"
+    repo.mkdir(parents=True)
+    (repo / "uv.lock").write_text("version = 1\n")
+    (entry / "build.lock").write_text("")
+    age(entry, 72)
+    report = run_pass(
+        lock_host(root, (r".*\.lock", r".*\.lck", "lock")),
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=nothing_held,
+        used_percent=used(10.0),
+    )
+    assert not entry.exists()
+    assert report.removed_count == 1
+    assert report.kept_count == 0
+
+
+def test_a_kernel_locked_lock_file_deep_inside_still_keeps_its_entry(
+    tmp_path: Path,
+) -> None:
+    root = make_tmp(tmp_path)
+    entry = root / "pytest-tmp-rlane-q-live-0002c-def456.ctx"
+    repo = entry / "repo"
+    repo.mkdir(parents=True)
+    held = repo / "uv.lock"
+    held.write_text("version = 1\n")
+    age(entry, 72)
+    info = held.lstat()
+
+    def locked() -> ProcessReferences:
+        return ProcessReferences(
+            directories=[], blobs=[], locks=frozenset({(info.st_dev, info.st_ino)})
+        )
+
+    kept = go(lock_host(root, (r".*\.lock",)), refs=locked)
+    assert entry.exists()
+    assert kept.removed_count == 0
+    assert kept.kept_count == 1
 
 
 def test_a_file_with_a_kernel_lock_keeps_its_entry(tmp_path: Path) -> None:
