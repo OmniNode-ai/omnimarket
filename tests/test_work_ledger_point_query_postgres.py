@@ -148,7 +148,6 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, str]]:
                 "0000_create_work_ledger.sql",
                 "0003_work_ledger_seq.sql",
                 "0013_work_ledger_seq_provisional.sql",
-                "0016_work_ledger_state_inbox_and_claim_indexes.sql",
             ):
                 cursor.execute(
                     (MIGRATIONS / name)
