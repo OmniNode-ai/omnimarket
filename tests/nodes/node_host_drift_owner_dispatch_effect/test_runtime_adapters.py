@@ -100,7 +100,7 @@ def _ledger(
                 "status": "ok",
             }
         else:
-            kind = request["kinds"][0] if request.get("kinds") else request.get("kind")  # type: ignore[index]
+            kind = request["kinds"][0] if request.get("kinds") else request.get("kind")
             answer = {
                 "rows": rows_by_kind.get(str(kind), []),
                 "error": None,
