@@ -71,7 +71,7 @@ _KEY_ProtocolMacStepRunHandler: type[Any] = ProtocolMacStepRunHandler
 EVIDENCE_FILE = "last-run.json"
 
 
-class SubprocessRunner:
+class SubprocessExecutor:
     """Runs an argv with no shell and reports the host's one-minute load per core."""
 
     def run(self, argv: tuple[str, ...], *, timeout_s: float) -> ModelMacStepRunOutcome:
@@ -156,7 +156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(json.dumps({"state": "UNREAD", "error": str(exc)}) + "\n")
         return 2
     handler = HandlerMacStepSurface(
-        asyncio.run(_container(appender, SubprocessRunner()))
+        asyncio.run(_container(appender, SubprocessExecutor()))
     )
     result = handler.handle(
         ModelMacStepSurfaceRequest(

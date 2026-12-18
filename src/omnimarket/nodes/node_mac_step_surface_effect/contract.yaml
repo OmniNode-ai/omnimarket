@@ -58,8 +58,8 @@ handler_routing:
         module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
     - operation: "run_open"
       handler:
-        name: "HandlerMacStepSurface"
-        module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
+        name: "HandlerMacStepRun"
+        module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_run"
 terminal_event: onex.evt.omnimarket.mac-step-surface-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
