@@ -208,6 +208,10 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.create-ticket-start.v1
+  external_trigger: A lane or the ticketing skill runs one ticket operation from the command line or the bus command topic.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_create_ticket --help
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

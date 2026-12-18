@@ -91,7 +91,7 @@ def test_fill_line_site_declared_from_pr_ticket_row_first_named_path_at_base() -
 
 def test_fill_line_site_declared_from_pr_line_passes_the_door() -> None:
     got = _decide("fix src/pkg/app.py", None)
-    assert _door(f"{got.line}\n{QUOTE}\nfix it") == ()
+    assert _door(f"{got.line}\n{QUOTE}\nproves: AC1\nfix it") == ()
 
 
 def test_fill_line_site_declared_from_pr_read_only_ticket_is_analysis() -> None:

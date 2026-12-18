@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeMacStepSurfaceEffect
+#
+# A finder writes a typed Mac step with a reason, and each open step is surfaced once (OMN-27737):
+#
+#   handle(ModelMacStepSurfaceRequest) -> ModelMacStepSurfaceResult
+#
+# record_step refuses a missing or unlisted reason (mac-login, mac-launchd, mac-only-data,
+# operator-decision) and appends one kind=mac-step STATUS row, a resend answering duplicate.
+# surface_open reads the open steps from the ledger rows through node_mac_step_compute and appends one
+# MSG to the orchestrator per open step no earlier surfacing MSG names. Ledger writes go through the
+# injected appender port; the command topic and the host unit give the node its callers.
+name: "node_mac_step_surface_effect"
+contract_name: "node_mac_step_surface_effect"
+node_name: "node_mac_step_surface_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Records a typed Mac step (kind=mac-step) with a reason from the closed list, refusing a missing or
+  unlisted reason and answering duplicate on a resent step id, and appends one MSG to the orchestrator
+  per open step carrying the step id and a stand-alone brief, never twice for the same step and never
+  for a step a CLAIM item=mac-step:<id> and its TERMINAL closed.
+input_model:
+  name: "ModelMacStepSurfaceRequest"
+  module: "omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface"
+  description: "The operation (record_step or surface_open) with the step or the recorded ledger rows."
+output_model:
+  name: "ModelMacStepSurfaceResult"
+  module: "omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface"
+  description: "The outcome and the ledger rows the operation sent."
+handler:
+  module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
+  class: "HandlerMacStepSurface"
+  input_model: "omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface.ModelMacStepSurfaceRequest"
+  output_model: "omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface.ModelMacStepSurfaceResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface:HandlerMacStepSurface"
+  handlers:
+    - operation: "record_step"
+      handler:
+        name: "HandlerMacStepSurface"
+        module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
+    - operation: "surface_open"
+      handler:
+        name: "HandlerMacStepSurface"
+        module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
+terminal_event: onex.evt.omnimarket.mac-step-surface-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
+  # A finder calls record_step with one `onex run-node` call; the host unit mac-step-surface runs surface_open once per tick,
+  # reading the ledger rows over the bus and appending one MSG per open step (the unit is declared in the host installer contract).
+  host_unit:
+    unit: mac-step-surface
+  terminal_events:
+    success: onex.evt.omnimarket.mac-step-surface-completed.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.mac-step-surface-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.mac-step-surface-completed.v1
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
+    producer: "onex run-node by a finder (record_step) and by the mac-step-surface host unit tick (surface_open), not a node contract"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mac-step-surface-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mac-step-surface-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mac-step-surface-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mac-step-surface-completed.v1, operation: DESCRIBE}
+externally_consumed_topics:
+  - onex.evt.omnimarket.mac-step-surface-completed.v1
+dependencies:
+  - name: ProtocolLabFillStatusAppender
+    dependency_type: protocol
+    description: Ledger appender port the handler resolves from the container.
+    required: true
+  - name: ProtocolLabFillClock
+    dependency_type: protocol
+    description: Clock port the handler resolves from the container.
+    required: true
+  - name: ProtocolMacStepJudge
+    dependency_type: protocol
+    description: Judge port the handler resolves from the container.
+    required: true
+runtime_profiles: [effects]
+descriptor:
+  node_archetype: effect
+  purity: side_effecting
+  runtime_profiles: [effects]
+  idempotent: true
+  timeout_ms: 60000
+metadata:
+  transport_type: kafka
+  description: "Typed Mac-step writer and once-only surfacer."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-17"
+  tags:
+    - effect
+    - mac-step
+    - ledger
