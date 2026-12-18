@@ -164,7 +164,7 @@ _REQUIRED_CONTEXTS_CACHE: dict[tuple[str, str], tuple[object, str, object, str]]
 
 # OMN-27905: the facts of a MERGED pull request (head, merge commit, merge time)
 # never change, so they are kept for the life of the process. Listing the merged
-# PRs of a ticket that 565 of them name reads each one through the gateway
+# PRs of a ticket that has 565 of them reads each one through the gateway
 # (0.96 s a read measured on the dev runtime); without this each dod-verify-start
 # record for that ticket re-read them all and ran into the 600 s dispatch
 # deadline, so the consumer group committed one record per 10 minutes. A listing
