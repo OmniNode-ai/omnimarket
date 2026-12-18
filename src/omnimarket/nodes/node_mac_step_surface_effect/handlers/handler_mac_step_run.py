@@ -20,6 +20,7 @@ import socket
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.models.mac_step.model_mac_step import ModelMacStep, ModelMacStepRequest
 from omnimarket.models.work_ledger_append import (
@@ -43,6 +44,9 @@ from ..models.model_mac_step_surface import (
 )
 from ..protocols import ProtocolMacStepJudge, ProtocolMacStepRunner
 
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
 __all__: list[str] = [
     "DECLARED_COMMANDS",
     "KICKSTART_LOAD_BAR",
@@ -50,6 +54,10 @@ __all__: list[str] = [
     "build_argv",
 ]
 
+_KEY_ProtocolLabFillStatusAppender: type[Any] = ProtocolLabFillStatusAppender
+_KEY_ProtocolLabFillClock: type[Any] = ProtocolLabFillClock
+_KEY_ProtocolMacStepJudge: type[Any] = ProtocolMacStepJudge
+_KEY_ProtocolMacStepRunner: type[Any] = ProtocolMacStepRunner
 RUN_LANE = "mac-step-run"
 _TAIL = 400
 _MAX_OPEN = 10_000
@@ -145,18 +153,36 @@ def _await(
 class HandlerMacStepRun:
     """Run the declared open steps through an injected runner and close each with its rows."""
 
-    def __init__(
-        self,
-        *,
-        appender: ProtocolLabFillStatusAppender,
-        clock: ProtocolLabFillClock,
-        judge: ProtocolMacStepJudge,
-        runner: ProtocolMacStepRunner,
-    ) -> None:
-        self._appender = appender
-        self._clock = clock
-        self._judge = judge
-        self._runner = runner
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    @property
+    def _appender(self) -> ProtocolLabFillStatusAppender:
+        service: ProtocolLabFillStatusAppender = self._container.get_service(
+            _KEY_ProtocolLabFillStatusAppender
+        )
+        return service
+
+    @property
+    def _clock(self) -> ProtocolLabFillClock:
+        service: ProtocolLabFillClock = self._container.get_service(
+            _KEY_ProtocolLabFillClock
+        )
+        return service
+
+    @property
+    def _judge(self) -> ProtocolMacStepJudge:
+        service: ProtocolMacStepJudge = self._container.get_service(
+            _KEY_ProtocolMacStepJudge
+        )
+        return service
+
+    @property
+    def _runner(self) -> ProtocolMacStepRunner:
+        service: ProtocolMacStepRunner = self._container.get_service(
+            _KEY_ProtocolMacStepRunner
+        )
+        return service
 
     def _append(
         self,

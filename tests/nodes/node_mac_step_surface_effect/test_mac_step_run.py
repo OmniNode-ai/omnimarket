@@ -38,6 +38,7 @@ from omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface
 from omnimarket.nodes.node_mac_step_surface_effect.protocols import (
     ProtocolMacStepJudge,
     ProtocolMacStepRunHandler,
+    ProtocolMacStepRunner,
 )
 
 pytestmark = pytest.mark.unit
@@ -102,6 +103,7 @@ _KEY_ProtocolLabFillStatusAppender: type[Any] = ProtocolLabFillStatusAppender
 _KEY_ProtocolLabFillClock: type[Any] = ProtocolLabFillClock
 _KEY_ProtocolMacStepJudge: type[Any] = ProtocolMacStepJudge
 _KEY_ProtocolMacStepRunHandler: type[Any] = ProtocolMacStepRunHandler
+_KEY_ProtocolMacStepRunner: type[Any] = ProtocolMacStepRunner
 
 
 async def _handler(
@@ -113,14 +115,10 @@ async def _handler(
     await registry.register_instance(_KEY_ProtocolLabFillStatusAppender, appender)
     await registry.register_instance(_KEY_ProtocolLabFillClock, _Clock())
     await registry.register_instance(_KEY_ProtocolMacStepJudge, HandlerMacStep())
+    await registry.register_instance(_KEY_ProtocolMacStepRunner, runner)
     await registry.register_instance(
         _KEY_ProtocolMacStepRunHandler,
-        HandlerMacStepRun(
-            appender=appender,
-            clock=_Clock(),
-            judge=HandlerMacStep(),
-            runner=runner,
-        ),
+        HandlerMacStepRun(container),
     )
     return HandlerMacStepSurface(container), appender
 

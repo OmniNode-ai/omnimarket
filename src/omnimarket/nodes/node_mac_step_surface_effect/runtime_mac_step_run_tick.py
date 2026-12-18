@@ -68,6 +68,7 @@ _KEY_ProtocolLabFillStatusAppender: type[Any] = ProtocolLabFillStatusAppender
 _KEY_ProtocolLabFillClock: type[Any] = ProtocolLabFillClock
 _KEY_ProtocolMacStepJudge: type[Any] = ProtocolMacStepJudge
 _KEY_ProtocolMacStepRunHandler: type[Any] = ProtocolMacStepRunHandler
+_KEY_ProtocolMacStepRunner: type[Any] = ProtocolMacStepRunner
 EVIDENCE_FILE = "last-run.json"
 
 
@@ -107,9 +108,10 @@ async def _container(
     await registry.register_instance(_KEY_ProtocolLabFillStatusAppender, appender)
     await registry.register_instance(_KEY_ProtocolLabFillClock, clock)
     await registry.register_instance(_KEY_ProtocolMacStepJudge, judge)
+    await registry.register_instance(_KEY_ProtocolMacStepRunner, runner)
     await registry.register_instance(
         _KEY_ProtocolMacStepRunHandler,
-        HandlerMacStepRun(appender=appender, clock=clock, judge=judge, runner=runner),
+        HandlerMacStepRun(container),
     )
     return container
 

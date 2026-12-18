@@ -99,6 +99,10 @@ dependencies:
     dependency_type: protocol
     description: Judge port the handler resolves from the container.
     required: true
+  - name: ProtocolMacStepRunner
+    dependency_type: protocol
+    description: Runner port the run_open operation resolves from the container; the only place a declared command is executed.
+    required: false
   - name: ProtocolMacStepRunHandler
     dependency_type: protocol
     description: Run pass the run_open operation resolves from the container; HandlerMacStepRun is the implementation and its runner port is the only place a declared command is executed.
