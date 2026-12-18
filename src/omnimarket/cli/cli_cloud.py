@@ -111,6 +111,8 @@ from omnimarket.cloud.transport_cloud_delegation import (
     TransportCloudDelegation,
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
+from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _another_environments_key,
     _assert_binds_to_submission,
@@ -123,6 +125,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _same_gateway,
     _sign_in_command,
     _where,
+    _write_receipt_files,
     _write_run_files,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
@@ -406,7 +409,7 @@ def cloud_login(
 ) -> None:
     """Store a dashboard API key by reference under ~/.onex.
 
-    It writes the same block ``onex auth login --api-key-stdin`` writes. Before
+    It writes the same block onex auth login --api-key-stdin writes. Before
     OMN-18422 the two commands owned two different blocks of this one file, so a
     machine onboarded through either was told by the other that it held no key.
 
@@ -512,12 +515,7 @@ def cloud_logout(onex_home: Path | None) -> None:
         "the Market task-class authority (onex.contracts:task_class_authority)",
         _public_task_classes,
     ),
-    required=True,
-    help=(
-        "Task classification the platform routes on. Required — the gateway "
-        "contract requires it, and guessing it for a paying customer would "
-        "silently change which model answers."
-    ),
+    help=autotype.TASK_TYPE_HELP,
 )
 @click.option(
     "--max-tokens",
@@ -619,7 +617,7 @@ def cloud_logout(onex_home: Path | None) -> None:
 def cloud_delegate(
     ctx: click.Context,
     prompt: str,
-    task_type: str,
+    task_type: str | None,
     max_tokens: int | None,
     output_dir: Path,
     base_url: str | None,
@@ -635,13 +633,13 @@ def cloud_delegate(
 
     Submits the delegation, polls it to a terminal state, fetches the signed
     receipt, prints the generated output on stdout, and writes the run to
-    ``<output-dir>/<workflow_id>/``. Exits non-zero when the run reaches a
-    terminal ``failed`` state — with the receipt still saved, because a failed
+    <output-dir>/<workflow_id>/. Exits non-zero when the run reaches a
+    terminal failed state — with the receipt still saved, because a failed
     run's receipt is the evidence for why.
 
     \b
     Examples:
-        onex cloud delegate "summarize this changelog" --task-type summarization
+        onex cloud delegate "summarize this changelog for the team"
         onex cloud delegate "write a retry helper" --task-type code_generation --max-tokens 2048
     """
     resolved_base_url, api_key = _resolve_credential(
@@ -655,6 +653,8 @@ def cloud_delegate(
             f"the first toward the second, so a ceiling under the floor "
             f"describes no schedule."
         )
+
+    task_type, resolution = autotype.pick(prompt, task_type, _public_task_classes)
 
     transport_factory = _transport_factory_from_context(ctx)
 
@@ -706,11 +706,13 @@ def cloud_delegate(
         workflow_id=workflow_id,
         prompt=prompt,
         task_type=task_type,
+        task_type_resolution=resolution,
         max_tokens=max_tokens,
         base_url=resolved_base_url,
         terminal_status=status.status,
         receipt=receipt,
     )
+    record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
 
     if as_json:
         environment, _ = _run_environment(onex_home)
@@ -720,6 +722,7 @@ def cloud_delegate(
                     "workflow_id": workflow_id,
                     "status": status.status,
                     "task_type": task_type,
+                    "task_type_resolution": resolution,
                     "response": receipt.result_content,
                     "model": receipt.terminal_model_used,
                     "total_tokens": receipt.terminal_total_tokens,
@@ -851,26 +854,26 @@ def cloud_receipt(
     """Fetch and save the receipt for an existing delegation.
 
     This is how a run is retrieved after the fact — a delegation that outlived
-    ``delegate``'s poll budget is still running on the platform, and its
+    delegate's poll budget is still running on the platform, and its
     workflow id is all that is needed to collect it later. It is also the
     command for re-downloading a receipt whose local copy was lost.
 
-    Writes ``receipt.json`` (and ``result.txt`` when the run produced content)
-    under ``<output-dir>/<workflow_id>/`` and prints the generated output.
+    Writes receipt.json (and result.txt when the run produced content)
+    under <output-dir>/<workflow_id>/ and prints the generated output.
 
-    WHY THE ARGUMENT IS TYPED ``click.UUID`` AND NOT LEFT A STRING
+    WHY THE ARGUMENT IS TYPED click.UUID AND NOT LEFT A STRING
         This id is not just looked up — it is interpolated into the gateway URL
-        path by ``TransportCloudDelegation.receipt`` and joined onto the
-        operator's ``--output-dir`` here, where the result is ``mkdir``'d and
+        path by TransportCloudDelegation.receipt and joined onto the
+        operator's --output-dir here, where the result is mkdir'd and
         written to. An unvalidated string is therefore URL path structure and a
-        filesystem path at once, and ``../`` in it escapes the directory the
+        filesystem path at once, and ../ in it escapes the directory the
         operator named. Typing it closes both, in the one place both start.
 
         It also makes the CLI agree with the contract: all three models in
-        ``omnimarket.cloud.model_cloud_delegation`` already type this field
-        ``uuid.UUID``, so the string form was the CLI widening its own models.
+        omnimarket.cloud.model_cloud_delegation already type this field
+        uuid.UUID, so the string form was the CLI widening its own models.
 
-        Normalising through ``str(uuid.UUID)`` is the half that matters as much
+        Normalising through str(uuid.UUID) is the half that matters as much
         as rejecting: a braced or upper-case spelling is legal and denotes the
         same workflow, so it must reach the gateway and the disk in the single
         canonical hyphenated lower-case form rather than minting a second
@@ -892,21 +895,13 @@ def cloud_receipt(
 
     _assert_receipt_is_for(receipt, requested=workflow_id)
 
-    run_dir = output_dir / canonical_workflow_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    receipt_path = run_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-
-    if receipt.result_content is not None:
-        result_path = run_dir / "result.txt"
-        result_path.write_text(receipt.result_content, encoding="utf-8")
+    written = _write_receipt_files(output_dir / canonical_workflow_id, receipt)
+    if "result" in written:
         click.echo(receipt.result_content)
-        click.echo(f"  result: {result_path}", err=True)
+        click.echo(f"  result: {written['result']}", err=True)
 
-    click.echo(f" receipt: {receipt_path}", err=True)
+    click.echo(f" receipt: {written['receipt']}", err=True)
+    record_gateway_run(ctx.obj, receipt, None, resolved_base_url)
     click.echo(
         f"   model: {receipt.terminal_model_used} "
         f"({receipt.terminal_total_tokens} tokens, "

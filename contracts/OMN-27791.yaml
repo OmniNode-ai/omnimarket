@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27791"
+title: "The runtime bus forwarder resolves its workspace roots from the host declaration with both environment variables unset, read on its host"
+summary: >-
+  The host reading node gains a forwarder-roots probe that resolves the forwarder's workspace roots from the
+  host declaration with the environment variables unset. This change proves AC2 only (the probe and its file are
+  named); AC1 needs the reading on the running forwarder host and is not bound here.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27791-forwarder-roots-probe"
+    statement: >-
+      The host reading node has a probe that carries the forwarder's workspace-roots reading.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: if the host reading node has no probe that can carry this reading, the smallest probe to add is named with its file -- falsifier: the lane report names no file and no probe while AC1 is unread"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27791-forwarder-roots-probe"
+    description: >-
+      The host reading node's forwarder-roots probe (handlers/probe_forwarder_roots.py) reads WORKING when the host
+      declaration supplies both roots, and NOT_WORKING naming the places looked at when a root is missing, even when
+      the environment sets that root. The tests fail at the merge base, where the probe does not exist.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_reading_effect/test_forwarder_roots_probe.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27791-integration-proof-forwarder-roots"
+    description: >-
+      On the lab, the node's own probe verb reads the forwarder-roots probe with OMNIBASE_PATH, OMNI_HOME and
+      ONEX_WORKSPACE_CONFIG_ROOT unset, against the host's declaration. It reads the live host,
+      so a pull request runner cannot pass it; only the local Done gate runs it and it binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27791-forwarder-roots --kind test -- env -u OMNIBASE_PATH -u OMNI_HOME -u ONEX_WORKSPACE_CONFIG_ROOT uv run --frozen python -m omnimarket.nodes.node_host_reading_effect probe --only forwarder-roots"
+        cwd: "."

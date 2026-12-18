@@ -19,6 +19,7 @@ from omnimarket.handlers.handler_internal_release_path_guard import (
 )
 from omnimarket.handlers.rules_lab_fill_closer import cleared_prs
 from omnimarket.models.lab_fill import ModelLabFillApprovedRow, ModelLabFillLaunch
+from omnimarket.models.lab_fill_mac_step import ModelLabFillMacStepRequest
 from omnimarket.models.model_internal_release_path_guard import (
     ModelInternalReleasePathGuardRequest,
 )
@@ -33,7 +34,6 @@ from ..models import (
     ModelLabFillLaunchRequest,
     ModelLabFillLaunchResult,
 )
-from ..models.model_lab_fill_mac_step import ModelLabFillMacStepRequest
 from ..models.model_lab_fill_send_gate import (
     EnumLabFillSendVerdict,
     ModelLabFillSendGateRequest,
