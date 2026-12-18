@@ -588,6 +588,25 @@ def _recorded_job_log(
     return cast("dict[str, JsonValue] | None", answer)
 
 
+def _run_id_red_jobs(
+    repo: str, given: dict[str, object], source: str, watcher: Path | None
+) -> tuple[int, ...] | None:
+    """The red job ids of the run a job-log ``--job-id`` really names (OMN-27139), else None.
+
+    ``ci.red_facts[2]`` is a workflow run id, shared by every red job of the run; lanes passed it as a job id and
+    each read spent a miss-fill before the 404 fallback could name the jobs. The lane's local watcher state
+    answers first, so the id never reaches the cache, the budget or GitHub.
+    """
+    job_id = given.get("job_id")
+    if source == "bus" or not isinstance(job_id, int):
+        return None
+    from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
+        run_id_red_job_ids,
+    )
+
+    return run_id_red_job_ids(repo=repo, run_id=job_id, watcher_state_path=watcher)
+
+
 def _clamp_log_sizes(given: dict[str, object]) -> None:
     """Hold a job-log read's byte sizes to the gateway's cap instead of refusing the read.
 
@@ -739,6 +758,37 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
             raise click.UsageError(f"{spec.verb} has no local answer; use the bus")
         given = {name: value for name, value in fields.items() if value is not None}
         if spec.verb == "job-log":
+            run_jobs = _run_id_red_jobs(
+                repo,
+                given,
+                source,
+                Path(watcher_state) if watcher_state else default_watcher_state_path(),
+            )
+            if run_jobs is not None and len(run_jobs) == 1:
+                given["job_id"] = run_jobs[0]
+            elif run_jobs is not None:
+                ids = ", ".join(str(job) for job in run_jobs)
+                sys.exit(
+                    _emit(
+                        ModelScmAnswer(
+                            verb=spec.verb,
+                            node=spec.node,
+                            operation=spec.operation,
+                            repo=repo,
+                            source="watcher",
+                            outcome="failed",
+                            result={
+                                "status": "run_id",
+                                "run_id": cast("int", given["job_id"]),
+                                "red_job_ids": list(run_jobs),
+                                "reason": (
+                                    f"{given['job_id']} is a workflow run id, not a job id; "
+                                    f"its red jobs are: {ids}. No GitHub read or fill was made."
+                                ),
+                            },
+                        )
+                    )
+                )
             recorded = _recorded_job_log(repo, given, source)
             if recorded is not None:
                 sys.exit(

@@ -136,6 +136,9 @@ class ModelWorkflowStatus(BaseModel):
     terminal_model_used: str | None = None
     terminal_total_tokens: int | None = None
     terminal_latency_ms: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
     terminal_failure_class: str | None = None
     terminal_failure_code: str | None = None
     terminal_failure_reason: str | None = None
@@ -174,6 +177,8 @@ class ModelWorkflowReceipt(BaseModel):
     route: str | None = None
     provider: str | None = None
     credential_source: Literal["customer_key", "house", "none"] | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
     cost_usd: float | None = None
     cost_measurement_source: str = "no_cost_model"
     result_content: str | None

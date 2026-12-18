@@ -62,6 +62,15 @@ class ProtocolLaneRunner(Protocol):
         ...
 
 
+class ProtocolParkNotice(Protocol):
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
+        """Write one message to the orchestrator that the cause is parked, naming ``names``.
+
+        An empty ``reason`` is the missing OPERATOR-CONSENT text; a reopen refused inside the window passes its own.
+        """
+        ...
+
+
 class ProtocolStoreReader(Protocol):
     async def read(self, folder: str, name: str) -> SecretStr | None:
         """The value of the store entry named ``name`` in ``folder``; None when the entry is absent or blank."""
@@ -77,5 +86,6 @@ __all__ = [
     "ProtocolDriftOpenItems",
     "ProtocolLaneRunner",
     "ProtocolLiveLanes",
+    "ProtocolParkNotice",
     "ProtocolStoreReader",
 ]

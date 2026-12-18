@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS tenant_inference_credentials (
     expires_at  TEXT,
     bound_host  TEXT,
     workspace_id TEXT,
+    key_slot    TEXT,
+    member_id   TEXT,
+    winner_revision INTEGER,
     models      TEXT,
     version     INTEGER NOT NULL DEFAULT 1,
     last_used_at TEXT
@@ -65,6 +68,10 @@ _TENANT_INFERENCE_CREDENTIALS_ADDED_COLUMNS: dict[str, object] = {
     "bound_host": None,
     # 0008 (OMN-20967): the Anthropic workspace the key belongs to.
     "workspace_id": None,
+    # 0011 (OMN-26992 AC16): the key slot and the writer's revision for it.
+    "key_slot": None,
+    "member_id": None,
+    "winner_revision": None,
     "models": None,
     # 0009 (OMN-21217): the row's version, published with it on the compacted
     # credential-state topic. The local store never replays that topic, but it

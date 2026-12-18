@@ -4,7 +4,7 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
-  EFFECT: create, read, comment and transition Linear tickets over the bus.
+  EFFECT: create, read, comment, transition and append criteria to Linear tickets over the bus.
   All create calls run node_create_ticket's installed ticket-creation guard,
   requiring Gate, labelled criteria with falsifiers, parent or epic, Backlog,
   no project and the first-line lane stamp. Free-text descriptions are sent
@@ -32,6 +32,11 @@ operations:
     description: Guard the update, resolve the named state for the team and update.
   - name: list_open
     description: List the identifiers of a project's tickets that are not completed or canceled.
+  - name: append_criteria
+    description: >
+      Read the ticket description and append one labelled criterion line exactly as given under
+      the acceptance criteria section; unchanged when label and line are present, refused when
+      the label exists with different text.
 descriptor:
   node_archetype: effect
   purity: impure

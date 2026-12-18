@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The tenant provision overlay: every deployment fact the node needs, found by reference.
 
-Found at ``<root>/node_tenant_provision_effect/overlay.yaml`` under a root named in ``ONEX_SKILL_OVERLAY_ROOTS``; the
+Read from the injected settings store (OMN-27465), never from an overlay file or root; the
 package ships ``overlay.example.yaml`` with synthetic values. Nothing here has a default: a lane, a realm, a secret name
 or a bound the overlay leaves out is refused. The database address is never in the overlay: ``dsn_secret`` is the logical
 name the secret store resolves (``tenant_identity.database.dsn``), and no value is held here.
@@ -12,9 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.nodes.node_tenant_provision_effect.handlers.tenant_identity_postgres import (
     TenantIdentityPostgres,
     TenantStoreUnavailableError,
@@ -46,9 +49,13 @@ class ModelTenantProvisionOverlay(BaseModel):
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelTenantProvisionOverlay:
-    """The overlay document, validated."""
-    return load_structured_overlay(NODE_NAME, ModelTenantProvisionOverlay, environ)
+    """The settings document from the settings store, validated."""
+    return load_store_setting(
+        NODE_NAME, ModelTenantProvisionOverlay, environ, store=store
+    )
 
 
 def build_store(overlay: ModelTenantProvisionOverlay) -> TenantIdentityPostgres:

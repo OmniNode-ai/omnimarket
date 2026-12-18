@@ -175,6 +175,23 @@ class ModelTicketCloserResult(BaseModel):
     unread_repositories: tuple[str, ...] = ()
 
 
+_HELD_IDS_PER_CLASS = 10
+
+
+def _held_by(outcomes: Sequence[ModelCloserTicketOutcome]) -> str:
+    """Held tickets grouped by hold reason: `class:count[first ten ticket ids]`, in first-seen order."""
+    groups: dict[str, list[str]] = {}
+    for outcome in outcomes:
+        if outcome.action is not EnumCloserAction.HELD:
+            continue
+        label = "_".join(outcome.reason.split())[:60] or "unspecified"
+        groups.setdefault(label, []).append(outcome.ticket_id)
+    return ",".join(
+        f"{label}:{len(ids)}[{','.join(ids[:_HELD_IDS_PER_CLASS])}]"
+        for label, ids in groups.items()
+    )
+
+
 def closer_status_line(
     *,
     candidates_read: bool,
@@ -194,11 +211,13 @@ def closer_status_line(
         )
     }
     unread = unread_reason[:160] if unread_reason else "none"
+    held_by = _held_by(outcomes)
     return (
         "STATUS ticket-closer "
         f"candidates_read={'true' if candidates_read else 'false'} "
         f"examined={len(outcomes)} flipped={counts[EnumCloserAction.FLIPPED_DONE]} "
         f"held={counts[EnumCloserAction.HELD]} "
+        f"{f'held_by={held_by} ' if held_by else ''}"
         f"verify_not_run={counts[EnumCloserAction.VERIFY_NOT_RUN]} "
         f"write_refused={counts[EnumCloserAction.WRITE_REFUSED]} unread={unread}"
         f"{f' deferred={deferred}' if deferred else ''}"

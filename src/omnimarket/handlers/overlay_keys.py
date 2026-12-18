@@ -61,7 +61,7 @@ OVERLAY_DOCUMENT_MODELS: Mapping[str, type[BaseModel]] = {
 
 # Fields of a document that are not overlay keys: the table shape carries them.
 _NON_KEY_FIELDS: Mapping[str, frozenset[str]] = {
-    "lab_hosts": frozenset({"bus_lane", "unit_needs"})
+    "lab_hosts": frozenset({"bus_lane", "unit_needs", "repo_tools"})
 }
 
 _KEY_ENV_VARS: Mapping[str, tuple[str, ...]] = {

@@ -131,6 +131,14 @@ class ModelSnapshotOverlay(BaseModel):
         default=False,
         description="Read open PR heads using the declared liveness-reader overlay before recording the snapshot.",
     )
+    merged_tree_clone_root: str | None = Field(
+        default=None,
+        description=(
+            "OMN-27385: the directory holding one clone per repository (<root>/<repo>). When set, each open PR's "
+            "merged-tree fact is read from its clone (five local git calls, no network) and the policy expects it, so "
+            "a PR sharing an area with what merged since it branched is held until its merged tree passes."
+        ),
+    )
     controller_facts_path: str | None = Field(
         default=None,
         description=(

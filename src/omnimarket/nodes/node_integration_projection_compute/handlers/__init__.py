@@ -5,5 +5,19 @@
 from omnimarket.nodes.node_integration_projection_compute.handlers.handler_integration_projection import (
     HandlerIntegrationProjection,
 )
+from omnimarket.nodes.node_integration_projection_compute.handlers.handler_smoke_exercise import (
+    HandlerSmokeExercise,
+)
+from omnimarket.nodes.node_integration_projection_compute.handlers.handler_smoke_trigger_step import (
+    HandlerSmokeTriggerStep,
+)
+from omnimarket.nodes.node_integration_projection_compute.handlers.handler_trigger_needed import (
+    HandlerTriggerNeeded,
+)
 
-__all__ = ["HandlerIntegrationProjection"]
+__all__ = [
+    "HandlerIntegrationProjection",
+    "HandlerSmokeExercise",
+    "HandlerSmokeTriggerStep",
+    "HandlerTriggerNeeded",
+]

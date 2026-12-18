@@ -20,6 +20,9 @@ from typing import Protocol
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
+from omnimarket.models.model_workspace_roots import (
+    ModelWorkspaceRoots,
+)
 from omnimarket.nodes.node_runtime_bus_forward_effect.handlers.handler_runtime_bus_forward import (
     HandlerRuntimeBusForward,
     HandlerRuntimeBusLocalRecord,
@@ -31,9 +34,6 @@ from omnimarket.nodes.node_runtime_bus_forward_effect.models.model_runtime_bus_f
     ModelForwardEvent,
     ModelRuntimeBusForwardCommand,
     ModelRuntimeBusLocalRecordCommand,
-)
-from omnimarket.nodes.node_runtime_bus_forward_effect.models.model_workspace_roots import (
-    ModelWorkspaceRoots,
 )
 from omnimarket.nodes.node_runtime_bus_forward_effect.overlay import (
     NODE_NAME,

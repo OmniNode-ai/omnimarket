@@ -11,6 +11,10 @@ from omnimarket.models.dev_merge_redeploy import (
 from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_start_command import (
     ModelDevMergeStartCommand,
 )
+from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_watcher_feed import (
+    ModelWatcherMergeFeedRequest,
+    ModelWatcherMergeFeedResult,
+)
 
 __all__ = [
     "SUCCESS_OUTCOMES",
@@ -18,4 +22,6 @@ __all__ = [
     "ModelDevMergeRedeployReceipt",
     "ModelDevMergeRedeployTopics",
     "ModelDevMergeStartCommand",
+    "ModelWatcherMergeFeedRequest",
+    "ModelWatcherMergeFeedResult",
 ]

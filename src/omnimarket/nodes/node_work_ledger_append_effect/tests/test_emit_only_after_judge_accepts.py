@@ -127,10 +127,14 @@ def test_emit_only_after_judge_accepts_golden(tmp_path: Path) -> None:
     spool = _Spool()
     result = _emit(row, store, spool, JUDGE_SEQ)
     assert result.accepted is True
-    assert len(spool.requests) == 1
-    payload = spool.requests[0].payload
-    assert isinstance(payload, dict)
-    assert payload["ledger_seq"] == JUDGE_SEQ
+    # OMN-26316: the row's typed event and its accepted-row event, both with the judge's sequence.
+    assert [request.event_type for request in spool.requests] == [
+        "work.ledger.status",
+        "work.ledger.row_accepted",
+    ]
+    for request in spool.requests:
+        assert isinstance(request.payload, dict)
+        assert request.payload["ledger_seq"] == JUDGE_SEQ
 
 
 def test_emit_only_after_judge_accepts_refuses_unjudged_row(tmp_path: Path) -> None:

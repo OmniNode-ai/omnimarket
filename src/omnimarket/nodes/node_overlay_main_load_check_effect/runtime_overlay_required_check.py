@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -191,8 +192,10 @@ def _sibling_clone_url(repo: Path) -> str | None:
     return None
 
 
-def _fetch_overlays_clone(repo: Path, args: argparse.Namespace, into: Path) -> Path:
-    """Shallow-fetch the overlay repo default branch into ``into``; raises ``ValueError`` naming the URL and the error."""
+def _fetch_overlays_clone(
+    repo: Path, args: argparse.Namespace, into: Path
+) -> tuple[Path, str]:
+    """Shallow-fetch the overlay repo default branch into ``into``; returns the clone and the URL; raises ``ValueError`` naming the URL and the error."""
     url = args.overlays_url or _sibling_clone_url(repo)
     if not url:
         raise ValueError(
@@ -205,7 +208,12 @@ def _fetch_overlays_clone(repo: Path, args: argparse.Namespace, into: Path) -> P
         raise ValueError(
             f"shallow fetch (depth 1) of {url} failed: {done.stderr.decode().strip()}"
         )
-    return target
+    return target, url
+
+
+def _redact(url: str) -> str:
+    """The URL without any ``user:password@`` part, so the hook output never carries a credential."""
+    return re.sub(r"(?<=://)[^/@]*@", "", url)
 
 
 def _pre_push(args: argparse.Namespace) -> int:
@@ -226,20 +234,42 @@ def _pre_push(args: argparse.Namespace) -> int:
         return 0
     named = Path(args.overlays_clone) if args.overlays_clone else None
     if named is not None and (named / ".git").exists():
-        return _judge_pre_push(args, repo, nodes, named)
+        return _judge_pre_push(args, repo, nodes, needing, named)
     with tempfile.TemporaryDirectory() as fetched:
         try:
-            clone = _fetch_overlays_clone(repo, args, Path(fetched))
+            clone, url = _fetch_overlays_clone(repo, args, Path(fetched))
         except ValueError as exc:
             sys.stderr.write(
                 f"INDETERMINATE: no overlay-repo clone at {named}; fetching one failed: {exc}\n"
             )
             return 3
-        return _judge_pre_push(args, repo, nodes, clone)
+        sys.stdout.write(f"overlay-pair-pre-push: fetched {_redact(url)} (depth 1)\n")
+        return _judge_pre_push(args, repo, nodes, needing, clone)
+
+
+PAIR_BRANCH_PREFIX = "refs/pair-overlay-branch"
+
+
+def _fetch_pair_ref(clone: Path, source: str, target: str) -> None:
+    """Best effort: fetch ``source`` of the clone's origin to ``target``; a clone with no origin or a missing ref leaves ``target`` unset."""
+    _git_out(clone, "fetch", "--quiet", "--depth", "1", "origin", f"+{source}:{target}")
+
+
+def _prepared_branch_ref(clone: Path, branch: str) -> str:
+    """The ref of the prepared overlay-repo branch: the branch in the clone when it holds one, else the branch fetched from origin."""
+    if _git_out(clone, "rev-parse", "--verify", "--quiet", branch).returncode == 0:
+        return branch
+    target = f"{PAIR_BRANCH_PREFIX}/{branch}"
+    _fetch_pair_ref(clone, f"refs/heads/{branch}", target)
+    return target
 
 
 def _judge_pre_push(
-    args: argparse.Namespace, repo: Path, nodes: tuple[str, ...], clone: Path
+    args: argparse.Namespace,
+    repo: Path,
+    nodes: tuple[str, ...],
+    needing: tuple[str, ...],
+    clone: Path,
 ) -> int:
     ref = args.overlays_ref or _overlays_default_ref(clone)
     archive = _git_out(clone, "archive", "--format=tar", ref, DOCUMENTS_DIR)
@@ -248,19 +278,39 @@ def _judge_pre_push(
             f"INDETERMINATE: git archive {ref} {DOCUMENTS_DIR} failed: {archive.stderr.decode().strip()}\n"
         )
         return 3
+    pair_sha = _git_out(clone, "rev-parse", ref).stdout.decode().strip()[:12]
+    sys.stdout.write(
+        f"overlay-pair-pre-push: judged {', '.join(needing)} against {ref}@{pair_sha}\n"
+    )
     head = _git_out(repo, "rev-parse", "HEAD").stdout.decode().strip()
     raw_pr = os.environ.get(PAIR_PR_ENV, "")
     if raw_pr and not raw_pr.isdigit():
         sys.stderr.write(f"INDETERMINATE: {PAIR_PR_ENV}={raw_pr!r} is not a number\n")
         return 3
     refused = 0
+    if raw_pr:
+        _fetch_pair_ref(
+            clone, f"refs/pull/{raw_pr}/head", f"refs/pair-overlay/{raw_pr}"
+        )
+    branch_ref = (
+        _prepared_branch_ref(clone, args.overlays_pair_branch)
+        if args.overlays_pair_branch and not raw_pr
+        else None
+    )
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(tmp, filter="data")
         missing = missing_overlays(repo, Path(tmp) / DOCUMENTS_DIR, nodes)
         for requirement in missing:
             oid = requirement.overlay_id
-            if raw_pr:
+            if branch_ref is not None:
+                reason = open_pair_refusal(
+                    clone, DOCUMENTS_DIR, 0, oid, head, ref=branch_ref
+                )
+                if reason is None:
+                    continue
+                sys.stdout.write(f"pair refused: {reason}\n")
+            elif raw_pr:
                 pr = int(raw_pr)
                 if merged_pr_adds_overlay(clone, pr, oid):
                     continue
@@ -313,6 +363,7 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--overlays-clone")
     parser.add_argument("--overlays-url")
     parser.add_argument("--overlays-ref")
+    parser.add_argument("--overlays-pair-branch")
     parser.add_argument("--overlays-checkout")
     parser.add_argument("--store-snapshot-root")
     parser.add_argument("--base-ref")

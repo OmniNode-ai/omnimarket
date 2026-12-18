@@ -51,7 +51,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k nothing_declared_no_platform_owned_rung
+    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k nothing_declared
     cwd: .
 - id: dod-omn22179-ac4
   description: AC4 the walk's recorded refusal, kept as a fixture, does not recur for a declared local model that fails.

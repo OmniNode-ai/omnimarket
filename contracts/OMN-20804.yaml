@@ -75,3 +75,21 @@ dod_evidence:
         cwd: "."
     binds_ac:
       - AC1
+  - id: dod-omn20804-store-sources-declaration-is-read
+    description: "The completeness check takes its sources declaration from the settings store when the store holds one: a stale line leaves and a new installer's line arrives with no overlay file edit, the same tree with no store fails on both, a stored declaration missing a needed line still fails, and a malformed one fails as sources_invalid and never falls back to the file. The tests fail at the merge base with an ImportError of SOURCES_OVERLAY_ID."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_effect/test_overlay_check_store_sources_omn20804.py -q --no-cov
+        cwd: "."
+    binds_ac:
+      - AC1
+  - id: dod-omn20804-sources-is-a-settable-setting
+    description: "The sources declaration is a declared setting of node_overlay_setting_set_effect: the first set takes the whole document, the list alone is refused while the store holds no declaration, and a line for a repository the scan does not cover writes nothing. The tests fail at the merge base, where the overlay is not declared."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_automation_liveness_sources_omn20804.py -q --no-cov
+        cwd: "."
+    binds_ac:
+      - AC1

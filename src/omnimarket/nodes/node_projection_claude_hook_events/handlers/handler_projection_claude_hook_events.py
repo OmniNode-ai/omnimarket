@@ -110,7 +110,11 @@ class HandlerProjectionClaudeHookEvents:
             correlation_id=lineage.correlation_id,
             causation_id=lineage.causation_id,
             emitted_at=event.emitted_at,
-            payload=dict(event.payload),
+            payload=(
+                {**event.payload, "envelope": dict(event.envelope)}
+                if event.envelope
+                else dict(event.payload)
+            ),
             content_ref_ids=tuple(
                 str(ref.content_record_id) for ref in event.content_refs
             ),

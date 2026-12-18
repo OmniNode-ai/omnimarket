@@ -1,0 +1,84 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Local File Bus Read Scan Scheduled Effect (OMN-26316)
+#
+# Runs the shrink-only local-file bus-read scan on the runtime tick (shape of node_lane_result_sweep_scheduled_effect), gated by a daily default.
+name: node_local_file_bus_read_scan_scheduled_effect
+contract_name: node_local_file_bus_read_scan_scheduled_effect
+node_name: node_local_file_bus_read_scan_scheduled_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Runs the local-file bus-read scan on the runtime's tick (cadence a default of this contract: one run per day) and returns a typed run event; a failed event names the new readers.
+
+handler:
+  module: omnimarket.nodes.node_local_file_bus_read_scan_scheduled_effect.handlers.handler_local_file_bus_read_scan_scheduled
+  class: HandlerLocalFileBusReadScanScheduled
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: local_file_bus_read_scan.scheduled_run
+      handler:
+        name: HandlerLocalFileBusReadScanScheduled
+        module: omnimarket.nodes.node_local_file_bus_read_scan_scheduled_effect.handlers.handler_local_file_bus_read_scan_scheduled
+      handler_module: omnimarket.nodes.node_local_file_bus_read_scan_scheduled_effect.handlers.handler_local_file_bus_read_scan_scheduled
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the daily default interval, then run the scan and return the run event.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 30000
+  side_effects:
+    - runs the local-file bus-read scan on the runtime tick
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "local_file_bus_read_scan.scheduled_run"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled local-file bus-read scan run."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-26316
+  transport_type: kafka

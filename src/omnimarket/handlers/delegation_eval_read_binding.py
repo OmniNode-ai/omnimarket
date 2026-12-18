@@ -16,9 +16,13 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     NodeOverlayError,
-    resolve_setting,
+    OverlayStoreChoice,
+    load_structured_overlay,
 )
 from omnimarket.projection.postgres_read_database import PostgresReadDatabaseAdapter
 from omnimarket.protocols.protocol_tenant_row_query import ProtocolTenantRowQuery
@@ -27,18 +31,46 @@ OVERLAY_ID = "delegation_eval_sources"
 READ_DSN_ENV_FIELD = "read_dsn_env"
 
 
+class ModelDelegationEvalSources(BaseModel):
+    """The ``delegation_eval_sources`` settings document: the name of the variable that holds the read DSN."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    read_dsn_env: str = Field(min_length=1)
+
+
+MISSING_KEY = f"{OVERLAY_ID}.{READ_DSN_ENV_FIELD}"
+
+
 def build_tenant_row_query(
-    tenant_id: str | None, environ: Mapping[str, str] | None = None
+    tenant_id: str | None,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
 ) -> ProtocolTenantRowQuery:
-    """Return a read-only reader bound to ``tenant_id`` over the DSN the overlay names."""
+    """Return a read-only reader bound to ``tenant_id`` over the DSN the settings document names.
+
+    The variable name is read from the declared settings store first (OMN-23331); an overlay file is the bootstrap fallback.
+    A miss refuses naming the one key, ``delegation_eval_sources.read_dsn_env``.
+    """
     env = os.environ if environ is None else environ
-    dsn_env = resolve_setting(
-        OVERLAY_ID,
-        READ_DSN_ENV_FIELD,
-        fields=frozenset({READ_DSN_ENV_FIELD}),
-        environ=env,
-    )
-    dsn = env.get(dsn_env, "").strip()
+    try:
+        sources = load_structured_overlay(
+            OVERLAY_ID,
+            ModelDelegationEvalSources,
+            env,
+            store=store,
+            missing_message=(
+                f"{MISSING_KEY}: not configured; set the settings store key {MISSING_KEY} "
+                "to the name of the variable that holds the read DSN"
+            ),
+        )
+    except NodeOverlayError as exc:
+        text = str(exc)
+        raise NodeOverlayError(
+            text if MISSING_KEY in text else f"{MISSING_KEY}: {text}"
+        ) from None
+    dsn = env.get(sources.read_dsn_env, "").strip()
     if not dsn:
         raise NodeOverlayError(
             f"{OVERLAY_ID}: the variable named by {READ_DSN_ENV_FIELD} is not set in the runtime environment"

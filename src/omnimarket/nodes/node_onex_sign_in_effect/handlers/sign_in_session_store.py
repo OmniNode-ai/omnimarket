@@ -31,6 +31,9 @@ from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    sign_in_command,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     SignInTokenFile,
     write_whole,
@@ -46,7 +49,12 @@ _ENVIRONMENT_KEY: Final[str] = "environment"
 _SESSIONS_KEY: Final[str] = "sessions"
 _ACCESS_REF_KEY: Final[str] = "access_ref"
 _REFRESH_REF_KEY: Final[str] = "refresh_ref"
-_SIGN_IN_AGAIN: Final[str] = "Run onex login to sign in again."
+#: OMN-27629 AC15: environments whose short sign-in the realm refused after a break.
+_ENDED_KEY: Final[str] = "ended_after_break"
+
+
+def _sign_in_again(environment: str) -> str:
+    return f"Run {sign_in_command(environment)} to sign in again."
 
 
 def _access_ref(environment: str) -> str:
@@ -128,7 +136,7 @@ class StoreSignInSession:
         if not access or not refresh:
             raise ModelOnexError(
                 f"{self.config_path} names a sign-in for {environment} whose tokens "
-                f"are missing from {self.credentials_path}. {_SIGN_IN_AGAIN}",
+                f"are missing from {self.credentials_path}. {_sign_in_again(environment)}",
                 error_code=EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
             )
         try:
@@ -146,11 +154,12 @@ class StoreSignInSession:
                 access_expires_at=datetime.fromisoformat(
                     str(entry.get("access_expires_at"))
                 ),
+                long_lived=entry.get("long_lived") is True,
             )
         except (ValidationError, ValueError) as exc:
             raise ModelOnexError(
                 f"{self.config_path}: the sign-in for {environment} is incomplete. "
-                f"{_SIGN_IN_AGAIN}",
+                f"{_sign_in_again(environment)}",
                 error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
             ) from exc
 
@@ -181,12 +190,37 @@ class StoreSignInSession:
             "token_endpoint": session.token_endpoint,
             "revocation_endpoint": session.revocation_endpoint,
             "access_expires_at": session.access_expires_at.isoformat(),
+            **({"long_lived": True} if session.long_lived else {}),
             _ACCESS_REF_KEY: _access_ref(environment),
             _REFRESH_REF_KEY: _refresh_ref(environment),
         }
         block[_SESSIONS_KEY] = sessions
+        ended = block.get(_ENDED_KEY)
+        if isinstance(ended, list) and environment in ended:
+            # A new sign-in: the one that ended is no longer the news (OMN-27629 AC15).
+            block[_ENDED_KEY] = [name for name in ended if name != environment]
         document[_BLOCK] = block
         self._write_config(document)
+
+    def note_ended(self, environment: str) -> None:
+        """Note that ``environment``'s short sign-in ended after a break, for the onex TUI to say why."""
+        document = self._config_document()
+        block = self._block(document)
+        ended = block.get(_ENDED_KEY)
+        ended = (
+            [name for name in ended if isinstance(name, str)]
+            if isinstance(ended, list)
+            else []
+        )
+        if environment not in ended:
+            block[_ENDED_KEY] = [*ended, environment]
+            document[_BLOCK] = block
+            self._write_config(document)
+
+    def ended(self, environment: str) -> bool:
+        """Whether ``environment``'s short sign-in ended after a break and nobody has signed in since."""
+        ended = self._block().get(_ENDED_KEY)
+        return isinstance(ended, list) and environment in ended
 
     def clear(self, environment: str) -> None:
         """Remove the tokens first, then the entry naming them."""

@@ -19,6 +19,11 @@ requirements:
       - id: "AC2"
         statement: |-
           AC2: the quality retry routing intent carries the transport-failed backend refs as excluded_backend_refs -- falsifier: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_same_model_sibling_omn19215.py -k test_bus_quality_rejection_never_switches_same_model_hosts -q fails at the merge base on the redraft-mirror case
+  - id: "req-lane-placement-unoffered-rung"
+    statement: "A lane process that declares no settings store still routes a lane-added backend placed as a fallback for packaged local rungs whose window no source declares, and the customer path keeps its store-only read."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a placement naming a rung the tier never offered for an undeclared window skips that mirror and logs the backend and rung, a rung the tiers file never names still refuses, and the lane delegate caller reads the code budget overlay files while the customer read stays store-only -- falsifier: uv run pytest tests/unit/routing/test_lane_placement_unoffered_rung_omn19215.py -q in omnimarket fails at the merge base on import of the unoffered-rung parse"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 regression. The same-model sibling cases pass at the head."
@@ -44,3 +49,19 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_dispatch_same_model_sibling_omn19215.py -k test_bus_quality_rejection_never_switches_same_model_hosts -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn19215-lane-placement-unoffered-rung"
+    description: "A lane process with no settings store still routes: a placement naming a rung the tier never offered for an undeclared window skips that mirror and logs it, a rung the tiers file never names still refuses, the lane delegate caller reads the code budget overlay files, and the customer path stays store-only."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_lane_placement_unoffered_rung_omn19215.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
+  - id: "dod-omn19215-integration-proof"
+    description: "Run the lane placement test on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19215 --kind test -- uv run --frozen pytest tests/unit/routing/test_lane_placement_unoffered_rung_omn19215.py -q --no-cov
+        cwd: .

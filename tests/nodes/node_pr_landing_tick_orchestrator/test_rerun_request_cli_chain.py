@@ -8,6 +8,7 @@ off the command topic, run through the real orchestrator handler on the recorded
 back on the completed or the failed topic as the bus publisher sends it, with no envelope.
 Golden: a failed job on the current head is answered rerun on the completed topic, exit 0.
 Error chain: a limit already reached and a job that is not failed are answered on the failed topic, exit 1.
+The answer is read from the verb's stdout: a stray stderr line (a leaked daemon thread of another test's pool-snapshot trace) is not part of it.
 Control: with a raised limit the same second request is answered rerun, so the refusal comes from the overlay's limit.
 """
 
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -157,7 +159,7 @@ def test_golden_chain_a_failed_job_is_answered_rerun_on_the_completed_topic(
     bus = TickBus(limit=2)
     result = _invoke(monkeypatch, bus, JOBS[0])
     assert result.exit_code == 0, result.output
-    answer = json.loads(result.output)
+    answer = json.loads(result.stdout)
     assert answer["failed"] is False
     assert answer["receipt"]["terminal_topic"] == rerun_topics()[0]
     assert answer["payload"]["verdict"] == "rerun"
@@ -173,7 +175,7 @@ def test_error_chain_the_limit_reached_is_answered_on_the_failed_topic(
     assert _invoke(monkeypatch, bus, JOBS[0]).exit_code == 0
     refused = _invoke(monkeypatch, bus, JOBS[1])
     assert refused.exit_code == 1, refused.output
-    answer = json.loads(refused.output)
+    answer = json.loads(refused.stdout)
     assert answer["failed"] is True
     assert answer["receipt"]["terminal_topic"] == rerun_topics()[1]
     assert answer["payload"]["verdict"] == "limit_reached"
@@ -181,7 +183,7 @@ def test_error_chain_the_limit_reached_is_answered_on_the_failed_topic(
     control = TickBus(limit=2)  # the failing control: only the overlay's limit differs
     assert _invoke(monkeypatch, control, JOBS[0]).exit_code == 0
     assert (
-        json.loads(_invoke(monkeypatch, control, JOBS[1]).output)["payload"]["verdict"]
+        json.loads(_invoke(monkeypatch, control, JOBS[1]).stdout)["payload"]["verdict"]
         == "rerun"
     )
 
@@ -191,4 +193,19 @@ def test_error_chain_a_job_that_is_not_failed_is_answered_on_the_failed_topic(
 ) -> None:
     result = _invoke(monkeypatch, TickBus(limit=2), "a job that is green")
     assert result.exit_code == 1, result.output
-    assert json.loads(result.output)["payload"]["verdict"] == "job_not_failed"
+    assert json.loads(result.stdout)["payload"]["verdict"] == "job_not_failed"
+
+
+def test_error_chain_a_stray_stderr_line_does_not_change_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NoisyTickBus(TickBus):
+        async def publish(self, topic, key, value, headers=None):
+            sys.stderr.write("pool-snapshot: step publish answered after 5.0s\n")
+            await super().publish(topic, key, value, headers=headers)
+
+    bus = NoisyTickBus(limit=1)
+    assert _invoke(monkeypatch, bus, JOBS[0]).exit_code == 0
+    result = _invoke(monkeypatch, bus, JOBS[1])
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["payload"]["verdict"] == "limit_reached"

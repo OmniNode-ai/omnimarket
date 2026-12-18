@@ -40,6 +40,8 @@ description: >
   updated, asked about and put on hold, never the rows. It narrows by subject_kind, lanes or tickets, kinds (row
   types) and since (newest-at start), carries the point queries' status, page_size, watermark and next_cursor, and a
   reader with no latest table answers status=error, never an empty page.
+  A pull request is a third subject kind (OMN-27462): a request naming pr reads that PR's newest rows by the table's
+  primary key, so a handoff or the freeze gate answers a single-PR question without scanning a ledger window.
   An open-rulings query naming a lane instead of a ticket is a direct lookup (OMN-18645): the
   lane's newest CLAIM from work_ledger_latest by its key, then the RULING rows and the lane's own
   ACK rows stamped at or after that CLAIM (or an earlier since) from work_ledger_rows by its row_ts
@@ -130,6 +132,9 @@ work_ledger_query:
   # count over it is refused with a typed rows_over_bound answer, never read and parsed (OMN-27462):
   # three days held 456 thousand to 804 thousand rows and each such read held the runtime's loop.
   rows_read_bound: 50000
+  # How long a request waits for one of the reader's connections before it is refused with the named
+  # reason reader_concurrency_exceeded (OMN-27462). The bound itself is consume_concurrency below.
+  reader_acquire_timeout_seconds: 2
   # A rows query that carries page_size reads its window from the store once and holds it (OMN-24031):
   # the cursor of each page names the window's until, so the next page is cut from the held copy
   # instead of re-reading the window (measured on the dev bus: 108,757 rows over 7 days, about 109
@@ -179,6 +184,15 @@ work_ledger_query:
     broker_max_request_size: 1048588
     envelope_headroom_bytes: 131072
     max_answer_bytes: 917516
+# Requests served at once (OMN-27462). The node was one consumer on one partition serving one request at a
+# time, so one slow whole-window scan queued every point read behind it (13 to 29 reader timeouts an hour on
+# dev). The runtime dispatches up to this many records of the request topics at once, and the reader holds one
+# connection per request in flight, so a scan holds one connection and a point read takes another. The bound is
+# declared, never unbounded: the loader refuses a value over 64, and a request that finds every connection busy
+# for reader_acquire_timeout_seconds is refused with reader_concurrency_exceeded. Answers are matched to
+# requests by correlation_id, so completion order does not matter to a caller.
+consume_concurrency:
+  max_in_flight_records: 4
 db_io:
   db_tables:
     - name: work_ledger_rows

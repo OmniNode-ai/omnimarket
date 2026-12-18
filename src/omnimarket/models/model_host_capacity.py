@@ -44,6 +44,10 @@ class ModelHostCapacityLimits(BaseModel):
     min_free_memory_ratio: float = Field(ge=0, lt=1)
     max_swap_kb_s: float = Field(gt=0)
     max_swap_in_kb_s: float = Field(gt=0)
+    #: PSI ``some`` avg60 percent bars, the remote-lane runner's own (OMN-24927): a host whose reading carries
+    #: both pressures is refused only by a pressure over its bar; load per core judges a reading without them.
+    max_cpu_psi: float = Field(default=60.0, gt=0, le=100)
+    max_io_psi: float = Field(default=40.0, gt=0, le=100)
     cores_per_slot: float = Field(gt=0)
     memory_per_slot_gb: float = Field(gt=0)
     slot_floor: int = Field(ge=0)
@@ -74,6 +78,10 @@ class ModelHostCapacityReading(BaseModel):
     swap_out_kb_s: float | None = None
     load_one_minute: float = Field(ge=0)
     running_lanes: int = Field(ge=0)
+    #: Linux PSI ``some`` avg60 percent of CPU and I/O (OMN-24927); None when unread (macOS, no PSI), and
+    #: then load per core judges the host.
+    cpu_psi_avg60: float | None = Field(default=None, ge=0)
+    io_psi_avg60: float | None = Field(default=None, ge=0)
 
 
 class ModelHostCapacityRequest(BaseModel):
@@ -115,6 +123,11 @@ class ModelHostCapacityVerdict(BaseModel):
             if r.swap_in_kb_s is None or r.swap_out_kb_s is None
             else f"{r.swap_in_kb_s:.0f}/{r.swap_out_kb_s:.0f}"
         )
+        psi = (
+            "unread"
+            if r.cpu_psi_avg60 is None or r.io_psi_avg60 is None
+            else f"{r.cpu_psi_avg60:.1f}/{r.io_psi_avg60:.1f}"
+        )
         return (
             f"capacity host={self.host} cap={self.slot_cap} free={self.free_slots} "
             f"running={r.running_lanes} floor={self.slot_floor} ceiling={self.slot_ceiling} "
@@ -122,5 +135,6 @@ class ModelHostCapacityVerdict(BaseModel):
             f"load_per_core={self.load_per_core:.3f}/{lim.max_load_per_core} "
             f"mem_avail_gb={r.mem_avail_gb:.1f}/{r.mem_total_gb:.1f} "
             f"free_mem_ratio={self.free_memory_ratio:.3f}/{lim.min_free_memory_ratio} "
+            f"psi_cpu/io={psi} "
             f"swap_kb_s_in/out={swap} admitted={str(self.admitted).lower()}"
         )

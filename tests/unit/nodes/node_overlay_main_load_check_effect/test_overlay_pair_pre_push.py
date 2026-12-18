@@ -66,7 +66,13 @@ def _repo(
     return repo
 
 
-def _clone(tmp_path: Path, *, on_main: bool = False, pair: int | None = None) -> Path:
+def _clone(
+    tmp_path: Path,
+    *,
+    on_main: bool = False,
+    pair: int | None = None,
+    pair_ref: str = "refs/pair-overlay/{n}",
+) -> Path:
     """An overlay-repo clone; ``on_main`` puts the node's document on main, ``pair`` fetches an open pull request pinning this head."""
     root = tmp_path / "pair-clone"
     (root / REPO / "node_unrelated").mkdir(parents=True)
@@ -90,7 +96,7 @@ def _clone(tmp_path: Path, *, on_main: bool = False, pair: int | None = None) ->
         )
         _git(root, "add", "-A")
         _git(root, "commit", "-q", "-m", "the overlay")
-        _git(root, "update-ref", f"refs/pair-overlay/{pair}", "HEAD")
+        _git(root, "update-ref", pair_ref.format(n=pair), "HEAD")
         _git(root, "checkout", "-q", "main")
     return root
 
@@ -260,3 +266,68 @@ def test_an_added_node_that_reads_no_overlay_needs_no_overlay_repo(
     assert code == 0, out.err
     assert "added=1 refused=0" in out.out
     assert "none fetched" in out.out
+
+
+def test_unset_clone_names_the_fetch_and_the_judged_pair_in_the_hook_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no clone named the hook fetches one; its output says so: the URL fetched, the ref and commit judged, and the node judged."""
+    _unset_env(monkeypatch)
+    clone = _clone(tmp_path)
+    main_sha = _git(clone, "rev-parse", "HEAD")
+    code = main(_unset_args(_repo(tmp_path), "--overlays-url", clone.as_uri()))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"overlay-pair-pre-push: fetched {clone.as_uri()} (depth 1)" in out
+    assert f"judged {NODE} against" in out
+    assert main_sha[:12] in out
+
+
+def test_a_named_clone_prints_no_fetch_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: a named clone is not fetched, so the output must not claim a fetch."""
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    code = main(_args(_repo(tmp_path), _clone(tmp_path, on_main=True)))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "fetched" not in out
+    assert f"judged {NODE} against" in out
+
+
+def test_a_first_push_pair_is_judged_from_a_prepared_branch_of_the_named_clone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No overlay-repo pull request exists yet: the branch ``pair`` of the named clone pins this head and holds a loadable document."""
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    repo = _repo(tmp_path)
+    clone = _clone(tmp_path, pair=9, pair_ref="refs/heads/pair-ready")
+    code = main([*_args(repo, clone), "--overlays-pair-branch", "pair"])
+    assert code == 0, capsys.readouterr().out
+
+
+def test_a_prepared_branch_that_pins_another_head_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: the branch must pin the head being pushed."""
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    repo = _repo(tmp_path)
+    clone = _clone(tmp_path, pair=9, pair_ref="refs/heads/pair-ready")
+    _git(repo, "commit", "-q", "--amend", "-m", "OMN-1: reworded (#5)")
+    code = main([*_args(repo, clone), "--overlays-pair-branch", "pair"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "pins" in out
+
+
+def test_a_named_pair_pr_is_fetched_from_its_pull_head(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pre-push fetch is depth 1 of the default branch, so ``refs/pair-overlay/<n>`` never exists: the hook fetches ``refs/pull/<n>/head``."""
+    monkeypatch.setenv("OVERLAYS_PAIR_PR", "9")
+    repo = _repo(tmp_path)
+    source = _clone(tmp_path, pair=9, pair_ref="refs/pull/{n}/head")
+    clone = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", source.as_uri(), str(clone))
+    code = main(_args(repo, clone))
+    assert code == 0, capsys.readouterr().out

@@ -50,6 +50,8 @@ class ModelLabFillHostCapacity(BaseModel):
     running: int
     load_per_core: float | None
     reason: str
+    # The tools the host's capacity advertisement carries (OMN-20266); a repository whose lane needs a toolchain places only here.
+    tools: tuple[str, ...] = ()
 
 
 class ModelLabFillCapacityRequest(BaseModel):
@@ -152,6 +154,9 @@ class ModelLabFillDispatchPlanRequest(BaseModel):
     routing_orders: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
     # Hosts with measured free capacity for an engine the host readings carry no flag for (glm, code-edit).
     engine_capacity: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
+    # OMN-20266: repository -> the tools a lane in it needs (the lab hosts table's ``repo_tools``, read by the caller). A candidate in such a
+    # repository goes only to a host whose ``tools`` carry each of them, and is deferred by name when none does.
+    repo_tools: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
 class ModelLabFillDispatchPlanResult(BaseModel):

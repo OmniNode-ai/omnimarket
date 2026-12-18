@@ -29,8 +29,14 @@ from types import ModuleType
 from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
 )
-from omnimarket.handlers.rules_lab_fill_closer import built_reports_from_ledger
-from omnimarket.models.lab_fill.model_lab_fill_closer import ModelLabFillBuiltReport
+from omnimarket.handlers.rules_lab_fill_closer import (
+    built_reports_from_ledger,
+    terminal_rows_from_ledger,
+)
+from omnimarket.models.lab_fill.model_lab_fill_closer import (
+    ModelLabFillBuiltReport,
+    ModelLabFillTerminalRow,
+)
 from omnimarket.models.ticket_query.model_ticket_credential_refusal import (
     TicketQueryCredentialRefusedError,
 )
@@ -504,6 +510,31 @@ class LocalMergedWork:
             raise LabFillPortError(f"ledger unreadable: {exc}") from exc
         return built_reports_from_ledger([line for line in rows if ticket in line])
 
+    def terminal_rows(self, ticket: str) -> Sequence[ModelLabFillTerminalRow]:
+        try:
+            rows = self._rows.rows(
+                reader=LAB_FILL_PORTS_READER,
+                window_hours=LAB_FILL_PORTS_WINDOW_HOURS,
+                kinds=("TERMINAL",),
+            )
+        except LedgerReadError as exc:
+            raise LabFillPortError(f"ledger unreadable: {exc}") from exc
+        return tuple(
+            row
+            for row in terminal_rows_from_ledger(
+                [line for line in rows if ticket in line]
+            )
+            if row.ticket == ticket
+        )
+
+    def repo_hook_ids(self, repo: str) -> Sequence[str]:
+        if self._history is None:
+            self._history = LocalMergedHistory()
+        return self._history.hook_ids(repo)
+
+    def merged_at(self, prs: Sequence[str], state_path: str) -> Mapping[str, str]:
+        return self._reader.watcher_merged_at(state_path, prs)
+
 
 class LocalBriefBlocks:
     """The committed standing rules, then lane-brief's delegation and lab blocks."""
@@ -802,7 +833,7 @@ class LocalOwnerReader:
                 found[_pr_key(match.group(1))] = match.group(2)
         return found
 
-    def watcher_merged(self, state_path: str) -> Mapping[str, Sequence[str]]:
+    def _watcher_records(self, state_path: str) -> list[Mapping[str, object]]:
         path = (
             state_path
             or os.environ.get("ONEX_PR_WATCHER_STATE")
@@ -816,13 +847,29 @@ class LocalOwnerReader:
             age_min = (datetime.now(UTC) - tick).total_seconds() / 60
             if state.get("schema") != 1 or not 0 <= age_min <= 8:
                 raise LabFillPortError("unreadable-from-snapshot")
-            records = [
-                r.get("facts") or {} for r in state.get("prs", {}).values()
-            ] + list(state.get("merges", {}).values())
+            return [r.get("facts") or {} for r in state.get("prs", {}).values()] + list(
+                state.get("merges", {}).values()
+            )
         except LabFillPortError:
             raise
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
             raise LabFillPortError(f"{type(exc).__name__}") from exc
+
+    def watcher_merged_at(
+        self, state_path: str, prs: Sequence[str]
+    ) -> Mapping[str, str]:
+        """The merge time of each named ``repo#number`` the watcher state holds as merged (OMN-27371)."""
+        wanted = set(prs)
+        found: dict[str, str] = {}
+        for facts in self._watcher_records(state_path):
+            repo = str(facts.get("repo", "")).split("/")[-1].lower()
+            name = f"{repo}#{facts.get('number', '')}"
+            if name in wanted and facts.get("merged_at"):
+                found[name] = str(facts["merged_at"])
+        return found
+
+    def watcher_merged(self, state_path: str) -> Mapping[str, Sequence[str]]:
+        records = self._watcher_records(state_path)
         merged: dict[str, set[str]] = {}
         for facts in records:
             repo = str(facts.get("repo", "")).split("/")[-1].lower()

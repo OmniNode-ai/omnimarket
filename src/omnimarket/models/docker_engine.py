@@ -21,6 +21,7 @@ class EnumDockerEngineOperation(StrEnum):
     OPEN_DESKTOP = "open_desktop"
     STOP_DESKTOP = "stop_desktop"
     QUIT_DESKTOP_APP = "quit_desktop_app"
+    RUNNING_CONTAINERS = "running_containers"
 
 
 class ModelDockerEngineRequest(BaseModel):

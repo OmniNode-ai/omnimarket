@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27594"
+title: "The landing controller runs as a Temporal workflow on a lab host and the Mac copy is off"
+summary: >-
+  A new node, node_landing_temporal_workflow, runs one landing pass as a Temporal workflow. A pass starts under a fixed
+  workflow id with the conflict policy FAIL, so only one pass runs at a time. Its decide step serves one tick through the
+  landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
+  action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
+  runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27594-landing-pass-workflow"
+    statement: >-
+      One landing pass runs as a durable Temporal workflow through the bus tick node, one pass at a time, and a
+      redelivered act step never merges twice.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a Temporal workflow node runs one landing pass through the bus tick node, one pass at a time, and a pass that dies is taken up by the next worker with no merge done twice -- falsifier: uv run pytest tests -q -k landing_temporal_workflow fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: on a lab host the workflow decides the same as the Mac controller for three passes on the same snapshot -- falsifier: the compared decisions of any of the three passes differ with no named reason"
+      - id: "AC3"
+        statement: "AC3: the lane queue fill retires a line whose pull request is merged or closed at plan time, before it leases -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_gone_pr_lines.py fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27594-landing-pass-workflow-tests"
+    description: >-
+      The landing pass workflow tests run against Temporal's time-skipping test server: one pass through the decide step,
+      a second start under the same workflow id refused while the first runs, and a worker that dies inside a merge
+      followed by a new worker that finishes the pass with the merge command started once. At the merge base the node
+      does not exist and the tests fail to import.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_temporal_workflow -k landing_temporal_workflow -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the landing pass workflow tests run through the lab work unit (hosted CI holds no
+      lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line
+      carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27594 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_temporal_workflow -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-landing-shadow-tests"
+    description: >-
+      The landing shadow runs six ticks as a Temporal workflow over one recorded snapshot and acts on nothing. Each tick's
+      shadow decision is compared with the live decide function; the report counts the matches and names every tick
+      that differs, and a forced difference is named. At the merge base the shadow modules do not exist and the tests fail to
+      import.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_temporal_workflow/test_landing_shadow.py -k landing_shadow -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-landing-worker-hosting-tests"
+    description: >-
+      The hosting of the landing pass worker: the lab fill counts only lanes young enough to run, the Temporal server
+      listens on every interface, the worker supervisor's skip lists name the landing pass worker, and the worker unit
+      carries the host identity the landing pass decides under. The tests for each were written red first.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py tests/nodes/node_temporal_health_alarm_effect/test_temporal_host_runtimes.py tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-queue-intake-refusals"
+    description: >-
+      A queue line the remote-lane runner's brief check is sure to refuse by what the line itself shows (an umbrella ticket
+      with no evidence line, a path on a Mac, a continued pull request the pr cell lacks) is refused when the queue loads
+      it, with its fix named, and a line already stored is refused by the plan step without taking a slot of the run. The
+      tests read the lines the runner refused on 2026-12-15 and were written red first.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-lane-fill-room-and-deadline-tests"
+    description: >-
+      The lane queue fill leases to the ceiling's room and places until the run's own deadline, and a line refused for its
+      own missing input file does not stop the run. The tests were written red first: a run with room 31 and six refused
+      lines places more than six, a run near its deadline starts no placement and puts the rest back, the answers carry the
+      real room and name a shortfall, and a missing input file refuses only that line.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k 'room_31 or deadline or input_file or shortfall' -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-queue-crashed-lane-reopen"
+    description: >-
+      A queue line whose lane claimed and then ended with the remote-lane runner's crash text (a TERMINAL newer than its
+      newest CLAIM, no finished outcome) is reopened once by the plan step, counted by the restarts counter and refused
+      with "crashed after N sends" at the bound; a finished outcome, a later CLAIM, a TERMINAL with no text and a crash
+      older than the lookback leave the line alone. The tests were written red first.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k 'crash or claim_after or newest or no_outcome or ended_with or re_send' -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-gone-pr-lines-tests"
+    description: >-
+      A line continuing a merged pull request is closed as done and never leased, a line continuing a closed one is refused
+      once with its reason, and an open, unknown, cited or superseded request keeps its line. At the merge base the
+      gone-request module does not exist and the tests fail to import.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_gone_pr_lines.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-worker-own-systemd-scope"
+    description: >-
+      A landing fix worker started by the lane process runner runs in a systemd scope of its own (systemd-run --user
+      --scope), so a restart of the worker service does not kill it and it does not share the service's CPU limit; it
+      is still its own session leader and the pid returned is the worker's. Where the host has no systemd-run or no user
+      bus the worker starts plainly. The scope test was written red first (the recording systemd-run was never called).
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_lane_process_effect/tests/test_lane_process.py -k systemd -q --no-cov -p no:randomly"
+        cwd: "."

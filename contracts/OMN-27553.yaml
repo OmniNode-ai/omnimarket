@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27553"
+title: "The gateway's workflow receipt and status carry prompt tokens, completion tokens and billed cost as new fields"
+summary: >-
+  The gateway's workflow receipt and status gain prompt_tokens, completion_tokens and cost_usd as new fields only.
+  Every field returned before is unchanged in name, type and value. The split is null until the terminal row stores
+  it; cost_usd is null when no declared price applies.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27553-additive-fields"
+    statement: >-
+      The receipt and status add the usage split and cost without changing any field read today.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: every field the receipt and status return today is unchanged in name, type and value, so existing readers keep working -- falsifier: the existing receipt and status tests pass unchanged, and a test comparing the old field set with the new one fails if any existing field is removed or renamed"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27553-additive-fields"
+    description: >-
+      The field-set comparison test fails if an old receipt or status field is removed or renamed, and the pinned
+      terminal event hash test still passes.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27553-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the receipt and status field tests run through the lab work unit (hosted CI
+      holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab
+      line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27553 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27553-terminal-parses-split"
+    description: >-
+      The terminal writer reads the optional prompt_tokens and completion_tokens of a terminal event into its update, null
+      when absent, and dead-letters a boolean or negative count. The store still
+      writes no split until the gateway_workflows columns exist, so AC1 stays unbound. The item binds AC2
+      because the same run keeps the frozen receipt and status field sets passing on this head.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_terminal_token_split_omn27553.py tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py -q --no-cov -p no:randomly"
+        cwd: "."

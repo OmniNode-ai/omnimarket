@@ -1042,7 +1042,9 @@ class TestOmn15800ExposureParity:
         # 89 after OMN-24286: onex.snapshot.projection.eval.experiment-results.v1,
         # the experiment-results projection's one exposure, bus-backed with its
         # writer in the same change.
-        assert len(topic_map) == 89
+        # 90 after OMN-26623: onex.snapshot.projection.delegation.quality-weekly.v1, one
+        # row per tenant of weekly delegation-quality cells, bus-backed with its writer.
+        assert len(topic_map) == 90
         assert "onex.snapshot.projection.done-items.v1" in topic_map
         assert "onex.snapshot.projection.floor-integration-rows.v1" in topic_map
         assert "onex.snapshot.projection.eval.experiment-results.v1" in topic_map

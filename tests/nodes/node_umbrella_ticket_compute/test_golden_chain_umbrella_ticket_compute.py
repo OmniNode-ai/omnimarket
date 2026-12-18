@@ -217,3 +217,101 @@ def test_helpers_resolve_the_same_overlay(
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
     assert umbrella.brief_refusals(parts("OMN-42"), "Fix", "Fix")
     assert umbrella.pr_refusal("OMN-42", "Body")
+
+
+class _Store:
+    """An injected settings store: one record per overlay id, or none."""
+
+    def __init__(self, document: dict[str, object] | None) -> None:
+        self._document = document
+        self.asked: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        self.asked.append(overlay_id)
+        if self._document is None:
+            return None
+        return {"document": self._document, "revision": 1}
+
+
+def test_store_value_is_read_and_used() -> None:
+    store = _Store({"umbrella_tickets": ["OMN-19998", "OMN-17427"]})
+    assert umbrella.umbrella_tickets({}, store=store) == frozenset(
+        {"OMN-19998", "OMN-17427"}
+    )
+    assert store.asked == ["node_umbrella_ticket_compute"]
+
+
+def test_env_wins_over_the_store() -> None:
+    store = _Store({"umbrella_tickets": ["OMN-19998"]})
+    environ = {"ONEX_UMBRELLA_TICKETS": "ENV-1"}
+    assert umbrella.umbrella_tickets(environ, store=store) == frozenset({"ENV-1"})
+    assert store.asked == []
+
+
+def test_store_wins_over_the_file(tmp_path: Path) -> None:
+    overlay = tmp_path / "node_umbrella_ticket_compute" / "overlay.yaml"
+    overlay.parent.mkdir()
+    overlay.write_text('umbrella_tickets: "FILE-1"\n')
+    environ = {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}
+    store = _Store({"umbrella_tickets": ["STORE-1"]})
+    assert umbrella.umbrella_tickets(environ, store=store) == frozenset({"STORE-1"})
+
+
+def test_file_bootstraps_while_the_store_holds_no_record(tmp_path: Path) -> None:
+    overlay = tmp_path / "node_umbrella_ticket_compute" / "overlay.yaml"
+    overlay.parent.mkdir()
+    overlay.write_text('umbrella_tickets: "FILE-1"\n')
+    environ = {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}
+    assert umbrella.umbrella_tickets(environ, store=_Store(None)) == frozenset(
+        {"FILE-1"}
+    )
+
+
+def test_env_store_and_file_all_missing_is_refused() -> None:
+    with pytest.raises(NodeOverlayError, match="umbrella_tickets"):
+        umbrella.umbrella_tickets({}, store=_Store(None))
+
+
+def test_a_store_that_does_not_answer_is_refused_not_read_from_a_file(
+    tmp_path: Path,
+) -> None:
+    overlay = tmp_path / "node_umbrella_ticket_compute" / "overlay.yaml"
+    overlay.parent.mkdir()
+    overlay.write_text('umbrella_tickets: "FILE-1"\n')
+
+    class Broken:
+        async def read_current(self, overlay_id: str) -> None:
+            raise ConnectionError(overlay_id)
+
+    with pytest.raises(NodeOverlayError):
+        umbrella.umbrella_tickets(
+            {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}, store=Broken()
+        )
+
+
+@pytest.mark.parametrize("stored", [[], ["bad"], ["OMN-1", ""]])
+def test_a_malformed_stored_list_is_refused(stored: list[str]) -> None:
+    with pytest.raises(NodeOverlayError, match="umbrella_tickets"):
+        umbrella.umbrella_tickets({}, store=_Store({"umbrella_tickets": stored}))
+
+
+def test_the_setting_is_declared_settable_through_the_set_node() -> None:
+    import yaml
+
+    from omnimarket.models.overlay_documents.model_umbrella_ticket_overlay import (
+        ModelUmbrellaTicketOverlay,
+    )
+
+    contract = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml"
+    )
+    rows = yaml.safe_load(contract.read_text())["settable_settings"]
+    (row,) = [r for r in rows if r["overlay_id"] == "node_umbrella_ticket_compute"]
+    assert (row["key"], row["path"], row["loader_asserted"]) == (
+        "umbrella_tickets",
+        "umbrella_tickets",
+        False,
+    )
+    assert row["document_model"].endswith(":ModelUmbrellaTicketOverlay")
+    ModelUmbrellaTicketOverlay.model_validate({"umbrella_tickets": ["OMN-19998"]})

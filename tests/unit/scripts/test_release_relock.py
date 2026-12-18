@@ -3,8 +3,8 @@
 """Release relock proof: a release commit locks released sibling wheels (OMN-26166).
 
 RULING 2026-11-20T11:37:47Z: stability is based on released packages, so a
-release commit carries a ``uv.lock`` whose omnibase-infra, omnibase-core and
-omnibase-compat entries read ``source = { registry = ... }``. Dev, the
+release commit carries a ``uv.lock`` whose omnibase-infra and omnibase-core
+entries read ``source = { registry = ... }``. Dev, the
 reopen-dev commit and every other commit keep their dev-tag git locks.
 
 ``src/omnimarket/handlers/release_relock.py`` holds the pure decision functions; the
@@ -48,10 +48,9 @@ def _package(name: str, version: str, source: str) -> str:
     return f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {source}\n'
 
 
-def _lock(infra: str, core: str, compat: str | None) -> str:
-    """A lock with the three siblings; ``spi`` stays a git dev tag throughout."""
+def _lock(infra: str, core: str) -> str:
+    """A lock with the two siblings; ``spi`` stays a git dev tag throughout."""
     blocks = [
-        _package("omnibase-compat", "0.5.7", compat) if compat else "",
         _package("omnibase-core", "0.47.73", core),
         _package("omnibase-infra", "0.38.79", infra),
         _package("omnibase-spi", "0.23.15", '{ git = "' + GIT_SPI + '" }'),
@@ -64,8 +63,8 @@ def _git(url: str) -> str:
     return '{ git = "' + url + '" }'
 
 
-DEV_LOCK = _lock(_git(GIT_INFRA), _git(GIT_CORE), None)
-RELEASE_LOCK = _lock(PYPI, PYPI, PYPI)
+DEV_LOCK = _lock(_git(GIT_INFRA), _git(GIT_CORE))
+RELEASE_LOCK = _lock(PYPI, PYPI)
 
 
 # --- AC1: the release commit relocks every git-locked sibling -----------------
@@ -83,18 +82,12 @@ def test_release_relock_a_release_commit_with_a_git_sibling_is_refused() -> None
 def test_release_relock_each_git_sibling_alone_refuses_the_release_commit(
     sibling: str,
 ) -> None:
-    sources = {
-        "omnibase-infra": PYPI,
-        "omnibase-core": PYPI,
-        "omnibase-compat": PYPI,
-    }
+    sources = {"omnibase-infra": PYPI, "omnibase-core": PYPI}
     sources[sibling] = _git(
         "https://github.com/OmniNode-ai/omnibase_x.git?tag=dev-20261119055404-a679b44e2cfe#"
         + "a" * 40
     )
-    lock = _lock(
-        sources["omnibase-infra"], sources["omnibase-core"], sources["omnibase-compat"]
-    )
+    lock = _lock(sources["omnibase-infra"], sources["omnibase-core"])
     findings = rr.check_lock(lock, release_commit=True)
     assert [(f.code, f.package) for f in findings] == [
         ("git_source_on_release", sibling)
@@ -105,17 +98,11 @@ def test_release_relock_a_relocked_release_commit_passes() -> None:
     assert rr.check_lock(RELEASE_LOCK, release_commit=True) == []
 
 
-def test_release_relock_an_absent_compat_entry_is_not_a_finding() -> None:
-    lock = _lock(PYPI, PYPI, None)
-    assert rr.check_lock(lock, release_commit=True) == []
-
-
 def test_release_relock_a_reopen_dev_commit_holding_an_index_wheel_is_refused() -> None:
     findings = rr.check_lock(RELEASE_LOCK, release_commit=False)
     assert {(f.code, f.package) for f in findings} == {
         ("registry_source_off_release", "omnibase-infra"),
         ("registry_source_off_release", "omnibase-core"),
-        ("registry_source_off_release", "omnibase-compat"),
     }
 
 
@@ -123,15 +110,13 @@ def test_release_relock_a_dev_lock_keeps_its_dev_tag_locks() -> None:
     assert rr.check_lock(DEV_LOCK, release_commit=False) == []
 
 
-def test_release_relock_only_the_three_siblings_are_in_scope() -> None:
-    assert (
-        frozenset({"omnibase-infra", "omnibase-core", "omnibase-compat"}) == rr.SIBLINGS
-    )
-    # omnibase-spi stays a git dev tag on a release commit; the ruling covers three.
+def test_release_relock_only_the_two_siblings_are_in_scope() -> None:
+    assert frozenset({"omnibase-infra", "omnibase-core"}) == rr.SIBLINGS
+    # omnibase-spi stays a git dev tag on a release commit; the ruling covers two.
     assert rr.check_lock(RELEASE_LOCK, release_commit=True) == []
 
 
-def test_release_relock_strip_sources_drops_only_the_three_sibling_pins() -> None:
+def test_release_relock_strip_sources_drops_only_the_two_sibling_pins() -> None:
     pyproject = (
         "[project]\nname = 'x'\n\n[tool.uv.sources]\n"
         "# keep this comment\n"

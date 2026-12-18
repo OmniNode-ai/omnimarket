@@ -54,10 +54,8 @@ from omnimarket.nodes.node_lab_job_check_effect.handlers.lane_evidence import (
     gather,
     parse_ledger,
 )
-from omnimarket.nodes.node_lane_liveness_compute.handlers.handler_lane_liveness import (
+from omnimarket.nodes.node_lane_liveness_compute import (
     HandlerLaneLiveness,
-)
-from omnimarket.nodes.node_lane_liveness_compute.models.model_lane_liveness import (
     ModelLaneLivenessReport,
 )
 
@@ -116,6 +114,10 @@ def render(report: ModelLaneLivenessReport) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    return _run(argv, handler=HandlerLaneLiveness())
+
+
+def _run(argv: list[str] | None, *, handler: HandlerLaneLiveness) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--window-minutes", type=int, default=60)
     parser.add_argument("--window-start", default=None)
@@ -158,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
             window_end,
         )
 
-    report = HandlerLaneLiveness().handle(
+    report = handler.handle(
         build_request(
             window_start=window_start,
             window_end=window_end,

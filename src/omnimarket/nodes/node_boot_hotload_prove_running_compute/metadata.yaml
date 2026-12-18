@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_boot_hotload_prove_running_compute
+version: 1.0.0
+description: Read one runtime's /ready body and parse counts into a RUNNING or NOT_RUNNING reading for each startup and
+  hot-loading item; a number the runtime does not serve reads NOT_RUNNING as unread.
+pack: distributed_validation
+node_role: compute
+display_name: Boot Hotload Prove Running Compute
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_boot_hotload_prove_running_compute: omnimarket.nodes.node_boot_hotload_prove_running_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- boot-hotload-prove-running-compute
+- OMN-21592

@@ -55,3 +55,11 @@ externally_consumed_topics:
 metadata:
   ticket: OMN-17427
   transport_type: kafka
+
+# OMN-22478: the one request an exerciser unit may send to show this node running. The payload shape is the
+# node's own input model's required fields; the principal is a reference into the settings store, never a value.
+smoke_request:
+  topic: onex.cmd.omnimarket.owner-summary-command-requested.v1
+  tenant_role: smoke
+  payload_shape: {command: str, root: path}
+  service_principal_ref: settings:smoke/owner-summary

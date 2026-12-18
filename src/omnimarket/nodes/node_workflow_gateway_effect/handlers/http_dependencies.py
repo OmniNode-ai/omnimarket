@@ -26,6 +26,7 @@ from omnimarket.handlers.edge_bearer_jwt_identity import (
     BearerJwtTenantIdentity,
     JwksSigningKeyProvider,
 )
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
     NodeOverlayError,
@@ -218,7 +219,9 @@ class OverlayWorkflowGatewayDependencies:
             clock=lambda: datetime.now(UTC),
         )
         publisher = KafkaWorkflowPublisher(
-            bootstrap_servers_env=config["broker"]["bootstrap_servers_env"],
+            bus_provider=LazyKafkaBusProvider(
+                bootstrap_servers_env=config["broker"]["bootstrap_servers_env"]
+            ),
             timeout_seconds=overlay.publish_timeout_seconds,
         )
         identity = CompositeCallerIdentity(

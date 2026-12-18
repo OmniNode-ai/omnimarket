@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 
 from omnimarket.models.code_eval_trial import (
-    ModelScoreAnsweredMessage,
     ModelUnitAnsweredMessage,
 )
 from omnimarket.models.enum_code_score import EnumCodeScoreVerdict
@@ -24,6 +23,7 @@ from omnimarket.nodes.node_code_eval_trial_reducer.handlers.budget import (
 from tests.nodes.node_code_eval_trial_orchestrator.support import (
     Run,
     accepted_unit,
+    answered_score,
     start,
 )
 
@@ -35,7 +35,7 @@ NOT_FINISHED = "not_finished"
 def placed_try() -> tuple[Run, object]:
     run, _ = start(1, 1)
     control = run.feed(
-        ModelScoreAnsweredMessage(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
+        answered_score(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
     )
     assert len(control.unit_requests) == 1
     return run, control.unit_requests[0]
@@ -89,7 +89,7 @@ def test_a_turn_cap_stop_whose_partial_diff_fails_its_checks_is_not_finished_not
     )
     assert len(out.score_requests) == 1  # a partial diff may still pass: it is scored
     scored = run.feed(
-        ModelScoreAnsweredMessage(
+        answered_score(
             task_key="task-0",
             model_arm="model-0",
             try_ordinal=1,
@@ -105,7 +105,7 @@ def test_a_limit_stop_whose_partial_diff_passes_is_a_pass() -> None:
     run, unit = placed_try()
     run.feed(accepted_unit(unit, loop_status="budget_exhausted", limit_stopped=True))
     scored = run.feed(
-        ModelScoreAnsweredMessage(
+        answered_score(
             task_key="task-0",
             model_arm="model-0",
             try_ordinal=1,
@@ -121,7 +121,7 @@ def test_a_try_that_finished_and_failed_its_checks_is_a_failed_answer() -> None:
     run, unit = placed_try()
     run.feed(accepted_unit(unit, loop_status="checks_failed", limit_stopped=False))
     scored = run.feed(
-        ModelScoreAnsweredMessage(
+        answered_score(
             task_key="task-0",
             model_arm="model-0",
             try_ordinal=1,

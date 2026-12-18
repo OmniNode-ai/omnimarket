@@ -35,6 +35,7 @@ from omnimarket.delegated_test_loop.lane_bus import (
     open_lab_run_bus,
 )
 from omnimarket.handlers.emission_sink import JsonlEmissionSink
+from omnimarket.handlers.ledger_read_command_route import resolve_read_command
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError, find_node_overlay
 from omnimarket.lab_work.bus import LabWorkCaller
 from omnimarket.models.model_host_reading import (
@@ -83,6 +84,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     LedgerRouteError,
     build_appender,
     build_row_source,
+    process_environment,
 )
 
 # The opener's keyword for the workspace root, read from its signature rather than spelled here.
@@ -177,7 +179,12 @@ def _run(arguments: argparse.Namespace, write: bool) -> int:
         probe_appender=build_appender(durability.append, durability.probe_lane)
         if probes_durability and durability is not None
         else None,
-        durable_reader=build_row_source(durability.read)
+        durable_reader=build_row_source(
+            durability.read,
+            resolve_read_command(
+                durability.read.command_env, process_environment()
+            ).environ,
+        )
         if probes_durability and durability is not None
         else None,
         inventory=HostTableInventory(os.environ),

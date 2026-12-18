@@ -82,3 +82,11 @@ dod_evidence:
 
 metadata:
   transport_type: filesystem
+
+# OMN-22478: the one request an exerciser unit may send to show this node running. The payload shape is the
+# node's own input model's required fields; the principal is a reference into the settings store, never a value.
+smoke_request:
+  topic: onex.cmd.omnimarket.lab-story-log-requested.v1
+  tenant_role: smoke
+  payload_shape: {ledger_lines: list, hygiene_vocabulary_path: path, output_root: path, dry_run: bool}
+  service_principal_ref: settings:smoke/lab-story-log

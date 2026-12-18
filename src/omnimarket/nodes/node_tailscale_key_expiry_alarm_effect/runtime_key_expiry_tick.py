@@ -6,13 +6,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
-from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
-    ChannelFromLibrary,
+from omnimarket.models.lab_alarm_delivery import (
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
+    HandlerLabAlarmDeliverRoute,
 )
 from omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.adapters.tailnet_status import (
     host_aliases,
@@ -34,6 +39,13 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def build_deliver() -> Callable[
+    [ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult
+]:
+    """The alarm delivery node's handler: it holds the channel's credentials, never this node."""
+    return HandlerLabAlarmDeliverRoute().handle
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=NODE_NAME, description=__doc__)
     parser.add_argument("--omni-home", dest="registry_root", required=True, type=Path)
@@ -50,9 +62,7 @@ def main(argv: list[str] | None = None) -> int:
             aliases=host_aliases(resolve_lab_hosts_table(), overlay.host_aliases),
             state_dir=args.state_dir,
             read_status_document=read_tailscale_status,
-            channel=ChannelFromLibrary(
-                args.registry_root / overlay.channel_library, 30
-            ),
+            deliver=build_deliver(),
         )
         result = handler.handle(
             ModelKeyExpiryTickRequest(now=utc_now(), probe=args.probe)

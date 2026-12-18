@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -23,6 +25,9 @@ from omnimarket.handlers.overlay_documents_reader import (
     load_node_contracts,
     load_overlay_documents,
     read_text_file,
+)
+from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
+    read_overlay,
 )
 from omnimarket.nodes.node_undeclared_read_check_compute.handlers import (
     HandlerUndeclaredReadCheck,
@@ -39,6 +44,48 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_USAGE = 2
 EXIT_UNREAD = 3
+# The declared_settings register is an operational setting: it lives in the settings store (OMN-26424), read through the
+# store read node. The register file of the same name stays only as the bootstrap pointer the settings repository hook admits.
+REGISTER_OVERLAY_ID = "declared_settings"
+
+ProtocolRegisterReader = Callable[[str], Mapping[str, Any]]
+
+
+class RegisterIndeterminateError(Exception):
+    """The store gave no usable register: the check cannot say pass or fail."""
+
+
+def read_register_from_store(overlay_id: str) -> Mapping[str, Any]:
+    """The register document, through the settings store read node (never a file path)."""
+    return dict(read_overlay(overlay_id).document)
+
+
+def overlay_documents(
+    roots: list[str], register_reader: ProtocolRegisterReader | None
+) -> dict[str, Any]:
+    """The overlay documents; with a reader the register is the store's and the file register is never consulted."""
+    documents = load_overlay_documents(roots)
+    if register_reader is None:
+        return documents
+    try:
+        register = register_reader(REGISTER_OVERLAY_ID)
+    except (
+        Exception
+    ) as exc:  # any failure to read the store is INDETERMINATE, never a pass
+        raise RegisterIndeterminateError(str(exc)) from exc
+    if not isinstance(register, Mapping) or not register:
+        raise RegisterIndeterminateError(
+            f"the store document {REGISTER_OVERLAY_ID} is empty or not a mapping"
+        )
+    documents[REGISTER_OVERLAY_ID] = dict(register)
+    return documents
+
+
+def _indeterminate(exc: RegisterIndeterminateError) -> int:
+    sys.stderr.write(
+        f"undeclared-read-check: INDETERMINATE, the declared_settings register could not be read from the settings store: {exc}\n"
+    )
+    return EXIT_UNREAD
 
 
 def _tree_files(repo_root: str) -> list[str]:
@@ -87,17 +134,26 @@ def _ceiling(path: str) -> int:
     return value
 
 
-def tree_main(ceiling_path: str, repo_root: str, roots: list[str]) -> int:
+def tree_main(
+    ceiling_path: str,
+    repo_root: str,
+    roots: list[str],
+    register_reader: ProtocolRegisterReader | None = None,
+) -> int:
     """Judge the whole tree against the count ceiling of reads that are undeclared today (a count, not a list of exceptions)."""
     diff_text = tree_diff(repo_root)
     handler = HandlerUndeclaredReadCheck()
     first = handler.handle(
         ModelUndeclaredReadCheckRequest(diff_text=diff_text, overlay_documents={})
     )
+    try:
+        documents = overlay_documents(roots, register_reader)
+    except RegisterIndeterminateError as exc:
+        return _indeterminate(exc)
     result = handler.handle(
         ModelUndeclaredReadCheckRequest(
             diff_text=diff_text,
-            overlay_documents=load_overlay_documents(roots),
+            overlay_documents=documents,
             contract_documents=load_node_contracts(
                 repo_root,
                 {
@@ -137,7 +193,10 @@ def tree_main(ceiling_path: str, repo_root: str, roots: list[str]) -> int:
     return EXIT_OK
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    register_reader: ProtocolRegisterReader | None = None,
+) -> int:
     parser = argparse.ArgumentParser(prog="node_undeclared_read_check_compute")
     parser.add_argument(
         "--diff-file", default="-", help="unified diff to judge; - reads stdin"
@@ -158,10 +217,19 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="judge the whole tree against this count-ceiling yaml (ceiling.undeclared_reads) instead of a diff",
     )
+    parser.add_argument(
+        "--register-from-store",
+        action="store_true",
+        help="read the declared_settings register through the settings store read node instead of an overlay file",
+    )
     args = parser.parse_args(argv)
+    if args.register_from_store and register_reader is None:
+        register_reader = read_register_from_store
+    if not args.register_from_store:
+        register_reader = None
     roots = [part for value in args.overlays_root for part in value.split(":") if part]
     if args.tree_ceiling:
-        return tree_main(args.tree_ceiling, args.repo_root, roots)
+        return tree_main(args.tree_ceiling, args.repo_root, roots, register_reader)
     if args.diff_file == "-":
         diff_text = sys.stdin.read()
     else:
@@ -173,10 +241,14 @@ def main(argv: list[str] | None = None) -> int:
     if not first.reads:
         sys.stdout.write("undeclared-read-check: the diff adds no read of a setting\n")
         return EXIT_OK
+    try:
+        documents = overlay_documents(roots, register_reader)
+    except RegisterIndeterminateError as exc:
+        return _indeterminate(exc)
     result = handler.handle(
         ModelUndeclaredReadCheckRequest(
             diff_text=diff_text,
-            overlay_documents=load_overlay_documents(roots),
+            overlay_documents=documents,
             contract_documents=load_node_contracts(
                 args.repo_root,
                 {

@@ -74,8 +74,28 @@ class LandingFactsFileSource:
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self._held: tuple[tuple[int, int, int, int], ModelLandingFacts] | None = None
+
+    @property
+    def path(self) -> Path:
+        return self._path
 
     def _load(self) -> ModelLandingFacts:
+        """The facts of the file's current state, read and validated once per state (OMN-20413).
+
+        One pass asks for the tick, the tick's facts and the controller carry, and the cutover overlay points
+        all three at one file holding every open pull request's facts. The held copy answers while the file's
+        inode, size and both stamps are unchanged; a rewrite changes at least one, so a new tick is read again.
+        """
+        try:
+            st = self._path.stat()
+        except OSError as exc:
+            raise SnapshotSourceError(
+                f"{self._path} unreadable: {type(exc).__name__}"
+            ) from None
+        key = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if self._held is not None and self._held[0] == key:
+            return self._held[1]
         try:
             raw = self._path.read_text(encoding="utf-8")
         except OSError as exc:
@@ -83,7 +103,9 @@ class LandingFactsFileSource:
                 f"{self._path} unreadable: {type(exc).__name__}"
             ) from None
         try:
-            return ModelLandingFacts.model_validate_json(raw)
+            facts = ModelLandingFacts.model_validate_json(raw)
+            self._held = (key, facts)
+            return facts
         except ValidationError as exc:
             raise SnapshotSourceError(
                 f"{self._path} is not landing facts: {exc.error_count()} errors, "
@@ -250,9 +272,14 @@ class LandingCarryStateDirSource:
         max_age_seconds: int,
         tail_bytes: int,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        facts_source: LandingFactsFileSource | None = None,
     ) -> None:
         self._tail_bytes = tail_bytes
-        self._facts = LandingFactsFileSource(facts_path)
+        self._facts = (
+            facts_source
+            if facts_source is not None
+            else LandingFactsFileSource(facts_path)
+        )
         self._ticks = ticks_path
         self._decisions = decisions_path
         self._sidecar = sidecar_path
@@ -484,8 +511,12 @@ def build_controller_source(
     overlay: ModelSnapshotOverlay,
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    facts_source: LandingFactsFileSource | None = None,
 ) -> LandingCarryStateDirSource | None:
-    """The controller's state source when the overlay names it (the cutover instance), else None (OMN-23665)."""
+    """The controller's state source when the overlay names it (the cutover instance), else None (OMN-23665).
+
+    A ``facts_source`` on the same file is shared, so the pass reads that file once (OMN-20413).
+    """
     if not (
         overlay.controller_facts_path
         and overlay.controller_ticks_path
@@ -495,14 +526,18 @@ def build_controller_source(
         and overlay.controller_tail_bytes
     ):
         return None
+    facts_path = resolve_path(overlay.controller_facts_path)
     return LandingCarryStateDirSource(
-        resolve_path(overlay.controller_facts_path),
+        facts_path,
         resolve_path(overlay.controller_ticks_path),
         resolve_path(overlay.controller_decisions_path),
         sidecar_path=resolve_path(overlay.controller_sidecar_path),
         max_age_seconds=overlay.controller_max_age_seconds,
         tail_bytes=overlay.controller_tail_bytes,
         now=now,
+        facts_source=facts_source
+        if facts_source is not None and facts_source.path == facts_path
+        else None,
     )
 
 

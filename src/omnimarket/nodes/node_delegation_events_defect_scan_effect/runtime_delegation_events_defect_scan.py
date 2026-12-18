@@ -21,7 +21,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.delegation_eval_read_binding import build_tenant_row_query
+from omnimarket.handlers.delegation_eval_read_binding import (
+    MISSING_KEY,
+    build_tenant_row_query,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_delegation_events_defect_scan import ModelDefectScanOverlay
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.adapters.events_source import (
@@ -68,7 +71,10 @@ def build_source(
         try:
             return build_tenant_row_query(None, environ)
         except NodeOverlayError as exc:
-            raise ProjectionReaderUnconfiguredError(str(exc)) from exc
+            key = (
+                MISSING_KEY if MISSING_KEY in str(exc) else str(exc)
+            )  # the one missing store key, else the prose
+            raise ProjectionReaderUnconfiguredError(key) from exc
 
     return ProjectionDefectEventSource(
         open_reader,

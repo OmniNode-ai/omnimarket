@@ -70,13 +70,17 @@ class ProtocolCredentialStore(
 
 _SECRET_SHAPED_KEYS = ("value", "key_value", "secret", "api_key")
 # OMN-20991 adds expires_at: an event without it never erases a stored date.
-# OMN-21012 adds bound_host and OMN-20967 adds workspace_id on the same terms.
+# OMN-21012 adds bound_host and OMN-20967 adds workspace_id on the same terms,
+# and OMN-26992 AC16 the key slot and the writer's revision for it.
 _REGISTERED_OPTIONAL_COLUMNS = (
     "fingerprint",
     "set_at",
     "expires_at",
     "bound_host",
     "workspace_id",
+    "key_slot",
+    "member_id",
+    "winner_revision",
 )
 _NOW = "NOW()"
 
@@ -161,7 +165,10 @@ def apply_credential_registered(
     # COALESCE does the same on Postgres.
     for column in _REGISTERED_OPTIONAL_COLUMNS:
         if data.get(column) is not None:
-            row[column] = str(data[column])
+            # OMN-26992: the revision is compared as a number, so it stays one.
+            row[column] = (
+                int(data[column]) if column == "winner_revision" else str(data[column])
+            )
     if isinstance(db, ProtocolCredentialRowWrite):
         # OMN-21217: a register over a stored row (a tombstone included) raises
         # its version by one in the same statement, as the runner's ON CONFLICT

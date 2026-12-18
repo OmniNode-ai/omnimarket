@@ -26,6 +26,12 @@ class ModelWorktreeReconcilePolicy(BaseModel):
     # the read stops as unread when it would take more than ledger_max_bytes.
     ledger_max_age_hours: float = Field(default=6.0, gt=0, allow_inf_nan=False)
     ledger_lookback_days: int = Field(default=3, ge=1)
+    # The projection source reads lane liveness from the bus rows of this window, never the
+    # file source's days: the query answerer costs ~30 s fixed plus ~20 ms a row, so a 72 h
+    # read (11751 rows) took 270 s against the 150 s facts timeout, 6 h takes ~70 s.
+    projection_lookback_hours: float = Field(
+        default=6.0, gt=0, le=6.0, allow_inf_nan=False
+    )
     ledger_max_bytes: int = Field(default=268435456, gt=0)
     allow_standalone_clone_removal: bool = True
     max_removals_per_run: int = Field(default=200, ge=0)

@@ -55,14 +55,9 @@ class ModelLlmDelegationCallRequest(BaseModel):
 
     Resolved by the routing authority (``resolve_delegation_backend``) and
     carried verbatim into the fail-closed ``model_attribution_mismatch``
-    refusal, so a stale machine-local overlay is diagnosable from the refusal
-    alone. Before this field the refusal named the configured literal and the
-    endpoint but not the file, and the file that actually supplied it lives in
-    ``$HOME`` where no repository grep can reach it.
-
-    Empty when the caller resolved the backend outside the routing authority.
-    The guard refuses either way — provenance enriches the message and is never
-    a precondition of the refusal.
+    refusal, so a stale machine-local overlay is diagnosable from the refusal.
+    Empty when the caller resolved the backend outside the routing authority;
+    the guard refuses either way.
     """
 
     endpoint_ref: str
@@ -76,6 +71,9 @@ class ModelLlmDelegationCallRequest(BaseModel):
 
     prompt_hash: str
     """SHA-256 of prompt. Stored in events for correlation and deduplication."""
+
+    expected_payload_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    """Pinned call: a confirmed served model and this exact digest of the provider JSON."""
 
     system_prompt: str = ""
     """Optional system message prepended to the chat-completions message set.

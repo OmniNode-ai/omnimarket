@@ -153,6 +153,9 @@ class ModelDriftOwnerOverlay(_Frozen):
     alarm: ModelAlarmCells
     policy: ModelAlarmOwnerPolicy
     live_lanes: ModelLiveLanesSettings
+    #: The command (argv) that appends one MSG row to the orchestrator; the node adds the row text as its last argument.
+    #: Empty: a parked cause is recorded and reported in the pass result only (OMN-27384).
+    park_notice_command: tuple[str, ...] = ()
     dispatch: ModelDispatchSettings
     brief: ModelBriefSettings
     #: The secret store the brief environment's values are read from when the unit's environment has none.

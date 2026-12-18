@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_eval_engine import EnumEvalEngine
 from omnimarket.enums.enum_eval_unscorable_reason import EnumEvalUnscorableReason
 from omnimarket.models.code_eval_trial.model_code_eval_run_closed import (
     ModelCodeEvalRunClosed,
@@ -34,6 +36,7 @@ from omnimarket.models.enum_code_score import (
     EnumCodeScoreVerdict,
 )
 from omnimarket.models.eval_item.model_eval_item_traced import ModelEvalCheckTrace
+from omnimarket.models.model_factor_arm import EnumArmLabel
 
 
 class ModelResolvedTask(BaseModel):
@@ -44,6 +47,7 @@ class ModelResolvedTask(BaseModel):
     task_key: str = Field(min_length=1)
     band: str = ""
     excluded_reason: str | None = None
+    held_diff_sha256: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
 
 
 class ModelRunRequestedMessage(BaseModel):
@@ -85,11 +89,16 @@ class ModelUnitFailedMessage(BaseModel):
 
 
 class ModelScoreAnsweredMessage(BaseModel):
-    """E2's scored event, matched by the try identity (task, model arm, ordinal)."""
+    """A score for a specific assignment and ordinal, including any infrastructure retry."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: Literal["score_answered"] = "score_answered"
+    correlation_id: UUID
+    context_arm: str
+    replicate: int = Field(default=0, ge=0)
+    attempt: int = Field(default=0, ge=0)
+    draft_diff_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     task_key: str
     model_arm: str = ""
     try_ordinal: int = Field(default=1, ge=1)
@@ -132,7 +141,9 @@ class ModelScoreToSend(BaseModel):
 
     task_key: str
     model_arm: str = ""
-    context_arm: Literal["off", "held"]
+    context_arm: EnumArmLabel | Literal["held"]
+    replicate: int = Field(default=0, ge=0)
+    attempt: int = Field(default=0, ge=0)
     try_ordinal: int
     draft_diff: str = ""
     timed_out_with_diff: bool = False
@@ -160,6 +171,10 @@ class ModelVerdictRow(BaseModel):
     model_arm: str = ""
     try_ordinal: int
     is_control: bool
+    context_arm: EnumArmLabel = EnumArmLabel.OFF
+    context_pack_hash: str = ""
+    replicate: int = Field(default=0, ge=0)
+    engine: EnumEvalEngine | None = None
     verdict: EnumCodeScoreVerdict
     source: EnumCodeScoreSource | None = None
     band: str = ""

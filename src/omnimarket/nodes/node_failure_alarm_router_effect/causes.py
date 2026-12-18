@@ -46,6 +46,7 @@ class Cause:
     first_at: str
     kind: str
     owner: str = ""
+    blocker: bool = False
 
     @property
     def key(self) -> str:

@@ -66,8 +66,8 @@ from omnimarket.nodes.node_fable_review_gate_compute.overlay import read_origin_
 from omnimarket.nodes.node_github_diff_effect.handlers.handler_github_diff import (
     HandlerGithubDiffEffect,
 )
-from omnimarket.nodes.node_hostile_reviewer_orchestrator.handlers.handler_delegation_review_inference import (
-    HandlerDelegationReviewInference,
+from omnimarket.nodes.node_hostile_reviewer_orchestrator.container.container_hostile_reviewer import (
+    build_delegation_review_inference,
 )
 from omnimarket.nodes.node_hostile_reviewer_orchestrator.model_config_loader import (
     ModelFallbackRoute,
@@ -152,7 +152,7 @@ def _finding_to_aggregator_dict(finding: ModelReviewFinding) -> dict[str, object
 # The caller's route field names the adapter; a route absent here is the bridge,
 # which resolves its configs from the contract's route-config env.
 _ROUTE_ADAPTERS: dict[str, Callable[[], ModelInferenceAdapter]] = {
-    "delegation": HandlerDelegationReviewInference,
+    "delegation": build_delegation_review_inference,
 }
 
 

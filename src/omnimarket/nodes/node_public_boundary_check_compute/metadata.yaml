@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_public_boundary_check_compute
 version: "1.0.0"
-description: "Public Boundary Check Compute — refuses a change that adds a lab host name or a lab-only node to this public repository."
+description: "Public Boundary Check Compute — refuses a change that adds a private value (host, address, account, credential, private repository name, setting read outside the settings store) to this public repository."
 pack: pr_lifecycle
 node_role: compute
 display_name: "Public Boundary Check Compute"

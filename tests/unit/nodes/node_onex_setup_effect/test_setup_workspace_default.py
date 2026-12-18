@@ -22,7 +22,9 @@ from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
 
 pytestmark = pytest.mark.unit
 
-_ARGS = ["--no-interactive", "--yes", "--provider", "ollama", "--model", "m"]
+# An Ollama server is a Local Provider; setup takes the ten /config offers
+# (OMN-27629, PROVIDERS-10-A), so these runs name a hosted one.
+_ARGS = ["--no-interactive", "--yes", "--provider", "gemini", "--model", "m"]
 
 
 def _run(

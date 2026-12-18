@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27617"
+title: "The onex setup screen tests in omnimarket pass on every run, with no wall-clock or wait failures on shared CI runners"
+summary: >-
+  The Textual pilot tests of the onex setup folder lose their wall-clock limits under the coverage shards of ci.yml. The
+  folder's conftest now marks every test of a run_test module tui_pilot, the Tests splits and the collection checks
+  deselect that marker, and a TUI Pilot job runs it without coverage in three groups. This change
+  proves only AC2 (no test, limit or assertion was changed); the cause comments (AC1) and the twenty repeated runs
+  (AC3) are not delivered here and stay unbound.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27617-ac2"
+    statement: "each fixed test still proves what it proved before, and the fix does not raise a wall-clock limit or skip the test to get green"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: each fixed test still proves what it proved before, and the fix does not raise a wall-clock limit or skip the test to get green -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect -q passes, and each test still fails when the behaviour it checks is broken (a planted break in the code under test turns it red)"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27617-tui-pilot-split"
+    description: >-
+      The static check of the split passes: the setup folder's conftest marks run_test modules tui_pilot, pyproject
+      registers the marker, every Tests-split and collection expression deselects it, and ci.yml carries a TUI Pilot
+      job with no coverage, one process, three groups and no service. It fails at the merge base, where none of these
+      exist. The timing tests it moves are unchanged: no limit raised, no assertion removed, nothing skipped.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_tui_pilot_split_omn27617.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27617-click-when-shown"
+    description: >-
+      The stop page's buttons of the docker window tests are clicked once the screen has them, not after a fixed pause
+      (f10 NoMatches on '#stop-docker' failed 1 of 20 runs at the dev tip on a loaded host). The helper test fails at the
+      merge base, where click_when_shown does not exist. No limit raised, no assertion removed, nothing skipped.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_click_when_shown_omn27617.py -q --no-cov -p no:randomly"
+        cwd: "."

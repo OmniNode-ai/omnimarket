@@ -151,7 +151,8 @@ class PostgresOverlayStore:
         # The store wins over a load (OMN-27019): every path the held row marks operator-set keeps its held value, so
         # a loader that read no live record never puts the overlay home's value back over an operator's.
         write = keep_operator_values(write, _held_document(held), _held_paths(held))
-        if held is None or held["digest"] != write.digest:
+        # A row stored before revisions existed sits at revision 0 and the record model refuses it: number it.
+        if held is None or held["digest"] != write.digest or revision < 1:
             revision += 1
         await self._put_version(conn, write, revision, list(write.operator_paths))
         await conn.execute(_UPSERT_REVISION, write.overlay_id, revision)

@@ -35,6 +35,9 @@ class ModelHostCapacityAdvertisement(BaseModel):
     mem_total_bytes: int | None = Field(default=None, ge=1)
     swap_in_kb_s: float | None = Field(default=None, ge=0.0)
     swap_out_kb_s: float | None = Field(default=None, ge=0.0)
+    #: Linux PSI ``some`` avg60 percent of CPU and I/O (OMN-24927); None when the host did not read them.
+    cpu_psi_avg60: float | None = Field(default=None, ge=0.0)
+    io_psi_avg60: float | None = Field(default=None, ge=0.0)
     slot_cap_record: str = ""
     capacity_refusal: str = ""
 

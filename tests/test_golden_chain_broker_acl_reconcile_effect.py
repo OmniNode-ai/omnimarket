@@ -39,6 +39,8 @@ _TAILS = (
     f"a-{'0' * 32}",
     f"0.{_HEX}",
     "00000000-0000-0000-0000-000000000000",
+    f"{'0' * 32}.__t.onex.snapshot.projection.overlay-store.v1",
+    f"{'0' * 32}.__t.onex.evt.omnimarket.floor-node-a.v1",
 )
 
 
@@ -80,7 +82,7 @@ def _covered(pattern: str, rows: Sequence[str]) -> bool:
 
 def test_every_reapable_family_has_a_declared_delete_row():
     patterns = _guard_patterns()
-    assert len(patterns) == 10
+    assert len(patterns) == 12
     rows = _delete_rows(_rendered())
     uncovered = [p for p in patterns if not _covered(p, rows)]
     assert uncovered == []
@@ -104,7 +106,7 @@ def test_every_row_is_a_group_delete_for_the_guard_login():
 
 
 _LISTING = (
-    "lane=dev declared=10 live=4 missing=6 undeclared=0\n"
+    "lane=dev declared=12 live=4 missing=8 undeclared=0\n"
     "MISSING User:x GROUP PREFIXED receipt-mode-client DELETE\n"
 )
 
@@ -115,7 +117,7 @@ def _runner(calls: list[list[str]], stdout: str, code: int):
         declaration = yaml.safe_load(
             Path(argv[argv.index("--declaration") + 1]).read_text()
         )
-        assert len(declared_grants(declaration)) == 10
+        assert len(declared_grants(declaration)) == 12
         return subprocess.CompletedProcess(argv, code, stdout, "")
 
     return run
@@ -127,19 +129,19 @@ def test_dry_run_passes_dry_run_flag_and_reports_missing():
     result = handler.handle(ModelBrokerAclReconcileRequest(mode="dry_run"))
     assert calls[0][-2:] == ["apply", "--dry-run"]
     assert calls[0][calls[0].index("--ssh-target") + 1] == "broker"
-    assert (result.exit_code, result.declared, result.missing) == (1, 10, 6)
+    assert (result.exit_code, result.declared, result.missing) == (1, 12, 8)
     assert result.missing_rows == ("User:x GROUP PREFIXED receipt-mode-client DELETE",)
 
 
 def test_apply_reads_back_zero_missing():
     calls: list[list[str]] = []
-    out = _LISTING + "lane=dev declared=10 live=10 missing=0 undeclared=0\n"
+    out = _LISTING + "lane=dev declared=12 live=12 missing=0 undeclared=0\n"
     handler = HandlerBrokerAclReconcile(_runner(calls, out, 0), _ENV)
     result = handler.handle(ModelBrokerAclReconcileRequest(mode="apply"))
     assert calls[0][-1] == "apply"
     assert (result.exit_code, result.live, result.missing, result.missing_rows) == (
         0,
-        10,
+        12,
         0,
         (),
     )
@@ -172,7 +174,7 @@ TERMINAL = "onex.evt.omnimarket.broker-acl-reconcile-effect-completed.v1"
 
 async def test_effect_command_to_completed_terminal(event_bus: EventBusInmemory):
     calls: list[list[str]] = []
-    out = "lane=dev declared=10 live=10 missing=0 undeclared=0\n"
+    out = "lane=dev declared=12 live=12 missing=0 undeclared=0\n"
     handler = HandlerBrokerAclReconcile(_runner(calls, out, 0), _ENV)
 
     async def on_command(message):

@@ -26,6 +26,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
 )
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
 from omnimarket.handlers.overlay_store.reader_store import StoreOverlayReader
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
@@ -63,11 +66,21 @@ class HandlerFloorFillScheduled:
         self._clock = clock
         self._store = store
         self._overlay_store = overlay_store
+        # The runtime builds this handler from its contract with the bus alone, so with no store given it resolves the
+        # one its declared settings source names on the first due tick (OMN-26638).
+        self._declared_store_resolved = False
         self._refusals = ScheduledOverlayRefusalLatch(NODE_NAME)
 
     @property
     def overlay_store(self) -> ProtocolOverlayStore | None:
         """The settings store this handler was constructed with; the fill overlay is read through it when given."""
+        return self._overlay_store
+
+    def _declared_overlay_store(self) -> ProtocolOverlayStore | None:
+        """The injected store, else the one the declared settings source names, built once (the auto-wired path)."""
+        if self._overlay_store is None and not self._declared_store_resolved:
+            self._declared_store_resolved = True
+            self._overlay_store = resolve_declared_overlay_store(self._environ or {})
         return self._overlay_store
 
     def _event(
@@ -99,6 +112,14 @@ class HandlerFloorFillScheduled:
             return None
         self._gate.mark(now)
         try:
+            overlay_store = self._declared_overlay_store()
+        except Exception as exc:  # a declared source that cannot be built is one fact: no store to read
+            return self._event(
+                request,
+                "failed",
+                f"the declared settings source could not be built ({type(exc).__name__}); no tick ran",
+            )
+        try:
             outcome = run_floor_fill_tick(
                 fill_overlay_id=overlay.fill_overlay_id,
                 profile=overlay.profile,
@@ -106,8 +127,8 @@ class HandlerFloorFillScheduled:
                 build_handler=self._build_handler,
                 store=self._store,
                 overlay_reader=(
-                    StoreOverlayReader(self._overlay_store)
-                    if self._overlay_store is not None
+                    StoreOverlayReader(overlay_store)
+                    if overlay_store is not None
                     else None
                 ),
             )
@@ -129,10 +150,11 @@ class HandlerFloorFillScheduled:
                 "failed",
                 f"the {overlay.profile} profile is not bound in the runtime yet",
             )
+        source = " (settings source: store)" if overlay_store is not None else ""
         return self._event(
             request,
             "completed" if outcome.exit_code == 0 else "failed",
-            outcome.first_line,
+            f"{outcome.first_line}{source}",
         )
 
 

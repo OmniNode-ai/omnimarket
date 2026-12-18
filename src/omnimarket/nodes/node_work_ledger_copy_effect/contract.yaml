@@ -28,6 +28,16 @@ cli_operations:
     handler:
       module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_snapshot
       class: HandlerWorkLedgerRestoreDrill
+  # OMN-27588: the daily database snapshot (dump to a second host, scratch restore, compare with the manifest).
+  - operation: work_ledger_daily_snapshot
+    handler:
+      module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily
+      class: HandlerWorkLedgerDaily
+  # OMN-27588 AC1: the freshness check; an hourly unit alarms when the newest verified copy is older than the overlay's bound.
+  - operation: work_ledger_daily_freshness
+    handler:
+      module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily_freshness
+      class: HandlerWorkLedgerDailyFreshness
 descriptor:
   node_archetype: effect
   purity: impure
@@ -37,6 +47,9 @@ descriptor:
   runtime_profiles: [effects]
 runtime_dispatch:
   external_trigger: true
+  # OMN-27588: the daily database snapshot is the registry unit whose tick module is runtime_work_ledger_daily.
+  host_unit:
+    unit: work-ledger-daily-snapshot-systemd
 event_bus:
   subscribe_topics: []
   publish_topics: []

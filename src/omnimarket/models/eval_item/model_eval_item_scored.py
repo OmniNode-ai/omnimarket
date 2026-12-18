@@ -117,8 +117,7 @@ class ModelEvalItemScored(BaseModel):
     replicate: int = Field(
         default=0,
         ge=0,
-        le=1,
-        description="0 in this slice; the field stays so the identity does not change when the experiment arrives.",
+        description="Zero-based replicate, bounded by the declared run count at assignment.",
     )
     try_ordinal: int = Field(
         default=1,

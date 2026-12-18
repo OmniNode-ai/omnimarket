@@ -79,8 +79,15 @@ class ProjectionDefectEventSource:
             return ModelDefectEventsRead(error="rows-clock-without-zone")
         try:
             reader = self._open_reader()
-        except ProjectionReaderUnconfiguredError:
-            return ModelDefectEventsRead(error="rows-read-projection-unconfigured")
+        except ProjectionReaderUnconfiguredError as exc:
+            detail = str(
+                exc
+            ).strip()  # a bare key names the missing setting; prose does not
+            return ModelDefectEventsRead(
+                error=f"rows-read-projection-unconfigured:{detail}"
+                if detail and " " not in detail
+                else "rows-read-projection-unconfigured"
+            )
         except Exception as exc:
             return ModelDefectEventsRead(
                 error=f"rows-read-projection-unopenable-{type(exc).__name__}"

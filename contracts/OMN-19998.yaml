@@ -194,6 +194,21 @@ requirements:
     acceptance:
       - id: AC2
         statement: 'AC2: of two hosts that read one request exactly one serves the tick and the other writes nothing; a tick whose host died is retaken after its lease deadline and not before; the next tick on another host decides from the state the first recorded on the bus; a holder past its deadline cannot record state over the tick that replaced it -- falsifier: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"'
+  - id: req-omn19998-workflow-lane-orphan-claim
+    statement: A workflow lane whose agent ended with error authentication_failed leaves a TERMINAL row and a requeue request when its CLAIM is still open, and no other agent does.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: of 9 recorded agents (6 error with authentication_failed, 3 done) the judge returns 6 TERMINAL rows (outcome=failed, cause=auth-lapse, closes-CLAIM=<claim time>) and 6 requeues, and returns none for another error, a closed claim or a completed agent -- falsifier: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly, which fails to collect at the merge base where the node does not exist'
+  - id: req-omn19998-binds-check-hosted-bound
+    statement: The authoring-time binds check refuses a diff whose new or changed dod_evidence items bind nothing that runs hosted, naming the item ids and the listed criterion labels, and keeps the per-item exemptions.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a diff with one unbound command item and one unbound local_done_gate item is refused, a bound local_done_gate item is refused, and one bound test_passes item stays clean -- falsifier: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-mac-step-ledger-row
+    statement: A Mac-bound brief the send gate refuses leaves one typed mac-step STATUS row per queue id, and the open-step node returns the steps no CLAIM item=mac-step:<id> has taken and drops the ones it has.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a Mac-bound send writes one mac-step row (step, ticket, repo, terms, brief-sha; a resend carries the same request id), a plain brief and a merged-ticket skip write none, and the open-step node returns an unclaimed step, drops a claimed or closed one, caps oldest first and flags a stale one -- falsifier: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the node and the row do not exist'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1986,4 +2001,36 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-landbus --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov
+        cwd: .
+  - id: dod-omn19998-workflow-lane-orphan-claim
+    description: The workflow lane orphan-CLAIM judge returns 6 TERMINAL rows and 6 requeues for the recorded 9-agent sample (6 authentication_failed errors, 3 done), none for another error, a closed claim or a completed agent, and its rows fed back close the claims. The tests fail to collect at the merge base, where the node does not exist.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-binds-check-hosted-bound
+    description: Drives the dod_evidence binds check over a diff of one unbound command item and one unbound local_done_gate item, over one bound local_done_gate item, and over one bound test_passes item beside the exempt ones. The first two are refused naming the item ids and the listed labels; the third stays clean; unchanged items are not judged. With the rule reverted the two refusal cases fail. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-mac-step-ledger-row
+    description: A Mac-bound send writes one typed mac-step row per queue id through the node's ledger appender, a resend carries the same request id, and the open-step node returns the unclaimed step and drops the claimed one. The compute tests fail to collect and the send tests fail with an unexpected appender argument at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-fallback-dns-declared
+    description: The hosts that take the systemd-resolved fallback DNS drop-in are a declared setting of the settings store (overlay node_host_installer_net_units, key lab_fallback_dns_hosts). A first set with three hosts creates the record; an empty list, a host with no servers, a server that is not an IPv4 address, a duplicate host name and an undeclared sibling key are refused with nothing published. The resolved-dropin unit kind writes the drop-in, restarts systemd-resolved and never stops it. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_fallback_dns.py tests/nodes/node_host_installer_net_units/test_host_net_units_resolved.py -q --no-cov -n 0 -p no:randomly
         cwd: .

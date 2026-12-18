@@ -6,3 +6,7 @@ ledger_rows_command: example-ledger-rows-reader --window 6h
 alert_command: example-push-channel send
 ledger_append_command: example-ledger-writer append
 host: example-alarm-runtime
+# Recent runs of each scheduled workflow, one JSON object per line (the Temporal CLI's jsonl list shape).
+job_runs_command: example-temporal-cli workflow list --output jsonl --limit 50
+# The worker unit's journal as JSON lines.
+unit_journal_command: example-journal-reader --unit example-worker.service --since "1 hour ago" --output json

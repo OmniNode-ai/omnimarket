@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: MIT
 """OMN-26044: the contract binds the criteria its ticket carries, no more and no fewer.
 
-The ticket carries AC1 to AC5. The contract once bound AC1, AC2, AC4, AC5, AC6 and AC7,
+The ticket carries AC1 to AC5 and AC8 (AC8, the browser-free sign-in, was added to the ticket for the
+sign-in change; AC6 and AC7 stay retired, so the new criterion takes a label no retirement names).
+The contract once bound AC1, AC2, AC4, AC5, AC6 and AC7,
 so the criteria-drift check read AC6 and AC7 as deleted from the ticket and AC3 as added.
-The contract now declares AC1 to AC5, binds AC3 by its own item, and withdraws the claims
+The contract now declares AC1 to AC5 and AC8, binds AC3 by its own item, and withdraws the claims
 of the two criteria the ticket never carried (their items still run their own tests).
 """
 
@@ -23,7 +25,7 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26044.yaml"
-TICKET_LABELS = ("AC1", "AC2", "AC3", "AC4", "AC5")
+TICKET_LABELS = ("AC1", "AC2", "AC3", "AC4", "AC5", "AC8")
 TICKET_BODY = "## Acceptance criteria\n\n" + "".join(
     f"- [ ] {label}: criterion text -- falsifier: recorded\n" for label in TICKET_LABELS
 )

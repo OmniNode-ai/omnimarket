@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from omnimarket.nodes.node_standup_milestone_effect.handlers.handler_standup_milestone import (
     Fetch,
     HandlerStandupMilestone,
@@ -11,8 +14,11 @@ from omnimarket.nodes.node_standup_milestone_effect.handlers.handler_standup_mil
     LinearFetch,
     Runner,
 )
+from omnimarket.nodes.node_standup_milestone_effect.models import (
+    ModelStandupMilestoneRequest,
+)
 
-__all__ = ["create_handler_standup_milestone"]
+__all__ = ["create_handler_standup_milestone", "read_p0"]
 
 
 def create_handler_standup_milestone(
@@ -25,3 +31,11 @@ def create_handler_standup_milestone(
     return HandlerStandupMilestone(
         runner=runner, fetch=fetch, linear=linear, ledger=ledger
     )
+
+
+def read_p0(env: Mapping[str, str]) -> dict[str, Any]:
+    """The P0 section of the milestone answer for ``env``, so a caller in another node never imports this node's models."""
+    result = create_handler_standup_milestone().handle(
+        ModelStandupMilestoneRequest(env=dict(env))
+    )
+    return dict(result.p0)

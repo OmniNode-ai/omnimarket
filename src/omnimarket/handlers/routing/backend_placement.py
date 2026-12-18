@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable, Sequence
 
 from omnibase_infra.errors import ProtocolConfigurationError
@@ -62,6 +63,8 @@ from omnimarket.models.delegation.wire import (
     ModelRoutingTier,
     ModelTierModel,
 )
+
+_log = logging.getLogger(__name__)
 
 
 class ModelLeadTierModel(ModelTierModel):
@@ -148,8 +151,15 @@ def _standalone(
 def apply_backend_placements(
     config: ModelDelegationConfig,
     placed: Sequence[ModelPlacedDelegationBackend],
+    unoffered_rungs: frozenset[str] = frozenset(),
 ) -> ModelDelegationConfig:
     """Return ``config`` with every placed backend mirrored into its tier.
+
+    A fallback rung in ``unoffered_rungs`` is one the tiers file declares but the
+    parse left out because no source declares its window (OMN-19215): that mirror
+    is skipped with a log line naming the backend and the rung, because the tier
+    never offered the rung there is nothing to be a fallback for. A rung the file
+    never names still refuses.
 
     Returns ``config`` itself when ``placed`` is empty. Raises
     :class:`ProtocolConfigurationError` naming the backend when a placement
@@ -186,6 +196,16 @@ def apply_backend_placements(
             mirrors.append(_standalone(backend, placement))
         for rung_ref in placement.fallback_for:
             rung = declared.get(rung_ref)
+            if rung is None and rung_ref in unoffered_rungs:
+                _log.warning(
+                    "Bifrost backend %r is placed as a fallback for rung %r, "
+                    "which tier %r does not offer because its input window is "
+                    "undeclared; no mirror is added for it (OMN-19215).",
+                    backend.backend_id,
+                    rung_ref,
+                    tier.name,
+                )
+                continue
             if rung is None:
                 raise _refuse(
                     backend.backend_id,

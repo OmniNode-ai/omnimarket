@@ -8,7 +8,7 @@ import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.nodes.node_tenant_plan_assign_effect.handlers.tenant_plan_postgres import (
     EnumPlanAssignKind,
     TenantPlanPostgres,

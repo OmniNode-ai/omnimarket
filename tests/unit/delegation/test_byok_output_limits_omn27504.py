@@ -160,3 +160,26 @@ def test_receipt_records_stop_reason(
     assert attempt.stop_reason is expected
     # not a wire key until a pinned consumer accepts it (consumer-first)
     assert "stop_reason" not in json.loads(attempt.model_dump_json())
+
+
+def test_byok_two_models_different_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two models behind one backend each supply their own documented limit."""
+    document = {
+        "anthropic": {
+            "models": {
+                "model-a": {"limit": {"output": 128000}},
+                "model-b": {"limit": {"output": 16000}},
+            }
+        }
+    }
+    monkeypatch.setattr(catalog, "_onex_home", lambda: tmp_path)
+    monkeypatch.setattr(catalog, "pricing_models_dev_index", _PRODUCTION_PRICING_INDEX)
+    catalog.load_models_dev(tmp_path, fetch=lambda *_: json.dumps(document).encode())
+    row = resolve_byok_provider_backend("anthropic")
+    assert row is not None
+    limit_a, _ = routing.model_output_budget(row, "model-a")
+    limit_b, _ = routing.model_output_budget(row, "model-b")
+    assert (limit_a, limit_b) == (128000, 16000)
+    assert limit_a != limit_b

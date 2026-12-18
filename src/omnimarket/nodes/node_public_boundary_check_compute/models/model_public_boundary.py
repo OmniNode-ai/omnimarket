@@ -20,7 +20,9 @@ class ModelBoundaryRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     added_lines: tuple[ModelAddedLine, ...] = ()  # lines the change adds
-    added_node_names: tuple[str, ...] = ()  # node packages the change adds
+    added_node_names: tuple[
+        str, ...
+    ] = ()  # node packages the change adds; a name alone is never judged
 
 
 class ModelBoundaryResult(BaseModel):

@@ -60,24 +60,24 @@ def test_missing_build_and_script_tools_are_named_by_the_parity_read(tool: str) 
 
 
 @pytest.mark.parametrize(
-    "tail", ["sh: pnpm: command not found", "/bin/sh: 1: pnpm: not found"]
+    "tail", ["sh: make: command not found", "/bin/sh: 1: make: not found"]
 )
 def test_a_zero_exit_with_a_missing_command_is_not_a_working_tool(tail: str) -> None:
     table = load_table()
 
     class MaskedFailure(FakeHost):
         def run(self, argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
-            if argv[0] == "pnpm":
+            if argv[0] == "make":
                 return 0, tail
             return 0, "working"
 
     # Use the committed tool definitions with the fixture's host deployment facts.
-    fixture_table = table.model_copy(update={"hosts": {"lane-a.test": ("pnpm",)}})
+    fixture_table = table.model_copy(update={"hosts": {"lane-a.test": ("make",)}})
     result = HandlerLaneToolchainProvision(
         overlay(), fixture_table, MaskedFailure()
     ).handle(ModelLaneToolchainProvisionRequest(host="lane-a.test"))
     assert [(s.step, s.state) for s in result.steps] == [
-        ("tool:pnpm", "needs-operator")
+        ("tool:make", "needs-operator")
     ]
     assert result.operator_steps
     parity = HandlerLaneToolchain().handle(
@@ -86,12 +86,12 @@ def test_a_zero_exit_with_a_missing_command_is_not_a_working_tool(tail: str) -> 
             readings=(
                 ModelHostToolchainReading(
                     host="lane-a.test",
-                    tools=(ModelToolReading(tool="pnpm", status=0, tail=tail),),
+                    tools=(ModelToolReading(tool="make", status=0, tail=tail),),
                 ),
             ),
         )
     )
-    assert [(f.tool, f.state) for f in parity.failures] == [("pnpm", "missing")]
+    assert [(f.tool, f.state) for f in parity.failures] == [("make", "missing")]
 
 
 def test_recorded_zero_status_can_be_reproduced_at_the_real_host_boundary(
@@ -99,15 +99,15 @@ def test_recorded_zero_status_can_be_reproduced_at_the_real_host_boundary(
 ) -> None:
     # An empty PATH makes the missing command independent of the CI host's tools.
     status, tail = HostFiles().run(
-        ("/bin/sh", "-c", "pnpm --version; true"), {"PATH": str(tmp_path)}
+        ("/bin/sh", "-c", "make --version; true"), {"PATH": str(tmp_path)}
     )
     assert status == 0
-    assert "pnpm:" in tail
+    assert "make:" in tail
     assert any(marker in tail for marker in ("command not found", ": not found"))
 
 
 def test_a_version_probe_that_works_is_unchanged() -> None:
-    table = load_table().model_copy(update={"hosts": {"lane-a.test": ("pnpm",)}})
+    table = load_table().model_copy(update={"hosts": {"lane-a.test": ("make",)}})
 
     class WorkingHost(FakeHost):
         def run(self, argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:

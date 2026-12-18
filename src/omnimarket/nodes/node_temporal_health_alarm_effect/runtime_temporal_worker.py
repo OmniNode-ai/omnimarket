@@ -8,7 +8,10 @@ started as a child, ``python -m <module> <args>`` run in the environment of the 
 ``$<worker.project_environment>`` (``uv run --frozen --project``), against the address in the contract
 (``ONEX_TEMPORAL_ADDRESS`` and ``ONEX_TEMPORAL_NAMESPACE`` override it). When any child ends, the others are ended and
 this process exits non-zero, so the unit's ``Restart=on-failure`` starts every queue again; a worker that cannot reach the
-server ends the same way. A declared worker whose module the checkout does not carry (the
+server ends the same way. One exit is not a failure of the unit: a child that ends with ``EXIT_UNCONFIGURED`` (78, its
+setting is not declared on this host) is named on one ``unconfigured`` line and tried again every
+``worker.unconfigured_retry_s`` while the other queues keep their workers, so a module nobody configured never takes the
+rest down. A declared worker whose module the checkout does not carry (the
 primary included: dev does not carry workflow 1) is left out and named in the start line; a checkout carrying none is
 refused. ``--probe`` checks that the checkout carries a declared module and names what would be served, without a
 connection.
@@ -30,12 +33,20 @@ from typing import Any
 import yaml
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+EXIT_UNCONFIGURED = 78
+"""A worker's exit when its setting is not declared on this host (sysexits EX_CONFIG, as the lab fill tick uses it)."""
 
 
 def worker_settings() -> dict[str, Any]:
     document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     settings = dict(document.get("worker") or {})
-    for key in ("module", "project_environment", "address", "namespace"):
+    for key in (
+        "module",
+        "project_environment",
+        "address",
+        "namespace",
+        "unconfigured_retry_s",
+    ):
         if not str(settings.get(key, "")).strip():
             raise ValueError(f"the worker block of {CONTRACT.name} lacks {key}")
     if os.environ.get("ONEX_TEMPORAL_ADDRESS"):
@@ -135,19 +146,31 @@ def _end(children: list[subprocess.Popen[bytes]], grace: float) -> None:
             child.wait()
 
 
+def _module_of(command: list[str]) -> str:
+    """The module a child runs, for the line that names it."""
+    return command[command.index("-m") + 1] if "-m" in command else command[0]
+
+
 def supervise(
     commands: list[list[str]],
     environ: dict[str, str],
     *,
+    unconfigured_retry_s: float = 600.0,
     poll_interval: float = 1.0,
     grace: float = 15.0,
 ) -> int:
     """Run every command as a child until any one ends; end the rest and return that one's code (never 0).
 
     A worker is never meant to end, so a clean exit is a failure too: ``Restart=on-failure`` then starts the unit again.
-    A SIGTERM (the unit's stop) ends every child and returns 0.
+    A child that ends with ``EXIT_UNCONFIGURED`` is named, left out and started again after ``unconfigured_retry_s``; the
+    others keep running. With no child left running the unit ends with that code. A SIGTERM (the unit's stop) ends every
+    child and returns 0.
     """
-    children = [subprocess.Popen(command, env=environ) for command in commands]
+    running = {
+        index: subprocess.Popen(command, env=environ)
+        for index, command in enumerate(commands)
+    }
+    retry_at: dict[int, float] = {}
     stopped: list[bool] = []
 
     def on_term(_signum: int, _frame: object) -> None:
@@ -156,17 +179,36 @@ def supervise(
     previous = signal.signal(signal.SIGTERM, on_term)
     try:
         while not stopped:
-            for child in children:
+            for index, child in list(running.items()):
                 code = child.poll()
-                if code is not None:
-                    _end(children, grace)
+                if code is None:
+                    continue
+                if code != EXIT_UNCONFIGURED:
                     return code or 1
+                del running[index]
+                retry_at[index] = time.monotonic() + unconfigured_retry_s
+                sys.stdout.write(
+                    json.dumps(
+                        {
+                            "unconfigured": _module_of(commands[index]),
+                            "exit_code": code,
+                            "retry_in_s": unconfigured_retry_s,
+                        }
+                    )
+                    + "\n"
+                )
+                sys.stdout.flush()
+            if not running:
+                return EXIT_UNCONFIGURED
+            for index, due in list(retry_at.items()):
+                if time.monotonic() >= due:
+                    del retry_at[index]
+                    running[index] = subprocess.Popen(commands[index], env=environ)
             time.sleep(poll_interval)
-        _end(children, grace)
         return 0
     finally:
         signal.signal(signal.SIGTERM, previous)
-        _end(children, grace)
+        _end(list(running.values()), grace)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,7 +240,11 @@ def main(argv: list[str] | None = None) -> int:
     environ = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     sys.stdout.write(json.dumps({"start": commands, "skipped": skipped}) + "\n")
     sys.stdout.flush()
-    return supervise(commands, environ)
+    return supervise(
+        commands,
+        environ,
+        unconfigured_retry_s=float(settings["unconfigured_retry_s"]),
+    )
 
 
 if __name__ == "__main__":

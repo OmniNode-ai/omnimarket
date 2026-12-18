@@ -248,6 +248,28 @@ response_shape_directives:
     - "in a sentence or two"
     - "in \\d+ words or fewer"
     - "^Briefly,? "
+  # OMN-26044: a prompt that states no task. Measured 2026-12-16 on the
+  # released client (omninode-onex 0.0.4, omnimarket 0.4.344): "go ahead" was
+  # graded against the document rubric and sent its rules; OpenRouter
+  # (openai/gpt-4o-mini) answered with the rules block itself and the local
+  # model refused for want of a deliverable. "What is 2+2?" was sent the
+  # research cause rule and answered "The cause is unknown." A one- or two-word
+  # prompt, or one short plain question, carries no input for a class rule to
+  # judge, so it is graded on the short-form band (default_shape_overrides), no
+  # rules block is stated to it, its reply needs no marker, and no marker
+  # sentence leads its user turn. Lowest precedence: a prompt that declares an
+  # exact literal, a single word or a length keeps that shape. Each pattern is
+  # anchored to the WHOLE prompt. A question that asks why, or for a document or
+  # a decision, is not plain and keeps its class rubric.
+  conversational:
+    # One or two words ("go ahead", "ok", "thanks!").
+    - '^\s*\S+(?:\s+\S+)?\s*$'
+    # One line of at most twelve words ending in a question mark that asks
+    # for none of what a class rule judges: a cause or reason, reasoning,
+    # tradeoffs or a comparison, steps or a proof, sources, a document or a
+    # decision ("What is 2+2?", "Is Paris in France?"). "What are the tradeoffs
+    # of MVCC versus locking?" is not plain and keeps its class rubric.
+    - '^(?![^\n]*\b(?:why|how (?!many\b|much\b|old\b|long\b|far\b|big\b)\w+|caus\w*|reason\w*|trade-?offs?|pros|cons|risks?|justif\w*|explain\w*|compar\w*|versus|vs|weigh\w*|argu\w*|evaluat\w*|assess\w*|analy[sz]\w*|steps?|prove|proof|deriv\w*|cit(?:e|es|ed|ing|ations?)|sources?|references?|evidence|research|investigat\w*|survey|draft|write|reply|respond|summar\w*|report|approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|should)\b)\s*\S+(?:[ \t]+\S+){0,11}\?\s*$'
 
 # Applied when a task class declares no shape_overrides entry of its own for the
 # resolved shape. `short_form_adequacy` is the adequacy authority here: it keeps
@@ -265,6 +287,10 @@ default_shape_overrides:
       - no_refusal
       - short_form_adequacy
   length_constrained:
+    heuristic:
+      - no_refusal
+      - short_form_adequacy
+  conversational:
     heuristic:
       - no_refusal
       - short_form_adequacy
@@ -661,6 +687,20 @@ quality_rules:
     model_directive: >-
       State only a cause the input gives. If the input does not say why, say the
       cause is unknown; if you offer a guess, write (unverified) right after it.
+    # OMN-26044: the rule judges an answer to a prompt that asks why. Measured
+    # 2026-12-16 on the released client (omninode-onex 0.0.4, omnimarket
+    # 0.4.344): "What is 2+2?" is classed research, was told this rule, and
+    # OpenRouter (openai/gpt-4o-mini) answered "The cause is unknown." while the
+    # local model appended "Cause: unknown". A prompt matching none of these
+    # asks for no cause: the directive is not stated and the gate does not veto
+    # on it. A prompt that asks why, or for a cause or reason, keeps the rule.
+    waived_unless_prompt_matches:
+      - '\bwhy\b'
+      - '\bhow come\b'
+      - '\bcaus(?:e|es|ed|ing)\b'
+      - '\breasons?\b'
+      - '\bwent wrong\b'
+      - '\bwhat (?:led to|happened)\b'
     rationale: >-
       Reject-only grounding. A cause the input does not hold is a fabricated
       explanation that no score can make usable; it can fail a response and
@@ -675,6 +715,22 @@ quality_rules:
       Use only numbers that appear in the input. Do not count, add up or
       derive new numbers; if a derived number is essential, write (derived)
       right after it.
+    # OMN-26044: this rule and operator_voice judge a document or a decision
+    # drafted from an input, not a short conversational prompt. Measured
+    # 2026-12-16 on the released client (omninode-onex 0.0.4): "go ahead" falls
+    # back to document and was told both rules; OpenRouter answered with the
+    # rules block itself and the local model refused for want of a deliverable.
+    # The rule applies when the prompt carries an input body (a second line, or
+    # 25 words and more), or, in six words or more, names a document to write,
+    # or, in five or more, asks for a decision. A prompt matching none is
+    # waived: the directive is not stated to the model and the gate does not
+    # veto on it. "Summarize: the sky is blue" is not stated the rules: on the
+    # local model it answered them ("No numbers appear in the input ...").
+    waived_unless_prompt_matches: &document_or_decision_task
+      - '\n\s*\S'
+      - '(?:\S+\s+){24}\S'
+      - '\A(?=\s*\S+(?:\s+\S+){5})[\s\S]*?\b(?:(?:re)?(?:draft|write|compose)|(?:reply|respond) to|summar(?:y|ies|i[sz]e\w*)|report|memo|e-?mail|letter|announcement|proposal|recap|digest|changelog|minutes|status update|release notes|document(?:ation)?)\b'
+      - '\A(?=\s*\S+(?:\s+\S+){4})[\s\S]*?\b(?:approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|sign[- ]?off|go[ /-]no[ -]go|should (?:we|i|they|you))\b'
     rationale: >-
       Reject-only grounding. A number absent from the input is fabricated
       content that no score can make usable; it can fail a response and
@@ -689,6 +745,9 @@ quality_rules:
       Do not approve, consent to, authorize or tell anyone to go ahead or
       proceed unless the input already holds that grant. Report a grant the
       input holds as the input's own, and quote a refusal as a quotation.
+    # OMN-26044: the same trigger as numbers_grounded (declared there): a
+    # document or decision task, never a short conversational prompt.
+    waived_unless_prompt_matches: *document_or_decision_task
     rationale: >-
       Reject-only grounding. A decision the input does not hold is fabricated
       content that no score can make usable; it can fail a draft and never

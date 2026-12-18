@@ -71,6 +71,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest -q tests/nodes/node_work_ledger_host_mirror_effect/test_work_ledger_host_mirror.py -p no:cacheprovider --no-cov -k 'renders or probe'
     cwd: .
+- id: dod-omn25537-read-bound
+  description: 'The mirror''s read bound is a typed setting with a default of 90 s, above the 63.2 s slowest read measured on 2026-12-14, so a stub read command that sleeps 30 s gives a mirrored result (refused with the 25 s timeout text at the merge base) and the detail names the slowest read''s seconds.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest -q tests/nodes/node_work_ledger_host_mirror_effect/test_omn25537_read_bound.py -p no:cacheprovider --no-cov
+    cwd: .
 - id: dod-omn25537-deploy
   description: 'Deploy probe the hosted runner can run: the installer contract at the checked-out commit on GitHub declares the ledger-host-mirror-systemd unit; the unit does not exist at the merge base, so the probe fails there.'
   source: manual
@@ -86,3 +95,5 @@ dod_evidence:
   - check_type: command
     check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane labledger-0105 --kind test -- uv run --frozen pytest -q tests/nodes/node_work_ledger_host_mirror_effect/test_work_ledger_host_mirror.py --no-cov
     cwd: .
+delivers:
+- AC3

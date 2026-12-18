@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Which machines a tenant holds, read from the gateway's own session events on the bus.
+
+A machine attaches with its tenant's token and the gateway publishes one session event per attach, heartbeat and end. The
+tenant on that event came from the verified token and ``edge_instance_id`` is the name the machine gave itself, so the
+two together are the binding. Read per request from the bus, the answer is the same before and after a restart.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_batch_pull import (
+    ModelRuntimeSessionEvent,
+)
+from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
+
+_ATTACHED_EVENTS = frozenset({"ATTACHED", "HEARTBEAT_OK", "HEARTBEAT_DEGRADED"})
+
+
+def session_event(value: bytes) -> ModelRuntimeSessionEvent | None:
+    """The session event inside one gateway response envelope, or None when the record carries none."""
+    try:
+        envelope = json.loads(value)
+        return ModelRuntimeSessionEvent.model_validate(
+            envelope["payload"]["session_event"]
+        )
+    except (ValueError, KeyError, TypeError, ValidationError):
+        return None
+
+
+class SessionRuntimeDirectory:
+    """A tenant holds a machine while a session that machine attached in the window has not ended."""
+
+    def __init__(
+        self, reader: ProtocolBusRecordReader, *, topic: str, window_s: float
+    ) -> None:
+        self._reader = reader
+        self._topic = topic
+        self._window = timedelta(seconds=window_s)
+
+    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
+        latest: dict[str, ModelRuntimeSessionEvent] = {}
+        since = datetime.now(UTC) - self._window
+        for record in await self._reader.read_since(self._topic, since):
+            event = session_event(record.value)
+            if (
+                event is None
+                or event.tenant_id != tenant_id
+                or event.edge_instance_id != runtime_id
+            ):
+                continue
+            seen = latest.get(event.session_id)
+            if seen is None or event.emitted_at >= seen.emitted_at:
+                latest[event.session_id] = event
+        return any(event.event_type in _ATTACHED_EVENTS for event in latest.values())
+
+
+__all__ = ["SessionRuntimeDirectory", "session_event"]

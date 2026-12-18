@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values for the entry's settings-store record.
+runtime_row:
+  url: http://agent.example.invalid/dev-runtime-row
+  host_path: [runtime, host]
+  unit_path: [runtime, unit]
+  runtime_lane_path: [runtime, lane]
+  sha_path: [build, example_repo, running_ref]
+  image_path: [build, image]
+  timeout_seconds: 30
+actor_env: EXAMPLE_LANE_PRINCIPAL
+wait_seconds: 1800

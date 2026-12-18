@@ -30,7 +30,7 @@ _RELAY_KEYS = {"number", "title", "head_ref"}
 
 
 class _Transport:
-    def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
+    def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
         return [
             {
                 "number": 77,

@@ -59,9 +59,11 @@ _PROBE = EnumHostProbe.HOST_CANARY
 HOST_PLACEHOLDER = "{host}"
 
 #: The canary itself, run by the host's interpreter: argv is marker, nonce, then the disk paths.
-#: It prints one typed line; a path it cannot read is skipped, and none read gives a null disk.
+#: It prints one typed line; a path it cannot read is skipped, and none read gives a null disk. It also reads
+#: load1 (/proc/loadavg), mem_available_gb (/proc/meminfo MemAvailable) and max_temp_c (the highest
+#: /sys/class/thermal temp, over zero); one it cannot read is null, never zero (OMN-21718).
 CANARY_SOURCE = (
-    "import json,os,shutil,sys\n"
+    "import glob,json,os,shutil,sys\n"
     "free=[]\n"
     "for p in sys.argv[3:]:\n"
     "    try:\n"
@@ -69,7 +71,31 @@ CANARY_SOURCE = (
     "    except OSError:\n"
     "        pass\n"
     "gb=round(min(free)/1024**3,2) if free else None\n"
-    "print(sys.argv[1]+' '+json.dumps({'nonce':sys.argv[2],'free_disk_gb':gb}),flush=True)\n"
+    "load1=None\n"
+    "try:\n"
+    "    load1=round(float(open('/proc/loadavg').read().split()[0]),2)\n"
+    "except (OSError,ValueError):\n"
+    "    pass\n"
+    "mem_available_gb=None\n"
+    "try:\n"
+    "    for line in open('/proc/meminfo'):\n"
+    "        if line.startswith('MemAvailable:'):\n"
+    "            mem_available_gb=round(int(line.split()[1])/1024**2,2)\n"
+    "            break\n"
+    "except (OSError,ValueError):\n"
+    "    pass\n"
+    "max_temp_c=None\n"
+    "temps=[]\n"
+    "for path in glob.glob('/sys/class/thermal/thermal_zone*/temp'):\n"
+    "    try:\n"
+    "        t=int(open(path).read().strip())/1000\n"
+    "    except (OSError,ValueError):\n"
+    "        continue\n"
+    "    if t>0:\n"
+    "        temps.append(t)\n"
+    "if temps:\n"
+    "    max_temp_c=round(max(temps),1)\n"
+    "print(sys.argv[1]+' '+json.dumps({'nonce':sys.argv[2],'free_disk_gb':gb,'load1':load1,'mem_available_gb':mem_available_gb,'max_temp_c':max_temp_c}),flush=True)\n"
 )
 
 _SLOTS = re.compile(r"\bslots=(\d+)")
@@ -106,10 +132,18 @@ def canary_argv(
     ]
 
 
+def _number(value: object) -> float | None:
+    return (
+        float(value)
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        else None
+    )
+
+
 def _typed_result(
     settings: ModelHostCanaryProbeSettings, text: str, nonce: str
-) -> tuple[bool, float | None]:
-    """(a typed result carrying this nonce was printed, its free disk)."""
+) -> tuple[bool, float | None, dict[str, float | None]]:
+    """(a typed result carrying this nonce was printed, its free disk, its load/memory/temp)."""
     for line in text.splitlines():
         if not line.startswith(settings.result_marker + " "):
             continue
@@ -119,9 +153,12 @@ def _typed_result(
             continue
         if not isinstance(body, dict) or body.get("nonce") != nonce:
             continue
-        disk = body.get("free_disk_gb")
-        return True, float(disk) if isinstance(disk, (int, float)) else None
-    return False, None
+        extra = {
+            key: _number(body.get(key))
+            for key in ("load1", "mem_available_gb", "max_temp_c")
+        }
+        return True, _number(body.get("free_disk_gb")), extra
+    return False, None, {}
 
 
 def _pool_line(text: str, host: str, marker: str) -> str | None:
@@ -168,7 +205,7 @@ def classify(
     admitted = _pool_line(text, host, settings.pool_admitted_marker)
     slots_match = _SLOTS.search(admitted) if admitted else None
     slots = int(slots_match.group(1)) if slots_match else None
-    typed, disk = _typed_result(settings, run.stdout, nonce)
+    typed, disk, extra = _typed_result(settings, run.stdout, nonce)
     wrapper_ended = not settings.wrapper_end_marker or any(
         line.startswith(settings.wrapper_end_marker) for line in text.splitlines()
     )
@@ -222,6 +259,13 @@ def classify(
         ending=ending,
         free_disk_gb=disk if ending is EnumCanaryEnding.TYPED else None,
         slots=slots,
+        load1=extra.get("load1") if ending is EnumCanaryEnding.TYPED else None,
+        mem_avail_gb=(
+            extra.get("mem_available_gb") if ending is EnumCanaryEnding.TYPED else None
+        ),
+        max_temp_c=extra.get("max_temp_c")
+        if ending is EnumCanaryEnding.TYPED
+        else None,
         refusal=refusal,
         failures=failures,
     )
@@ -248,6 +292,14 @@ def _drill(settings: ModelHostCanaryProbeSettings) -> str:
 
 def _names(hosts: list[str]) -> str:
     return ",".join(hosts) if hosts else "none"
+
+
+def _per_host(readings: list[ModelCanaryHostReading], field: str) -> str:
+    """Every pooled host with its reading; a host that gave none says none, never zero."""
+    return ",".join(
+        f"{r.host}:{'none' if (v := getattr(r, field)) is None else f'{v:g}'}"
+        for r in readings
+    )
 
 
 def advert_failures(
@@ -378,6 +430,9 @@ def read_canary(
         "slots": _names(
             [f"{r.host}:{r.slots}" for r in readings if r.slots is not None]
         ),
+        "load1": _per_host(readings, "load1"),
+        "mem_avail_gb": _per_host(readings, "mem_avail_gb"),
+        "max_temp_c": _per_host(readings, "max_temp_c"),
         "disk_floor_gb": f"{settings.disk_floor_gb:g}",
         "advert": advert_state,
         "advert_age_s": _names([f"{host}:{age}" for host, age in sorted(ages.items())]),

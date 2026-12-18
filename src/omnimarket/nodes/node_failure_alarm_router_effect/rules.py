@@ -40,12 +40,23 @@ class ModelDelegationStreakRules(BaseModel):
     unnamed_models: tuple[str, ...]
 
 
+class ModelJobFailureRules(BaseModel):
+    """Scheduled workflow runs and worker unit restarts (the job-failure detector)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    min_failed_runs: int = Field(ge=2)
+    min_unit_restarts: int = Field(ge=2)
+    restart_window_minutes: int = Field(gt=0)
+
+
 class ModelFailureAlarmRules(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     schedule: ModelRuntimeTickScheduleConfig
     seam_deadline: ModelSeamDeadlineRules
     delegation_streak: ModelDelegationStreakRules
+    job_failure: ModelJobFailureRules
 
 
 @lru_cache(maxsize=1)
@@ -59,6 +70,7 @@ __all__ = [
     "CONTRACT",
     "ModelDelegationStreakRules",
     "ModelFailureAlarmRules",
+    "ModelJobFailureRules",
     "ModelSeamDeadlineRules",
     "load_rules",
 ]

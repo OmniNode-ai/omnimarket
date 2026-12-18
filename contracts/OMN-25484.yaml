@@ -23,6 +23,7 @@ evidence_requirements:
 - kind: tests
   description: The runner read workflow's tests pass at the pushed head.
   command: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly
+delivers: [AC2]
 emergency_bypass:
   enabled: false
   justification: ''
@@ -73,6 +74,22 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly -k build_plan
     cwd: .
+- id: dod-omn25484-derived-lines
+  description: A merge with no overlay row whose changed paths include a node directory reads a line derived from that node's contract (schedule, topic, route or library). An overlay row wins, a merge touching no node reads the typed no_node_in_change state, and a derived node in the lazy_start dormant set with no smoke_request is not running with gap class needs_reader (missing step needs_trigger). The start verb's backfill option reads every derived line once.
+  source: manual
+  binds_ac: [AC2]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_derived_lines.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25484-derived-run-evidence
+  description: A derived line of a node that is not dormant reads the dev runtime's run record (the last output event on the node's result topics, the one the prove-running node prints as last_run_at and last_result) and is SEEN_RUNNING when the node ran after the merge time in a build holding the merge, else NOT_RUNNING with the missing step, never an unread cause. A dormant node with a smoke_request reads the same way; without one it keeps needs_trigger. The publish record states the NOT RUNNING count by layer with its window in one line.
+  source: manual
+  binds_ac: [AC2]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_derived_run_evidence.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25484-ready-edge
   description: Each observed ready boot starts one read and passes the preceding build time. Repeated readiness for one boot and a boot that never reports ready start no extra read.
   source: manual
@@ -116,4 +133,24 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25484 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25484-backlog-slice
+  description: A windowed read with an empty build window still selects the oldest merge older than the previous build whose newest projection reading is not running, capped at runner_read.backlog_slice, and a merge in a repository with no reader reads UNREAD with its cause.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_ready_edge.py -k backlog -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25484-backlog-rotation-shared-topic
+  description: With fifty earlier merges that have no reader, six windows at the same cap visit the three later merges in the second window, because the backlog slice orders by least recently read. A schedule event on a topic that several nodes publish on reads a node as run only when it names that node as its source; an event from another node, or with no source, leaves the line NOT_RUNNING.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_backlog_rotation_and_shared_topic.py -q --no-cov -n 0 -p no:randomly
     cwd: .

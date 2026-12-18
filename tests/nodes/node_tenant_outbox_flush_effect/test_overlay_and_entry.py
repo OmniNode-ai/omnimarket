@@ -56,9 +56,19 @@ def test_an_unknown_key_is_refused() -> None:
         ModelTenantOutboxFlushOverlay.model_validate({**_document(), "extra": 1})
 
 
-def test_the_overlay_is_found_under_the_declared_root(tmp_path: Path) -> None:
-    environ = _root(tmp_path, _document())
-    assert load_overlay(environ).lane == "example-lane"
+def test_the_overlay_is_read_from_the_settings_store() -> None:
+    class _Store:
+        async def write_version(self, record: object) -> bool:
+            raise AssertionError("a reader never writes the store")
+
+        async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+            return (
+                {"document": _document()}
+                if overlay_id == overlay_module.NODE_NAME
+                else None
+            )
+
+    assert load_overlay({}, store=_Store()).lane == "example-lane"
 
 
 def test_build_flush_connects_to_nothing(tmp_path: Path) -> None:

@@ -250,14 +250,28 @@ async def _health_read_bounded(
 
 
 async def _topic_probe(
-    durable: ProtocolLabRunBus, probe: TopicProbe, timeout_s: float
+    durable: ProtocolLabRunBus,
+    probe: TopicProbe,
+    timeout_s: float,
+    sleep: Callable[[float], Awaitable[None]],
 ) -> tuple[tuple[str, ...], str]:
-    """The required topics the broker does not know, or the reason the probe itself failed."""
-    try:
-        return tuple(await asyncio.wait_for(probe(durable), timeout_s)), ""
-    except _FAILURES as exc:
-        detail = str(exc).replace("\n", " ")[:160]
-        return (), f"{type(exc).__name__}: {detail}"
+    """The required topics the broker does not know, or the reason the probe itself failed.
+
+    A probe that fails is retried with the health read's bound and backoff before it counts as failed (OMN-27122).
+    """
+    policy = recovery.health_read_policy()
+    delay = policy.backoff_seconds
+    reason = ""
+    for attempt in range(1, policy.attempts + 1):
+        try:
+            return tuple(await asyncio.wait_for(probe(durable), timeout_s)), ""
+        except _FAILURES as exc:
+            detail = str(exc).replace("\n", " ")[:160]
+            reason = f"{type(exc).__name__}: {detail}"
+        if attempt < policy.attempts:
+            await sleep(delay)
+            delay *= 2
+    return (), reason
 
 
 @asynccontextmanager
@@ -347,7 +361,7 @@ async def open_bound_bus(
             absent: tuple[str, ...] = ()
             if durable is not None and missing_topics is not None:
                 absent, probe_failure = await _topic_probe(
-                    durable, missing_topics, timeout_s
+                    durable, missing_topics, timeout_s, sleep or backoff_sleep
                 )
                 if probe_failure:
                     durable, reason = None, probe_failure

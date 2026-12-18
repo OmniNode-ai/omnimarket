@@ -1,0 +1,111 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lab Rollout Scheduled Effect (OMN-27589)
+#
+# Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick, checks sign-in and answer, rolls back on failure.
+# Shape of node_floor_fill_scheduled_effect: it subscribes to the runtime scheduler's tick, gates on its own overlay
+# (run_interval_seconds, grace_seconds) and returns its terminal event for the runtime to publish.
+name: node_lab_rollout_scheduled_effect
+contract_name: node_lab_rollout_scheduled_effect
+node_name: node_lab_rollout_scheduled_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). An unbound port, an unreadable source, a rollback or an alarm is a failed run.
+
+handler:
+  module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled
+  class: HandlerLabRolloutScheduled
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: lab_rollout.scheduled_tick
+      handler:
+        name: HandlerLabRolloutScheduled
+        module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled
+      handler_module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the overlay run_interval_seconds, then run one rollout and return the run event.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 30000
+  side_effects:
+    - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "lab_rollout.scheduled_tick"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled lab rollout run."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+# Defaults of the schedule settings; the namespace, the registry address, the hosts and the credentials come from the
+# settings store through the injected settings and ports, never from this file.
+config:
+  lab_rollout:
+    job_id: lab_rollout
+    run_interval_seconds: 600
+    grace_seconds: 120
+    max_age_hours: 24
+
+# The settings-store key name of every value a port reads; the values (hosts, addresses, commands, credentials) are store rows.
+# deploy_kubeconfig is a write kubeconfig held apart from the read-only read_kubeconfig.
+settings_store:
+  registry_url: LAB_ROLLOUT_REGISTRY_URL
+  registry_repository: LAB_ROLLOUT_REGISTRY_REPOSITORY
+  read_kubeconfig: LAB_K3S_KUBECONFIG_B64
+  deploy_kubeconfig: LAB_K3S_DEPLOY_KUBECONFIG_B64
+  apply_command: LAB_ROLLOUT_APPLY_COMMAND
+  check_command: LAB_ROLLOUT_CHECK_COMMAND
+  status_command: LAB_ROLLOUT_STATUS_COMMAND
+  namespace: LAB_ROLLOUT_NAMESPACE
+  image_runtime: LAB_ROLLOUT_IMAGE_RUNTIME
+  image_api: LAB_ROLLOUT_IMAGE_API
+  image_infra_migrate: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
+  image_cloud_migrate: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27589
+  transport_type: kafka

@@ -9,9 +9,7 @@ traffic class and source surface.
 
 from __future__ import annotations
 
-import json
 import subprocess
-import uuid
 from pathlib import Path
 
 import pytest
@@ -35,6 +33,7 @@ from tests.nodes.node_delegated_code_edit_orchestrator.test_handler_delegated_co
     _reply,
     _request,
 )
+from tests.unit.cli._delegate_run import write_run
 
 pytestmark = pytest.mark.unit
 
@@ -55,12 +54,12 @@ class _ArgvCapturingPorts(FakePorts):
 
     def _runner(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         self.sent.append(list(argv))
-        run_id = str(uuid.uuid4())
-        run_dir = self._state / "runs" / run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "success"}))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return write_run(
+            self._state,
+            argv,
+            '{"actions": [{"tool": "ls"}]}',
+            {"status": "success"},
+        )
 
     def delegate(
         self,
@@ -120,12 +119,9 @@ def test_turn_provenance_survives_the_in_process_retry(tmp_path: Path) -> None:
         seen.append(list(argv))
         if "deployed-lane" in argv:
             raise subprocess.TimeoutExpired(argv, 900)
-        run_id = str(uuid.uuid4())
-        run_dir = state / "runs" / run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "success"}))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return write_run(
+            state, argv, '{"actions": [{"tool": "ls"}]}', {"status": "success"}
+        )
 
     ports = DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),
