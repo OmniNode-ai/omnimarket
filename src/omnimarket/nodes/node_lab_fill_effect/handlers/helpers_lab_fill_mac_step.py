@@ -17,16 +17,16 @@ from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
+from omnimarket.models.lab_fill_mac_step import (
+    ModelLabFillMacStepRequest,
+    ModelLabFillMacStepResult,
+)
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
 
-from ..models.model_lab_fill_mac_step import (
-    ModelLabFillMacStepRequest,
-    ModelLabFillMacStepResult,
-)
 from ..protocols import ProtocolLabFillClock, ProtocolLabFillStatusAppender
 from .helpers_lab_fill_effect import (
     FIELD,
