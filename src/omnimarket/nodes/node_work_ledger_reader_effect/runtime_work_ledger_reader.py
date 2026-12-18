@@ -120,6 +120,11 @@ def main(
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(
+        "--limit",
+        type=int,
+        help="an inbox read only: list at most this many entries, as one page",
+    )
+    parser.add_argument(
         "--since",
         type=utc_instant,
         help=(
@@ -178,6 +183,7 @@ def main(
             ticket=args.ticket,
             read_parity=args.parity,
             window_hours=args.window_hours,
+            limit=args.limit,
             since=args.since,
             until=args.until,
             at=args.at,
