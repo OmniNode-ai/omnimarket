@@ -355,7 +355,7 @@ def scenario_main(
     node_module: str,
     scenario_id: str,
     schedule: ModelScenarioSchedule,
-    build: Callable[[EnumScenarioTrigger], ReadinessScenarioBase],
+    build: Callable[[EnumScenarioTrigger], ProtocolScenarioRunner],
 ) -> int:
     """``run`` runs the scenario once; ``schedule install|uninstall`` manages the node's own timer."""
     parser = argparse.ArgumentParser(prog=prog)

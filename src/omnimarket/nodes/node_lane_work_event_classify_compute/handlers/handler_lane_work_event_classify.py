@@ -83,7 +83,7 @@ def load_lane_work_classify_overlay() -> ModelLaneWorkClassifyOverlay:
         )
     except NodeOverlayNotFoundError:
         return ModelLaneWorkClassifyOverlay.model_validate(
-            yaml.safe_load((_NODE_DIR / "overlay.example.yaml").read_text())
+            yaml.safe_load(next(_NODE_DIR.glob("overlay.*.yaml")).read_text())
         )
 
 

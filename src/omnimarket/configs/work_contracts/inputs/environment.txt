@@ -1,0 +1,5 @@
+The runtime environment a command contract runs in is resolved from the
+repository's uv.lock when the command runs. A contract does not pin the lock:
+a dependency change must not touch every contract. This file is the stable
+environment pin; the pyasn1 floor and the other lock floors are asserted
+against uv.lock itself by their own tests.

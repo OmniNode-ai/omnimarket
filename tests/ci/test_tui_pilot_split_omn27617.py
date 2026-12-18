@@ -118,7 +118,7 @@ def test_ci_yml_has_dedicated_tui_pilot_job() -> None:
     - select only tui_pilot tests (``-m "tui_pilot"``),
     - disable coverage (``--no-cov``),
     - run serially (``-n 0``),
-    - split across three shards (``--splits 3``),
+    - split across shards (``--splits N``, see the group-length test),
     - use test grouping (``--group``),
     - and declare no ``services:`` key (no database or broker needed).
     """
@@ -150,7 +150,7 @@ def test_ci_yml_has_dedicated_tui_pilot_job() -> None:
         '-m "tui_pilot"',
         "--no-cov",
         "-n 0",
-        "--splits 3",
+        "--splits",
         "--group",
     ]
     missing: list[str] = [frag for frag in required_fragments if frag not in combined]
@@ -193,3 +193,40 @@ def test_a_collection_of_the_timing_module_selects_it_as_tui_pilot() -> None:
 
     assert len(collected("tui_pilot")) == 9
     assert collected("not tui_pilot") == []
+
+
+# Two red TUI Pilot groups read on one pull request (Dec 15 run) each failed different
+# wall-clock Textual tests (the dashboard toast and the sign-in gate in group 2, the
+# stop-docker query in group 3) and passed on every other test; the groups ran 1,182 and
+# 1,638 s in one process on a hosted runner. A pilot test holds a wall-clock limit, so the
+# longer one process runs on a starved runner, the more chances a test has to lose it.
+# Nine groups hold each process near a third of that.
+_MOST_PILOT_SECONDS_PER_GROUP = 600
+_PILOT_SECONDS_LONGEST_READ_AT_3_GROUPS = 1638
+
+
+def _tui_pilot_splits() -> tuple[int, list[int]]:
+    job: dict[str, Any] = _load_ci_yml()["jobs"]["tui-pilot"]
+    matrix_groups: list[int] = job["strategy"]["matrix"]["group"]
+    run_text: str = "\n".join(
+        step["run"] for step in job["steps"] if isinstance(step.get("run"), str)
+    )
+    found = re.search(r"--splits (\d+)", run_text)
+    assert found is not None, "the tui-pilot run step names no --splits"
+    return int(found.group(1)), matrix_groups
+
+
+def test_the_tui_pilot_matrix_runs_every_group_it_splits_into() -> None:
+    splits, matrix_groups = _tui_pilot_splits()
+    assert matrix_groups == list(range(1, splits + 1)), (
+        f"--splits {splits} but the matrix runs groups {matrix_groups}"
+    )
+
+
+def test_a_tui_pilot_group_is_short_enough_not_to_outlast_a_starved_runner() -> None:
+    splits, _ = _tui_pilot_splits()
+    expected_seconds = _PILOT_SECONDS_LONGEST_READ_AT_3_GROUPS * 3 / splits
+    assert expected_seconds <= _MOST_PILOT_SECONDS_PER_GROUP, (
+        f"{splits} groups put the longest read group at about {expected_seconds:.0f} s, "
+        f"over the {_MOST_PILOT_SECONDS_PER_GROUP} s a pilot process may run"
+    )

@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
@@ -30,6 +31,7 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
+from omnimarket.models.host_installer_registry_units import ModelRegistryUnitsRequest
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -40,6 +42,7 @@ from omnimarket.models.model_host_reconcile import (
     ModelHostReconcileRunResult,
     ModelHostReconcileSlackCommand,
     ModelPathShadowFact,
+    ModelPinnedTreeRow,
     ModelSurfaceDecision,
     ModelSurfaceFact,
     ModelSurfaceIndeterminateFact,
@@ -61,6 +64,7 @@ from .adapter_holder import (
     terminate_holder,
 )
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
+from .pinned_trees import decide, pinned_trees
 from .reconcile_failure_alarm import (
     append_friction,
     failure_alert_text,
@@ -69,6 +73,8 @@ from .reconcile_failure_alarm import (
 from .retired_repositories import retired_repository_findings
 from .venv_build_lock_facts import venv_build_lock_fact
 from .venv_floor_facts import venv_floor_fact
+
+_INSTALLER_MODULE = "omnimarket.nodes.node_host_installer_registry_units"
 
 # What creating or reclaiming the lock raises on a root mounted read-only or
 # denied to the caller.
@@ -251,6 +257,7 @@ class _ReconcilePass:
         self.surfaces: list[ModelSurfaceDecision] = []
         self.diagnostics: list[str] = []
         self.floor_stamped = False
+        self.pinned: list[ModelPinnedTreeRow] = []
         # Set when `finish` has sent the surface-failure alert, so a failure row never alerts twice.
         self.alerted = False
         self.child: subprocess.Popen[str] | None = None
@@ -1330,6 +1337,73 @@ class _ReconcilePass:
                 pass
         return decisions.exit_code
 
+    def rerender(self, unit: str) -> bool:
+        """Re-render one installed unit onto the canonical clone through the registry-units installer node."""
+        request = ModelRegistryUnitsRequest(
+            unit=unit,
+            mode="install",
+            home=str(Path.home()),
+            registry_root=str(self.root),
+        )
+        done = self.command(
+            [sys.executable, "-m", _INSTALLER_MODULE],
+            input_text=request.model_dump_json(),
+            discard_stdout=True,
+        )
+        if done.returncode:
+            self.say(f"pinned tree {unit}: re-render exited {done.returncode}")
+        return done.returncode == 0
+
+    def pinned_tree_pass(self) -> None:
+        """Read each unit that runs a tree other than the canonical clone; re-render the ones nothing holds."""
+        repair = self.request.mode != "check"
+        for tree in pinned_trees(self.root):
+            revision, behind, dirty = "", None, False
+            head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
+            if tree.readable and head.returncode == 0:
+                revision = head.stdout.strip()
+                status = self.command(
+                    ["git", "-C", str(tree.project), "status", "--porcelain"]
+                )
+                dirty = status.returncode != 0 or bool(status.stdout.strip())
+                count = self.command(
+                    [
+                        "git",
+                        "-C",
+                        str(tree.project),
+                        "rev-list",
+                        "--count",
+                        f"HEAD..origin/{self.request.branch}",
+                    ]
+                )
+                if count.returncode == 0 and count.stdout.strip().isdigit():
+                    behind = int(count.stdout.strip())
+            else:
+                tree = replace(tree, readable=False)
+            action = decide(
+                tree,
+                dirty=dirty,
+                now=datetime.now(UTC),
+                repair=False,
+                rendered=False,
+            )
+            if action == "stale" and repair:
+                action = decide(
+                    tree,
+                    dirty=dirty,
+                    now=datetime.now(UTC),
+                    repair=True,
+                    rendered=self.rerender(tree.unit),
+                )
+            row = ModelPinnedTreeRow(
+                unit=tree.unit, revision=revision, behind_dev=behind, action=action
+            )
+            self.pinned.append(row)
+            self.say(
+                f"pinned tree {row.unit}: revision={row.revision or 'unreadable'} "
+                f"behind_dev={row.behind_dev} action={row.action}"
+            )
+
     def run(self) -> ModelHostReconcileRunResult:
         try:
             repos, governed = self.setup()
@@ -1363,6 +1437,7 @@ class _ReconcilePass:
             self.clones(present)
             sp = self.venvs(governed)
             self.guards()
+            self.pinned_tree_pass()
             code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
         except (OSError, ValueError, SyntaxError, yaml.YAMLError) as exc:
             self.record_partial_decisions()
@@ -1383,6 +1458,7 @@ class _ReconcilePass:
             surfaces=tuple(self.surfaces),
             diagnostics=tuple(self.diagnostics),
             floor_stamped=self.floor_stamped,
+            pinned_trees=tuple(self.pinned),
         )
 
     def record_partial_decisions(self) -> None:

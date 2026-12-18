@@ -24,6 +24,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     # A held unit is one an operator stopped on purpose (OMN-27660): an install writes its files and reloads the manager
     # but never enables or restarts its timer while the timer is stopped, so a drift run leaves the hold in place.
     held: bool = False
+    # When a branch install of this unit stops being protected from the host reconcile (ISO 8601, UTC); empty
+    # records no branch install. The reconcile reads it back from the install record.
+    branch_install_expires_at: str = ""
     mode: Literal[
         "dry-run", "install", "status", "kickstart", "uninstall", "rollback"
     ] = "dry-run"

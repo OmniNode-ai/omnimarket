@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from omnimarket.models.model_priority_rules import ModelRedCheckReading
 
 from .model_lab_fill_effect import LANE_PATTERN, RUN_KEY_PATTERN
-from .model_lab_fill_send_gate import DEFAULT_FACT_HOSTS
+from .model_lab_fill_send_gate import DEFAULT_FACT_HOSTS, DEFAULT_FROZEN_REPOS
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 PriorityClass = Literal["mvp-landing", "process-fix", "other"]
@@ -94,6 +94,10 @@ class ModelLabFillTickRequest(BaseModel):
     # A host absent from host_reach reaches no other host, so an h200-bound brief is sent only where it is declared.
     host_reach: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
     fact_hosts: tuple[str, ...] = DEFAULT_FACT_HOSTS
+    # OMN-27371: repo -> destination for repositories ruled no-new-work, read from the settings store by the overlay.
+    frozen_repos: Mapping[str, str] = Field(
+        default_factory=lambda: dict(DEFAULT_FROZEN_REPOS)
+    )
     # OMN-19998, the select step's held tickets (ticket -> skip reason, ModelLabFillSelectResult.holds()): a row whose ticket
     # is held there is skipped with reason "selection:<reason>" and never launched.
     selection_holds: Mapping[str, str] = Field(default_factory=dict)

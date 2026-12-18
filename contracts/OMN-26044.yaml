@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26044
 title: The published customer install line gives a CLI that has onex delegate, onex info and onex local, or the C17 customer-surface probe is corrected to match what the line ships
 summary: 'The guide install line gives a CLI with onex delegate, onex info and onex local, each help exiting 0 (read on a clean uv tool install of omnimarket 0.4.324). The C17 probe still fails its parameter_audit clause: onex setup --workspace binds and names OMNI_HOME, and onex repo-state unit install and render name $OMNI_HOME in --omni-root help. The customer option surface drops the registry-root variable; the probe is unchanged.'
-delivers: [AC8]
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -31,6 +31,24 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn26044-pin-carries-short-question-fix
+    description: "AC1: the customer package omninode-onex pins omnimarket 0.4.354 or later, the first release carrying the short-question delegation fix (omnimarket#8041), so the published install line gives an onex delegate that answers a plain question. The test fails at the merge base, which pins 0.4.348, and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k short_question_delegation_fix -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-pip-resolves-newest-onex
+    description: "AC1: the published install line also holds for pip and pipx: omninode-onex 0.0.6 caps OpenTelemetry core at the pair of omnibase-infra's instrumentation cap, so an unpinned pip resolves the newest onex and not the release before it (0.0.4, sign-in gate on, which turned C13 and C14 red). The tests fail at the merge base, which declares 0.0.5 with no caps, and pass at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k "opentelemetry_core_caps or pairing_check or every_dependency_is_pinned" -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn26044-ac1
     description: "AC1: the install-and-help read is recorded in the PR body; the hosted proxy is the walk test reaching the setup and repo-state unit commands."
     source: manual

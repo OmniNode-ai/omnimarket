@@ -46,8 +46,8 @@ class ModelItemOwnerPolicy(_Frozen):
     cause_prefix: str = Field(pattern=r"^[a-z][a-z0-9-]*$")
     #: TERMINAL outcomes that make a lane an item (source a).
     item_outcomes: tuple[str, ...] = Field(min_length=1)
-    #: Source b: a RULING carrying this cell is an item until a CORRECTION ``corrects=<stamp>`` carries ``ruling_done_cell``.
-    ruling_pending_cell: str = Field(min_length=1)
+    #: Source b: a non-decision RULING carrying any of these cells is an item until a CORRECTION ``corrects=<stamp>`` carries ``ruling_done_cell``.
+    ruling_pending_cells: tuple[str, ...] = Field(min_length=1)
     ruling_done_cell: str = Field(min_length=1)
     #: Source d: the capture's lane, its open states and the states that close an ask.
     capture_lane: str = Field(min_length=1)

@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The wait a client owes the gateway after a 429 (OMN-18222, OMN-27696).
+
+The status poll and the receipt fetch of the tenant delegation client both meet
+the gateway's rate limit, and both wait it out the same way: the server's
+``Retry-After`` if it sent one, a doubling jittered backoff if it did not.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Final
+
+# How the wait grows after a 429 that carried no ``Retry-After``. Doubling,
+# capped below the gateway's own 60 s window: waiting longer than the window
+# that is refusing you buys nothing, because the window has already rolled.
+THROTTLE_BACKOFF_FACTOR: Final[float] = 2.0
+THROTTLE_MAX_WAIT_SECONDS: Final[float] = 30.0
+
+# How long a receipt fetch keeps waiting out a 429: one gateway rate window.
+DEFAULT_RECEIPT_BUDGET_SECONDS: Final[float] = 60.0
+
+# Full-jitter band. Two clients throttled by the same window must not come back
+# in lockstep and refuse each other again.
+JITTER_FLOOR: Final[float] = 0.5
+
+
+def next_throttle_base(
+    *, previous: float | None, floor: float, minimum: float
+) -> float:
+    """Grow the throttle wait, starting from the caller's own cadence.
+
+    Starting at the cadence rather than at a constant keeps a caller who
+    deliberately waits longer from being backed off to something faster than
+    they asked for; ``minimum`` is the cadence no caller is backed off below.
+    """
+    if previous is None:
+        return min(max(floor, minimum), THROTTLE_MAX_WAIT_SECONDS)
+    return min(previous * THROTTLE_BACKOFF_FACTOR, THROTTLE_MAX_WAIT_SECONDS)
+
+
+def throttle_wait(
+    *,
+    retry_after_seconds: float | None,
+    base: float,
+    jitter_fn: Callable[[], float],
+) -> float:
+    """The server's instruction if it gave one, a jittered backoff if not.
+
+    ``Retry-After`` is obeyed as sent, with no jitter: it is an instruction
+    about one window, not a guess, and spreading it would mean coming back
+    before the server said to.
+    """
+    if retry_after_seconds is not None:
+        return retry_after_seconds
+    return base * (JITTER_FLOOR + (1.0 - JITTER_FLOOR) * jitter_fn())
+
+
+def next_throttle_pause(
+    *,
+    previous: float | None,
+    retry_after_seconds: float | None,
+    floor: float,
+    minimum: float,
+    jitter_fn: Callable[[], float],
+) -> tuple[float, float]:
+    """The grown backoff base and the wait to sleep for one more 429."""
+    base = next_throttle_base(previous=previous, floor=floor, minimum=minimum)
+    wait = throttle_wait(
+        retry_after_seconds=retry_after_seconds, base=base, jitter_fn=jitter_fn
+    )
+    return base, wait

@@ -46,6 +46,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_heavy_work_guard.py -q --no-cov -p no:randomly -k 'refusal or cd'"
         cwd: "."
+  - id: "dod-omn22598-refusal-line-default-transport"
+    description: >-
+      The refusal's printed lab line carries no --transport flag, so the lab-run default (fetch first, push only when a host
+      cannot fetch) applies, both for a head on a remote ref and for a head on no remote ref (the push hint stays in the second).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_heavy_work_guard.py -q --no-cov -p no:randomly -k DefaultTransport"
+        cwd: "."
   - id: "dod-omn22598-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the guard's test file runs through the lab work unit (hosted CI holds no lab bus, so only

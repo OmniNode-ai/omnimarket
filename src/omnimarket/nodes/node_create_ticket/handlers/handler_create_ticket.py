@@ -1281,7 +1281,7 @@ class HandlerCreateTicket:
             is_seam_ticket=is_seam,
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
-            description_body=description,
+            description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
             dry_run=False,

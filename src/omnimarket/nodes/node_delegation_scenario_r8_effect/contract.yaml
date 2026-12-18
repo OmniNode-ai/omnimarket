@@ -115,6 +115,16 @@ lane:
   delegate_failed_status: failed
   # Dotted paths in the `onex delegate --json` answer; the deployed lane's refusal text is the terminal payload's error_message (measured 2026-11-15).
   delegate_reason_keys: [result.terminal_payload.payload.error_message, failure_reason, terminal_failure_reason]
+  # The delegate skill refuses a synthetic probe run that starts inside its check's minimum interval (probe_admission.min_interval_seconds in node_delegate_skill_orchestrator's contract, 300 s) with this typed reason; the send step waits that interval and retries once. A test pins the wait at or above the declared interval.
+  probe_not_admitted_marker: probe_not_admitted
+  probe_retry_wait_seconds: 300
+  # The admission rule also refuses a synthetic probe run while any organic request is in flight (reason organic_work_in_flight), and lane
+  # work is in flight most of the time: 16 of 39 runs from 2026-12-15 18:00Z ended red on that refusal with one attempt (OMN-27757). That
+  # refusal is a retry, not a reading: the send step sends again every poll interval until the flight ends, for at most the wait below,
+  # and only then names the refusal as a failure. The wait is inside the unit's run_timeout_s (a test pins the sum).
+  probe_organic_flight_marker: organic_work_in_flight
+  probe_organic_flight_poll_seconds: 15
+  probe_organic_flight_wait_seconds: 600
   totals_keys:
     runs: delegation_runs
     tokens: total_tokens

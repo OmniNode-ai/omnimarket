@@ -5,13 +5,15 @@
 The host installer's tick form of the lane PR opener. One pass reads the last 48 hours of ledger rows
 through the ledger reader node (never the ledger file) and picks the rows that name a branch with no pull
 request: TERMINAL rows with ``outcome=needs-pr-open`` or ``pr-state=unknown`` and MSG rows with
-``needs=pr-open``, each with ``repo=``, ``branch=`` and ``body=`` cells. A row whose repo and branch already
+``needs=pr-open``, each with ``repo=`` and ``branch=`` cells, or ``unknown-repo=`` and
+``unknown-branch=`` (comma-joined) cells. A row with no readable ``body=`` file is opened with a body the
+tick writes under its state directory. A row whose repo and branch already
 have a PR in any state, or whose body file is unreadable on this host, is answered and skipped; every other
 row goes to ``HandlerLanePrOpen``. Each row is answered once: an ACK (opened, already open, skipped) or a
 FRICTION row (the opener refused or failed, with its output, so a PR-DUPLICATE-REFUSED names the overlapping
 PRs once). A row already answered by this tick's lane is not answered again.
 
-``--probe`` loads the settings and prints ``PROBE ok``: it reads no row and writes nothing.
+``--probe`` makes the same rows read and prints ``PROBE ok`` only when it answers (exit 1 when it is unreadable); it writes nothing.
 ``--omni-home`` and ``--state-dir`` are the installer's tick arguments. Exit codes: 0 the pass ran,
 1 a read or an append failed, 3 a deployment fact (the host name or the bus append command) is missing.
 """
@@ -21,6 +23,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import uuid
@@ -49,7 +52,10 @@ TICK_LANE = "lane-pr-open-tick"
 WINDOW_HOURS = 48
 #: The ticket that owns the tick; a FRICTION row names an existing ticket and a cost.
 OWNER_TICKET = "OMN-27013"
+#: The append identity of this host; never the name the rows read is made under.
 LEDGER_READER_ENV = "ONEX_LEDGER_HOST_NAME"
+#: The reader the work ledger reader node's overlay names in ``moved_readers`` for this tick.
+LEDGER_READER = "lane-pr-open"
 BUS_APPEND_COMMAND_ENV = "ONEX_LEDGER_BUS_APPEND_COMMAND"
 _SEPARATOR = " | "
 _ANSWERED = (EnumLanePrOpenOutcome.OPENED, EnumLanePrOpenOutcome.ALREADY_OPEN)
@@ -121,6 +127,52 @@ def _answer_row(
     ])  # fmt: skip
 
 
+def _free_text(raw: str) -> str:
+    """The row's free text: the parts after the k=v cells."""
+    parts = raw.strip().split(_SEPARATOR)[2:]
+    for index, part in enumerate(parts):
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_-]*=", part):
+            return _SEPARATOR.join(parts[index:])
+    return ""
+
+
+def _targets(cells: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The (repo, branch) pairs a row names: its own cells, else the comma-joined unknown-* cells."""
+    if cells.get("repo") and cells.get("branch"):
+        return [(cells["repo"], cells["branch"])]
+    branches = [
+        b.strip() for b in cells.get("unknown-branch", "").split(",") if b.strip()
+    ]
+    repos = [r.strip() for r in cells.get("unknown-repo", "").split(",") if r.strip()]
+    if not branches or not repos:
+        return []
+    if len(repos) == len(branches):
+        return list(zip(repos, branches, strict=True))
+    return [(repos[0], branch) for branch in branches]
+
+
+def _generated_body(
+    state_dir: Path, raw: str, cells: Mapping[str, str], repo: str, branch: str
+) -> Path:
+    """Write the body the tick opens with when the row names none or its file is unreadable here."""
+    directory = state_dir / "bodies"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / (re.sub(r"[^A-Za-z0-9._-]", "_", f"{repo}-{branch}") + ".md")
+    path.write_text(
+        "\n".join([
+            f"Ticket: {cells.get('ticket', '')}",
+            f"Lane: {cells.get('lane') or cells.get('from', '')}",
+            f"Branch: {branch}",
+            "",
+            _free_text(raw),
+            "",
+            "opened by the pr-open tick",
+            "",
+        ])
+    )  # fmt: skip
+    return path
+
+
 def run_tick(
     *,
     rows: Sequence[str],
@@ -128,6 +180,7 @@ def run_tick(
     open_pr: Callable[[str], ModelLanePrOpenResult],
     append: Callable[[str], str],
     now: datetime,
+    state_dir: Path,
 ) -> TickReport:
     """One pass over ``rows``; ``append`` returns an error text, empty when the row landed."""
     answered: set[str] = set()
@@ -142,32 +195,44 @@ def run_tick(
         if not _wants_pr(kind, cells):
             continue
         re_id = _row_id(raw, kind, cells)
-        repo, branch, body = (cells.get(k, "") for k in ("repo", "branch", "body"))
-        if re_id in answered or (repo, branch) in seen:
+        if re_id in answered:
             continue
-        seen.add((repo, branch))
+        named = _targets(cells)
+        targets = [t for t in named if t not in seen]
+        if named and not targets:
+            continue
+        seen.update(targets)
         to = cells.get("lane") or cells.get("from", "orchestrator")
-        result: ModelLanePrOpenResult | None = None
-        note = ""
-        if not (repo and branch and body):
-            note = "the row names no repo, branch or body"
-        elif pr_exists(repo, branch):
-            note = "a PR for this repo and branch exists already"
-        elif not Path(body).is_file():
-            note = f"body file {body} is not readable on this host"
-        else:
-            result = open_pr(_as_msg(raw, kind, cells))
+        results: list[ModelLanePrOpenResult] = []
+        note = "" if named else "the row names no repo or branch"
+        for repo, branch in targets:
+            if pr_exists(repo, branch):
+                note = "a PR for this repo and branch exists already"
+                continue
+            body = cells.get("body", "")
+            if not (body and Path(body).is_file()):
+                body = str(_generated_body(state_dir, raw, cells, repo, branch))
+            one = {**cells, "repo": repo, "branch": branch, "body": body}
+            results.append(open_pr(_as_msg(raw, kind, one)))
+        # One answer per row: the first refusal or failure speaks for it, else the first result.
+        bad = next((r for r in results if r.outcome not in _ANSWERED), None)
+        result = bad or (results[0] if results else None)
+        for r in results:
+            if r.outcome == EnumLanePrOpenOutcome.OPENED:
+                opened += 1
+            elif r.outcome == EnumLanePrOpenOutcome.ALREADY_OPEN:
+                skipped += 1
+            else:
+                failed += 1
         if result is None:
             skipped += 1
-        elif result.outcome == EnumLanePrOpenOutcome.OPENED:
-            opened += 1
-        elif result.outcome == EnumLanePrOpenOutcome.ALREADY_OPEN:
-            skipped += 1
-        else:
-            failed += 1
+        subject = {**cells}
+        if targets:
+            subject["repo"] = targets[0][0]
+            subject["branch"] = ",".join(b for _, b in targets)
         error = append(
             _answer_row(
-                now=now, re_id=re_id, to=to, cells=cells, result=result, note=note
+                now=now, re_id=re_id, to=to, cells=subject, result=result, note=note
             )
         )
         if error:
@@ -206,19 +271,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     environ = dict(process_environment())
     host = environ.get(LEDGER_READER_ENV, "").strip()
-    if args.probe:
-        sys.stdout.write("PROBE ok\n")
-        return 0
-    if not host or not environ.get(BUS_APPEND_COMMAND_ENV, "").strip():
+    if not args.probe and (
+        not host or not environ.get(BUS_APPEND_COMMAND_ENV, "").strip()
+    ):
         sys.stderr.write(
             f"{LEDGER_READER_ENV} and {BUS_APPEND_COMMAND_ENV} must be set\n"
         )
         return 3
     try:
-        rows = read_ledger_rows_via_node(host, WINDOW_HOURS)
+        rows = read_ledger_rows_via_node(LEDGER_READER, WINDOW_HOURS)
     except LedgerRowsUnreadableError as exc:
         sys.stderr.write(f"ledger rows unreadable: {exc}\n")
         return 1
+    if args.probe:
+        sys.stdout.write("PROBE ok\n")
+        return 0
     handler = HandlerLanePrOpen(ModelONEXContainer())
 
     def append(row: str) -> str:
@@ -236,6 +303,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
         append=append,
         now=datetime.now(UTC),
+        state_dir=Path(args.state_dir or "."),
     )
     sys.stdout.write(json.dumps(report.__dict__) + "\n")
     return 1 if report.failed else 0
