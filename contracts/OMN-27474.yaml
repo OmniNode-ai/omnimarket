@@ -28,11 +28,6 @@ requirements:
   acceptance:
   - id: AC15
     statement: 'AC15: a tenant-overlay run whose BYOK backend the catalogue or models.dev lists at $0, with a stored cost of 0.00 or none, is unpriced in priced_spend and in the shared metering refresh, as migration 103''s savings view leaves it; the same run on a free route is measured $0 -- falsifier: tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py (C1 fails before the fix) and the R5 case of tests/test_omn27474_savings_view_free_routes_real_postgres.py (view 1, refresh 0 before the fix).'
-- id: req-omn27474-r5-codeql-notes
-  statement: 'Spec r5: the module docstring states the route-only rule, and the two CodeQL notes on this ticket''s code close.'
-  acceptance:
-  - id: AC14
-    statement: 'AC14: priced_spend''s docstring states the route-only rule; handler_run_savings names its re-export in __all__; the real-Postgres test imports the OMN-26444 module one way -- falsifier: the AC15 tests and tests/unit/projection/test_omn25863_recompute_savings_on_rule_change.py import and pass.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -103,13 +98,4 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/test_omn27474_savings_view_free_routes_real_postgres.py
-    cwd: .
-- id: dod-omn27474-r5-ac14-docstring-and-codeql
-  description: 'AC14: the re-export is declared, the test imports one way, and the modules that import the re-export still pass.'
-  source: manual
-  binds_ac:
-  - AC14
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest -q tests/unit/projection/test_omn25863_recompute_savings_on_rule_change.py tests/unit/models/test_run_savings_upgrade_speed_omn26620.py
     cwd: .

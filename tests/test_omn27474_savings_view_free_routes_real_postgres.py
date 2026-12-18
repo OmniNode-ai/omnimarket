@@ -105,7 +105,7 @@ async def test_the_view_and_the_refresh_price_a_free_route_alike(
     assert (view, refresh) == (expected, expected), (case, view, refresh, expected)
 
 
-#: OMN-27474 spec r5 AC15: a model models.dev lists at $0 through the OpenRouter BYOK backend (read 2026-12-18).
+#: OMN-27474 spec r5 AC15: a neutral ":free" id on the OpenRouter BYOK backend; the test fixes its catalogue price at $0.
 BYOK_FREE_MODEL = "vendor/neutral-model:free"
 BYOK_BACKEND = "byok-openrouter"
 
