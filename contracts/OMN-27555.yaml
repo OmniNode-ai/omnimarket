@@ -11,6 +11,20 @@ delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27555-sibling-pin-negative-control:
+    - label: "AC2"
+      criterion_hash: "c4737091c69011aee664c3d2ce32c789820e975057b4ee5edabb0fe64db7dd09"
+      proposed_by: "lane=dod-closeout-bind-2026-12-18T0914Z-c1"
+      accepted_by: "lane=dod-closeout-accept-2026-12-18T0914Z-c1"
+      accepted_at: "2026-12-18T09:56:50Z"
+    dod-omn27555-required-checks-not-weakened:
+    - label: "AC3"
+      criterion_hash: "41921d3627c77e058153947d7aa03d9112fab4cbd1e917dbe01733b8d306f986"
+      proposed_by: "lane=dod-closeout-bind-2026-12-18T0914Z-c1"
+      accepted_by: "lane=dod-closeout-accept-2026-12-18T0914Z-c1"
+      accepted_at: "2026-12-18T09:56:50Z"
 requirements:
   - id: "req-omn27555-sibling-pin-resolves"
     statement: >-
