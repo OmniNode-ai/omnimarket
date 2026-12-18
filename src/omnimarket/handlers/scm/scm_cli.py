@@ -102,6 +102,7 @@ from omnimarket.handlers.scm.scm_duplicate_guard import (
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
+from omnimarket.handlers.scm.scm_pr_opened import pr_opened_line
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
@@ -177,6 +178,9 @@ def _emit(answer: ModelScmAnswer, *, attempts: int | None = None) -> int:
     if attempts is not None:
         payload["attempts"] = attempts
     click.echo(json.dumps(payload, separators=(",", ":")))
+    opened = pr_opened_line(answer)
+    if opened is not None:
+        click.echo(opened, err=True)
     return EXIT_FAILED if answer.outcome == "failed" else 0
 
 
