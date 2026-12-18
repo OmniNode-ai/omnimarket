@@ -2617,6 +2617,47 @@ units:
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     evidence_file: .local/state/omni/lab-test-harness/last-run.json
     state_directory: .onex_state/lab-test-harness
+  # The Mac-step run tick (node_mac_step_surface_effect, OMN-27861), every 300 s on the operator Mac: one pass reads the day's mac-step rows
+  # over the bus, runs each open mac-launchd step whose command is on the node's closed list (install-branch, install-revert,
+  # kickstart-unit) once through the injected runner, and closes it with a CLAIM and a TERMINAL. The start check runs the module's own
+  # probe, which reads, runs and writes nothing.
+  mac-step-run:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.mac-step-run
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 300
+      run_at_load: false
+      description: every 300 s
+    registry_project: omnimarket
+    # Ended with its process group and exits 124 past this; under the 300 s interval.
+    run_timeout_s: 290
+    tick_lock_file: tick.lock
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    # The repositories the branch installer accepts are named by the operator at install (a path override of ONEX_MAC_STEP_RUN_INSTALL_REPOS,
+    # comma separated); left empty, no install command runs.
+    environment_path_overrides:
+      - ONEX_MAC_STEP_RUN_INSTALL_REPOS
+    module: omnimarket.nodes.node_mac_step_surface_effect.runtime_mac_step_run_tick
+    entry_file: src/omnimarket/nodes/node_mac_step_surface_effect/runtime_mac_step_run_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      ONEX_LAB_FILL_LEDGER_BUS_LANE: dev
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_MAC_STEP_RUN_INSTALL_REPOS: ""
+    evidence_file: .local/state/omni/mac-step-run/last-run.json
+    state_directory: .onex_state/mac-step-run
   # The job-log filler (node_job_log_filler_effect, OMN-23032): every two minutes it reads the PR watcher's state (which lives
   # only on the host that runs the watcher) and asks the deployed gateway over the lane's bus to cache the log of each
   # failed job of every open pull request's current head, newest failure first, so a lane's cache-only `onex scm job-log`

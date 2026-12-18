@@ -34,7 +34,7 @@ description: >
 input_model:
   name: "ModelMacStepSurfaceRequest"
   module: "omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface"
-  description: "The operation (record_step or surface_open) with the step or the recorded ledger rows."
+  description: "The operation (record_step, surface_open or run_open) with the step or the recorded ledger rows."
 output_model:
   name: "ModelMacStepSurfaceResult"
   module: "omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface"
@@ -56,6 +56,10 @@ handler_routing:
       handler:
         name: "HandlerMacStepSurface"
         module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface"
+    - operation: "run_open"
+      handler:
+        name: "HandlerMacStepRun"
+        module: "omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_run"
 terminal_event: onex.evt.omnimarket.mac-step-surface-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.mac-step-surface-requested.v1
@@ -95,6 +99,14 @@ dependencies:
     dependency_type: protocol
     description: Judge port the handler resolves from the container.
     required: true
+  - name: ProtocolMacStepRunner
+    dependency_type: protocol
+    description: Runner port the run_open operation resolves from the container; the only place a declared command is executed.
+    required: false
+  - name: ProtocolMacStepRunHandler
+    dependency_type: protocol
+    description: Run pass the run_open operation resolves from the container; HandlerMacStepRun is the implementation and its runner port is the only place a declared command is executed.
+    required: false
 runtime_profiles: [effects]
 descriptor:
   node_archetype: effect
