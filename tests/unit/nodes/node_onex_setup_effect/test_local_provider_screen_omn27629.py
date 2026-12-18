@@ -15,9 +15,10 @@ from __future__ import annotations
 import re
 
 import pytest
+from textual.pilot import Pilot
 from textual.widgets import Button, Static
 
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import KeyScreen
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import KeyScreen, OnexTui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import settle, start
 from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
@@ -35,14 +36,14 @@ EXAMPLES = (
 )
 
 
-async def _window(pilot: object, made: object, provider: str) -> KeyScreen:
+async def _window(pilot: Pilot[int], made: OnexTui, provider: str) -> KeyScreen:
     await start(pilot)
-    backend = made._runner  # type: ignore[attr-defined]
-    made.push_screen(  # type: ignore[attr-defined]
+    backend = made._runner
+    made.push_screen(
         KeyScreen(provider, change=False, runner=backend, list_models=None)
     )
     await settle(pilot)
-    screen = made.screen  # type: ignore[attr-defined]
+    screen = made.screen
     assert isinstance(screen, KeyScreen)
     return screen
 

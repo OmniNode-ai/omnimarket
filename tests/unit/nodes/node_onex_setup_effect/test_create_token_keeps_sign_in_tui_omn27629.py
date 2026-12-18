@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+from textual.pilot import Pilot
 from textual.widgets import OptionList
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -56,8 +57,8 @@ class _Stored(_Disk):
 class _OnexWithToken(_Onex):
     """``onex login --create-token`` says its link and code, then stores a long-lived sign-in."""
 
-    def __init__(self, disk: _Stored, **kwargs: object) -> None:
-        super().__init__(disk, **kwargs)  # type: ignore[arg-type]
+    def __init__(self, disk: _Stored) -> None:
+        super().__init__(disk)
         self.stored = disk
 
     async def stream(
@@ -100,11 +101,11 @@ def _rows(app: cli_tui.OnexTui, box: str) -> list[str]:
     ]
 
 
-async def _sign_in_from_the_gate(pilot: object, app: cli_tui.OnexTui) -> None:
-    await pilot.pause(0.4)  # type: ignore[attr-defined]
+async def _sign_in_from_the_gate(pilot: Pilot[int], app: cli_tui.OnexTui) -> None:
+    await pilot.pause(0.4)
     assert isinstance(app.screen, SignInScreen)
-    await pilot.press("enter")  # type: ignore[attr-defined]
-    await pilot.pause(0.6)  # type: ignore[attr-defined]
+    await pilot.press("enter")
+    await pilot.pause(0.6)
 
 
 async def test_create_token_keeps_sign_in_t1_offered_after_a_short_sign_in(
@@ -136,7 +137,7 @@ async def test_create_token_keeps_sign_in_t2_enter_is_not_now(stored: _Stored) -
 
 
 async def test_create_token_keeps_sign_in_t3_yes_creates_the_token(
-    stored: _Stored,
+    stored: _Stored, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """T3: Yes runs onex login --create-token, shows its code, and asks nothing again."""
     onex = _OnexWithToken(stored)
@@ -150,12 +151,9 @@ async def test_create_token_keeps_sign_in_t3_yes_creates_the_token(
             seen.append(text)
             original(screen, text)
 
-        SignInScreen.say = spy  # type: ignore[method-assign]
-        try:
-            await pilot.press("down", "enter")
-            await pilot.pause(0.8)
-        finally:
-            SignInScreen.say = original  # type: ignore[method-assign]
+        monkeypatch.setattr(SignInScreen, "say", spy)
+        await pilot.press("down", "enter")
+        await pilot.pause(0.8)
         assert onex.calls == [LOGIN, TOKEN]
         assert any(CODE in text for text in seen), seen
         assert stored.short is False

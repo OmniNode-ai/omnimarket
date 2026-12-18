@@ -262,7 +262,7 @@ def test_local_provider_is_the_name_users_read() -> None:
 
 
 class _Models(BaseHTTPRequestHandler):
-    models: tuple[str, ...] = ("Qwen4-35B-A3B", "llama-3.3-8b")
+    models: tuple[str, ...] = ("served-model-a", "served-model-b")
 
     def do_GET(self) -> None:
         if self.path.rstrip("/") != "/v1/models":
@@ -301,8 +301,8 @@ def test_add_local_without_model_in_a_script_lists_the_servers_models(
     monkeypatch.setattr(cli_secret, "add_local_model", lambda *a: called.append(a))
     result = CliRunner().invoke(models_group, ["add", "local", "--url", server])
     assert result.exit_code != 0
-    assert "Qwen4-35B-A3B" in result.output
-    assert "llama-3.3-8b" in result.output
+    assert "served-model-a" in result.output
+    assert "served-model-b" in result.output
     assert "--model" in result.output
     assert not called
 
@@ -320,7 +320,7 @@ def test_add_local_without_model_at_a_terminal_lets_the_person_pick(
     assert result.exit_code == 0, result.output
     assert len(called) == 1
     _handler, models, url, *_rest = called[0]
-    assert tuple(models) == ("llama-3.3-8b",)
+    assert tuple(models) == ("served-model-b",)
     assert url == server
 
 
@@ -419,15 +419,16 @@ def test_local_without_a_model_in_a_script_names_the_servers_models(
     """L10."""
     monkeypatch.setenv("HOME", str(tmp_path))
     asked = _served(
-        monkeypatch, {"data": [{"id": "qwen-a"}, {"id": "qwen-b"}, {"x": 1}]}
+        monkeypatch,
+        {"data": [{"id": "listed-model-a"}, {"id": "listed-model-b"}, {"x": 1}]},
     )
     result = CliRunner().invoke(
         models_group, ["add", "local", "--url", "http://192.0.2.7:8000/v1"]
     )
     assert result.exit_code != 0, result.output
     assert asked == ["http://192.0.2.7:8000/v1/models"]
-    assert "qwen-a" in result.output, result.output
-    assert "qwen-b" in result.output, result.output
+    assert "listed-model-a" in result.output, result.output
+    assert "listed-model-b" in result.output, result.output
     assert "--model" in result.output, result.output
 
 

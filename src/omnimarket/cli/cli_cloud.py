@@ -110,12 +110,9 @@ from omnimarket.cloud.transport_cloud_delegation import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     TransportCloudDelegation,
 )
-from omnimarket.inference.task_class_authority import (
-    EnumTaskTypeResolution,
-    TaskClassSelectionError,
-    load_task_class_authority,
-)
+from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
+from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _another_environments_key,
     _assert_binds_to_submission,
@@ -161,49 +158,6 @@ def _public_task_classes() -> frozenset[str]:
     so it is read from there when the command runs.
     """
     return load_task_class_authority().public_task_classes
-
-
-_TASK_TYPE_HELP: Final = (
-    "Choose a task type. If you leave it out, onex picks one from your prompt."
-)
-_TASK_TYPE_LINES: Final = {
-    "picked": "Task type: {task_type}, picked from your prompt",
-    "fallback": "Task type: {task_type}, used as a fallback",
-}
-_TASK_TYPE_UNAVAILABLE: Final = (
-    "onex could not pick a task type. Choose one with --task-type."
-)
-
-
-def _cloud_task_type(prompt: str, choice: str | None) -> tuple[str, str]:
-    """Respect a validated choice and keep automatic picks within the cloud list."""
-    if choice is not None:
-        return choice, "chosen"
-
-    try:
-        authority = load_task_class_authority()
-        public = _public_task_classes()
-    except (ImportError, OSError, ValueError) as exc:
-        raise _fail(_TASK_TYPE_UNAVAILABLE) from exc
-
-    try:
-        pick = authority.resolve_task_type(prompt, explicit=None)
-    except TaskClassSelectionError:
-        # A withheld class can claim a prompt but cannot be sent to the cloud.
-        pick = None
-    if pick is not None and pick.task_type in public:
-        if pick.resolution is EnumTaskTypeResolution.FALLBACK:
-            return pick.task_type, "fallback"
-        return pick.task_type, "picked"
-
-    fallback = authority.selection_fallback
-    if (
-        fallback is None
-        or fallback.task_class not in public
-        or authority.unroutable_refusal(fallback.task_class)
-    ):
-        raise _fail(_TASK_TYPE_UNAVAILABLE)
-    return fallback.task_class, "fallback"
 
 
 _DEFAULT_OUTPUT_DIR: Final[str] = "onex-delegations"
@@ -561,8 +515,7 @@ def cloud_logout(onex_home: Path | None) -> None:
         "the Market task-class authority (onex.contracts:task_class_authority)",
         _public_task_classes,
     ),
-    default=None,
-    help=_TASK_TYPE_HELP,
+    help=autotype.TASK_TYPE_HELP,
 )
 @click.option(
     "--max-tokens",
@@ -701,9 +654,7 @@ def cloud_delegate(
             f"describes no schedule."
         )
 
-    task_type, resolution = _cloud_task_type(prompt, task_type)
-    if resolution in _TASK_TYPE_LINES:
-        click.echo(_TASK_TYPE_LINES[resolution].format(task_type=task_type), err=True)
+    task_type, resolution = autotype.pick(prompt, task_type, _public_task_classes)
 
     transport_factory = _transport_factory_from_context(ctx)
 

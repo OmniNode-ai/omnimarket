@@ -30,6 +30,7 @@ import click
 import pytest
 from click.testing import CliRunner
 from pydantic import SecretStr
+from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
 
 from omnimarket.cli.cli_secret import models_group
@@ -96,13 +97,13 @@ def test_o2_each_provider_has_its_own_name() -> None:
     assert "openai_compatible" in refused
 
 
-async def _window(pilot: object, made: object, provider: str) -> KeyScreen:
+async def _window(pilot: Pilot[int], made: cli_tui.OnexTui, provider: str) -> KeyScreen:
     await start(pilot)
-    made.push_screen(  # type: ignore[attr-defined]
-        KeyScreen(provider, change=False, runner=made._runner, list_models=None)  # type: ignore[attr-defined]
+    made.push_screen(
+        KeyScreen(provider, change=False, runner=made._runner, list_models=None)
     )
     await settle(pilot)
-    screen = made.screen  # type: ignore[attr-defined]
+    screen = made.screen
     assert isinstance(screen, KeyScreen)
     return screen
 
@@ -127,7 +128,10 @@ async def test_o4_the_test_sends_the_key_on_stdin_never_on_the_command_line() ->
         screen.query_one("#ks-field", Input).value = ADDRESS
         screen.query_one("#ks-key", Input).value = KEY
         await pilot.click("#ks-save")
-        found = lambda: [c for c in backend.calls if c[:2] == ("models", "discover")]  # noqa: E731
+
+        def found() -> list[tuple[str, ...]]:
+            return [c for c in backend.calls if c[:2] == ("models", "discover")]
+
         assert await until(pilot, lambda: bool(found()))
         (call,) = found()
         assert call == ("models", "discover", "--url", ADDRESS, "--api-key", "--json")
@@ -147,7 +151,7 @@ async def test_o5_the_local_provider_window_asks_no_key() -> None:
 
 
 def test_o6_models_add_local_takes_no_key(
-    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     result = CliRunner().invoke(
@@ -157,7 +161,7 @@ def test_o6_models_add_local_takes_no_key(
     )
     assert result.exit_code != 0
     assert "--key" in result.output
-    assert not list(tmp_path.rglob("*")), "nothing is written"  # type: ignore[attr-defined]
+    assert not list(tmp_path.rglob("*")), "nothing is written"
 
 
 async def test_o7_an_address_without_a_key_is_not_tested() -> None:

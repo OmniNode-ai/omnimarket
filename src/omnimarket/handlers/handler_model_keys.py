@@ -108,11 +108,10 @@ class LastUsableModelRefusedError(ModelKeyRefusedError):
 
 
 LOCAL_HOW = (
-    "A Local Provider is any server that speaks the OpenAI API, on this computer, "
-    "your network or your tailnet. Add it by its endpoint address: onex models add "
-    "local --url <address> --model <name>. A Local Provider takes no key; "
-    "a server that needs one is added as openai_compatible. "
-    "ONEX never installs a server or downloads models."
+    "A Local Provider is any server that speaks the OpenAI API, on this computer, your "
+    "network or your tailnet. Add it by its endpoint address: onex models add local "
+    "--url <address> --model <name>. It takes no key; a server that needs one is added "
+    "as openai_compatible. ONEX never installs a server or downloads models."
 )
 
 #: The providers whose key ``remove_key`` deletes.
@@ -708,11 +707,8 @@ def add_key(
     The test is returned. A key that fails it is not saved: what was there
     before is put back (OMN-26620 AC52).
     """
-    if provider.strip().lower() in RETIRED_PROVIDERS:
-        raise ModelKeyRefusedError(
-            "This provider is no longer offered. Nothing was stored."
-        )
-    catalog.refuse_turned_off(provider, ModelKeyRefusedError)  # OMN-26688
+    # OMN-26688; OMN-27629: a provider no longer offered is refused the same way.
+    catalog.refuse_turned_off(provider, ModelKeyRefusedError)
     # Credentials-page updates an earlier change could not apply go first, in order.
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
@@ -728,16 +724,6 @@ def list_providers() -> tuple[ModelModelStatus, ...]:
     return catalog.turned_on(model_handler().handle)
 
 
-def _usable(status: ModelModelStatus) -> bool:
-    """Set up, and its last pinned test passed (OMN-20816 decision (a))."""
-    return (
-        status.provider not in RETIRED_PROVIDERS
-        and status.set_up
-        and status.last_test is not None
-        and status.last_test.status == "passed"
-    )
-
-
 def refuse_last_usable(provider: str) -> None:
     """Refuse removing ``provider`` when no other provider would be left usable.
 
@@ -746,9 +732,9 @@ def refuse_last_usable(provider: str) -> None:
     other caller of :func:`remove_key` (OMN-20816 decision (c)).
     """
     statuses = list_providers()
-    if not any(s.provider == provider and _usable(s) for s in statuses):
+    if not any(s.provider == provider and catalog.usable(s) for s in statuses):
         return
-    if any(s.provider != provider and _usable(s) for s in statuses):
+    if any(s.provider != provider and catalog.usable(s) for s in statuses):
         return
     label = MODEL_LABELS.get(provider, provider)
     raise LastUsableModelRefusedError(

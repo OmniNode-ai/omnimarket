@@ -118,6 +118,10 @@ from omnimarket.nodes.node_captured_secret_store_effect.handlers.handler_capture
 from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_request import (
     ModelCapturedSecretStoreRequest,
 )
+from omnimarket.nodes.node_model_setup_effect.cli_local_pick import (
+    offered_rows,
+    pick_server_model,
+)
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
 )
@@ -129,12 +133,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
-)
-from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
-    ModelModelStatus,
-)
-from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-    setup_provider_traits,
 )
 from omnimarket.nodes.node_projection_tenant_credentials.local_catalog_fold import (
     fold_registered_tenant_key,
@@ -177,42 +175,6 @@ def _ask_model(provider: str) -> str:
     if not answer:
         raise click.ClickException(model_keys.model_not_chosen_line(provider))
     return answer
-
-
-def _pick_server_model(url: str) -> str:
-    """The model a Local Provider runs, read from its server (OMN-27629 AC16).
-
-    At a terminal the person picks one by number; a script is shown the server's
-    models and asked for ``--model``, so nothing waits on a prompt.
-    """
-    from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
-        LocalModelUrlRefusedError,
-        local_base_url,
-        local_server_models,
-    )
-
-    command = "onex models add local"
-    try:
-        base = local_base_url(url)
-    except LocalModelUrlRefusedError as exc:
-        cli_failure.fail("models_local_url_invalid", command=command, detail=repr(exc))
-    served, why_not = local_server_models(base)
-    if why_not is not None:
-        cli_failure.fail("models_local_unread", command=command, detail=why_not)
-    models = list(served)
-    if not models:
-        cli_failure.fail("models_local_empty", command=command)
-    if not _stdin_is_tty():
-        cli_failure.fail(
-            "models_local_name_one", command=command, models=", ".join(models)
-        )
-    for number, model in enumerate(models, start=1):
-        click.echo(f"  {number}. {model}")
-    chosen = click.prompt(
-        cli_failure.say("models_local_pick", count=len(models)),
-        type=click.IntRange(1, len(models)),
-    )
-    return models[chosen - 1]
 
 
 def _stdin_is_tty() -> bool:
@@ -957,7 +919,7 @@ def add_model(
         if url is None:
             raise click.ClickException(_LOCAL_HOW)
         if not model_options:
-            model_options = (_pick_server_model(url),)
+            model_options = (pick_server_model(url, interactive=_stdin_is_tty()),)
         add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
@@ -1010,28 +972,7 @@ def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
-        # OMN-27629 AC16: the ten the TUI's /config offers, each once, set up or
-        # not; a key saved under a provider no longer offered shows only while it
-        # holds something.
-        offered = [p.provider for p in setup_provider_traits().offered()]
-        have = {row.provider for row in rows}
-        rows = (
-            *(row for row in rows if row.set_up or row.provider in offered),
-            *(
-                ModelModelStatus(provider=p, set_up=False)
-                for p in offered
-                if p not in have
-            ),
-        )
-        # OMN-23413: the TUI's /config order; the one tried first still leads.
-        listed_order = (*offered, *provider_labels.LISTED_PROVIDERS)
-        order = {p: i for i, p in reversed(list(enumerate(listed_order)))}
-        rows = tuple(
-            sorted(
-                rows,
-                key=lambda r: (not r.tried_first, order.get(r.provider, len(order))),
-            )
-        )
+        rows = offered_rows(rows)  # OMN-27629 AC16, OMN-23413
     for row in rows:
         if as_json:
             click.echo(row.model_dump_json())
