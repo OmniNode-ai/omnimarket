@@ -24,6 +24,7 @@ from omnimarket.models.model_lane_intake_create import (
 from omnimarket.models.silent_failure_alarm import ModelJobExitEpisode
 
 from ..models import ModelSilentFailureAlarmOptions
+from ..ticket_bus_create import create_over_bus
 
 PARENT_TICKET = "OMN-27751"
 # Umbrella tickets no row or lane may carry (OMN-27751).
@@ -81,7 +82,11 @@ def create_episode_ticket(
     episode: ModelJobExitEpisode,
     create: CreateTicket | None,
 ) -> tuple[str | None, str]:
-    """Create the episode's child ticket: ``(ticket, "")``, or ``(None, why)`` naming the failure kind."""
+    """Create the episode's child ticket: ``(ticket, "")``, or ``(None, why)`` naming the failure kind.
+
+    A host's own configuration (``job_ticket_bus``) creates over the bus; otherwise the injected create runs.
+    """
+    create = create_over_bus(options) if options.job_ticket_bus else create
     if create is None:
         return None, UNWIRED
     request = ModelLaneIntakeCreateRequest(

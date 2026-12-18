@@ -154,3 +154,69 @@ def test_no_umbrella_ticket_reaches_lane_runner(tmp_path: Path) -> None:
     started = [_ticket_of(c) for c in _wait_for(calls, 3)]
     assert len(started) == 3
     assert not set(started) & set(UMBRELLAS)
+
+
+def test_bus_option_ignores_the_injected_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_silent_failure_alarm_effect import ticket_bus_create
+
+    def _no_bus(_opts: dict[str, object]) -> None:
+        raise RuntimeError("no bus in this test")
+
+    monkeypatch.setattr(ticket_bus_create, "_open_bus", _no_bus)
+    options, calls = _unmapped(tmp_path, 1)
+    intake = FakeIntake()
+    # the bus create is named by the options; with no bus to open it refuses and the fake is never asked
+    wired = options.model_copy(update={"job_ticket_bus": True})
+    rows = _tick(wired, intake)
+    assert intake.requests == []
+    assert _wait_for(calls, 0) == []
+    assert any("| STATUS |" in r and "dispatched=no" in r for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_create_over_bus_runs_lane_intake_create(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from omnimarket.nodes.node_silent_failure_alarm_effect import (
+        ticket_bus_create as job_exit_ticket_bus,
+    )
+
+    seen: list[object] = []
+
+    class FakeCaller:
+        def __init__(self, bus: object) -> None:
+            seen.append(bus)
+
+    class FakeHandler:
+        def __init__(self, *, caller: object, topics: object, settings: object) -> None:
+            seen.append(settings)
+
+        async def handle(
+            self, request: ModelLaneIntakeCreateRequest
+        ) -> ModelLaneIntakeCreateResult:
+            return ModelLaneIntakeCreated(
+                correlation_id=uuid4(), ticket_id="OMN-90100", ticket_url="u"
+            )
+
+    @asynccontextmanager
+    async def fake_bus(_opts: dict[str, object]):  # type: ignore[no-untyped-def]
+        yield "bus"
+
+    monkeypatch.setattr(job_exit_ticket_bus, "_open_bus", fake_bus)
+    monkeypatch.setattr(job_exit_ticket_bus, "ScmBusCaller", FakeCaller)
+    monkeypatch.setattr(job_exit_ticket_bus, "HandlerLaneIntakeCreate", FakeHandler)
+    monkeypatch.setattr(job_exit_ticket_bus, "load_ticket_topics", lambda: "topics")
+    options, _ = _unmapped(tmp_path, 1)
+    create = job_exit_ticket_bus.create_over_bus(options)
+    result = await create(
+        ModelLaneIntakeCreateRequest(
+            title="t", description="d", requested_by_lane="l", parent="OMN-27751"
+        )
+    )
+    assert isinstance(result, ModelLaneIntakeCreated)
+    assert result.ticket_id == "OMN-90100"
+    assert seen[0] == "bus"

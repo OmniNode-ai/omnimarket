@@ -162,6 +162,11 @@ class ModelSilentFailureAlarmOptions(BaseModel):
             _state_home() / "omni/silent-failure-alarm/job-tickets.json"
         )
     )
+    # True on a host unit's own configuration: the alarm then creates the ticket over the bus (OMN-27880).
+    job_ticket_bus: bool = False
+    job_ticket_timeout_s: float = Field(default=60.0, gt=0)
+    job_ticket_bus_lane: str | None = None
+    job_ticket_omnibase_path: Path | None = None
     # One failed exit opens an episode (OMN-19998): a daily job at three runs in a row stayed
     # unseen for three days. The cooldown and the per-tick cap keep that from flooding the lab.
     job_exit_threshold: int = Field(default=1, gt=0)
@@ -230,7 +235,7 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         exists, so an absent runner stays unset and the daily dispatch-unconfigured row still fires. A
         value the configuration names is never replaced.
         """
-        options = cls._load_environment()
+        options = cls._load_environment().model_copy(update={"job_ticket_bus": True})
         if options.host_id is None:
             # A configuration with no host id (the Mac's) names this machine by its own short name, so it is
             # never an anonymous sender of lab-wide alarms (OMN-27751).
