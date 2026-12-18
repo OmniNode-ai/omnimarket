@@ -5,5 +5,8 @@
 from omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_message_ingest import (
     HandlerAgentMessageIngest,
 )
+from omnimarket.nodes.node_projection_agent_message.handlers.handler_projection_agent_message import (
+    HandlerProjectionAgentMessage,
+)
 
-__all__ = ["HandlerAgentMessageIngest"]
+__all__ = ["HandlerAgentMessageIngest", "HandlerProjectionAgentMessage"]
