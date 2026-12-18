@@ -54,6 +54,15 @@ async def test_replays_partitions_and_refusals_on_postgres(
     schema = f"omn26677_agent_message_{uuid4().hex[:8]}"
     admin = await asyncpg.connect(integration_postgres_dsn)
     runner = AgentMessageRowWriter()
+    dead_lettered: list[tuple[str, bytes]] = []
+
+    async def _publish(topic: str, value: bytes) -> None:
+        dead_lettered.append((topic, value))
+
+    async def _get_publish_fn() -> Any:
+        return _publish
+
+    monkeypatch.setattr(runner, "get_publish_fn", _get_publish_fn)
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
         # The writer's INSERT names public.agent_messages; aim it at the throwaway schema.
@@ -118,6 +127,15 @@ async def test_the_board_hides_a_retracted_message_and_counts_votes_on_postgres(
     schema = f"omn26677_board_{uuid4().hex[:8]}"
     admin = await asyncpg.connect(integration_postgres_dsn)
     runner = AgentMessageRowWriter()
+    dead_lettered: list[tuple[str, bytes]] = []
+
+    async def _publish(topic: str, value: bytes) -> None:
+        dead_lettered.append((topic, value))
+
+    async def _get_publish_fn() -> Any:
+        return _publish
+
+    monkeypatch.setattr(runner, "get_publish_fn", _get_publish_fn)
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
         # The writer's INSERT names public.agent_messages; aim it at the throwaway schema.
