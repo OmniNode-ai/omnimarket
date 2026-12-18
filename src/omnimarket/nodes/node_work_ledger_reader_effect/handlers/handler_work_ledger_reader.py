@@ -333,7 +333,8 @@ class HandlerWorkLedgerReader:
                 continue
             pages.append(page)
             cursor = page.next_cursor
-            if cursor is None:
+            # A limited read is one page (OMN-17427), even from a node that predates the limit and answers a cursor.
+            if cursor is None or request.limit is not None:
                 return merge_pages(request.query, pages)
         return ModelPointAnswer(error=f"open-set-longer-than-{max_pages}-pages")
 
