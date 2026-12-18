@@ -34,7 +34,7 @@ runtime_dispatch:
     owner: "OmniNode Platform Team"
 input_model:
   name: "ModelRepoHealthClassifyRequest"
-  module: "omnimarket.events.repo_health"
+  module: "omnimarket.models.repo_health_command"
   description: "The validation/CI/pre-commit failure to classify by origin; an incomplete one is refused with a typed ModelRepoHealthRefusal."
 output_model:
   name: "ModelRepoHealthClassification"

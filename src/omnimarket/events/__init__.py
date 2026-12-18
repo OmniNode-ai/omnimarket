@@ -34,9 +34,8 @@ _MODULE_NAMES: dict[str, str] = {
         "build_delegation_judge_verdict_event sha256_json sha256_text "
     ),
     "omnimarket.events.repo_health": (
-        "EnumFailureOrigin EnumRepoHealthRefusalReason ModelRepoHealthClassification "
-        "ModelRepoHealthClassifyRequest ModelRepoHealthFailureEnvelope "
-        "ModelRepoHealthRefusal "
+        "EnumFailureOrigin ModelRepoHealthClassification "
+        "ModelRepoHealthFailureEnvelope "
     ),
     "omnimarket.events.generation": (
         "EnumGoldenChainGenerationStatus EnumTestGenerationStatus "
