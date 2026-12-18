@@ -8,6 +8,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -58,7 +59,7 @@ def _handler(publisher: _Publisher) -> HandlerDailyReportCheckRequest:
     )
 
 
-def _contract(node: str) -> dict[str, object]:
+def _contract(node: str) -> dict[str, Any]:
     loaded = yaml.safe_load((NODES / node / "contract.yaml").read_text("utf-8"))
     assert isinstance(loaded, dict)
     return loaded
@@ -67,9 +68,9 @@ def _contract(node: str) -> dict[str, object]:
 def test_the_command_topic_is_the_one_the_check_node_subscribes_to() -> None:
     check = _contract("node_daily_report_check_compute")
     assert command_topic() == CHECK_TOPIC
-    assert check["event_bus"]["subscribe_topics"] == [CHECK_TOPIC]  # type: ignore[index]
+    assert check["event_bus"]["subscribe_topics"] == [CHECK_TOPIC]
     sends = _contract("node_daily_report_tick_effect")["command_sends"]
-    assert [entry["command_topic"] for entry in sends] == [CHECK_TOPIC]  # type: ignore[union-attr]
+    assert [entry["command_topic"] for entry in sends] == [CHECK_TOPIC]
 
 
 def test_the_handler_sends_the_report_in_the_check_nodes_request_shape() -> None:
