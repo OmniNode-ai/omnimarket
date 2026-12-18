@@ -841,6 +841,45 @@ def test_a_process_that_opens_an_entry_between_removals_keeps_it(
     assert reads["n"] == 3
 
 
+def test_the_shipped_var_tmp_rule_ages_out_leftovers_and_spares_declared_owners(
+    tmp_path: Path,
+) -> None:
+    """OMN-26097: a pool host's /var/tmp held five 27-day-old DoD verification folders (1.4 GiB) under no rule.
+
+    The shipped row names /var/tmp as a temp root, so an unheld leftover there ages out on the host's
+    window, while the staging parent the pre-PR runtime pool tears down itself, the lane guard's record
+    folder and the root-owned systemd private folders are never touched.
+    """
+    shipped, var_tmp = next(
+        (h, r)
+        for h in load_overlay(str(NODE_DIR / "overlay.yaml")).hosts
+        for r in h.temp_roots
+        if r.path == "/var/tmp"
+    )
+    root = make_tmp(tmp_path)
+    row = shipped.model_copy(
+        update={
+            "temp_roots": (var_tmp.model_copy(update={"path": str(root)}),),
+            "store_ceilings": (),
+        }
+    )
+    names = {
+        "leftover": "p2dodv.WUW32s",
+        "prepr": "onex-prepr",
+        "guard": "onex-lane-guard",
+        "private": "systemd-private-b49ce1ed8a1c4da09555383681fa99d8-polkit.service-8GRUeK",
+    }
+    for name in names.values():
+        (root / name).mkdir()
+        (root / name / "f").write_text("x")
+        age(root / name, 72)
+    report = go(row)
+    assert report.removed == (str(root / names["leftover"]),)
+    assert not (root / names["leftover"]).exists()
+    for key in ("prepr", "guard", "private"):
+        assert (root / names[key]).exists()
+
+
 def test_used_percent_returns_larger_of_bytes_and_inode_percent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
