@@ -37,6 +37,23 @@ SECTIONS = [
 ]
 
 
+class _NoBus:
+    """Stands in for the broker publisher so a tick under test reaches no bus."""
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None: ...
+
+    def publish(self, **_kwargs: object) -> bool:
+        return True
+
+
+@pytest.fixture(autouse=True)
+def _no_broker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_daily_report_tick_effect.runtime_daily_report_tick.DeclaredBrokerPublisher",
+        _NoBus,
+    )
+
+
 def _handler(reader: MergeReader) -> HandlerDailyReportTick:
     handler = HandlerDailyReportTick()
     handler._read_merges = reader

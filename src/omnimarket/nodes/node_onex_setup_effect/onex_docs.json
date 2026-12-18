@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.5",
+  "onex_version": "0.0.6",
   "commands": [
     {
       "name": "/config",
@@ -399,6 +399,13 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.6",
+      "summary": "pip and pipx install the newest onex.",
+      "changes": [
+        "pip install omninode-onex and pipx install omninode-onex now install the newest onex instead of the release before it."
+      ]
+    },
     {
       "version": "0.0.5",
       "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",

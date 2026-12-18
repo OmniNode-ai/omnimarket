@@ -6,6 +6,9 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.nodes.node_delegation_health_compute.handlers.local_model_match import (
+    serves_ruled_model,
+)
 from omnimarket.nodes.node_delegation_health_compute.models.model_delegation_health import (
     EnumDelegationHealthFindingKind,
     EnumDelegationHealthVerdict,
@@ -252,7 +255,10 @@ class HandlerDelegationHealth:
                 model=ruled,
             )
             for rung in request.expected_rungs
-            if rung.tier == tier and rung.model != ruled
+            if rung.tier == tier
+            and not serves_ruled_model(
+                rung.model, ruled, self._rules.local_model_variant_separator
+            )
         ]
 
     def _agent_calls(

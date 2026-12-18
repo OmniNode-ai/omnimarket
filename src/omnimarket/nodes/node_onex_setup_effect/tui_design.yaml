@@ -2332,6 +2332,10 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.6"
+    summary: pip and pipx install the newest onex.
+    changes:
+      - "pip install omninode-onex and pipx install omninode-onex now install the newest onex instead of the release before it."
   - version: "0.0.5"
     summary: Fixes for onex uninstall, on the latest OmniNode releases.
     changes:

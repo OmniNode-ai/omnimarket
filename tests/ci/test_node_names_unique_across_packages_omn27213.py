@@ -60,6 +60,7 @@ ONEX_MANIFEST = REPO_ROOT / "packages" / "omninode-onex" / "pyproject.toml"
 ONEX_NAME_GROUPS = ("onex.nodes", "onex.cli")
 
 _RE_PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$")
+_FIRST_PARTY_PREFIXES = ("omnibase-", "omninode-", "omnimarket")
 
 
 @dataclass(frozen=True)
@@ -287,7 +288,14 @@ def test_onex_manifest_pins_the_closure_exactly() -> None:
     if not pins:
         pytest.skip("this repository ships no packages/omninode-onex manifest")
     manifest = loads(ONEX_MANIFEST.read_text(encoding="utf-8"))
-    requirements = manifest.get("project", {}).get("dependencies", [])
+    # Amended 2026-12-17 (OMN-26044): the manifest also caps third-party
+    # OpenTelemetry core so pip resolves the newest onex; those caps hold no
+    # entry points and are not part of the first-party closure pinned here.
+    requirements = [
+        requirement
+        for requirement in manifest.get("project", {}).get("dependencies", [])
+        if requirement.strip().startswith(_FIRST_PARTY_PREFIXES)
+    ]
     unpinned = [
         requirement
         for requirement in requirements

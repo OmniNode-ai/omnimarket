@@ -58,6 +58,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 080d82bc03ca: omnibase_infra#6635 (OMN-26658) vendors node_projection_claude_hook_events migration 0009_add_actor.sql; core is unchanged.
 # babd0f1c186e: omnibase_infra 0.38.102 (OMN-27064) vendors the delegation migrations; core is unchanged.
 # cb6212b42602: omnibase_infra 0.38.105 (OMN-26992) vendors the tenant credentials key slot migration 0011 and locks core 8dc4baccc994 (0.47.93).
+# 18a0111798ee: omnibase_infra 0.38.107 (OMN-27474) vendors the savings free-runs-zero migration 103; core is unchanged.
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
     ("4284f5bf5587", "dev-20261031000524-fc6159b98026"),
@@ -91,6 +92,7 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("080d82bc03ca", "dev-20261208172827-e5ce777be567"),
     ("babd0f1c186e", "dev-20261208172827-e5ce777be567"),
     ("cb6212b42602", "dev-20261213081718-8dc4baccc994"),
+    ("18a0111798ee", "dev-20261213081718-8dc4baccc994"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -160,8 +162,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra cb6212b42602 and core 8dc4baccc994."""
+    """The lock moves with the newest recorded row: infra 18a0111798ee and core 8dc4baccc994."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261215075400-cb6212b42602"
+    assert infra_tag == "dev-20261218033649-18a0111798ee"

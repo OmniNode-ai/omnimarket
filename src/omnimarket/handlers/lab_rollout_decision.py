@@ -28,17 +28,27 @@ _STAMP = "%Y%m%dT%H%M%S"
 _OLDEST = datetime.min.replace(tzinfo=UTC)
 
 
-def build_time(tag: str) -> datetime | None:
-    """The UTC build time a tag names, or None when the tag is not of the declared shape."""
+def parse_build_tag(tag: str) -> tuple[datetime, str] | None:
+    """The UTC build time and the 8-hex commit a tag names, or None when the tag is not of the declared shape.
+
+    Both stamps are accepted: ``YYYYMMDDTHHMMZ-<8 hex>`` and ``YYYYMMDDTHHMMSSZ-<8 hex>``.
+    """
     match = _TAG.match(tag)
     if match is None:
         return None
     try:
-        return datetime.strptime(
+        stamp = datetime.strptime(
             match.group(1) + (match.group(2) or "00"), _STAMP
         ).replace(tzinfo=UTC)
     except ValueError:
         return None
+    return stamp, match.group(3)
+
+
+def build_time(tag: str) -> datetime | None:
+    """The UTC build time a tag names, or None when the tag is not of the declared shape."""
+    parsed = parse_build_tag(tag)
+    return None if parsed is None else parsed[0]
 
 
 def decide_lab_rollout(

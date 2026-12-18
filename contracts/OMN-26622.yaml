@@ -4,7 +4,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26622
 title: "A real request sent through the gateway shows on the local onex dashboard with the same run id as its receipt"
-summary: AC1 names the path a gateway run takes to the local dashboard's store and the point where it stops. AC2 to AC4 are open.
+summary: AC1 names the path a gateway run takes to the local dashboard's store and the point where it stops. AC2 is bound only for its recorded-receipt half; its live Chrome half, AC3 and AC4 are open.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: the path a gateway run takes to the local dashboard's store is named, or its absence is shown by a test that fails today"
+  - id: req-omn26622-ac2-client-records-run
+    statement: A gateway receipt handed to onex cloud delegate or onex cloud receipt appears on the local Runs exposure with the receipt's run id, model, tokens and cost.
+    acceptance:
+      - id: AC2
+        statement: "AC2, recorded-receipt half: a verified gateway receipt carrying the usage split and cost, handed to onex cloud delegate and onex cloud receipt, is read back through the served local Runs exposure with the receipt's run id, model, prompt and completion tokens and cost. The live half (a real dev-gateway request with the test customer's key, compared in Chrome) is not proved by this item."
 evidence_requirements:
   - kind: tests
     description: The gateway terminal is refused by the bus-less local store with the named tenant registry mirror cause; with the tenant mirrored the run shows with the receipt's model and tokens; another tenant's run never shows.
@@ -24,10 +29,42 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26622-ac1-gateway-path-named
-    description: "A recorded gateway terminal handed to the delegation projection writer on the local SQLite store is refused naming tenant_registry_mirror (OMN-16831); with the mirror row present the run shows on the served Runs exposure with its model and tokens, and another tenant's run does not."
+    description: "The path is named and a test walks it: a gateway receipt handed to the client recorder reaches the delegation projection writer on the local SQLite store and shows on the served Runs exposure with its model and tokens. At the merge base the recorder does not exist, so this check fails there. The refusal that motivates it (tenant_registry_mirror, OMN-16831) is pinned separately by tests/projection/test_omn26622_gateway_run_reaches_local_runs.py, listed under evidence_requirements; that file passes at the merge base too, so it is not bound here."
     source: manual
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/projection/test_omn26622_gateway_run_reaches_local_runs.py -q --no-cov
+        check_value: uv run pytest tests/unit/cli/test_cloud_run_on_local_runs_omn26622.py::test_a_cloud_run_shows_on_the_local_runs_page_with_the_receipts_fields -q --no-cov
+        cwd: .
+  - id: dod-omn26622-integration-proof-cloud-delegate-live
+    description: "The Done gate runs the changed `onex cloud delegate` path against the dev gateway with the test customer's own key. It exits 0 only when the run completes and its receipt verifies; the run is then written to the local store the Runs page reads (the command prints a note and still exits 0 if that write fails, so the Runs page comparison is AC2's own check, not this item). Needs a logged-in key and a dev gateway serving omnimarket#7821."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run onex cloud delegate "Reply with the single word ok." --task-type summarization --output-dir "$HOME/.onex_state/omn26622-integration-proof"
+        cwd: .
+  - id: dod-omn26622-client-records-gateway-run-locally
+    description: "A gateway receipt carrying the usage split and cost, handed to `onex cloud delegate` and `onex cloud receipt`, is written to the local delegation store and read back through the served local Runs exposure with the receipt's run id, model, prompt and completion tokens and cost; a missing cost stays Not measured and a measured 0.0 stays 0; a receipt with no split or a split that does not add up is left off with the cause named; a repeat fetch adds no row and keeps the task type. It reads the exposure through the dashboard app with a recorded receipt, not the Chrome page the ticket's AC2 names, so the criterion it binds is stated as AC2's recorded-receipt half."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/cli/test_cloud_run_on_local_runs_omn26622.py -q --no-cov
+        cwd: .
+  - id: dod-omn26622-recorder-node-tests
+    description: "The recorder node's own tests, run on their own. Local only: at the merge base the node does not exist, so the run stops on a collection error there rather than on a behaviour failure, which is why this item binds no criterion."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest src/omnimarket/nodes/node_cloud_run_local_record_effect/tests -q --no-cov
+        cwd: .
+  - id: dod-omn26622-deploy-probe
+    description: "Hosted source readback of the cloud run recorder's handler at the checked-out revision. The file does not exist at the merge base, so the read fails there and passes only on a head that carries the recorder node. This is the live-surface probe the hosted deploy gate asks of a runtime change; it binds no criterion because it reads source, not the Runs page."
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_cloud_run_local_record_effect/handlers/handler_cloud_run_local_record.py?ref=$(git rev-parse HEAD)\" --jq '.content | gsub(\"\\n\";\"\") | @base64d | contains(\"class HandlerCloudRunLocalRecord\")' | grep -qx true"
         cwd: .
