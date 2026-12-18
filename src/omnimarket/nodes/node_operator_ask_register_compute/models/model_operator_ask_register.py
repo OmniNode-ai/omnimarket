@@ -71,6 +71,9 @@ class ModelOperatorLedgerRow(BaseModel):
     to: str = ""
     re: str = Field(default="", description="The ask id an ACK answers.")
     row_id: str = Field(default="", description="The active-work row an ask carries.")
+    rows: list[str] = Field(
+        default_factory=list, description="Row ids an answer names as answered."
+    )
     question: str = ""
     text: str = ""
     parks: bool = Field(
@@ -101,6 +104,9 @@ class ModelOperatorAskAction(BaseModel):
     addressee: str = ""
     question: str = ""
     command: str = ""
+    ask_id: str = Field(
+        default="", description="The id cell a writer gives the ask it appends."
+    )
     asked_at: str = ""
     due_at: str = ""
     age_seconds: int = 0
