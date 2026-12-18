@@ -29,3 +29,35 @@ class ModelDailyReportTickResult(BaseModel):
     log_line: str = ""
     error_message: str = ""
     report_text: str = ""
+
+
+class ModelDailyReportCheckRequestSend(BaseModel):
+    """The report the tick sends to the daily report check."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    text: str = Field(min_length=1, description="Today's report text.")
+
+
+class ModelDailyReportCheckCommand(BaseModel):
+    """The command payload, in the check node's request shape.
+
+    The tick reads no customer-path step scores, so both step lists are empty and the check reads them as unread.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    text: str
+    today_steps: tuple[dict[str, str], ...] = ()
+    yesterday_steps: tuple[dict[str, str], ...] = ()
+
+
+class ModelDailyReportCheckSendResult(BaseModel):
+    """Whether the bus accepted the command, the topic and the event id, or the refusal."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    published: bool
+    topic: str
+    event_id: str = ""
+    reason: str = ""
