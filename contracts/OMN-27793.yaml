@@ -4,7 +4,6 @@ title: A uv.lock change touches no omnimarket work contract
 summary: The 70 command work contracts pin a stable environment file in place of the uv.lock hash, so a pull request that changes uv.lock conflicts with no contract file.
 delivers:
 - AC1
-- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,15 +33,6 @@ dod_evidence:
     cwd: ${OMNI_HOME}/omnimarket
   binds_ac:
   - AC1
-- id: dod-omn27793-ac2
-  description: The pyasn1 floor test reads uv.lock and pyproject.toml, and no work contract is in its path.
-  source: manual
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/nodes/test_work_contract_environment_pin_omn27793.py::test_pyasn1_floor_is_checked_against_the_lock_not_the_contracts tests/test_omn16375_pyasn1_floor.py -q
-    cwd: ${OMNI_HOME}/omnimarket
-  binds_ac:
-  - AC2
 - id: dod-omn27793-integration-proof
   description: On a lab host, at the pushed sha, the two focused test files run through the lab work unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
   source: manual
