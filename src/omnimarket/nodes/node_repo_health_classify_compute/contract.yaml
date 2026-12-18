@@ -26,6 +26,12 @@ event_bus:
     - "onex.cmd.omnimarket.repo-health-classify.v1"
   publish_topics:
     - "onex.evt.omnimarket.repo-health-classified.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.repo-health-classify.v1"
+  external_trigger: "A demand on the command topic from the merge-sweep repo-health lane."
+  on_demand:
+    command: "uv run onex node node_repo_health_classify_compute --input <request.json>"
+    owner: "OmniNode Platform Team"
 input_model:
   name: "ModelRepoHealthClassifyRequest"
   module: "omnimarket.events.repo_health"
