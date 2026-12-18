@@ -33,6 +33,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
     ModelRegressionSettings,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import ModelLedgerQuery
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from tests.unit.regression_support import settings
 
 pytestmark = pytest.mark.unit
@@ -70,7 +71,9 @@ def test_a_tick_with_no_route_raises_nothing_and_logs_one_line_per_hour(
         },
     )
     monkeypatch.setattr(module, "load_settings", lambda: cfg)
-    handler = module.HandlerDelegationCheckRegression()
+    handler = module.HandlerDelegationCheckRegression(
+        database=InmemoryDatabaseAdapter()
+    )
     with caplog.at_level(logging.WARNING, logger=module.__name__):
         for minute in range(0, 60, 5):
             result = handler.handle(_tick(NOW + timedelta(minutes=minute)))
@@ -118,7 +121,9 @@ def test_a_tick_with_a_route_reads_the_ledger(
         )
 
     monkeypatch.setattr(module, "open_ports", fake_open_ports)
-    result = module.HandlerDelegationCheckRegression().handle(_tick(NOW))
+    result = module.HandlerDelegationCheckRegression(
+        database=InmemoryDatabaseAdapter()
+    ).handle(_tick(NOW))
     assert reads == [None]
     assert result.unread == ()
     assert module.REFUSED_AT == {}

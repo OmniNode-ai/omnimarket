@@ -25,6 +25,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
     ModelRegressionScanRequest,
     ModelRegressionScanResult,
 )
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from tests.unit.regression_support import TOPICS, Rig, recorded_runs, settings
 
 pytestmark = pytest.mark.unit
@@ -60,9 +61,6 @@ def _scan_served(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[No
     monkeypatch.setattr(module, "load_settings", lambda: cfg)
     monkeypatch.setattr(module, "open_ports", _no_ports)
     monkeypatch.setattr(module, "RegressionScan", _CountingScan)
-    monkeypatch.setattr(
-        module, "resolve_onex_state_root", lambda **_: tmp_path, raising=True
-    )
     yield
     module.REFUSED_AT.clear()
 
@@ -77,7 +75,9 @@ def _tick(handler: module.HandlerDelegationCheckRegression, seconds: int) -> Non
 
 @pytest.mark.usefixtures("_scan_served")
 def test_ticks_one_second_apart_scan_once_then_again_only_after_the_interval() -> None:
-    handler = module.HandlerDelegationCheckRegression()
+    handler = module.HandlerDelegationCheckRegression(
+        database=InmemoryDatabaseAdapter()
+    )
     for second in range(0, 60):
         _tick(handler, second)
     assert _CountingScan.scanned_at == [NOW]
@@ -93,8 +93,12 @@ def test_ticks_one_second_apart_scan_once_then_again_only_after_the_interval() -
 
 @pytest.mark.usefixtures("_scan_served")
 def test_a_new_handler_instance_scans_on_its_first_tick() -> None:
-    _tick(module.HandlerDelegationCheckRegression(), 0)
-    _tick(module.HandlerDelegationCheckRegression(), 1)
+    _tick(
+        module.HandlerDelegationCheckRegression(database=InmemoryDatabaseAdapter()), 0
+    )
+    _tick(
+        module.HandlerDelegationCheckRegression(database=InmemoryDatabaseAdapter()), 1
+    )
     assert len(_CountingScan.scanned_at) == 2
 
 
@@ -102,7 +106,9 @@ def test_a_new_handler_instance_scans_on_its_first_tick() -> None:
 def test_a_tick_inside_the_interval_reads_no_ports(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    handler = module.HandlerDelegationCheckRegression()
+    handler = module.HandlerDelegationCheckRegression(
+        database=InmemoryDatabaseAdapter()
+    )
     _tick(handler, 0)
     opened: list[int] = []
 
