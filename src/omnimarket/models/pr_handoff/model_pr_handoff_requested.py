@@ -72,6 +72,15 @@ class ModelPrHandoffRequested(BaseModel):
         description="The OMN ids the PR body cites, read by the lane that wrote it.",
     )
     lab_proof: ModelPrHandoffLabProof | None = None
+    changed_files: tuple[str, ...] = Field(
+        default=(),
+        max_length=500,
+        description=(
+            "Repository-relative paths the PR changes at expected_head_sha, read by the "
+            "requesting lane from its tree. Neither the PR watcher's observation nor this "
+            "request carried them before; the impact step asks the code graph about these."
+        ),
+    )
     friction: str = Field(default="none", min_length=1, max_length=500)
     delegation: str | None = Field(default=None, max_length=500)
     worktree_cell: str | None = Field(default=None, max_length=500)
