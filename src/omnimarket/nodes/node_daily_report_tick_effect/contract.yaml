@@ -73,6 +73,9 @@ command_sends:
   - operation: request_daily_report_check
     command_topic: onex.cmd.omnimarket.daily-report-check-requested.v1
     terminal_topic: onex.evt.omnimarket.daily-report-checked.v1
+    handler:
+      name: HandlerDailyReportCheckRequest
+      module: omnimarket.nodes.node_daily_report_tick_effect.handlers.handler_daily_report_check_request
 metadata:
   transport_type: inmemory
   description: Scheduled daily better-than-yesterday report tick
