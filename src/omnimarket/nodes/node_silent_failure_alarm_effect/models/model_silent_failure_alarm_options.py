@@ -224,7 +224,7 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         exists, so an absent runner stays unset and the daily dispatch-unconfigured row still fires. A
         value the configuration names is never replaced.
         """
-        options = cls._load_environment()
+        options = cls._load_environment().with_own_drainer_host()
         if options.host_id is None:
             # A configuration with no host id (the Mac's) names this machine by its own short name, so it is
             # never an anonymous sender of lab-wide alarms (OMN-27751).
@@ -237,6 +237,32 @@ class ModelSilentFailureAlarmOptions(BaseModel):
                 update={"dispatch_command": (options.python, str(runner), "run")}
             )
         return options
+
+    def with_own_drainer_host(self) -> "ModelSilentFailureAlarmOptions":
+        """Label the drainer by this host's own id, never a name copied from another host's config (OMN-27826).
+
+        The id is the declared ``host_id``, else the pool id whose aliases carry this machine's short hostname,
+        else the short hostname itself. A name a config carries is replaced: the drainer watched here is this
+        host's own, and the installer contract names none.
+        """
+        if self.drainer is None:
+            return self
+        short = socket.gethostname().split(".", 1)[0].strip().lower()
+        own = self.host_id or ""
+        if not own:
+            for host, labels in self.host_aliases.items():
+                names = (labels,) if isinstance(labels, str) else labels
+                if short in (name.strip().lower() for name in names):
+                    own = host
+                    break
+        own = own or short
+        if not own or own == self.drainer.host:
+            return self
+        if own in self.host_drainers:
+            raise ValueError("local drainer host must not also have a remote command")
+        return self.model_copy(
+            update={"drainer": self.drainer.model_copy(update={"host": own})}
+        )
 
     @classmethod
     def _load_environment(cls) -> "ModelSilentFailureAlarmOptions":

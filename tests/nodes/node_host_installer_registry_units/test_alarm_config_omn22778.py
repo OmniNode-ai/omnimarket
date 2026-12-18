@@ -180,7 +180,7 @@ def test_alarm_config_loads_as_options(tmp_path: Path) -> None:
     assert options.hook_events_command is not None
     assert options.hook_events_command[0] == "ssh"
     assert options.drainer is not None
-    assert options.drainer.host == "h200"
+    assert options.drainer.host == ""
     assert options.host_table is not None
 
 
