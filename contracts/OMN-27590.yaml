@@ -10,6 +10,13 @@ delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27590-legacy-row-numbered:
+      - label: AC1
+        criterion_hash: 5674cb976cf464bc8584f6226c119f51a89d9796af2f3eb55796d562da7c1026
+        proposed_by: lane=dod-closeout-bind-2026-12-18T1116Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-18T1116Z-c2
 requirements:
   - id: "req-omn27590-legacy-row-numbered"
     statement: >-
