@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -128,6 +129,7 @@ class LaneBriefPreparer:
         ticket: str,
         environ: Mapping[str, str],
         run: Run = subprocess.run,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._directory = directory
         self._root = plugin_root
@@ -136,23 +138,38 @@ class LaneBriefPreparer:
         self._ticket = ticket
         self._environ = dict(environ)
         self._run = run
+        self._monotonic = monotonic
+        #: The monotonic moment the pass's remaining time ends for the brief being prepared; None: no bound.
+        self._ends_at: float | None = None
+        #: True once a command was refused or cut short by that end.
+        self._cut = False
 
     def _command(self, argv: list[str]) -> tuple[int, str, str]:
+        timeout = self._settings.command_timeout_seconds
+        clipped = False
+        if self._ends_at is not None:
+            left = self._ends_at - self._monotonic()
+            if left <= 0:
+                self._cut = True
+                return -2, "", "not run: the pass budget is spent"
+            if left < timeout:
+                timeout, clipped = left, True
         try:
             done = self._run(
                 argv,
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=self._settings.command_timeout_seconds,
+                timeout=timeout,
                 stdin=subprocess.DEVNULL,
                 env=self._environ,
             )
         except subprocess.TimeoutExpired:
+            self._cut = self._cut or clipped
             return (
                 -2,
                 "",
-                f"timed out after {self._settings.command_timeout_seconds:g} s",
+                f"timed out after {timeout:g} s",
             )
         except OSError as exc:
             return -1, "", f"did not start: {exc}"
@@ -196,7 +213,28 @@ class LaneBriefPreparer:
             settings.route_dims,
         ]
 
-    def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+    def prepare(
+        self, *, lane: str, name: str, text: str, budget_seconds: float | None = None
+    ) -> ModelBriefPrepared:
+        """Prepare one brief with no command running past ``budget_seconds`` (the pass's remaining time).
+
+        A brief the budget cut short is ``deferred``: the 2026-12-18 passes on two hosts spent the unit's whole
+        600 s on one brief's commands (each given 240 s, four to a lane) and were killed (exit 143), their started
+        lanes unrecorded (OMN-24239).
+        """
+        self._cut = False
+        self._ends_at = (
+            None if budget_seconds is None else self._monotonic() + budget_seconds
+        )
+        try:
+            prepared = self._prepare(lane=lane, name=name, text=text)
+        finally:
+            self._ends_at = None
+        if self._cut and not prepared.passed:
+            return prepared.model_copy(update={"deferred": True})
+        return prepared
+
+    def _prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
         settings = self._settings
         path = self._directory / name
         unwritten = ModelBriefPrepared(

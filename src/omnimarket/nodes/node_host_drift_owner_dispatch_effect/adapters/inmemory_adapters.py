@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
@@ -65,8 +66,17 @@ class InMemoryBriefPreparer:
         self.briefs: dict[str, str] = {}
         self.stamped: set[str] = set()
         self.refuse: str | None = None
+        #: The budget each ``prepare`` call was given, in call order.
+        self.budgets: list[float | None] = []
+        #: Called after each ``prepare`` (a test advances its clock here).
+        self.on_prepare: Callable[[], None] | None = None
 
-    def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+    def prepare(
+        self, *, lane: str, name: str, text: str, budget_seconds: float | None = None
+    ) -> ModelBriefPrepared:
+        self.budgets.append(budget_seconds)
+        if self.on_prepare is not None:
+            self.on_prepare()
         self.briefs[name] = text
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self.refuse is not None:
