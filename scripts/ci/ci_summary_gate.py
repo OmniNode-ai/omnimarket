@@ -1318,52 +1318,53 @@ def _run_int(raw: dict[str, object], key: str) -> int:
         return 0
 
 
+# True while the producer of this non-green row is running AGAIN on this head.
+#
+# OMN-17427. The OMN-18355 / OMN-17864 windows guess from a clock that a
+# replacement is coming; ``actions/runs?head_sha=`` says so outright, for as
+# long as it is true.
+#
+# PREVENTION, NOT A MEASURED OMNIMARKET INCIDENT. The shape was measured on
+# omnibase_infra (omnibase_infra#4225): on omnibase_infra#4216 head 09f3839a
+# the Hostile Reviewer run 36336140596 was cancelled at 17:17:59Z by run
+# 36336398239 of the same workflow for the same head, which waited for a
+# runner, and CI Summary run 36336140897 attempt 1 failed at 17:28:35Z while
+# that replacement was still queued; a rerun with no change passed. This
+# repository evaluates its Hostile Reviewer contexts the same way. No
+# omnimarket instance was measured on 2026-09-27. omnimarket#2913 (CI run
+# 36349798545 attempt 1, ``external-context failures: Hostile Review Gate,
+# Hostile Reviewer (adversarial gate)`` at 21:17:34Z) is NOT one: Hostile
+# Reviewer run 36349797572 attempt 1 had failed at 20:57:15Z and its attempt
+# 2 did not start until 21:37:52Z, so nothing was in flight and this
+# function leaves that red a failure (the replay in the test module).
+#
+# Two shapes count, and only two:
+#
+# * the row's own run is not ``completed`` and its CURRENT attempt started
+#   after the row concluded -- a re-run attempt of the same run;
+# * a NEWER run (higher id) of the same ``workflow_id``, for the same event,
+#   is not ``completed`` -- a re-trigger such as the ``edited`` event.
+#
+# OMN-27895: ``own_run_ids`` names the runs this gate is itself part of
+# (``--current-run-id`` and the run ids on its own jobs). Such a run is never
+# the replacement in flight: CI Summary is a job of the very run it would
+# otherwise wait for, so counting it held every cancelled row of an earlier
+# run PENDING until the poller's deadline (omnimarket#8199, CI Summary job
+# 155200975307, 14:22Z to 15:53Z) while the summary it printed said SUCCESS.
+#
+# FAIL-CLOSED: no run URL on the row, a run missing from the payload, or no
+# payload at all is not in flight. This never greens a row: when the running
+# execution finishes, its row wins latest-wins, and if it wrote none the red
+# stands and fails on the next poll. The poller's deadline still converts a
+# sustained PENDING into FAILURE.
+#
 def replacement_run_in_flight(
     state: CheckRunState,
     head_workflow_runs: list[dict[str, object]] | None,
     *,
     own_run_ids: frozenset[int] = frozenset(),
 ) -> bool:
-    """True while the producer of this non-green row is running AGAIN on this head.
-
-    OMN-17427. The OMN-18355 / OMN-17864 windows guess from a clock that a
-    replacement is coming; ``actions/runs?head_sha=`` says so outright, for as
-    long as it is true.
-
-    PREVENTION, NOT A MEASURED OMNIMARKET INCIDENT. The shape was measured on
-    omnibase_infra (omnibase_infra#4225): on omnibase_infra#4216 head 09f3839a
-    the Hostile Reviewer run 36336140596 was cancelled at 17:17:59Z by run
-    36336398239 of the same workflow for the same head, which waited for a
-    runner, and CI Summary run 36336140897 attempt 1 failed at 17:28:35Z while
-    that replacement was still queued; a rerun with no change passed. This
-    repository evaluates its Hostile Reviewer contexts the same way. No
-    omnimarket instance was measured on 2026-09-27. omnimarket#2913 (CI run
-    36349798545 attempt 1, ``external-context failures: Hostile Review Gate,
-    Hostile Reviewer (adversarial gate)`` at 21:17:34Z) is NOT one: Hostile
-    Reviewer run 36349797572 attempt 1 had failed at 20:57:15Z and its attempt
-    2 did not start until 21:37:52Z, so nothing was in flight and this
-    function leaves that red a failure (the replay in the test module).
-
-    Two shapes count, and only two:
-
-    * the row's own run is not ``completed`` and its CURRENT attempt started
-      after the row concluded -- a re-run attempt of the same run;
-    * a NEWER run (higher id) of the same ``workflow_id``, for the same event,
-      is not ``completed`` -- a re-trigger such as the ``edited`` event.
-
-    OMN-27895: ``own_run_ids`` names the runs this gate is itself part of
-    (``--current-run-id`` and the run ids on its own jobs). Such a run is never
-    the replacement in flight: CI Summary is a job of the very run it would
-    otherwise wait for, so counting it held every cancelled row of an earlier
-    run PENDING until the poller's deadline (omnimarket#8199, CI Summary job
-    155200975307, 14:22Z to 15:53Z) while the summary it printed said SUCCESS.
-
-    FAIL-CLOSED: no run URL on the row, a run missing from the payload, or no
-    payload at all is not in flight. This never greens a row: when the running
-    execution finishes, its row wins latest-wins, and if it wrote none the red
-    stands and fails on the next poll. The poller's deadline still converts a
-    sustained PENDING into FAILURE.
-    """
+    """True while the producer of this non-green row is running AGAIN on this head (OMN-17427)."""
 
     if not head_workflow_runs or state.workflow_run_id is None:
         return False
@@ -1402,59 +1403,50 @@ def replacement_run_in_flight(
 _UNEXPANDED_TEMPLATE_RE = re.compile(r"\$\{\{.*?\}\}")
 
 
+# Whether a cancelled row with an unfilled matrix name was replaced.
+#
+# OMN-27895. A run cancelled before its matrix expanded leaves a row named by
+# the template itself (``Tests (Split ${{ matrix.split }}/${{ ... }})``), and no
+# later run ever writes a row of that exact name: the expanded jobs carry
+# ``Tests (Split 3/4)``. Waiting for a same-named replacement can therefore
+# never end well. The row counts as replaced when the jobs its template
+# expands to, written by the SAME workflow on this head, all passed.
+#
+# Returns ``"replaced"`` when at least one expanded job exists and every one
+# is ``completed`` + ``success``; ``"pending"`` while none failed but some have
+# not finished; ``None`` otherwise (not a cancelled template row, no expanded
+# job, a failed one, an unresolvable workflow, or no run index). ``None`` keeps
+# the row on the existing failure path, so this never widens what passes
+# beyond a template row whose own jobs are green.
+#
 def unexpanded_template_replacement(
     state: CheckRunState,
     latest: dict[str, CheckRunState],
     head_workflow_runs: list[dict[str, object]] | None,
 ) -> str | None:
-    """Whether a cancelled row with an unfilled matrix name was replaced.
-
-    OMN-27895. A run cancelled before its matrix expanded leaves a row named by
-    the template itself (``Tests (Split ${{ matrix.split }}/${{ ... }})``), and no
-    later run ever writes a row of that exact name: the expanded jobs carry
-    ``Tests (Split 3/4)``. Waiting for a same-named replacement can therefore
-    never end well. The row counts as replaced when the jobs its template
-    expands to, written by the SAME workflow on this head, all passed.
-
-    Returns ``"replaced"`` when at least one expanded job exists and every one
-    is ``completed`` + ``success``; ``"pending"`` while none failed but some have
-    not finished; ``None`` otherwise (not a cancelled template row, no expanded
-    job, a failed one, an unresolvable workflow, or no run index). ``None`` keeps
-    the row on the existing failure path, so this never widens what passes
-    beyond a template row whose own jobs are green.
-    """
+    """Whether a cancelled row with an unfilled matrix name was replaced (OMN-27895)."""
 
     if state.conclusion != "cancelled" or "${{" not in state.name:
         return None
-    if not head_workflow_runs or state.workflow_run_id is None:
-        return None
-    workflow_of: dict[int, int] = {
-        _run_int(r, "id"): _run_int(r, "workflow_id") for r in head_workflow_runs
+    workflow_of = {
+        _run_int(r, "id"): _run_int(r, "workflow_id") for r in head_workflow_runs or []
     }
-    workflow_id = workflow_of.get(state.workflow_run_id, 0)
-    if not workflow_id:
-        return None
-    parts = _UNEXPANDED_TEMPLATE_RE.split(state.name)
-    pattern = re.compile(".+?".join(re.escape(part) for part in parts))
+    workflow_id = workflow_of.get(state.workflow_run_id or 0, 0)
+    pattern = re.compile(
+        ".+?".join(re.escape(p) for p in _UNEXPANDED_TEMPLATE_RE.split(state.name))
+    )
     expanded = [
         other
         for name, other in latest.items()
-        if name != state.name
+        if workflow_id
         and "${{" not in name
         and pattern.fullmatch(name)
-        and other.workflow_run_id is not None
-        and workflow_of.get(other.workflow_run_id, 0) == workflow_id
+        and workflow_of.get(other.workflow_run_id or 0, 0) == workflow_id
     ]
-    if not expanded:
+    done = [o for o in expanded if o.status == "completed"]
+    if not expanded or any(o.conclusion not in EXTERNAL_GOOD_CONCLUSIONS for o in done):
         return None
-    if any(
-        o.status == "completed" and o.conclusion not in EXTERNAL_GOOD_CONCLUSIONS
-        for o in expanded
-    ):
-        return None
-    if any(o.status != "completed" for o in expanded):
-        return "pending"
-    return "replaced"
+    return "replaced" if len(done) == len(expanded) else "pending"
 
 
 def dedup_latest_check_runs(
@@ -1668,6 +1660,22 @@ def expected_external_contexts(
     return tuple(applicable)
 
 
+# Return ``(exit_code, human_report)`` for the L4 external-context layer.
+#
+# ``check_runs is None`` means the ``commits/{sha}/check-runs`` fetch itself
+# failed — every expected context is treated as unobserved (PENDING), never
+# as a blind pass.
+#
+# OMN-17864 / OMN-18355: a non-success row still inside its re-run window
+# (:func:`verdict_is_provisional`) is PENDING rather than a failure — a
+# replacement is demonstrably due and the poller should look again. Nothing
+# here can make such a row SUCCEED: it stays out of the success path, it is
+# re-read on the next poll, and it fails as soon as its window closes.
+#
+# ``now`` is the observation time those windows are measured against.
+# Omitting it is the strict, pre-OMN-17864 reading: every non-success row
+# fails on the poll that observes it.
+#
 def evaluate_external(
     check_runs: list[dict[str, object]] | None,
     *,
@@ -1678,22 +1686,7 @@ def evaluate_external(
     head_workflow_runs: list[dict[str, object]] | None = None,
     own_run_ids: frozenset[int] = frozenset(),
 ) -> tuple[int, str]:
-    """Return ``(exit_code, human_report)`` for the L4 external-context layer.
-
-    ``check_runs is None`` means the ``commits/{sha}/check-runs`` fetch itself
-    failed — every expected context is treated as unobserved (PENDING), never
-    as a blind pass.
-
-    OMN-17864 / OMN-18355: a non-success row still inside its re-run window
-    (:func:`verdict_is_provisional`) is PENDING rather than a failure — a
-    replacement is demonstrably due and the poller should look again. Nothing
-    here can make such a row SUCCEED: it stays out of the success path, it is
-    re-read on the next poll, and it fails as soon as its window closes.
-
-    ``now`` is the observation time those windows are measured against.
-    Omitting it is the strict, pre-OMN-17864 reading: every non-success row
-    fails on the poll that observes it.
-    """
+    """Return ``(exit_code, human_report)`` for the L4 external-context layer."""
 
     if check_runs is None:
         lines = [
