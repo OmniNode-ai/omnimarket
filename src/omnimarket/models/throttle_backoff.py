@@ -95,3 +95,42 @@ def receipt_refusal_note(refused: int, budget_seconds: float) -> str:
         f"and {refused - 1} waited out within the {budget_seconds:g}s left of "
         f"its budget."
     )
+
+
+def poll_budget_note(
+    deadline_seconds: float,
+    deadline_source: str | None,
+    observed: str,
+    workflow_id: str,
+) -> str:
+    """Whose budget a spent poll was: the caller's, or the platform's own bound.
+
+    A budget the caller chose and the platform's declared bound are different
+    facts about the same elapsed time, and the customer's next move differs:
+    the first says wait longer, the second says the runtime owed a terminal.
+    """
+    if deadline_source:
+        return (
+            f" The {deadline_seconds:g}s budget is {deadline_source}, so a "
+            f"workflow still '{observed}' here should already have been closed "
+            f"out by the runtime; report it if it stays non-terminal."
+        )
+    return (
+        f" Retrieve it later with 'onex cloud receipt {workflow_id}' "
+        f"— it has NOT failed, it has not finished yet."
+    )
+
+
+def receipt_budget(
+    explicit: float | None, poll_deadline_at: float | None, now: float
+) -> float:
+    """The receipt read's wait budget (OMN-27740).
+
+    An explicit budget wins; otherwise what the status poll left of its own
+    deadline; otherwise one gateway rate window.
+    """
+    if explicit is not None:
+        return explicit
+    if poll_deadline_at is None:
+        return DEFAULT_RECEIPT_BUDGET_SECONDS
+    return max(0.0, poll_deadline_at - now)

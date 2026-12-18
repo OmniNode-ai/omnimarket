@@ -28,11 +28,9 @@ WHAT THIS DOES CLASSIFY -- and why, unlike ``gateway_transport_httpx``, it does
       because "not a real type" and "real type, deliberately not servable
       right now" call for different customer actions.
     * ``429`` -> back-pressure, raised as :class:`CloudDelegationThrottledError`.
-      On ``submit`` it is a refusal, surfaced immediately, never retried, because retrying a
-      quota denial converts an instant, legible refusal into a timeout. On a
-      STATUS POLL and on the ``receipt`` read of a workflow already seen
-      terminal it is not a verdict on the workflow at all -- see below
-      (OMN-27696, OMN-27740).
+      On ``submit`` it is a refusal, surfaced immediately, never retried: a
+      retried quota denial becomes a timeout. On a STATUS POLL or a ``receipt``
+      read after a terminal status it is not a verdict -- see below (OMN-27740).
     * a connection failure -> distinguished from any refusal, because "your
       gateway refused you" and "your gateway is not there" have nothing in
       common operationally.
@@ -84,9 +82,10 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationStatus,
 )
 from omnimarket.models.throttle_backoff import (
-    DEFAULT_RECEIPT_BUDGET_SECONDS,
     next_throttle_pause,
+    poll_budget_note,
     poll_throttle_note,
+    receipt_budget,
     receipt_refusal_note,
 )
 
@@ -419,13 +418,8 @@ class TransportCloudDelegation:
         # different facts about the same elapsed time, and the customer's next
         # move differs: the first says wait longer, the second says the runtime
         # owed a terminal and did not deliver one. Say which this was.
-        budget_note = (
-            f" The {deadline_seconds:g}s budget is {deadline_source}, so a "
-            f"workflow still '{observed}' here should already have been closed "
-            f"out by the runtime; report it if it stays non-terminal."
-            if deadline_source
-            else " Retrieve it later with 'onex cloud receipt "
-            f"{workflow_id}' — it has NOT failed, it has not finished yet."
+        budget_note = poll_budget_note(
+            deadline_seconds, deadline_source, observed, workflow_id
         )
         raise ModelOnexError(
             f"delegation {workflow_id} was still '{observed}' after "
@@ -450,14 +444,12 @@ class TransportCloudDelegation:
         receipt's ``verifier`` field. A 429 is back-pressure, as on the status
         poll (OMN-27696): wait ``Retry-After`` or the jittered backoff and ask
         again, within ``budget_seconds``; past it the throttled error is raised.
-        Unset, the budget is what the status poll left of its own deadline
-        (OMN-27740), or one gateway window when no poll ran.
         """
         started_at = monotonic_fn()
-        if budget_seconds is None:
-            budget_seconds = DEFAULT_RECEIPT_BUDGET_SECONDS
-            if self._poll_deadline_at is not None:
-                budget_seconds = max(0.0, self._poll_deadline_at - started_at)
+        # OMN-27740: unset, the budget is what the poll left of its deadline.
+        budget_seconds = receipt_budget(
+            budget_seconds, self._poll_deadline_at, started_at
+        )
         base: float | None = None
         refused = 0
         while True:
