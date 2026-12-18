@@ -97,6 +97,7 @@ UNDECLARED_UNITS = (
     "overlay-store-load-systemd",
     "memory-pilot-daily-systemd",
     "pilot-measurement-hourly-systemd",
+    "scenario-r1-systemd",
     "scenario-r2-systemd",
     "scenario-r3-systemd",
     "scenario-r4-systemd",

@@ -9,6 +9,7 @@ key counts only the MSGs already addressed to that same lane.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -67,3 +68,8 @@ def key_already_sent(read: LedgerRead, key: str, to: str, now: datetime) -> bool
     return known.error is not None or any(
         row.cells.get("to") == to for row in known.rows
     )
+
+
+def escalation_request_id(key: str, to: str) -> str:
+    """The bus request id of one owner MSG: per key and addressee, so a key first sent to another lane is a new request."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"unowned-reading|{key}|{to}"))

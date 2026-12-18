@@ -169,6 +169,9 @@ class ModelDerivedRunEvidence(_Frozen):
 
     build_holds_merge: bool | None = None
     result_topics: tuple[str, ...] = ()
+    # The subset of ``result_topics`` that other nodes publish on too: an event there counts only when its ``source``
+    # names one of the line's own nodes.
+    shared_topics: tuple[str, ...] = ()
     published: tuple[ModelMcrPublished, ...] = ()
     published_unread: bool = False
 

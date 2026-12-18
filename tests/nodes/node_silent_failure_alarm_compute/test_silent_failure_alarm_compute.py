@@ -38,7 +38,10 @@ from omnimarket.nodes.node_silent_failure_alarm_compute.models import (
 pytestmark = pytest.mark.unit
 
 
-_TICKET_CELL = re.compile(r"(?:^|\|\s)(?:ticket|existing)=OMN-\d+")
+# A class no open ticket owns says so in its row (OMN-27751) and never stamps an umbrella ticket.
+_TICKET_CELL = re.compile(
+    r"(?:^|\|\s)(?:(?:ticket|existing)=OMN-\d+|owner=none \(no open ticket owns what this alarm watches\))"
+)
 _LANE_CELL = re.compile(r"(?:^|\|\s)lane=\S+")
 _COST_CELL = re.compile(r"(?:^|\|)\s*costs?\s*[:=]\s*[^|\n]*?\d", re.IGNORECASE)
 _COST_DURATION = re.compile(

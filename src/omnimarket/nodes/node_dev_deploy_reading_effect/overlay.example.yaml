@@ -33,11 +33,12 @@ lineage:
 receipts:
   projection_url: http://store.example.invalid/projection-api/projection/example-topic
   timeout_seconds: 10
-# The deploy source of the reading: the lane's lab pass receipts, or the deploy agent itself.
+# The deploy source of the reading: the lane's lab pass receipts, or the dev namespace's running image.
 source_rule: deploy_agent
 deploy_agent:
-  health_url: http://127.0.0.1:8098/health
-  queue_url: http://127.0.0.1:8098/queue
+  kubectl_command: [readonly-kubectl]
+  namespace: dev
+  deployment: omninode-runtime
   timeout_seconds: 10
   idle_grace_seconds: 7200
   provenance_section: build_context

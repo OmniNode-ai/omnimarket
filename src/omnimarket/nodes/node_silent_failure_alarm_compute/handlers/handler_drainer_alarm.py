@@ -33,7 +33,7 @@ from ..models import (
 )
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-20708"
+TICKET = "OMN-23976"
 INSTALLER = "omniclaude/scripts/install-hook-emit-drainer.sh"
 PRESERVE_BACKLOG = "ONEX_HOOK_EMIT_PRESERVE_BACKLOG=1"
 FIX = (

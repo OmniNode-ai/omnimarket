@@ -74,17 +74,23 @@ def _read_prompt_candidates(usage: dict[str, Any]) -> ModelHarnessUsageReceipt:
     return _receipt(_count(usage, "prompt"), _count(usage, "candidates"), None, None)
 
 
-# Usage-block shape per harness, looked up by name, never compared by name.
+# Anthropic-shaped harnesses are looked up by name; any other harness is read by the
+# shape of its usage block, never by an engine name.
 _READERS = {
     "claude": _read_anthropic,
     "claude-glm": _read_anthropic,
-    "codex": _read_openai_cached_subset,
 }
+
+
+def _read_by_shape(usage: dict[str, Any]) -> ModelHarnessUsageReceipt:
+    if "prompt" in usage or "candidates" in usage:
+        return _read_prompt_candidates(usage)
+    return _read_openai_cached_subset(usage)
 
 
 class HandlerHarnessUsageReceipt:
     """Anthropic input excludes cache; Codex input includes it and is split here."""
 
     def handle(self, request: ModelHarnessUsageRequest) -> ModelHarnessUsageReceipt:
-        reader = _READERS.get(request.harness, _read_prompt_candidates)
+        reader = _READERS.get(request.harness, _read_by_shape)
         return reader(request.usage)

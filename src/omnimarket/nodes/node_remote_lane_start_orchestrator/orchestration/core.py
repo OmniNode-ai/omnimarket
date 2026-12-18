@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -46,6 +45,10 @@ from omnibase_spi.contracts.services import (
 )
 from omnibase_spi.protocols.lane import ProtocolLaneHostPool
 
+from omnimarket.handlers.ledger_row_grammar import (
+    DELEGATED_ZERO_REASON_RE,
+    LANE_END_STATUSES,
+)
 from omnimarket.models.remote_lane_close.model_remote_lane_result import (
     ModelRemoteLaneResultRequest,
 )
@@ -105,10 +108,8 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.local_ledger_appe
     ProtocolLedgerReader,
 )
 
-#: The zero reasons a TERMINAL's delegation cell may carry (the runner script's own list, landing_text).
-DELEGATION_REASON_RE = re.compile(
-    r"no-text-or-code|read-only-lane|not-attempted:[A-Za-z0-9._-]+|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
-)
+#: The zero reasons a TERMINAL's delegation cell may carry: the closed list the ledger grammar enforces (OMN-27494).
+DELEGATION_REASON_RE = DELEGATED_ZERO_REASON_RE
 
 #: Namespace of the CLAIM request id: uuid5 of ``lane-claim:<lane>:<attempt>`` is the same id on
 #: every replay, which the ledger append effect deduplicates by its ``req=`` cell.
@@ -439,8 +440,10 @@ class RemoteLaneStartOrchestrator:
         why = "" if status in ("", "done") else status
         named = why or (f"engine-{engine_rc}" if engine_rc else "no-delegation-line")
         if not DELEGATION_REASON_RE.fullmatch(reason):
-            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", named).strip("-")[:60].strip("-")
-            reason = f"not-attempted:{slug or 'no-delegation-line'}"
+            # The closed list takes a lane end status only; a runner status outside it is `unknown`.
+            reason = (
+                f"not-attempted:{named if named in LANE_END_STATUSES else 'unknown'}"
+            )
         return f"delegated=0 delegation_reason={reason}"
 
     def _est_hours(self, request: ModelRemoteLaneStartRequest) -> int:

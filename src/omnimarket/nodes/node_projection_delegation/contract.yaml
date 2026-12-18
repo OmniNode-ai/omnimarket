@@ -482,6 +482,11 @@ projection_api:
         - quality_gate_passed
         - quality_gate_detail
         - latency_ms
+        # OMN-27474 AC4: a cloud run's canonical terminal stores its model
+        # call time here only (latency_ms stays NULL), so Workflow and
+        # Delegation Evidence read Model call time from this column when
+        # latency_ms is empty. Duration stays execution_ms, the whole run.
+        - delegation_latency_ms
         - tokens_input
         - tokens_output
         - context_pack_hash
