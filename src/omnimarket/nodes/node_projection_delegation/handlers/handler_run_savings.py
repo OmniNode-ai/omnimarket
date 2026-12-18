@@ -28,6 +28,15 @@ from omnimarket.nodes.node_projection_metering_summary import (
 from omnimarket.projection import sqlite_metering_summary
 from omnimarket.projection.sqlite_metering_reader import normalise_occurred_at
 
+# OMN-27474 spec r5 AC14: the module's public names. RUN_SAVINGS_INPUT_COLUMNS is re-exported from
+# model_run_savings_columns for the three handlers and two tests that import it from here; naming it in
+# __all__ says the import is a re-export, not an unused import (CodeQL).
+__all__ = [
+    "RUN_SAVINGS_DERIVED_COLUMNS",
+    "RUN_SAVINGS_INPUT_COLUMNS",
+    "modelled_run_savings_columns",
+]
+
 RUN_SAVINGS_DERIVED_COLUMNS: Final[tuple[str, ...]] = (
     "modelled_savings_usd",
     "savings_baseline_model",
