@@ -26,14 +26,18 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
+import asyncpg
 import pytest
 
-from tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres import (  # noqa: F401 — fixtures
+import tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres as omn26444
+from tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres import (
     WHEN,
     _refresh,
     _view_count,
-    store,
 )
+
+#: The OMN-26444 store: every savings and delegation migration, 103 included, in a disposable schema.
+store = omn26444.store
 
 # INTEGRATION_POSTGRES: real Postgres through conftest postgres_fixture.
 pytestmark = pytest.mark.integration
@@ -62,7 +66,7 @@ CASES: dict[str, tuple[str, Decimal | None, str, str | None, int, int]] = {
 }
 
 
-async def _route_run(conn, tenant: uuid.UUID, case: str) -> None:
+async def _route_run(conn: asyncpg.Connection, tenant: uuid.UUID, case: str) -> None:
     model, cost, tier, tier_type, tokens, _ = CASES[case]
     run = str(uuid.uuid4())
     await conn.execute(
@@ -89,7 +93,7 @@ async def _route_run(conn, tenant: uuid.UUID, case: str) -> None:
 @pytest.mark.parametrize("case", list(CASES))
 async def test_the_view_and_the_refresh_price_a_free_route_alike(
     case: str,
-    store,  # noqa: F811 — the imported store fixture
+    store: asyncpg.Connection,
 ) -> None:
     tenant = uuid.uuid4()
     await _route_run(store, tenant, case)
