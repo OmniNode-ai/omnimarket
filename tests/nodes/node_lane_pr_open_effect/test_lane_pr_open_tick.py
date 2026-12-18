@@ -8,7 +8,7 @@ the first two, none for the third, one answer row each.
 """
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -183,3 +183,77 @@ def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
 
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
     assert tick.main(["--probe"]) != 0
+
+
+def _stamp(hours_old: float) -> str:
+    return (NOW - timedelta(hours=hours_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _aged_terminal(hours_old: float, branch: str, body: str) -> str:
+    return (
+        f"{_stamp(hours_old)} | TERMINAL | lane=lane-old | ticket=OMN-27000 | "
+        f"outcome=needs-pr-open | repo={REPO} | branch={branch} | body={body} | done"
+    )
+
+
+def test_reader_asked_for_168_hours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    asked: list[int] = []
+
+    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+        asked.append(hours)
+        return ()
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", recording_rows)
+    tick.main(["--state-dir", str(tmp_path)])
+    assert tick.WINDOW_HOURS == 168
+    assert asked == [168]
+
+
+def test_terminal_row_60_hours_old_opens_its_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through main, with a reader that honours its window: a 60 h old row is read only at 168 h."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    row = _aged_terminal(60, "omn-9-old", str(body))
+    opener = FakeOpener()
+    appended: list[str] = []
+
+    def windowed_rows(reader: str, hours: int) -> tuple[str, ...]:
+        return (row,) if hours >= 60 else ()
+
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", windowed_rows)
+    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch: False)
+    monkeypatch.setattr(
+        tick,
+        "HandlerLanePrOpen",
+        lambda _container: HandlerLanePrOpen(cast(Any, StubContainer(opener))),
+    )
+    monkeypatch.setattr(
+        tick,
+        "append_row_via_bus",
+        lambda row_text, **_kw: (appended.append(row_text) or True, ""),
+    )
+    assert tick.main(["--state-dir", str(tmp_path)]) == 0
+    assert opener.created == ["omn-9-old"]
+    assert len(appended) == 1
+    assert " | ACK | " in appended[0]
+
+
+def test_answered_row_older_than_48_hours_is_not_reopened(tmp_path: Path) -> None:
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    row = _aged_terminal(60, "omn-9-old", str(body))
+    ack = (
+        f"{_stamp(55)} | ACK | from=lane-pr-open-tick | to=lane-old | "
+        f"re={_stamp(60)}-lane-old | {REPO}#omn-9-old: opened"
+    )
+    opener = FakeOpener()
+    report, appended = run([row, ack], tmp_path, opener, set())
+    assert opener.created == []
+    assert appended == []
+    assert report.opened == 0
