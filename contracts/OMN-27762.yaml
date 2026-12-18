@@ -6,9 +6,7 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers:
-- AC1
 - AC2
-- AC3
 requirements:
 - id: req-omn27762-r1-node
   statement: Scenario R1 runs hourly as an omnimarket node and writes the STATUS row the green-days and readiness readers read for lane node_delegation_scenario_r1.
