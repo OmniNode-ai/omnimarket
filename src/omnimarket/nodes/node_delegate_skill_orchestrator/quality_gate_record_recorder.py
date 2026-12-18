@@ -30,6 +30,9 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
     ModelQualityGateRecord,
     quality_gate_record_key,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.quality_gate_event_id import (
+    quality_gate_event_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +113,7 @@ def publish_quality_gate_record(
                 topic=topic,
                 event_type=QUALITY_GATE_RESULT_EVENT_TYPE,
                 payload=record.model_dump(mode="json"),
-                event_id=f"delegate-skill-gate-record-{record.record_key}",
+                event_id=quality_gate_event_id(record.record_key),
                 correlation_id=correlation,
                 partition_key=correlation,
             )
