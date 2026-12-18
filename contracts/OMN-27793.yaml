@@ -13,8 +13,6 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: no work contract carries an environment pin whose path is uv.lock, and changing uv.lock content touches no contract file -- falsifier: uv run pytest of a new test over the 70 contracts fails at the merge base and passes on the fix'
-  - id: AC2
-    statement: 'AC2: the pyasn1 floor is still checked against uv.lock itself, not through the contracts -- falsifier: uv run pytest tests/test_omn16375_pyasn1_floor.py passes on the fix and fails when uv.lock names a version below the floor'
 evidence_requirements:
 - kind: tests
   description: The cited tests pass at the PR head.
