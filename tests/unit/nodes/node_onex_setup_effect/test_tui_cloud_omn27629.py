@@ -482,3 +482,18 @@ async def test_cloud_autotype_ac42_shows_receipt_without_changing_auto(
         calls = [a for a in runner.calls if a[:2] == ("cloud", "delegate")]
         assert len(calls) == 2
         assert all("--task-type" not in a for a in calls)
+
+
+async def test_cloud_autotype_ac42_ctrl_t_in_local_leaves_cloud_on_auto() -> None:
+    """ctrl+t in Local mode changes nothing and says how to reach the cloud type."""
+    app = _app(_Runner([]))
+    async with app.run_test(size=(80, 24)) as pilot:
+        assert _status_line(app).startswith("Local")
+        await pilot.press("ctrl+t")
+        await pilot.pause()
+        assert _status_line(app).startswith("Local")
+        said = [str(n.message) for n in app._notifications]
+        assert "Cloud task type:" not in " ".join(said)
+        assert any("shift+tab" in s for s in said), said
+        await pilot.press("shift+tab")
+        assert _status_line(app).startswith("Cloud (DEV) · Auto")

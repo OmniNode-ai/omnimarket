@@ -12671,7 +12671,9 @@ class OnexTui(ToastApp):
 
     def action_cloud_task_type(self) -> None:
         """Ctrl+t on the prompt: the next cloud task type."""
-        if len(self.screen_stack) >= 2:
+        if not self._cloud and len(self.screen_stack) < 2:  # AC42: Local keeps Auto
+            self.toast(_say("cloud_type_local"), "info")
+        if len(self.screen_stack) >= 2 or not self._cloud:
             return
         self._cloud_result_type = ""
         self._cloud_type = next_task_type(self._cloud_type, self._cloud_types)

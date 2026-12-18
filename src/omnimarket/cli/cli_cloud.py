@@ -455,7 +455,7 @@ def cloud_login(
 ) -> None:
     """Store a dashboard API key by reference under ~/.onex.
 
-    It writes the same block ``onex auth login --api-key-stdin`` writes. Before
+    It writes the same block onex auth login --api-key-stdin writes. Before
     OMN-18422 the two commands owned two different blocks of this one file, so a
     machine onboarded through either was told by the other that it held no key.
 
@@ -680,8 +680,8 @@ def cloud_delegate(
 
     Submits the delegation, polls it to a terminal state, fetches the signed
     receipt, prints the generated output on stdout, and writes the run to
-    ``<output-dir>/<workflow_id>/``. Exits non-zero when the run reaches a
-    terminal ``failed`` state — with the receipt still saved, because a failed
+    <output-dir>/<workflow_id>/. Exits non-zero when the run reaches a
+    terminal failed state — with the receipt still saved, because a failed
     run's receipt is the evidence for why.
 
     \b
@@ -903,26 +903,26 @@ def cloud_receipt(
     """Fetch and save the receipt for an existing delegation.
 
     This is how a run is retrieved after the fact — a delegation that outlived
-    ``delegate``'s poll budget is still running on the platform, and its
+    delegate's poll budget is still running on the platform, and its
     workflow id is all that is needed to collect it later. It is also the
     command for re-downloading a receipt whose local copy was lost.
 
-    Writes ``receipt.json`` (and ``result.txt`` when the run produced content)
-    under ``<output-dir>/<workflow_id>/`` and prints the generated output.
+    Writes receipt.json (and result.txt when the run produced content)
+    under <output-dir>/<workflow_id>/ and prints the generated output.
 
-    WHY THE ARGUMENT IS TYPED ``click.UUID`` AND NOT LEFT A STRING
+    WHY THE ARGUMENT IS TYPED click.UUID AND NOT LEFT A STRING
         This id is not just looked up — it is interpolated into the gateway URL
-        path by ``TransportCloudDelegation.receipt`` and joined onto the
-        operator's ``--output-dir`` here, where the result is ``mkdir``'d and
+        path by TransportCloudDelegation.receipt and joined onto the
+        operator's --output-dir here, where the result is mkdir'd and
         written to. An unvalidated string is therefore URL path structure and a
-        filesystem path at once, and ``../`` in it escapes the directory the
+        filesystem path at once, and ../ in it escapes the directory the
         operator named. Typing it closes both, in the one place both start.
 
         It also makes the CLI agree with the contract: all three models in
-        ``omnimarket.cloud.model_cloud_delegation`` already type this field
-        ``uuid.UUID``, so the string form was the CLI widening its own models.
+        omnimarket.cloud.model_cloud_delegation already type this field
+        uuid.UUID, so the string form was the CLI widening its own models.
 
-        Normalising through ``str(uuid.UUID)`` is the half that matters as much
+        Normalising through str(uuid.UUID) is the half that matters as much
         as rejecting: a braced or upper-case spelling is legal and denotes the
         same workflow, so it must reach the gateway and the disk in the single
         canonical hyphenated lower-case form rather than minting a second

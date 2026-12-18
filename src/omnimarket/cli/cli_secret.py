@@ -472,9 +472,9 @@ def register_tenant_key(
 ) -> None:
     """Register a provider key from stdin: through the gateway when signed in.
 
-    Signed in (``onex cloud login``) the key and chosen models go to the gateway
-    over HTTPS and no message service settings are needed. ``--host`` and
-    ``--store central`` are operator tooling on lab hosts and keep the bus path.
+    Signed in (onex cloud login) the key and chosen models go to the gateway
+    over HTTPS and no message service settings are needed. --host and
+    --store central are operator tooling on lab hosts and keep the bus path.
     """
     if tenant is not None and not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
@@ -652,7 +652,7 @@ def set_secret(
     """Store the value for SECRET_REF, read from stdin.
 
     The value is never taken from an argument. Pipe it in
-    (``printf %s "$KEY" | onex secret set <ref>``) or let the command prompt
+    (printf %s "$KEY" | onex secret set <ref>) or let the command prompt
     for it with the input hidden.
 
     For a provider with more than one plan, the plan is detected by sending the
@@ -766,7 +766,7 @@ def store_captured(session: str) -> None:
 
     OMN-20926. The same write the content-capture producer makes for a secret
     its scrub detects, as the writer identity this machine's
-    ``~/.onex/config.yaml`` names (block ``captured_secret_store``). The value
+    ~/.onex/config.yaml names (block captured_secret_store). The value
     is read from stdin, or a hidden prompt on a terminal, never from argv.
     Prints the outcome and the reference, never the value.
     """
@@ -800,7 +800,7 @@ def check_captured(reference: str, accessor: str) -> None:
     """Check that a captured secret REFERENCE resolves through the store.
 
     OMN-20926. Resolves as the reader identity this machine's
-    ``~/.onex/config.yaml`` names (block ``captured_secret_store``), logged by
+    ~/.onex/config.yaml names (block captured_secret_store), logged by
     the store and by the resolver. Prints the outcome and the store key, NEVER
     the value; exits non-zero unless the reference resolved.
     """
@@ -931,19 +931,19 @@ def add_model(
     The key is read from stdin when piped, or asked for at a hidden prompt. A key
     already stored for PROVIDER is replaced, with the models named here as its ordered
     list. The test passes only when it answers on the first model stored for the key.
-    Add models to a stored key later with ``onex models add-model``.
+    Add models to a stored key later with onex models add-model.
 
-    ``local`` is a Local Provider: any server that speaks the OpenAI API, on this
-    computer, your network or your tailnet, with no key. ``--url`` names it, such as http://localhost:11434 (Ollama) or
+    local is a Local Provider: any server that speaks the OpenAI API, on this
+    computer, your network or your tailnet, with no key. --url names it, such as http://localhost:11434 (Ollama) or
     the address of another computer on your network or tailnet, and each
-    ``--model`` a model it runs;
-    without ``--model`` onex lists the server's models for you to pick. It must
+    --model a model it runs;
+    without --model onex lists the server's models for you to pick. It must
     answer before it is declared in the local routes. Local Providers are tried in
-    order before any key; ``onex models reorder local`` and ``onex models remove
-    local --model`` change them.
+    order before any key; onex models reorder local and onex models remove
+    local --model change them.
 
-    ``openai_compatible`` is any hosted provider that speaks the OpenAI API, such
-    as Groq, Together, Mistral or DeepSeek: ``--url`` names its address, and its
+    openai_compatible is any hosted provider that speaks the OpenAI API, such
+    as Groq, Together, Mistral or DeepSeek: --url names its address, and its
     key is read like any other key, then sent only to that address.
     """
     name = provider.lower()

@@ -1054,6 +1054,7 @@ words:
   cloud_type_picked: "{task_type} (picked)"
   cloud_type_fallback: "{task_type} (fallback)"
   cloud_type_set: "Cloud task type: {task_type}"
+  cloud_type_local: "The task type is for cloud work: press shift+tab for Cloud, then ctrl+t."
   cloud_open_dashboard: "Open on dashboard: {url}"
   # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.
   cloud_needs_setup: "Cloud needs an API key: choose Set up cloud in /settings and paste one."
