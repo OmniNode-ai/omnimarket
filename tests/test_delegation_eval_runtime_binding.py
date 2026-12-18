@@ -183,8 +183,9 @@ def test_the_binding_builds_the_rls_seamed_adapter_for_the_calling_tenant(
     environ = {
         _DSN_ENV: "postgresql://reader@lab.invalid/db",
         "ONEX_DELEGATION_EVAL_SOURCES_OVERLAY": "unused",
-        OVERLAY_ROOTS_ENV: str(tmp_path),
     }
+    # the roots-backed settings store of tests/conftest.py serves this document as the store's record
+    monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path))
     (tmp_path / binding.OVERLAY_ID).mkdir()
     (tmp_path / binding.OVERLAY_ID / "overlay.yaml").write_text(
         f"read_dsn_env: {_DSN_ENV}\n"
