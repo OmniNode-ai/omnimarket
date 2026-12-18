@@ -184,15 +184,21 @@ class HandlerCanonicalCloneDirtyConvergeEffect:
         )
 
     # -- git ----------------------------------------------------------------------------------
-    def _git(self, clone: Path, *args: str) -> tuple[int, str]:
+    def _git(
+        self,
+        clone: Path,
+        *args: str,
+        timeout: float = 60,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> tuple[int, str]:
         env = {k: v for k, v in self._env.items() if k not in _GIT_LOCATION_ENV}
-        env.update({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+        env.update({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(extra_env or {})})
         try:
             done = self._run(
                 ["git", "-C", str(clone), *args],
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=timeout,
                 env=env,
                 check=False,
                 stdin=subprocess.DEVNULL,
