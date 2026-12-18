@@ -35,15 +35,23 @@ def _is_ask(entry: ModelOperatorLedgerRow) -> bool:
     return entry.type == "MSG" and entry.to == OPERATOR and bool(entry.question)
 
 
+def _ask_matches(
+    entry: ModelOperatorLedgerRow, row: ModelOperatorAskRow, ticket_is_unique: bool
+) -> bool:
+    if row.last_ask_id and entry.id == row.last_ask_id:
+        return True
+    if entry.row_id:
+        return entry.row_id == row.row_id
+    # the ask writer's shape: a ticket cell and no row cell
+    return bool(row.ticket) and ticket_is_unique and entry.ticket == row.ticket
+
+
 def _latest_ask(
-    row: ModelOperatorAskRow, ledger: list[ModelOperatorLedgerRow]
+    row: ModelOperatorAskRow,
+    ledger: list[ModelOperatorLedgerRow],
+    ticket_is_unique: bool,
 ) -> ModelOperatorLedgerRow | None:
-    asks = [
-        e
-        for e in ledger
-        if _is_ask(e)
-        and (e.id == row.last_ask_id if row.last_ask_id else e.row_id == row.row_id)
-    ]
+    asks = [e for e in ledger if _is_ask(e) and _ask_matches(e, row, ticket_is_unique)]
     return max(asks, key=lambda e: e.ts) if asks else None
 
 
@@ -70,7 +78,30 @@ def _ask(
         asked_at=_fmt(now),
         due_at=_fmt(now + timedelta(hours=hours)),
         age_seconds=age,
+        ledger_cells={
+            "row_id": row.row_id,
+            "asked_at": _fmt(now),
+            "due_at": _fmt(now + timedelta(hours=hours)),
+        },
     )
+
+
+def _named_answer(
+    row: ModelOperatorAskRow,
+    ledger: list[ModelOperatorLedgerRow],
+    now: datetime,
+    ask: ModelOperatorLedgerRow | None,
+) -> ModelOperatorLedgerRow | None:
+    """The newest answer that names this row, after the ask when there is one."""
+    found = [
+        e
+        for e in ledger
+        if e.type in ANSWER_TYPES
+        and row.row_id in e.rows
+        and _at(e.ts) <= now
+        and (ask is None or _at(e.ts) > _at(ask.ts))
+    ]
+    return max(found, key=lambda e: e.ts) if found else None
 
 
 def _standing(
@@ -115,7 +146,11 @@ class HandlerOperatorAskRegister:
     ) -> ModelOperatorAskRegisterResult:
         now = _at(request.now)
         hours = request.reask_hours
-        actions = [self._one(row, request, now, hours) for row in request.rows]
+        tickets = [r.ticket for r in request.rows if r.ticket]
+        actions = [
+            self._one(row, request, now, hours, tickets.count(row.ticket) == 1)
+            for row in request.rows
+        ]
         return ModelOperatorAskRegisterResult(actions=actions)
 
     def _one(
@@ -124,6 +159,7 @@ class HandlerOperatorAskRegister:
         request: ModelOperatorAskRegisterRequest,
         now: datetime,
         hours: int,
+        ticket_is_unique: bool,
     ) -> ModelOperatorAskAction:
         if row.step_done:
             return ModelOperatorAskAction(
@@ -145,7 +181,16 @@ class HandlerOperatorAskRegister:
                 detail="no person needed: place a line",
             )
         ledger = request.ledger
-        ask = _latest_ask(row, ledger)
+        ask = _latest_ask(row, ledger, ticket_is_unique)
+        named = _named_answer(row, ledger, now, ask)
+        if named is not None:
+            return ModelOperatorAskAction(
+                row_id=row.row_id,
+                action="CLOSE",
+                cites=named.ts,
+                asked_at=ask.ts if ask else "",
+                detail=f"{named.type} {named.ts} names row {row.row_id}",
+            )
         if ask is None:
             ruling = _standing(row, ledger, now)
             if ruling is not None:

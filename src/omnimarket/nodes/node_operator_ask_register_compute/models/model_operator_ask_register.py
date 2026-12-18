@@ -71,6 +71,10 @@ class ModelOperatorLedgerRow(BaseModel):
     to: str = ""
     re: str = Field(default="", description="The ask id an ACK answers.")
     row_id: str = Field(default="", description="The active-work row an ask carries.")
+    rows: list[str] = Field(
+        default_factory=list,
+        description="Row ids an answer (RULING or consent) names; each closes whatever its ticket.",
+    )
     question: str = ""
     text: str = ""
     parks: bool = Field(
@@ -106,6 +110,10 @@ class ModelOperatorAskAction(BaseModel):
     age_seconds: int = 0
     cites: str = Field(
         default="", description="Timestamp of the ruling or answer cited."
+    )
+    ledger_cells: dict[str, str] = Field(
+        default_factory=dict,
+        description="On ASK and RE_ASK: the row_id, asked_at and due_at cells a writer appends.",
     )
     detail: str = ""
 

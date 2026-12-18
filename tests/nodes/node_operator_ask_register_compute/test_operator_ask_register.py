@@ -160,3 +160,108 @@ def test_recorded_thirteen_person_held_rows() -> None:
     assert got["A79"].action == "ROUTE_OTHER"
     assert got["A8"].action == "WORKER"
     assert got["A154"].action == "WORKER"
+
+
+def _writer_ask(ts: str, ask_id: str, ticket: str) -> dict[str, object]:
+    """An ask as the ask writer builds it: MSG, id, to, ticket and question; no row cell."""
+    return {
+        "ts": ts,
+        "type": "MSG",
+        "id": ask_id,
+        "to": "operator",
+        "ticket": ticket,
+        "question": "q?",
+    }
+
+
+def test_operator_ask_matches_ticket_bound_ask() -> None:
+    ledger = [_writer_ask("2026-12-18T10:00:00Z", "w-1", "OMN-26887")]
+    rows = [_row("R1", ticket="OMN-26887")]
+    inside = _run(rows, ledger, "2026-12-18T11:00:00Z")
+    assert [a.action for a in inside.actions] == ["WAITING"]
+    assert inside.actions[0].asked_at == "2026-12-18T10:00:00Z"
+    after = _run(rows, ledger, "2026-12-19T10:00:00Z")
+    assert [a.action for a in after.actions] == ["RE_ASK"]
+    # an ask that names another row is not bound to this row by ticket
+    other = {**ledger[0], "row_id": "R2"}
+    named_elsewhere = _run(rows, [other], "2026-12-18T11:00:00Z")
+    assert named_elsewhere.actions[0].action == "ASK"
+    # two person-held rows sharing the ticket: the ticket alone is ambiguous
+    shared = _run(
+        [_row("R1", ticket="OMN-26887"), _row("R3", ticket="OMN-26887")],
+        ledger,
+        "2026-12-18T11:00:00Z",
+    )
+    assert [a.action for a in shared.actions] == ["ASK", "ASK"]
+
+
+def test_operator_ask_answer_names_the_row() -> None:
+    ask = _ask_row("2026-12-15T10:00:00Z", "ask-9", "A116")
+    answer = {
+        "ts": "2026-12-15T18:09:31Z",
+        "type": "RULING",
+        "ticket": "OMN-27016",
+        "rows": ["A116"],
+    }
+    rows = [_row("A116", ticket=""), _row("A117", ticket="")]
+    result = _run(rows, [ask, answer], "2026-12-16T09:00:00Z")
+    got = {a.row_id: a.action for a in result.actions}
+    assert got["A116"] == "CLOSE"
+    assert got["A117"] == "ASK"
+    # an answer older than the ask does not close the row
+    early = {**answer, "ts": "2026-12-15T09:00:00Z"}
+    stale = _run(rows[:1], [ask, early], "2026-12-16T09:00:00Z")
+    assert stale.actions[0].action == "WAITING"
+    consent = {**answer, "type": "OPERATOR-CONSENT"}
+    closed = _run(rows[:1], [ask, consent], "2026-12-17T09:00:00Z")
+    assert closed.actions[0].action == "CLOSE"
+
+
+def test_recorded_answered_and_asked_rows() -> None:
+    """Ledger rows as recorded 2026-12-12 to 2026-12-18: the writer's ask and the 2026-12-15T18:09:31Z RULING."""
+    ledger = [
+        _writer_ask("2026-12-18T09:50:00Z", "2026-12-18T09:50:00Z-w", "OMN-26887"),
+        {
+            "ts": "2026-12-15T18:09:31Z",
+            "type": "RULING",
+            "ticket": "OMN-27016",
+            "rows": ["A116"],
+            "text": "the customer workflow-file answer",
+        },
+        _ask_row("2026-12-15T10:00:00Z", "ask-a116", "A116"),
+    ]
+    rows = [_row("REPLY", ticket="OMN-26887"), _row("A116", ticket="")]
+    got = {
+        a.row_id: a.action for a in _run(rows, ledger, "2026-12-18T10:50:00Z").actions
+    }
+    assert got == {"REPLY": "WAITING", "A116": "CLOSE"}
+
+
+def test_operator_ask_action_carries_ledger_cells() -> None:
+    first = _run([_row("A1")]).actions[0]
+    assert first.action == "ASK"
+    assert first.ledger_cells == {
+        "row_id": "A1",
+        "asked_at": NOW,
+        "due_at": "2026-12-17T22:54:00Z",
+    }
+    ledger = [_ask_row("2026-12-16T10:00:00Z")]
+    again = _run([_row("A1", last_ask_id="ask-1")], ledger, "2026-12-17T10:00:00Z")
+    action = again.actions[0]
+    assert action.action == "RE_ASK"
+    assert action.ledger_cells == {
+        "row_id": "A1",
+        "asked_at": "2026-12-17T10:00:00Z",
+        "due_at": "2026-12-18T10:00:00Z",
+    }
+    # the cells a writer appends from the action make the next read match by row
+    written = {
+        "ts": action.ledger_cells["asked_at"],
+        "type": "MSG",
+        "id": "ask-2",
+        "to": "operator",
+        "row_id": action.ledger_cells["row_id"],
+        "question": action.question,
+    }
+    next_read = _run([_row("A1")], [written], "2026-12-17T12:00:00Z")
+    assert next_read.actions[0].action == "WAITING"
