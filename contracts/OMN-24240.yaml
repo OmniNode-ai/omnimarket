@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-24240
 title: Repair a lab copy of a repository that git wrongly treats as empty
 summary: The canonical clone dirty-converge tick clears core.bare on a clone that holds a working tree and converges it to its upstream tip. A true bare mirror (no .git directory inside), a clone a lane has claimed or a process is using, a clone refused for less than the declared age, and a clone under an image build lock are left alone with the reason named. The same clone sat at core.bare=true on a lab host for nearly six days, 271 commits behind, refused every three minutes and never repaired.
+delivers:
+- AC1
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
