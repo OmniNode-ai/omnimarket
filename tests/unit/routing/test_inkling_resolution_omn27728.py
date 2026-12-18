@@ -39,7 +39,7 @@ def _rung(backend_id: str, model: str, port: int, **extra: Any) -> dict[str, Any
 
 def _backends(lead_classes: list[str]) -> list[dict[str, Any]]:
     return [
-        _rung("local-coder", "Qwen3.8-27B", 8000),
+        _rung("local-coder", "vendor-model-y", 8000),
         _rung(
             "local-inkling",
             _INKLING,

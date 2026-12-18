@@ -7,9 +7,9 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-825",
@@ -118,7 +118,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegation_reason=no-delegation-line closes a lane only with outcome=rejected-no-delegation (or failed), never outcome=none",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-146",
@@ -145,12 +145,12 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-0",
    "request": {
-    "append_rows_text": "2026-10-09T10:00:00Z | STATUS | lane=x | delegated=1 runs=abc\n2026-10-09T10:00:00Z | STATUS | lane=x | delegated=0 delegation_reason=route-unavailable:run:9\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=x | outcome=rejected-no-delegation\n2026-10-09T10:00:00Z | TERMINAL",
+    "append_rows_text": "2026-10-09T10:00:00Z | STATUS | lane=x | delegated=1 runs=abc\n2026-10-09T10:00:00Z | STATUS | lane=x | delegated=0 delegation_reason=route-unavailable:3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=x | outcome=rejected-no-delegation\n2026-10-09T10:00:00Z | TERMINAL",
     "argv": [
      "append-rows",
      "/case/rows.txt"
@@ -171,8 +171,8 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-2",
@@ -204,7 +204,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-14",
@@ -262,8 +262,8 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-43",
@@ -295,7 +295,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: delegation_reason=no-delegation-line closes a lane only with outcome=rejected-no-delegation (or failed), never outcome=none",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-44",
@@ -327,7 +327,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-58",
@@ -358,8 +358,8 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-4935",
@@ -411,14 +411,14 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'route-refused:'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'route-refused:'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1296",
    "request": {
-    "append_rows_text": "2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=0 delegation_reason=route-unavailable:run:9\n2026-10-09T10:00:00Z | CLAIM | lane=x | delegated=1\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=-1 | model=opus\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=0 delegation_reason=route-refused: | actor=claude:opus\n",
+    "append_rows_text": "2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=0 delegation_reason=route-unavailable:3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f\n2026-10-09T10:00:00Z | CLAIM | lane=x | delegated=1\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=-1 | model=opus\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=0 delegation_reason=route-refused: | actor=claude:opus\n",
     "argv": [
      "append-rows",
      "/case/rows.txt"
@@ -514,8 +514,8 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-194",
@@ -542,9 +542,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-4493",
@@ -572,7 +572,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-180",
@@ -585,7 +585,7 @@
      "delegated=1",
      "--model",
      "delegated=0 delegation_reason=read-only-lane",
-     "--kv=delegated=0 delegation_reason=route-unavailable:run:9"
+     "--kv=delegated=0 delegation_reason=route-unavailable:3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
     ],
     "budget_raw": "",
     "default_resolved": "/case/ws/omnibase_internal",
@@ -627,9 +627,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'route-refused:'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'route-refused:'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1709",
@@ -680,9 +680,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-4256",
@@ -709,7 +709,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1097",
@@ -767,9 +767,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'route-refused:'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'route-refused:'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-768",
@@ -836,7 +836,7 @@
      "row",
      "TERMINAL",
      "--kv",
-     "delegated=0 delegation_reason=route-unavailable:run:9",
+     "delegated=0 delegation_reason=route-unavailable:3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
      "--outcome",
      "delegated=1, runs=a,",
      "--kv=rejected-no-delegation"
@@ -883,7 +883,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegation_reason=no-delegation-line closes a lane only with outcome=rejected-no-delegation (or failed), never outcome=none",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-154",
@@ -913,7 +913,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-45",
@@ -940,9 +940,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'bogus'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'bogus'",
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-3601",
@@ -992,8 +992,8 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1016",
@@ -1021,12 +1021,12 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-2036",
    "request": {
-    "append_rows_text": "2026-10-09T10:00:00Z | STATUS | lane=x | delegated=0 delegation_reason=route-unavailable:run:9 | actor=claude:opus\n2026-10-09T10:00:00Z | CLAIM | lane=x | delegated=0 delegation_reason=no-text-or-code\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=0 delegation_reason=no-text-or-code\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=1\n",
+    "append_rows_text": "2026-10-09T10:00:00Z | STATUS | lane=x | delegated=0 delegation_reason=route-unavailable:3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f | actor=claude:opus\n2026-10-09T10:00:00Z | CLAIM | lane=x | delegated=0 delegation_reason=no-text-or-code\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=0 delegation_reason=no-text-or-code\n2026-10-09T10:00:00Z | TERMINAL | lane=x | delegated=1\n",
     "argv": [
      "append-rows",
      "/case/rows.txt"
@@ -1100,9 +1100,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1318",
@@ -1131,7 +1131,7 @@
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegation_reason=no-delegation-line closes a lane only with outcome=rejected-no-delegation (or failed), never outcome=none",
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1303",
@@ -1188,9 +1188,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'none'",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'none'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-265",
@@ -1216,9 +1216,9 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'bogus'",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'bogus'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-958",
@@ -1245,10 +1245,10 @@
     "exit_code": 65,
     "stderr_lines": [],
     "stdout_lines": [
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>), got 'route-refused:'",
-     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id>, read-only-lane, not-attempted:<why>>",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=0 needs delegation_reason= from the declared set (no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=), got 'route-refused:'",
+     "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: TERMINAL carries no delegated= cell: close with delegated=<n> runs=<ids>, or delegated=0 delegation_reason=<one of no-text-or-code, route-refused:<status>, route-unavailable:<run id uuid>, read-only-lane, not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>, lane-authored:<why> with pr= or diff=>",
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1862",
@@ -1444,7 +1444,7 @@
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=x is not a count",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1784",
@@ -1495,7 +1495,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: delegation_reason=no-delegation-line closes a lane only with outcome=rejected-no-delegation (or failed), never outcome=none",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-1074",
@@ -1549,7 +1549,7 @@
     "stderr_lines": [],
     "stdout_lines": [
      "REFUSED 65 delegation-cells: 2026-10-09T10:00:00Z TERMINAL: delegated=1 names no runs= (or codex=/jev=) ids that back it",
-     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id>|read-only-lane|not-attempted:<why>>"
+     "FIX: run the lane's delegation step and pass its cells (delegated=<n> runs=<ids>), or delegated=0 delegation_reason=<no-text-or-code|route-refused:<status>|route-unavailable:<run id uuid>|read-only-lane|not-attempted:<blocked|partial|handed-off|done|skipped-owned|unknown>|lane-authored:<why> with pr= or diff=>"
     ]
    },
    "name": "case-472",

@@ -24,6 +24,13 @@ from tests.nodes.node_host_installer_registry_units import (
 )
 
 UNITS = {
+    "scenario-r1-systemd": {
+        "label": "onex-delegation-scenario-r1",
+        "entry": "src/omnimarket/nodes/node_delegation_scenario_r1_effect/scenario_r1_tick_cli.py",
+        "module": "omnimarket.nodes.node_delegation_scenario_r1_effect.scenario_r1_tick_cli",
+        "start_interval": 3600,
+        "run_timeout_s": 900,
+    },
     "scenario-r3-systemd": {
         "label": "onex-delegation-scenario-r3",
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r3_effect/runtime_scenario_r3_tick.py",

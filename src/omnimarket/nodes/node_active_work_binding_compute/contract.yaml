@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Active Work Binding Compute (OMN-27724)
+#
+# An open tracker row whose next step names a change must bind a queue line with an open CLAIM,
+# an open pull request or a ticket whose criteria quote the sentence. The caller reads the
+# tracker and the three inputs; this node judges them and runs no command.
+name: node_active_work_binding_compute
+contract_name: node_active_work_binding_compute
+node_name: node_active_work_binding_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: [main]
+
+description: >
+  Lists every open tracker row whose next step names a change and binds no queue line with an
+  open CLAIM, no open pull request and no ticket whose criteria quote the sentence. A row marked
+  DONE or STANDING, or whose next step is an ask to a named person, is bound. The result carries
+  one unbound entry per row (row id, next-step sentence, the missing binding). Reads no file,
+  runs no command and calls no model.
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: active_work_binding
+      handler:
+        name: HandlerActiveWorkBinding
+        module: omnimarket.nodes.node_active_work_binding_compute.handlers.handler_active_work_binding
+
+handler:
+  module: omnimarket.nodes.node_active_work_binding_compute.handlers.handler_active_work_binding
+  class: HandlerActiveWorkBinding
+  input_model: omnimarket.models.active_work_binding.model_active_work_binding_request.ModelActiveWorkBindingRequest
+  output_model: omnimarket.models.active_work_binding.model_active_work_binding_result.ModelActiveWorkBindingResult
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 10000
+  runtime_profiles: [main]
+
+input_model:
+  name: ModelActiveWorkBindingRequest
+  module: omnimarket.models.active_work_binding.model_active_work_binding_request
+  description: The parsed tracker rows, the queue lines with an open CLAIM, the open pull requests and a map of ticket to criteria text.
+output_model:
+  name: ModelActiveWorkBindingResult
+  module: omnimarket.models.active_work_binding.model_active_work_binding_result
+  description: The unbound rows with their missing binding and the bound rows with their reason.
+
+terminal_event: onex.evt.omnimarket.active-work-binding-check-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.active-work-binding-check-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.active-work-binding-check-completed.v1
+    failure: onex.evt.omnimarket.active-work-binding-check-failed.v1
+  external_trigger: true
+  on_demand:
+    command: uv run onex node node_active_work_binding_compute --input <request.json>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.active-work-binding-check-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.active-work-binding-check-completed.v1
+    - onex.evt.omnimarket.active-work-binding-check-failed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.active-work-binding-check-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.active-work-binding-check-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.active-work-binding-check-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.active-work-binding-check-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.active-work-binding-check-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.active-work-binding-check-failed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27724
+  transport_type: inmemory
