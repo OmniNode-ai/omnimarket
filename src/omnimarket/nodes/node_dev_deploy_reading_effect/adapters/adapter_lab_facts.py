@@ -515,6 +515,8 @@ class OnexDevDeploySource:
 
     def image_tag(self) -> str:
         s = self._settings
+        if not (s.kubectl_command and s.namespace and s.deployment):
+            raise ValueError("the overlay names no namespace reader")
         done = self._run(
             [
                 *s.kubectl_command,

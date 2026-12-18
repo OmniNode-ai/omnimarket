@@ -83,11 +83,14 @@ class ModelDeployAgentSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The read-only kubectl wrapper's argv, e.g. ``["readonly-kubectl"]``; it reads with no exec or proxy rights.
-    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    kubectl_command: tuple[str, ...] = ()
     #: The namespace the dev runtime runs in.
-    namespace: str = Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+    namespace: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$")
     #: The deployment whose image tag names the running build.
-    deployment: str = Field(pattern=r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
+    deployment: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$")
+    #: Transition only: the retired Docker deploy agent's URLs, still present in an overlay that has not been updated; never read.
+    health_url: str | None = Field(default=None, exclude=True)
+    queue_url: str | None = Field(default=None, exclude=True)
     timeout_seconds: int = Field(gt=0)
     #: How long a settled namespace may leave a runtime-affecting merge out of the running build before it reads NOT WORKING.
     idle_grace_seconds: int = Field(gt=0)

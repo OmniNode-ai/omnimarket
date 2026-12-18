@@ -612,3 +612,54 @@ def test_error_chain_probe_merge_verb_exits_one_for_a_commit_outside_the_clone(
     )
     assert code == 1
     assert lines[0]["failure"]
+
+
+def test_onex_dev_legacy_overlay_shape_still_loads_and_its_docker_urls_are_never_read() -> (
+    None
+):
+    """The overlay still on main names the retired Docker agent's URLs; the model must load it until the overlay is updated."""
+    from tests.nodes.node_dev_deploy_reading_effect.dev_deploy_effect_support import (
+        document,
+    )
+
+    doc = document()
+    for key in ("kubectl_command", "namespace", "deployment"):
+        doc["deploy_agent"].pop(key, None)
+    doc["deploy_agent"]["health_url"] = "http://docker-agent.invalid:8098/health"
+    doc["deploy_agent"]["queue_url"] = "http://docker-agent.invalid:8098/queue"
+    from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
+        ModelDevDeployReadingOverlay,
+    )
+
+    loaded = ModelDevDeployReadingOverlay.model_validate(doc)
+    assert loaded.deploy_agent.namespace == ""
+    assert loaded.deploy_agent.deployment == ""
+    assert loaded.deploy_agent.kubectl_command == ()
+    assert "health_url" not in loaded.deploy_agent.model_dump()
+
+
+def test_onex_dev_unreadable_unknown_an_overlay_naming_no_namespace_reader_reads_unknown() -> (
+    None
+):
+    from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
+        ModelDevDeployReadingOverlay,
+    )
+    from tests.nodes.node_dev_deploy_reading_effect.dev_deploy_effect_support import (
+        document,
+    )
+
+    doc = document()
+    doc["deploy_agent"].pop("kubectl_command", None)
+    legacy = ModelDevDeployReadingOverlay.model_validate(doc)
+    ran: list[Any] = []
+
+    def run(argv: Sequence[str], stdin: bytes | None, timeout: int) -> Any:
+        ran.append(argv)
+        raise AssertionError("nothing may run")
+
+    source = OnexDevDeploySource(legacy.deploy_agent, legacy.merges, {}, run)
+    facts, reason = source.read_facts("build_context", "repo-a", "TEST_CLONE")
+    assert facts is None
+    assert reason is not None
+    assert "no namespace reader" in reason
+    assert not ran
