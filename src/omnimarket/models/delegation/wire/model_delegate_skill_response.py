@@ -74,6 +74,9 @@ from omnimarket.models.delegation.wire.model_delegation_output_files import (
     ModelDelegationOutputFile,
     ModelDelegationOutputManifest,
 )
+from omnimarket.models.delegation.wire.model_quality_gate_record import (
+    ModelQualityGateRecord,
+)
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
@@ -119,12 +122,9 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 # the field and has both dispatch ports fill it per attempt, after a release
 # carrying this consumer reaches omniclaude's pin.
 #
-# OMN-21842 adds ``gate_record``: the checks the in-process gate evaluated,
-# skipped and failed on an attempt and the rule that decided, keyed by
-# correlation id and attempt index. The port stamps it on its own attempt
-# entry and publishes it to the quality-gate-result topic; this consumer
-# accepts and drops it first (OMN-18868 consumer-first), and the declared
-# field lands once omniclaude's pin carries this consumer.
+# OMN-21842 declared ``gate_record`` below (step 2 of its two-PR delivery,
+# after omniclaude's pin carried the consumer that accepted it), so it is no
+# longer listed here.
 #
 # OMN-22224 adds ``duration_ms``: how long a rung took, 0 for a rung never
 # sent. This consumer-first step 1 of 2 accepts and drops it; a later change
@@ -132,9 +132,7 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 #
 # OMN-22474 declared ``secret_ref`` below (step 2 of OMN-19996's two-PR
 # delivery), so it is no longer listed here.
-_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
-    {"backend_pinned", "duration_ms", "gate_record"}
-)
+_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset({"backend_pinned", "duration_ms"})
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"baseline_source", "baseline_state"}
@@ -276,6 +274,14 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
         description="Minted tenant key reference this rung ran on; absent otherwise.",
+    )
+    # OMN-21842: what this rung's gate decision evaluated, skipped and failed and
+    # the rule that decided, keyed by correlation id and attempt index. Left out of
+    # the dump when absent, so an attempt no gate judged serialises as before.
+    gate_record: ModelQualityGateRecord | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The port-path quality-gate decision record; absent when no gate judged this attempt.",
     )
     # OMN-16932: the accept/climb verdict for this rung, carried onto the
     # CONSUMER-facing terminal rather than left in orchestrator-internal state.

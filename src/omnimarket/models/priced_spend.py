@@ -8,6 +8,10 @@ manifest lists as free is a routing tier's flat rate, not a price. Any other
 run is unpriced (None): the metering fold counts it in runs_unknown_spend and
 gives it no saving. Stored rows are classified here, at read time, and never
 rewritten (D1).
+
+OMN-27474 AC2 (operator rulings 2026-12-17): a zero or missing cost on a free
+model (":free", or zero in the manifest) or on a ``free_local`` route is
+measured spend $0, so the run folds as measured with its saving.
 """
 
 from __future__ import annotations
@@ -249,19 +253,61 @@ def _projection_priced_overlay_spend(
     return None
 
 
+def _tokens_recorded(row: Mapping[str, object]) -> bool:
+    """True when the run recorded tokens in either direction; zero is the table's default, not a measurement."""
+    for column in ("tokens_input", "tokens_output"):
+        value = row.get(column)
+        if isinstance(value, int | float | Decimal) and value != 0:
+            return True
+        if isinstance(value, str) and value.strip():
+            try:
+                if Decimal(value.strip()) != 0:
+                    return True
+            except InvalidOperation:
+                continue
+    return False
+
+
+def _free_run(row: Mapping[str, object]) -> bool:
+    """True for a run on a route the routing settings declare free or local (OMN-27474 AC2).
+
+    Operator rulings 2026-12-17, "yes free = $0" and "yes local models also $0",
+    limited by Jonah on 2026-12-18: only a route the routing settings declare free
+    or local makes a zero or missing cost a measured $0. A route is free when the
+    row records the ``free_local`` tier type, or, recording no tier type, names a
+    tier the routing registry declares ``free_local``. A ":free" model id or a
+    pricing-manifest entry alone does not, so a missing cost never reads as free.
+    As in ``historical_unpriced_zero``, a recorded tier type that is not
+    ``free_local`` is not made free by today's registry.
+    """
+    tier_type = str(row.get("cost_tier_type") or "").strip().casefold()
+    if tier_type:
+        return tier_type == EnumTierCostType.FREE_LOCAL.value
+    tier = str(row.get("cost_tier_name") or "").strip().casefold()
+    if not tier:
+        return False
+    cost = resolve_tier_cost(tier)
+    return cost is not None and cost.cost_type is EnumTierCostType.FREE_LOCAL
+
+
 def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     """The row's ``cost_usd`` as spend, or None when no named price stands behind it.
 
     BYOK rows may also be named by their provider catalogue or models.dev entry,
-    using the row's ``delegated_to`` backend id.
+    using the row's ``delegated_to`` backend id. A run on a ``free_local`` route
+    with a zero or missing cost is measured spend $0 (OMN-27474 AC2); a positive
+    cost on one is still no price.
     """
     raw = row.get("cost_usd")
+    free = _free_run(row) and _tokens_recorded(row)
     if raw is None:
-        return None
+        return Decimal("0") if free else None
     try:
         spend = Decimal(str(raw))
     except (InvalidOperation, ValueError):
         return None
+    if spend == 0 and free:
+        return Decimal("0")
     model = str(row.get("model_name") or row.get("delegated_to") or "")
     # The manifest keys some models in lower case (qwen3.6-35b-a3b) while runs
     # record the served name (Qwen3.6-35B-A3B).

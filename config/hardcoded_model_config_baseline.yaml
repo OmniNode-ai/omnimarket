@@ -10887,39 +10887,6 @@ entries:
   - path: tests/projection/test_omn21015_run_savings_served.py
     family: M
     content_sha1: f4b3ecf39fa117dae6c3667f59c71858bf731bd2
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 04b05630fd0645bfe0e05a85f9bd5aa62ea00a70
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 0ee6bb2f44022a3fee78876dfc011b7b66cdc42e
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 0ee6bb2f44022a3fee78876dfc011b7b66cdc42e
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 0ee6bb2f44022a3fee78876dfc011b7b66cdc42e
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 54279a1b5d0ba83f6a9e362b68dcb2205786848d
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 73a2b734650dfff3168435777b5bb8963b270d4b
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 7c4d687a6be9efe7c04d92731e05b55048d6de00
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: 7c4d687a6be9efe7c04d92731e05b55048d6de00
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: c05683618c1208570adec29c16caff8f7f39e7de
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: d0a476cfdf6b76366410511decd6674d891cf6c1
-  - path: tests/projection/test_omn21015_tier_models_served.py
-    family: M
-    content_sha1: f372a3c0d02b3195fef3d82f4d9ec55ab6b363ff
   - path: tests/projection/test_omn21015_transactional_run_write.py
     family: M
     content_sha1: a99bb07c02a651ef2a54d986116f5731c61739cb
