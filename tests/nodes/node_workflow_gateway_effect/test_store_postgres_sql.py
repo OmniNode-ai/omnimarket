@@ -249,3 +249,18 @@ async def test_api_key_identity_resolves_a_hashed_key_to_its_tenant_and_key_id()
         prefix="onxk_",
     )
     assert await missing.resolve({"x-api-key": key}) is None
+
+
+async def test_fetch_reads_the_usage_split_columns_omn27553() -> None:
+    row = (
+        UUID(int=3), TENANT_A, "delegate-skill", "completed", UUID(int=1), UUID(int=2),
+        "topic", NOW, NOW, "m", 30, 5, None, None, None, None, None, None, None, None, None,
+        20, 10,
+    )  # fmt: skip
+    pool = RecordingPool({"FROM public.gateway_workflows": row})
+    found = await _store(pool).fetch(workflow_id=UUID(int=3), tenant_id=TENANT_A)
+    assert found is not None
+    assert (found.terminal_prompt_tokens, found.terminal_completion_tokens) == (20, 10)
+    select_sql = next(s for s, _ in pool.log if "FROM public.gateway_workflows" in s)
+    assert "terminal_prompt_tokens" in select_sql
+    assert "terminal_completion_tokens" in select_sql
