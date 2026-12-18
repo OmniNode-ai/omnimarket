@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27895"
+title: "CI Summary never counts its own run as the replacement in flight, and a cancelled unexpanded matrix row counts as replaced once its expanded jobs passed"
+summary: >-
+  The poller of omnimarket#8199 waited its whole 90-minute deadline because its own run counted as the replacement in flight
+  for the cancelled rows of an earlier run. The gate now never counts its own run, and a cancelled row named by an unexpanded
+  matrix template is replaced once the jobs it expands to passed.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27895-own-run"
+    statement: >-
+      The gate never counts its own run as the replacement in flight, and an unexpanded matrix row is replaced by its passed jobs.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a regression test built from the recorded case (the head's check-run rows, workflow-run index and own run id of omnimarket#8199) fails on the broken gate and passes on the fix: the gate never counts its own run as the replacement in flight -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k own_run"
+      - id: "AC2"
+        statement: "AC2: a cancelled row whose name holds an unexpanded matrix template is counted as replaced once the expanded jobs of that workflow on the head all passed, and stays held while those jobs are still running -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k unexpanded_template"
+      - id: "AC3"
+        statement: "AC3: a test shows a cancelled required job with no replacement (a real name, no expanded passing jobs, or the expanded jobs failed) still fails, and the existing replacement tests still pass -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q"
+      - id: "AC4"
+        statement: "AC4: the same fix lands in each other repository that carries a copy of the gate script, each in its own pull request -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k own_run, run in each copy's repository"
+      - id: "AC5"
+        statement: "AC5: integrated: on the running pull request CI of the fixed repository, CI Summary of a head whose earlier CI run was cancelled finishes before its 90-minute deadline -- falsifier: onex scm pr-checks <owner>/<repo>#<pr> read back after the run, CI Summary completed in under 30 minutes"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27895-own-run-tests"
+    description: >-
+      The own-run and unexpanded-template tests replay the recorded case of omnimarket#8199 and the existing gate tests still pass.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_ci_summary_own_run_omn27895.py tests/ci/test_ci_summary_replacement_in_flight_omn17427.py tests/unit/scripts/ci/test_ci_summary_gate.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27895-copies"
+    description: >-
+      Every other repository that carries a copy of the gate script gets the same fix in its own pull request.
+    source: "manual"
+    binds_ac: ["AC4"]
+  - id: "dod-omn27895-integration-proof"
+    description: >-
+      The tests run on a lab host at the pushed head. The running-pull-request read-back of AC5 is made after merge and is read in the pull request comment.
+    source: "manual"
+    binds_ac: ["AC5"]
