@@ -90,12 +90,12 @@ class States:
 class TypedOwners(FakeOwners):
     """No owner of any ticket; the TERMINAL lanes and ticket states are the world's."""
 
-    merged: FakeMerged | None = None  # type: ignore[assignment]
+    terminal_source: FakeMerged | None = None
     states: States | None = None
 
     def ended_lanes(self, ticket: str) -> list[str]:
-        assert self.merged is not None
-        return [t.lane for t in self.merged.terminal_rows(ticket)]
+        assert self.terminal_source is not None
+        return [t.lane for t in self.terminal_source.terminal_rows(ticket)]
 
     def ticket_state(self, ticket: str) -> str:
         assert self.states is not None
@@ -149,7 +149,7 @@ def _world(
             claims_facts=LabFillClaimFacts(
                 index={}, open_claims=[], staleness_hours=12
             ),
-            merged=merged,
+            terminal_source=merged,
             states=states,
         ),
         launch=launch,
