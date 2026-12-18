@@ -60,6 +60,12 @@ descriptor:
   runtime_profiles:
     - effects
 
+runtime_dispatch:
+  external_trigger: The operator, the promotion path or the safety principal writes the record-summary policy document, and the summary resolver reads it, each through one request run in process.
+  on_demand:
+    command: uv run onex node node_record_summary_policy_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
+
 # No command, terminal or DLQ topic is declared yet: a topic use added to a node
 # contract needs a broker permission row, and those rows live in private
 # deployment settings. The bus wiring (topics plus grants) is the follow-on to

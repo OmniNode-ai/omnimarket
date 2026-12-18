@@ -1,19 +1,16 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-18925: per-check single flight for probe-provenance delegation requests.
+"""OMN-18925: per-check single flight for probe delegation requests.
 
-On 2026-12-12 from 20:10Z the automated delegation check sent 26 identical
-requests a minute (against 1 to 13 an hour before), each holding a lab slot up
-to 300 s, and real lane work queued behind them until it ended
-``queue_budget_exhausted``. A request whose provenance is synthetic is a probe:
-for one check (source surface, task type, prompt) it starts one run per minimum
-interval, and only while no organic request is in flight. Organic requests are
-never gated.
+Probes (synthetic provenance, or a gateway-delivered check) start one run per
+check (source surface, task type, prompt) per minimum interval, only while no
+organic request is in flight; organic requests are never gated.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -31,6 +28,10 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
 PROBE_NOT_ADMITTED_PREFIX = "probe_not_admitted"
 _DEFAULT_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contract.yaml"
 _KEY = "probe_admission"
+# OMN-27805: a gateway-delivered check carries no provenance; its prompt is the only marker.
+_GATEWAY_CHECK_PROMPT = re.compile(
+    r"Reply with exactly the word: alive\. Automated [A-Za-z0-9]+ delegation check\."
+)
 
 
 class ModelProbeAdmissionVerdict(BaseModel):
@@ -61,12 +62,11 @@ def load_probe_admission_config(
 
 
 def is_probe(request: ModelDelegateSkillRequest) -> bool:
-    """A probe is a request whose typed provenance is synthetic traffic."""
+    """A probe is synthetic by typed provenance, or a gateway-delivered delegation check."""
     provenance = request.provenance
-    return (
-        provenance is not None
-        and provenance.traffic_class is EnumDelegationTrafficClass.SYNTHETIC
-    )
+    if provenance is not None:
+        return provenance.traffic_class is EnumDelegationTrafficClass.SYNTHETIC
+    return _GATEWAY_CHECK_PROMPT.fullmatch(request.prompt) is not None
 
 
 def probe_check_key(request: ModelDelegateSkillRequest) -> str:

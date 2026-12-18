@@ -208,9 +208,11 @@ def main(argv: list[str] | None = None) -> int:
     # ends the watchdog's cover: a hang after ``main`` returns is bounded only by the unit's ``run_timeout_s``.
     try:
         try:
-            # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+            # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only, and only under a
+            # root the unit declares (OMN-26097). The resolver ranks its own snapshot and clone roots ahead of the declared
+            # ones, so a lab host's tick read a stale or hand-committed clone's kept list and never the one the unit names.
             overlay = load_structured_overlay(
-                NODE, ModelOverlayStoreReadOverlay, env, store=None
+                NODE, ModelOverlayStoreReadOverlay, env, store=None, declared_only=True
             )
             handler = build_handler(overlay, env)
         except NodeOverlayError as exc:

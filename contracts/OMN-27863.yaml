@@ -1,0 +1,65 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27863"
+title: "The queue door refuses a reading line for a ticket whose last reading ended partial against the dev image that is still running"
+summary: "The queue door takes a newest-partial-time reader and a latest-roll-time reader and refuses a read-only reading line as READING-REPEAT when the ticket's newest reading ended partial after the latest roll; an absent or unreadable reader refuses nothing. The door's own wiring to a ledger reader and the live refusal row are not delivered by this change."
+delivers: ["AC1", "AC2", "AC3", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27863-reading-repeat-door:
+      - label: "AC1"
+        criterion_hash: "7682b339e5492cd1c63cedc40c169568ed59ae37272c4c4a0e7edb6558d450aa"
+        proposed_by: "lane=q-5wreadrepeat-0130c"
+        accepted_by: "lane=q-5wreadrepeat-0130c"
+        accepted_at: "2026-12-18T09:25:00Z"
+      - label: "AC2"
+        criterion_hash: "0559a967d031464170d87dd8d375f7bd9e31ca56412add824621e3863da8ab1f"
+        proposed_by: "lane=q-5wreadrepeat-0130c"
+        accepted_by: "lane=q-5wreadrepeat-0130c"
+        accepted_at: "2026-12-18T09:25:00Z"
+      - label: "AC3"
+        criterion_hash: "06a00244cd22c5cb2dd4ac5f19ab8587f6ec3cde99832955b47593d4a16e5ae3"
+        proposed_by: "lane=q-5wreadrepeat-0130c"
+        accepted_by: "lane=q-5wreadrepeat-0130c"
+        accepted_at: "2026-12-18T09:25:00Z"
+      - label: "AC4"
+        criterion_hash: "6985acef125d8189aff52cd74e6a7eb8daa9f5ab7e176a5b7c0039c469a02e6b"
+        proposed_by: "lane=q-5wreadrepeat-0130c"
+        accepted_by: "lane=q-5wreadrepeat-0130c"
+        accepted_at: "2026-12-18T09:25:00Z"
+requirements:
+  - id: "req-omn27863-door"
+    statement: "A reading line is not placed twice against one dev image roll."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a reading line (kind: analysis, text carrying \"Integration reading unit\" or \"read one run line of the change\") whose ticket has a partial reading TERMINAL newer than the latest dev image roll is refused as READING-REPEAT naming the partial TERMINAL time and the roll time -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k reading_repeat_refused`, failing at the merge base (the line is placed there)"
+      - id: "AC2"
+        statement: "AC2: the same line is placed when the ticket has no partial reading TERMINAL, when its newest partial is older than the latest roll, and when its newest reading TERMINAL is done -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k reading_repeat_places`, failing when any of the three is refused"
+      - id: "AC3"
+        statement: "AC3: the refusal text names the two ways forward (wait for the next dev image roll, or file the missing trigger as its own ticket when the receipt names one) and never asks to widen a check -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k reading_repeat_refusal_names_fix`, failing when the fix text is absent"
+      - id: "AC4"
+        statement: "AC4: the door takes the newest partial TERMINAL time per ticket and the latest roll time as injected readers (the pattern of `controller_kept_out_reader`), and a reader that cannot answer refuses nothing -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k reading_repeat_unreadable_refuses_nothing`, failing when an unreadable reader refuses a line"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27863-reading-repeat-door"
+    description: "The queue door takes a newest-partial-time reader and a latest-roll-time reader and refuses a read-only reading line as READING-REPEAT when the ticket's newest reading ended partial after the latest roll; an absent or unreadable reader refuses nothing. The door's own wiring to a ledger reader and the live refusal row are not delivered by this change."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_reading_repeat.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27863-integration-proof-ac1"
+    description: "Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27863 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_reading_repeat.py -q --no-cov -p no:randomly"
+        cwd: "."

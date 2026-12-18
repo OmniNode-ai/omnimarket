@@ -49,11 +49,29 @@ from omnimarket.nodes.node_projection_delegation.handlers import handler_run_sav
 from omnimarket.projection import sqlite_database, sqlite_metering_summary
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
-    _delegation,
+    _delegation as _shared_delegation,
+)
+from tests.unit.projection.test_sqlite_delegation_savings_view_omn20008 import (
     _store,
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _delegation(correlation_id: str, **fields: Any) -> dict[str, Any]:
+    """The shared fixture's run, on a paid route unless the case names one.
+
+    The shared fixture records the ``local`` route, which the routing registry
+    declares free_local. Since OMN-27474 (operator rulings 2026-12-17, "yes free
+    = $0" and "yes local models also $0") the per-run saving reads the route, and a
+    run there with a cost of 0 or none is priced at $0 whatever name it is priced
+    by, so the alias and model cases this module is about run on the metered
+    ``cheap_cloud`` route instead.
+    """
+    return _shared_delegation(
+        correlation_id, **{"cost_tier_name": "cheap_cloud", **fields}
+    )
+
 
 _STALE = "9.999"
 
