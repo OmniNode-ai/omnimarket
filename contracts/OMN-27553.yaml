@@ -39,12 +39,12 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn27553-existing-readers"
     description: >-
-      Runs the existing receipt, status and store tests of both gateway nodes, unchanged, together with the new workflow-store read test, which does not exist at the merge base, so the run fails there.
+      Runs the existing receipt render, receipt outcome and golden-chain tests of both gateway nodes, unchanged, together with the new workflow-store read test, which does not exist at the merge base, so the run fails there.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_workflow_gateway_effect tests/nodes/node_gateway_workflow_terminal_effect tests/nodes/node_workflow_gateway_effect/test_store_postgres_sql.py::test_fetch_reads_the_usage_split_columns_omn27553 -q --no-cov -p no:randomly -m 'not kafka'"
+        check_value: "uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py tests/nodes/node_workflow_gateway_effect/test_receipt_tests_outcome.py tests/nodes/node_workflow_gateway_effect/test_golden_chain_workflow_gateway.py tests/nodes/node_gateway_workflow_terminal_effect/test_golden_chain_gateway_workflow_terminal.py tests/nodes/node_workflow_gateway_effect/test_store_postgres_sql.py::test_fetch_reads_the_usage_split_columns_omn27553 -q --no-cov -p no:randomly -m 'not kafka'"
         cwd: "."
   - id: "dod-omn27553-integration-proof"
     description: >-
