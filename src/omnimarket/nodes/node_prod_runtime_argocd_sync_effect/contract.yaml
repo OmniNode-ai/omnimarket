@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Prod Runtime Argo CD Gated Sync Effect (OMN-20068, epic OMN-13410)
+#
+# The gated path for a production runtime promotion. Production's runtime is an Argo CD application
+# with no automatic sync, built from the infrastructure repository's deploy branch. This node runs the
+# grant gate first, then the stability-proven digest, the change-control receipt, the rollback target
+# and the Application checks, and syncs only when all of them pass.
+#
+# It is run from one place only: the production deploy workflow's sync job, dispatched from the deploy
+# branch, which builds the production kubeconfig the node's effects read and passes the committed sync
+# target file from its own checkout. It declares no command topic and no bus subscription on purpose: a
+# production mutation is not something a bus message may request.
+name: node_prod_runtime_argocd_sync_effect
+contract_name: node_prod_runtime_argocd_sync_effect
+node_name: node_prod_runtime_argocd_sync_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Gates, then syncs, production's runtime Argo CD application to the checked-out deploy-branch commit.
+  Refuses, and syncs nothing, on a missing, expired, consumed, self-approved or wrong-digest grant
+  (waived only on a confirmed-unhealthy probe of the production namespace, never on unknown), a
+  staging-green report that is absent, stale, not GREEN or bound to another digest, a commit that does
+  not pin the digest or was not merged through an independently approved pull request carrying its
+  evidence and backmerge lines, a rollback target or candidate without a pinned registry tag, or an
+  Application that drifted from the deploy branch or is busy. After the sync it reads every runtime pod back.
+
+handler:
+  module: omnimarket.nodes.node_prod_runtime_argocd_sync_effect.handlers.handler_prod_runtime_argocd_sync
+  class: HandlerProdRuntimeArgocdSync
+  input_model: omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models.model_prod_runtime_argocd_sync.ModelProdRuntimeSyncRequest
+  output_model: omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models.model_prod_runtime_argocd_sync.ModelProdRuntimeSyncResult
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: false
+  side_effects: [http-read, kubernetes-read, kubernetes-write, registry-read]
+  timeout_ms: 1200000
+
+# Started by one caller outside the bus: the production deploy workflow's sync job, dispatched by a
+# person from the deploy branch. on_demand names that command; there is no command_topic.
+runtime_dispatch:
+  on_demand:
+    command: >-
+      python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect.runtime_prod_runtime_argocd_sync --target-digest <sha256:...>
+      --requested-by <dispatcher> --initiated-by <attribution> --staging-green-report <report.json>
+      --repo-root <checkout> --target-file <target.yaml> --kubeconfig <job-local kubeconfig>
+      (run only by the production deploy workflow's gated sync job)
+    owner: OmniNode Platform Team
+
+secrets:
+  GITHUB_TOKEN:
+    description: "The workflow token: reads the pull request and reviews behind the deployed commit."
+    required: true
+  CROSS_REPO_PAT:
+    description: "Reads the grant registry at the deploy branch through the contents API."
+    required: true
+
+input_model:
+  name: ModelProdRuntimeSyncRequest
+  module: omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models.model_prod_runtime_argocd_sync
+  description: The digest to promote, the dispatcher, the Argo CD attribution and the committed sync target.
+output_model:
+  name: ModelProdRuntimeSyncResult
+  module: omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models.model_prod_runtime_argocd_sync
+  description: Each check's verdict in order, the outcome, the synced commit and the rollback target.
+
+metadata:
+  transport_type: inmemory
+  related_tickets: [OMN-20068, OMN-13418, OMN-13410]
