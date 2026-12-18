@@ -67,7 +67,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.protocols.protocol_dele
 )
 
 BASE = "http://127.0.0.12:8000"
-MODEL = "qwen3.8-27b"
+MODEL = "test-served-model-27b"
 WINDOW = 131072
 TOPIC = "onex.evt.omnimarket.delegation-check-probe-completed.v1"
 ENDPOINT = f"{BASE}/v1/chat/completions"
