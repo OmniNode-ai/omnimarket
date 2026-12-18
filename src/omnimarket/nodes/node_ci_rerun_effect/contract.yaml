@@ -13,6 +13,9 @@ description: >
   mode (OMN-13416) it pushes an empty commit on the PR head branch to re-fire
   workflow-dispatch events that GitHub dropped, when a required workflow
   produced ZERO runs on HEAD and there is no failed run to rerun.
+  In rerun_run mode (OMN-27739) it re-runs the WHOLE run, only when the run
+  is completed and failed, or completed while one of its jobs still reads
+  in_progress (a ghost check with no failed job to rerun).
   Serial-in-handler execution per Phase 1 audit. Idempotent per gh behavior.
 
 handler:

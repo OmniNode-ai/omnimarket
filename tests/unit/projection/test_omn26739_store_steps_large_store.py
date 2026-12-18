@@ -34,8 +34,8 @@ def _large_store(tmp_path: Path, runs: int) -> Path:
         row = {
             "tenant_id": "t",
             "task_type": "document",
-            "delegated_to": "Qwen3.8-27B",
-            "model_name": "Qwen3.8-27B",
+            "delegated_to": "stub-served-model",
+            "model_name": "stub-served-model",
             "cost_usd": 0.0,
             "tokens_input": 213,
             "tokens_output": 6,

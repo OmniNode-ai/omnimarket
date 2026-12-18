@@ -21,6 +21,7 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.emission_sink import ProtocolEmissionSink
+from omnimarket.handlers.ledger_read_command_route import resolve_read_command
 from omnimarket.models.model_host_reading import (
     EnumHostProbe,
     ModelHostProbeOutcome,
@@ -29,6 +30,12 @@ from omnimarket.models.model_host_reading import (
     ModelProbeReading,
 )
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
+from omnimarket.nodes.node_host_reading_effect.adapters.runtime_ready import (
+    HttpRuntimeReadySource,
+)
+from omnimarket.nodes.node_host_reading_effect.handlers.probe_forwarder_roots import (
+    read_forwarder_roots,
+)
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_host_canary import (
     read_canary,
 )
@@ -46,6 +53,9 @@ from omnimarket.nodes.node_host_reading_effect.handlers.probe_ledger_old_names i
 )
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_ledger_outbox import (
     read_outbox,
+)
+from omnimarket.nodes.node_host_reading_effect.handlers.probe_runtime_ready import (
+    read_runtime_ready,
 )
 from omnimarket.nodes.node_host_reading_effect.overlay import ModelHostReadingOverlay
 from omnimarket.nodes.node_host_reading_effect.protocols import (
@@ -216,6 +226,18 @@ class HandlerHostReading:
                     self._clock,
                     drill=settings.drill if settings is not None else False,
                 )
+            if probe is EnumHostProbe.RUNTIME_READY:
+                ready = self._overlay.runtime_ready
+                assert ready is not None
+                return read_runtime_ready(
+                    HttpRuntimeReadySource(
+                        ready.url_env, ready.timeout_seconds, self._environ
+                    ),
+                    ready,
+                    drill=ready.drill,
+                )
+            if probe is EnumHostProbe.FORWARDER_ROOTS:
+                return read_forwarder_roots(self._environ)
             assert self._overlay.old_names is not None
             return read_old_names(self._overlay.old_names, self._files, self._environ)
         except OSError as exc:
@@ -236,8 +258,10 @@ class HandlerHostReading:
                 outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
                 reasons=("durability-routes-not-wired",),
             )
+        absent = resolve_read_command(settings.read.command_env, self._environ).absent
         return read_durability(
             settings,
+            read_binary_absent=absent,
             host=self._host,
             actor=self._overlay.publish.actor,
             appender=self._probe_appender,
@@ -261,6 +285,11 @@ class HandlerHostReading:
         if probe is EnumHostProbe.HOST_TABLE_COPIES:
             assert self._overlay.host_table_copies is not None
             return self._overlay.host_table_copies.injected_fault
+        if probe is EnumHostProbe.RUNTIME_READY:
+            assert self._overlay.runtime_ready is not None
+            return self._overlay.runtime_ready.injected_fault
+        if probe is EnumHostProbe.FORWARDER_ROOTS:
+            return "Remove the forwarder's workspace root declaration from the host config directory in a sandbox"
         assert self._overlay.old_names is not None
         return self._overlay.old_names.injected_fault
 

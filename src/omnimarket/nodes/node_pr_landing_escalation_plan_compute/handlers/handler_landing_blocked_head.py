@@ -929,6 +929,10 @@ ESCALATION_TRIAGE = (
     "verifies it live before it closes anything); or external_blocker naming the person who must act and the exact "
     "rule, check or decision that stops this head (for operator_decision also rule_ref and rule_gap). The controller "
     "posts that person and reason on the PR once and sends no more workers to this head.\n"
+    "A red check is base-inherited only when the same check name reads failure at the base tip now; a result that "
+    "says another pull request fixes it is a claim to check against that pull request's state now, never a fact. "
+    "When the same check name reads success at the base tip and this head's run of it is older than that tip, merge "
+    "origin/{base} into the branch and push (fix_submitted).\n"
     "Results at this head:\n{prior}"
 )
 ESCALATION_DECIDE = (
@@ -943,6 +947,10 @@ ESCALATION_DECIDE = (
     "Only a true production or credential gate is reported: then write external_blocker with blocker_kind "
     "production_gate or credential_gate and the exact gate in reason; the controller reports it once to the "
     "orchestrator and the PR stays eligible for workers.\n"
+    "A red check is base-inherited only when the same check name reads failure at the base tip now; a result that "
+    "says another pull request fixes it is a claim to check against that pull request's state now, never a fact. "
+    "When the same check name reads success at the base tip and this head's run of it is older than that tip, merge "
+    "origin/{base} into the branch and push (fix_submitted).\n"
     "Results at this head:\n{prior}"
 )
 ESCALATION_DECIDE_COLLABORATOR = (
@@ -989,6 +997,42 @@ INFRA_TRANSIENT_MSG = (  # OMN-23868: a second identical infrastructure failure 
     "once and they failed again with the same runner-infrastructure signature: {signature}. No fix worker is sent to "
     "this head (the failure is not in the change); a new head, or the runner pool's owner, clears it"
 )
+
+
+NO_PRIOR_RESULTS = "- none found in the controller's last worker directories"
+VOID_STATES = frozenset({"CLOSED", "MERGED"})
+_REF_RE = re.compile(r"(?:[\w.-]+/)?([\w.-]+#\d+)")
+
+
+def _ref_key(ref: Any) -> str:
+    """``owner/repo#n`` and ``repo#n`` both read ``repo#n``; anything else reads as itself."""
+    text = str(ref or "").strip()
+    found = _REF_RE.fullmatch(text)
+    return found.group(1) if found else text
+
+
+def prior_results_text(
+    rows: Iterable[Mapping[str, Any]], ref_states: Mapping[str, str]
+) -> str:
+    """The prior-results text of an escalation brief. A result whose ``blocker_ref`` reads CLOSED or MERGED in the
+    watcher records (``ref_states``: ``repo#n`` to state) is void: it renders as one line saying so, so a later worker
+    is not told to wait for a pull request that no longer exists (a decide brief replayed 'fixed by open #7968' for
+    a pull request that had closed unmerged)."""
+    states = {_ref_key(k): str(v).upper() for k, v in ref_states.items()}
+    lines: list[str] = []
+    for row in rows:
+        ref = row.get("blocker_ref")
+        state = states.get(_ref_key(ref)) if ref else None
+        if state in VOID_STATES:
+            lines.append(f"- blocker {ref} is {state}: this claim is void")
+        else:
+            lines.append(
+                "- "
+                + ", ".join(
+                    f"{k} {' '.join(str(v).split())[:240]}" for k, v in row.items()
+                )
+            )
+    return "\n".join(lines) or NO_PRIOR_RESULTS
 
 
 CI_CONTEXT_TAIL, CI_CONTEXT_ERRORS, CI_CONTEXT_LINE_CHARS = 200, 20, 400

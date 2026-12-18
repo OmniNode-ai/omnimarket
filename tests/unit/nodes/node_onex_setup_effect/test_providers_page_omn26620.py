@@ -14,7 +14,7 @@ Failure modes:
       refused key reads as one broken model.
   P4  the Details do not name a failing model, give a raw cause, or offer no fix.
   P5  status is not the last column.
-  P6  Local Model is listed twice, or an available row says "not added".
+  P6  Local Provider is listed twice, or an available row says "not added".
   P7  Last test does not move when one of the provider's models is tested.
   P8  at 120x34 or 80x24 text is cut, or a model shares its line.
   P9  the panels, page head and hint line are not spaced.
@@ -244,7 +244,7 @@ async def test_status_is_last_column(size: tuple[int, int]) -> None:
             "3 models",
             "● 1 of 3 not working",
         ]
-        assert _row(the_app, "local") == ["Local Model", "1 model", "● Ready"]
+        assert _row(the_app, "local") == ["Local Provider", "1 model", "● Ready"]
         listed = text_in(the_app, one(the_app, "#providers-panel")).splitlines()
         rows = [line for line in listed if "●" in line]
         assert len(rows) == 2, listed
@@ -259,7 +259,7 @@ async def test_local_model_listed_once() -> None:
         await start(pilot)
         await command(pilot, "config")
         listed = text_in(the_app, one(the_app, "#providers-panel"))
-        assert listed.count("Local Model") == 1, listed
+        assert listed.count("Local Provider") == 1, listed
         assert "add another server" not in listed, listed
         assert "not added" not in listed, listed
         assert not [k for k in _keys(the_app) if k.startswith("add:")]

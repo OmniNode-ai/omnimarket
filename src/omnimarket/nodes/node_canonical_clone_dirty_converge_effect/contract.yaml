@@ -54,6 +54,9 @@ dependency_ownership:
   env: "Owned by the host timer that invokes the handler; the tick's process environment."
 runtime_dispatch:
   external_trigger: One host timer tick invokes the typed handler with the host registry root and environment.
+  # The canonical-clone-sync units (launchd and systemd, every 180 s) declared in the clone sync units node run this handler.
+  callers:
+    - path: src/omnimarket/nodes/node_host_installer_clone_sync_units/contract.yaml
 metadata:
   transport_type: local
   description: "Hosted by one timer tick per host, never a shared runtime"

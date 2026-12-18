@@ -71,6 +71,7 @@ from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
+from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
@@ -907,6 +908,8 @@ class HandlerCreateTicket:
         principal = request.requesting_principal.strip()
         if not assignee or assignee == principal:
             return None
+        if assignee.casefold() in admitted_assignees():
+            return None
         return ModelCreateTicketResult(
             status="refused",
             operation=request.operation,
@@ -1278,7 +1281,7 @@ class HandlerCreateTicket:
             is_seam_ticket=is_seam,
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
-            description_body=description,
+            description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
             dry_run=False,

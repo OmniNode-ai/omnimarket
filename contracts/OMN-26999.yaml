@@ -2,6 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-26999"
 title: "Every standup leads with whether the current milestone works, read from a declared setting, and groups only the milestone's own work"
 summary: "The standup draft checker (node_standup_draft_check_compute) gains the Milestone rules and a new read-only effect node (node_standup_milestone_effect) reads the declared milestone, the merged changes under its blocking roots, its recorded date and the live state of the changes a draft names. The Linear ancestry read lives in node_linear_snapshot_effect. No date or estimate is required (RULING 2026-12-06T21:01:36Z, amended 2026-12-06T22:15:48Z). The plugin's two scripts become thin callers in a separate change."
+delivers: ["AC9"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +26,8 @@ requirements:
         statement: "AC7: the checker node accepts the reference draft the skill produces end to end (STANDUP-CHECK OK) -- falsifier: uv run python -m omnimarket.nodes.node_standup_draft_check_compute < tests/nodes/node_standup_draft_check_compute/fixtures/pass_reference.md does not print STANDUP-CHECK OK"
       - id: "AC8"
         statement: "AC8: the hourly goal check leads its GOAL line with the customer-path step score per environment and carries the merge count as velocity detail only (RULING 2026-12-11T15:50:46Z) -- falsifier: uv run pytest tests/nodes/node_throughput_goal_check_compute/test_goal_path_score.py"
+      - id: "AC9"
+        statement: "AC9: a daily report check node diffs the customer-path step scores of two days and refuses a report that carries the beta board count as a readiness measure, leads with no Milestone line, names no step of today or makes no today-against-yesterday comparison; its known-bad and known-good samples run in a required job and a pre-commit hook (RULINGs 2026-12-06T23:07:51Z, 2026-12-08T13:37:36Z, 2026-12-08T13:50:10Z) -- falsifier: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py"
 evidence_requirements:
   - kind: "tests"
     description: "The checker rules, the milestone reader and the ancestry read. None of the new tests exists at the merge base."
@@ -95,3 +98,11 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_throughput_goal_check_compute/test_goal_path_score.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC8"]
+  - id: "dod-omn26999-ac9-daily-report-check"
+    description: "AC9: the daily report check admits the known-good report and refuses the known-bad ones (beta board count, no Milestone lead, no day comparison, a step left out), and ci.yml lint-group-6 and a pre-commit hook run those samples."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_daily_report_check_compute tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC9"]

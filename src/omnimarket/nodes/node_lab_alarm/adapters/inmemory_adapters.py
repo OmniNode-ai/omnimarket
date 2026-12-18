@@ -25,6 +25,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     GroupNeverCommittedError,
     GroupUnreadableError,
     HeartbeatUnreadableError,
+    HygieneSourceUnreadableError,
     LaneDispatchError,
     LedgerUnreadableError,
     ListenerRefusedError,
@@ -233,6 +234,31 @@ class InMemoryDevImageSource:
         return self.readings
 
 
+class InMemoryHygieneLastRunSource:
+    """Serves per-host hygiene readings, or refuses as an unreachable host.
+
+    Each key in *readings* is a host name; the value is ``(missing, mtime, host_now)``.
+    Hosts listed in *unreachable* raise ``HygieneSourceUnreadableError``.
+    """
+
+    def __init__(
+        self,
+        readings: Mapping[str, tuple[bool, int, int]] | None = None,
+        unreachable: Mapping[str, str] | None = None,
+    ) -> None:
+        self.readings: dict[str, tuple[bool, int, int]] = dict(readings or {})
+        self.unreachable: dict[str, str] = dict(unreachable or {})
+        self.reads: list[str] = []
+
+    def read(self, host: str) -> tuple[bool, int, int]:
+        self.reads.append(host)
+        if host in self.unreachable:
+            raise HygieneSourceUnreadableError(host, self.unreachable[host])
+        if host not in self.readings:
+            raise HygieneSourceUnreadableError(host, "no fixture for host")
+        return self.readings[host]
+
+
 class InMemoryCanaryRunSource:
     """Serves the canary workflow's runs, or refuses as a surface that cannot be read."""
 
@@ -288,6 +314,7 @@ __all__ = [
     "InMemoryGrowthStreaks",
     "InMemoryHeartbeatSource",
     "InMemoryHeldState",
+    "InMemoryHygieneLastRunSource",
     "InMemoryLag",
     "InMemoryLedgerNewest",
     "InMemoryListenerProbe",

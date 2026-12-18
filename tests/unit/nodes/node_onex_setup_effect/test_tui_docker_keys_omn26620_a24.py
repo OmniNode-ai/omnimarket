@@ -25,6 +25,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     app,
+    click_when_shown,
     command,
     offline,
     replies,
@@ -93,7 +94,7 @@ async def test_ac160_plain_stop_never_quits_docker(
         await _open(pilot)
         await pilot.press("s")
         await settle(pilot)
-        await pilot.click("#stop-yes")
+        await click_when_shown(pilot, "#stop-yes")
         await settle(pilot, 12)
     assert _stack_calls(backend) == [tuple(tui_design().docker.stop)]
 
@@ -111,7 +112,7 @@ async def test_ac160_also_quit_docker_is_a_choice_that_warns(
         await settle(pilot)
         # It names what quitting Docker stops (operator 2026-12-15: list them).
         assert "shop-web-1" in screen_text(made)
-        await pilot.click("#stop-docker")
+        await click_when_shown(pilot, "#stop-docker")
         await settle(pilot, 12)
     assert _stack_calls(backend) == [tuple(tui_design().docker.stop_docker)]
 

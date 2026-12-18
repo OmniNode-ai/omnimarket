@@ -99,3 +99,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_overlay_pair_pre_push.py -q --no-cov -p no:cacheprovider -n 0 -k "names_the_fetch or prints_no_fetch_line"
     cwd: .
+- id: dod-omn26490-one-ordered-path
+  description: A new node's gates run on the lane's machine before the push. The pre-push stage holds node-trigger-declaration-pre-push (the CI command against origin/dev), the scaffold of node_generate_node_effect declares runtime_dispatch.on_demand and passes the trigger check, the overlay pair fetches refs/pull/<n>/head to refs/pair-overlay/<n> when OVERLAYS_PAIR_PR is set, and a first-push pair is judged from a prepared overlay-repo branch (OVERLAYS_PAIR_BRANCH) of the named clone. None exists at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_node_gates_one_path_omn26490.py tests/unit/nodes/node_overlay_main_load_check_effect/test_overlay_pair_pre_push.py -q --no-cov -p no:cacheprovider -n 0 -k "pre_push_hook_exists or scaffold_output or prepared_branch or pull_head"
+    cwd: .

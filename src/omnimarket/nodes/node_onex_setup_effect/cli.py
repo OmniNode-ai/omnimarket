@@ -315,8 +315,10 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--provider",
     default=None,
-    help="Choose a registered provider, or local: a Local Model, any model server "
-    "you run, by its endpoint --url.",
+    help="One of the providers /config offers: gemini, openai, openrouter, "
+    "reflection, anthropic, glm, opencode, opencode-go, local (a server you run, "
+    "by --url, no key) or openai_compatible (a hosted address, by --url, with a "
+    "key on stdin).",
 )
 @click.option("--model", default=None, help="The model the key, or the server, runs.")
 @click.option(
@@ -343,13 +345,13 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--url",
     default=None,
-    help="Base URL of an already running server; required for Local Model and OpenAI-compatible.",
+    help="Base URL of an already running server; required for a Local Provider.",
 )
 @click.option(
     "--endpoint-auth",
     type=click.Choice(["none", "api-key"]),
     default=None,
-    help="A Local Model server's authentication (default: none); keys use hidden input or stdin.",
+    help="A Local Provider's authentication (default: none); keys use hidden input or stdin.",
 )
 @click.option(
     "--preflight-only",
@@ -445,6 +447,29 @@ def setup_command(
         )
     if native_messages is not None and not connection_id:
         raise click.ClickException("--native-messages requires a named --connection.")
+    if provider:
+        # OMN-27629 (YES PROVIDERS-10-A): setup offers the ten /config offers, on
+        # every path, and refuses any other name before a key is read.
+        from omnimarket.handlers.model_provider_labels import _ALIASES, SHOWN_ADDABLE
+        from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
+            SETUP_PROVIDERS,
+        )
+
+        named = [
+            _ALIASES.get(n.strip().lower(), n.strip().lower())
+            for n in provider.split(",")
+        ]
+        outside = next((n for n in named if n and n not in SETUP_PROVIDERS), None)
+        if outside is not None:
+            from omnimarket.handlers import cli_failure
+
+            cli_failure.fail(
+                "setup_provider_outside",
+                command="setup",
+                provider=outside,
+                providers=", ".join(SHOWN_ADDABLE),
+            )
+        provider = ",".join(named)
     if not json_output:
         click.echo(
             ModelSetupBanner.build(

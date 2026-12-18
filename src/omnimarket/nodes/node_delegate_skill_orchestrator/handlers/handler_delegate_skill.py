@@ -108,6 +108,9 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 )
 from omnimarket.models.delegation.wire.model_probe_faults import ModelProbeFaults
 from omnimarket.models.delegation.wire.model_probe_ladder import ModelProbeLadder
+from omnimarket.models.delegation.wire.model_quality_gate_record import (
+    ModelQualityGateRecord,
+)
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
@@ -138,7 +141,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
     load_prompt_size_bound,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    ProtocolDelegationCorrelationGuardPort,
     ProtocolDelegationIdempotencyPort,
+    request_input_identity,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     HarnessDelegationDispatch,
@@ -871,6 +876,13 @@ def _attempt_records(
                 rubric_verdict = ModelAttemptRubricVerdict.model_validate(raw_verdict)
             except ValidationError:
                 rubric_verdict = None
+        gate_record = None
+        raw_gate_record = raw.get("gate_record")
+        if isinstance(raw_gate_record, dict):
+            try:
+                gate_record = ModelQualityGateRecord.model_validate(raw_gate_record)
+            except ValidationError:
+                gate_record = None
         if from_escalation_history:
             failure_reasons = _as_str_list(raw.get("failure_reasons"))
             decision = _as_acceptance_decision(raw.get("acceptance_decision"))
@@ -965,6 +977,8 @@ def _attempt_records(
                 finish_reason=_as_finish_reason(raw.get("finish_reason")),
                 **truncated_fields,
                 rubric_verdict=rubric_verdict,
+                # OMN-21842: the port's gate decision, so the receipt carries it.
+                gate_record=gate_record,
                 reasoning_preamble=str(raw.get("reasoning_preamble") or ""),
                 # OMN-18297: the budget comparison, when one was performed.
                 input_tokens_measured=_as_optional_int(
@@ -1897,7 +1911,10 @@ class HandlerDelegateSkill:
                     f"execution_timeout_seconds={execution_timeout_seconds}; "
                     f"task_type={request.task_type}; the request spent its "
                     "execution window waiting to be picked up, so no rung was "
-                    "run; send it again (OMN-22223)"
+                    "run; the queue ahead of it is longer than the window, so "
+                    "sending it again joins the same backlog and ends the same "
+                    "way: do not resend it, report this refusal as the "
+                    "route's answer (OMN-22223, OMN-20879)"
                 ),
                 # Nothing was dispatched, which is what this cause (and a zero
                 # attempt count) already say; the leading token names why.
@@ -2160,6 +2177,36 @@ class HandlerDelegateSkill:
             return await self._dispatch_and_build_terminal(request)
         delivery_id = delivery.envelope_id
 
+        # OMN-27774: a correlation names one operation on one input. Another
+        # command that holds it with different content is refused before any
+        # dispatch, so no earlier completion on the shared correlation can
+        # answer this one. A true replay carries the same input and runs.
+        if isinstance(port, ProtocolDelegationCorrelationGuardPort):
+            other = port.conflicting_delivery(
+                delivery_id=delivery_id,
+                correlation_id=request.correlation_id,
+                input_identity=request_input_identity(request),
+            )
+            if other is not None:
+                return ModelDelegateSkillFailed(
+                    status="failed",
+                    correlation_id=request.correlation_id,
+                    task_type=request.task_type,
+                    tenant_id=_request_tenant_id(request),
+                    provenance=request.provenance,
+                    error_message=(
+                        "correlation_reused_by_different_command: "
+                        f"command_id={other} holds this correlation with "
+                        "different content, so no rung was run; issue the "
+                        "command on a new correlation_id"
+                    ),
+                    terminal_failure_cause=(
+                        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                    ),
+                    attempts_count=0,
+                    command_id=delivery_id,
+                )
+
         context = _request_reap_context(request)
         outcome = port.claim(
             delivery_id=delivery_id,
@@ -2175,6 +2222,12 @@ class HandlerDelegateSkill:
                 if replayed.command_id is None:
                     return replayed.model_copy(update={"command_id": delivery_id})
                 return replayed
+        if not outcome.won:
+            # OMN-27775: the winner owns this delivery and has not finished (or
+            # its terminal is unreadable). Dispatching here would run and bill
+            # the inference twice; publish nothing and let the winner's
+            # terminal, or the reaper's, answer the command.
+            return None
 
         terminal = await self._dispatch_and_build_terminal(request)
         terminal_outcome = port.record_terminal(

@@ -10,11 +10,15 @@ the unit's other facts stay in the file. No value is a secret.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources import (
     ModelLabFillProjectionSource,
 )
+
+# The tick decodes json['row'] {key, as_of, title} from this topic (handlers/floor_projection/integration_rows.py);
+# the floor-integration topic carries {as_of, origin, readings}, which the tick cannot read.
+_ROWS_TOPIC = "onex.snapshot.projection.floor-integration-rows.v1"  # onex-topic-allow: the one topic the tick decodes rows from
 
 
 class ModelLabFillWorkSourcesSetting(BaseModel):
@@ -25,6 +29,17 @@ class ModelLabFillWorkSourcesSetting(BaseModel):
     integration_rows: ModelLabFillProjectionSource | None = None
     # Only null: the ledger file of one host is retired, so the store can remove it and never declare it.
     integration_ledger: None = None
+
+    @field_validator("integration_rows")
+    @classmethod
+    def _rows_topic_is_the_rows_topic(
+        cls, value: ModelLabFillProjectionSource | None
+    ) -> ModelLabFillProjectionSource | None:
+        if value is not None and value.topic != _ROWS_TOPIC:
+            raise ValueError(
+                f"integration_rows.topic must be the rows topic {_ROWS_TOPIC}, got {value.topic}"
+            )
+        return value
 
 
 class ModelLabFillSettingsOverlay(BaseModel):

@@ -15,8 +15,12 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
+
+from omnimarket.handlers.ledger_row_grammar import GOVERNED_LEDGER_NAMES as LEDGER_NAMES
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 
 from ..models.model_silent_failure_alarm_options import PLUGIN_UNDER_HOME
 
@@ -33,6 +37,12 @@ OUT_OF_SCOPE = (
 # The band the policy gives a high-effort lane on its default Claude model (the fill node's DEFAULT_DIMS).
 ROUTE = ("B3", "S2A1R1V2N1C1J1")
 ASSEMBLE_TIMEOUT_S = 120
+# The window of ledger rows the brief's inbox, holds and rulings readers see: a day, as the alarm's own tick reads.
+LEDGER_WINDOW_HOURS = 24
+# ``lane_brief.py check`` queues for one of two check slots for up to 900 s before it runs; its own bound is that wait
+# plus a margin, where the other assembly steps keep ASSEMBLE_TIMEOUT_S (OMN-23280).
+CHECK_QUEUE_WAIT_S = 900
+CHECK_TIMEOUT_S = CHECK_QUEUE_WAIT_S + 60
 _REFUSED = re.compile(r"^REFUSED (.+)$", re.MULTILINE)
 _REASON_CUT = 600
 
@@ -41,19 +51,22 @@ def _tail(text: str) -> str:
     return " ".join(text.split())[-_REASON_CUT:]
 
 
-def _run(argv: list[str], env: Mapping[str, str]) -> tuple[int, str, str]:
+def _run(
+    argv: list[str], env: Mapping[str, str], timeout_s: int | None = None
+) -> tuple[int, str, str]:
+    bound = ASSEMBLE_TIMEOUT_S if timeout_s is None else timeout_s
     try:
         done = subprocess.run(
             argv,
             capture_output=True,
             text=True,
             check=False,
-            timeout=ASSEMBLE_TIMEOUT_S,
+            timeout=bound,
             stdin=subprocess.DEVNULL,
             env=dict(env),
         )
     except subprocess.TimeoutExpired:
-        return -2, "", f"timed out after {ASSEMBLE_TIMEOUT_S} s"
+        return -2, "", f"timed out after {bound} s"
     except OSError as exc:
         return -1, "", str(exc)
     return done.returncode, done.stdout, done.stderr
@@ -84,10 +97,16 @@ def prepare_job_brief(
     brief_path: Path,
     root: Path | None,
     env: Mapping[str, str] | None = None,
+    ledger_rows: Callable[[int], str],
+    ledger_range: Callable[[datetime, datetime, str], str],
 ) -> str | None:
     """Write ``body`` completed by the lane-brief skill to ``brief_path`` and check it.
 
     None when ``lane_brief.py check`` passed; else the reason, starting REMOTE-LANE-BRIEF-UNCHECKED.
+
+    The lane-brief readers take their ledger as a file. The alarm unit declares none and nothing new may
+    depend on one, so the window of rows is read over the bus through ``ledger_rows`` (the work-ledger
+    reader node, the landing RULING by its stamp), written as ``<brief>.ledger/<ledger name>`` (the lab check unit's name for its rebuilt ledger) and handed to the readers as ``--ledger``. An unread window is a refusal.
     """
     run_env = {**os.environ, **(env or {})}
     skills = skill_root(root, run_env)
@@ -97,6 +116,25 @@ def prepare_job_brief(
             "or OMNI_PLUGIN_ROOT)"
         )
     lane_brief = [sys.executable, "-B", str(skills / LANE_BRIEF_SCRIPT)]
+    try:
+        landing = datetime.strptime(LANDING_RULING_TS, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=UTC
+        )
+        # The landing RULING the constraints cite is months old: read it by its stamp, not by the window.
+        rows = (
+            ledger_rows(LEDGER_WINDOW_HOURS).rstrip("\n")
+            + "\n"
+            + ledger_range(landing, landing, "RULING")
+        )
+        snap = brief_path.with_name(brief_path.name + ".ledger") / min(LEDGER_NAMES)
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        snap.write_text(rows.rstrip("\n") + "\n", encoding="utf-8")
+    except LedgerRowsUnreadableError as exc:
+        return f"{UNCHECKED}: ledger window not read over the bus: {_tail(str(exc))}"
+    except OSError as exc:
+        return f"{UNCHECKED}: ledger window not written: {_tail(str(exc))}"
+    # --ledger is the script's own option, before the subcommand.
+    lane_brief += ["--ledger", str(snap)]
     band, dims = ROUTE
     score = str(sum(int(d) for d in dims[1::2]))
     steps = {
@@ -162,6 +200,7 @@ def prepare_job_brief(
             run_env.get("LANE_BRIEF_CHECK_WHERE", "lab"),
         ],
         run_env,
+        CHECK_TIMEOUT_S,
     )
     if rc == 0:
         return None

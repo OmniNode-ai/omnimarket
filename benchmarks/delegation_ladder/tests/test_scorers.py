@@ -343,7 +343,7 @@ def test_every_committed_bundle_parses_and_names_its_fixtures() -> None:
         assert bundle.prompt.strip(), f"{bundle.task_id} has an empty prompt"
         assert bundle.provenance.strip(), f"{bundle.task_id} has no provenance"
         for name in bundle.fixture_files:
-            assert (FIXTURES / name).is_file(), (
+            assert scorers.fixture_path(FIXTURES, name).is_file(), (
                 f"{bundle.task_id} names a missing {name}"
             )
 

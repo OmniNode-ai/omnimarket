@@ -31,7 +31,7 @@ from omnimarket.models.agent_message.model_agent_signing_key import (
 
 def canonical_signing_bytes(message: ModelAgentMessage) -> bytes:
     """The bytes a signature covers: every typed field in one sorted compact JSON object."""
-    signed = {
+    signed: dict[str, object] = {
         "message_id": message.message_id,
         "from": message.sender,
         "to": message.to,
@@ -42,6 +42,9 @@ def canonical_signing_bytes(message: ModelAgentMessage) -> bytes:
         "platform": message.platform.value,
         "message_schema_version": message.message_schema_version,
     }
+    if message.target_message_id is not None:
+        # Only a message that has a target signs one, so a message with none keeps its existing signed bytes.
+        signed["target_message_id"] = message.target_message_id
     return json.dumps(signed, sort_keys=True, separators=(",", ":")).encode()
 
 

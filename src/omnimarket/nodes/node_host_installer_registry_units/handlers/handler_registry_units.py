@@ -58,6 +58,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_
 from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
     run_serve_fronts,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.watcher_state_sync_unit import (
+    run_state_sync,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
     ModelRegistryUnitsRequest,
@@ -233,8 +236,8 @@ def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(argv, 127, "", str(exc))
 
 
-# launchd's ProcessType of a tick unit that declares none: Background throttles its CPU and disk reads.
-DEFAULT_PROCESS_TYPE = "Background"
+# launchd's ProcessType of a tick unit that declares none: Standard; Background (opt-in) clamps CPU and disk.
+DEFAULT_PROCESS_TYPE = "Standard"
 PROCESS_TYPES = frozenset({"Background", "Standard", "Adaptive", "Interactive"})
 # launchd has no run limit for a StartInterval job, so a hung run holds the job and no tick follows (the overlay store
 # refresh hung 40 minutes at 0% CPU on 2026-11-06 and the alarm opened a missed-interval episode). A unit that declares
@@ -272,6 +275,9 @@ def load_units(contract_path: Path | None = None) -> dict[str, dict[str, Any]]:
 def default_hosts() -> ModelLabHostsTable:
     """The lab host table the installing shell's overlay roots serve (looked up at call time)."""
     return resolve_lab_hosts_table()
+
+
+SECONDS_PER_DAY = 86400
 
 
 class HandlerRegistryUnits:
@@ -375,6 +381,10 @@ class HandlerRegistryUnits:
                     )
                 if unit.get("kind") == "tailnet_serve_fronts":
                     return run_serve_fronts(
+                        request, unit, run=lambda command: self.run(list(command))
+                    )
+                if unit.get("kind") == "watcher_state_sync":
+                    return run_state_sync(
                         request, unit, run=lambda command: self.run(list(command))
                     )
                 if unit.get("kind") == "node_schedule":
@@ -630,25 +640,37 @@ class HandlerRegistryUnits:
                     f"{name} names {left.group(0)}, which this request does not set"
                 )
             filled[str(name)] = request.path_overrides.get(str(name), text)
-        for name, tails in (unit.get("environment_append_roots") or {}).items():
-            if str(name) not in filled:
-                raise ValueError(
-                    f"{request.unit} appends roots to {name}, which it does not declare"
-                )
-            if str(name) in request.path_overrides:
-                continue
-            appended: list[str] = []
-            for tail in tails:
-                text = str(tail)
-                for key, value in values.items():
-                    text = text.replace("{" + key + "}", value)
-                left = PLACEHOLDER.search(text)
-                if left is not None:
+        # A root listed under environment_prepend_roots is read before the declared roots, one under
+        # environment_append_roots after them (OMN-26097: the host's snapshot of the settings store answers before the
+        # bootstrap root for a unit whose overlay that root also holds, so a store value wins over the bootstrap default).
+        for key_name, verb, first in (
+            ("environment_append_roots", "appends", False),
+            ("environment_prepend_roots", "prepends", True),
+        ):
+            for name, roots in (unit.get(key_name) or {}).items():
+                if str(name) not in filled:
                     raise ValueError(
-                        f"{name} appends {left.group(0)}, which this request does not set"
+                        f"{request.unit} {verb} roots to {name}, which it does not declare"
                     )
-                appended.append(text)
-            filled[str(name)] = os.pathsep.join([filled[str(name)], *appended])
+                if str(name) in request.path_overrides:
+                    continue
+                added: list[str] = []
+                for root in roots:
+                    text = str(root)
+                    for key, value in values.items():
+                        text = text.replace("{" + key + "}", value)
+                    left = PLACEHOLDER.search(text)
+                    if left is not None:
+                        raise ValueError(
+                            f"{name} {verb} {left.group(0)}, which this request does not set"
+                        )
+                    added.append(text)
+                parts = (
+                    [*added, filled[str(name)]]
+                    if first
+                    else [filled[str(name)], *added]
+                )
+                filled[str(name)] = os.pathsep.join(parts)
         for name, field in (unit.get("environment_inputs") or {}).items():
             if not NAME.fullmatch(str(name)):
                 raise ValueError(f"invalid unit environment name {name!r}")
@@ -851,6 +873,15 @@ class HandlerRegistryUnits:
                 except ValueError:
                     del document[key]
         return json.dumps(fill(document), indent=1) + "\n"
+
+    @staticmethod
+    def branch_install(
+        request: ModelRegistryUnitsRequest, canonical: bool
+    ) -> dict[str, str] | None:
+        """The branch-install entry of an install record: a non-canonical project with an expiry, else None."""
+        if canonical or not request.branch_install_expires_at:
+            return None
+        return {"expires_at": request.branch_install_expires_at}
 
     def config_inputs(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1184,6 +1215,8 @@ class HandlerRegistryUnits:
                     "label": label,
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1378,6 +1411,39 @@ class HandlerRegistryUnits:
             f"Type=simple\nRestart=on-failure\nRestartSec={delay}"
         )
 
+    @staticmethod
+    def calendar_expression(label: str, interval: int) -> str:
+        """The OnCalendar slot grid of a start interval that divides a day, on the wall clock (OMN-26097).
+
+        OnActiveSec measures from the moment the timer unit loads, so every daemon-reload moves the first run a full
+        interval out and a host that reloads more often than the interval never runs the unit. A calendar slot does
+        not move. An interval that does not divide a day has no stable slot grid and is refused.
+        """
+        if interval <= 0 or SECONDS_PER_DAY % interval != 0:
+            raise ValueError(
+                f"{label} start_interval {interval} does not divide a day ({SECONDS_PER_DAY} s): "
+                "a run_at_load false timer is a calendar slot grid and needs an interval that divides a day"
+            )
+        if interval % 3600 == 0:
+            return (
+                f"*-*-* 00/{interval // 3600}:00:00"
+                if interval < SECONDS_PER_DAY
+                else "*-*-* 00:00:00"
+            )
+        if interval % 60 == 0 and 3600 % interval == 0:
+            return f"*-*-* *:00/{interval // 60}:00"
+        if interval < 60 and 60 % interval == 0:
+            return f"*-*-* *:*:00/{interval}"
+        raise ValueError(
+            f"{label} start_interval {interval} divides a day but is not a whole step of an hour, a minute or a second: "
+            "no calendar slot grid expresses it"
+        )
+
+    def calendar_lines(self, label: str, interval: int) -> str:
+        return (
+            f"OnCalendar={self.calendar_expression(label, interval)}\nPersistent=true"
+        )
+
     def render_systemd(
         self,
         request: ModelRegistryUnitsRequest,
@@ -1436,7 +1502,7 @@ class HandlerRegistryUnits:
             "__RUN_AT_LOAD__",
             "OnActiveSec=1s"
             if unit["schedule"]["run_at_load"]
-            else f"OnActiveSec={interval}",
+            else self.calendar_lines(str(unit["label"]), interval),
         )
         left = re.search(r"__[A-Z_]+__", service + timer)
         if (
@@ -1623,6 +1689,8 @@ class HandlerRegistryUnits:
                     "platform": "systemd",
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1932,7 +2000,7 @@ class HandlerRegistryUnits:
                             *arguments,
                         ],
                         "WorkingDirectory": request.registry_root,
-                        "ProcessType": "Background",
+                        "ProcessType": unit.get("process_type") or DEFAULT_PROCESS_TYPE,
                         "StartInterval": schedule["start_interval"],
                         "RunAtLoad": schedule["run_at_load"],
                         "EnvironmentVariables": {

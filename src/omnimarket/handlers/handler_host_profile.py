@@ -29,6 +29,25 @@ WATCHER_READER_TWIN_LABELS = (
     "onex-landing-join-j8",
 )
 
+# The unit that keeps the first-path watcher state file current on a host that does not run the watcher (a registry unit,
+# kind watcher_state_sync, 60 s timer). The host drift check holds the file to WATCHER_STATE_MAX_AGE_S.
+WATCHER_STATE_SYNC_LABEL = "onex-pr-watcher-state-sync"
+WATCHER_STATE_SYNC_SUBJECT = "pr-watcher-state-sync"
+WATCHER_STATE_FIRST_PATH = ".claude_scratch/pr-watcher/state.json"
+WATCHER_STATE_MAX_AGE_S = 180
+
+
+def carries_state_sync(profile: ModelHostProfile) -> bool:
+    """A host that names a watcher serve host and does not carry the serve unit copies the state from it."""
+    return (
+        profile.watcher_serve_host is not None
+        and WATCHER_SERVE_UNIT not in profile.systemd_units
+        and not any(
+            u.native_id == WATCHER_SERVE_UNIT
+            for u in (profile.liveness.units if profile.liveness else ())
+        )
+    )
+
 
 def parse_host_profile(text: str, host: str) -> ModelHostProfile:
     """Parse one host's profile out of a profiles YAML text keyed by host name."""
@@ -36,7 +55,8 @@ def parse_host_profile(text: str, host: str) -> ModelHostProfile:
     hosts = data["hosts"]
     if host not in hosts:
         raise KeyError(f"host {host!r} has no profile; declared: {sorted(hosts)}")
-    return ModelHostProfile.model_validate({"host": host, **hosts[host]})
+    shared = {k: data[k] for k in ("watcher_serve_host",) if k in data}
+    return ModelHostProfile.model_validate({"host": host, **shared, **hosts[host]})
 
 
 def prepush_row(
@@ -130,6 +150,10 @@ def declared_units(profile: ModelHostProfile) -> tuple[str, ...]:
             f"{label}.{kind}"
             for label in WATCHER_READER_TWIN_LABELS
             for kind in ("service", "timer")
+        }
+    if carries_state_sync(profile):
+        declared |= {
+            f"{WATCHER_STATE_SYNC_LABEL}.{kind}" for kind in ("service", "timer")
         }
     return tuple(sorted(declared))
 

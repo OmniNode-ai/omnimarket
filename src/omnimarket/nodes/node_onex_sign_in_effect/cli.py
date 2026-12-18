@@ -47,6 +47,10 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
     sign_in_with_api_key,
     stored_api_key_tenant,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    chosen_environment_name,
+    sign_in_command,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     HandlerOnexSignIn,
     open_sign_in_client,
@@ -70,20 +74,29 @@ from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session impo
 )
 
 __all__ = [
+    "LONG_LIVED_OFFER",
     "browser_can_open",
     "login_command",
     "logout_command",
     "offer_long_lived_token",
     "settings_command",
     "settings_view",
+    "sign_in_ended",
     "sign_in_required",
     "signed_in_account",
     "signed_in_dashboard",
     "signed_in_name",
     "signed_in_session",
+    "stay_signed_in_offered",
 ]
 
 _ONEX_PACKAGE: Final[str] = "omninode-onex"
+#: The one question for the long-lived token: ``onex setup`` asks it, and the onex TUI shows it
+#: (OMN-26044; OMN-27629 AC15 keeps the two word for word).
+LONG_LIVED_OFFER: Final[str] = (
+    "Create a long-lived sign-in token, so later onex commands need no new sign-in? "
+    "You get a link and a code to open on any device."
+)
 _FIRST_GATED_RELEASE: Final = (0, 0, 2)
 
 _ENVIRONMENT_CHOICES: Final[tuple[str, ...]] = ("dev", "staging", "prod")
@@ -101,7 +114,13 @@ _REPLACED_BY_LOGIN: Final = frozenset(
     }
 )
 _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
-_NEXT_SIGN_IN: Final[str] = "Run onex login to sign in."
+
+
+def _next_sign_in(environment: str) -> str:
+    """The next step for someone signed out of ``environment``."""
+    return f"Run {sign_in_command(environment)} to sign in."
+
+
 #: OMN-26044: `onex login` with nothing to sign in with and nobody to ask: the one command that gets a sign-in.
 _NO_CREDENTIAL: Final[str] = (
     "No sign-in found on this computer. Run onex login --no-browser, open the link it prints on any "
@@ -174,7 +193,7 @@ def _named(environments: Mapping[str, ModelSignInEnvironment]) -> str:
 def _current_environment(store: StoreSignInSession) -> ModelSignInEnvironment:
     try:
         default, environments = load_sign_in_environments()
-        chosen = store.chosen_environment() or default
+        chosen = chosen_environment_name(store.chosen_environment(), default)
     except ModelOnexError as exc:
         raise click.ClickException(_plain(exc)) from exc
     if chosen not in environments:
@@ -205,6 +224,29 @@ def browser_can_open(
     return True
 
 
+#: The onex TUI's "Continue without signing in" choice, kept under ~/.onex
+#: (OMN-27629, ruling 2026-12-15: sign-in is optional for local work).
+LOCAL_ONLY_MARKER = "sign-in-later"
+
+
+def choose_local_only() -> None:
+    """Remember that this person works locally without signing in."""
+    home = _onex_home()
+    home.mkdir(parents=True, exist_ok=True)
+    (home / LOCAL_ONLY_MARKER).write_text(
+        "Chosen on the onex sign-in screen: work on this computer without an account.\n",
+        encoding="utf-8",
+    )
+
+
+def local_only_chosen() -> bool:
+    """Whether "Continue without signing in" was chosen on this computer."""
+    try:
+        return (_onex_home() / LOCAL_ONLY_MARKER).is_file()
+    except OSError:
+        return False
+
+
 def sign_in_required() -> bool:
     """Whether this install opens the sign-in screen used by onex-latest.
 
@@ -218,6 +260,8 @@ def sign_in_required() -> bool:
     )
 
     if account_optional_for_local_use():
+        return False
+    if local_only_chosen():  # OMN-27629: local work needs no account
         return False
     if (
         api_key_sign_in_present()
@@ -242,6 +286,31 @@ def signed_in_account() -> str | None:
     except (click.ClickException, ModelOnexError):
         return None
     return session.email if session is not None else None
+
+
+def stay_signed_in_offered() -> bool:
+    """Whether the onex TUI offers the long-lived token now, read from disk only (OMN-27629 AC15).
+
+    True only for a stored short sign-in while the contract's ``offer_long_lived_token_at_setup`` is on:
+    signed out, a long-lived sign-in or an unreadable one gets no offer.
+    """
+    store = _store()
+    try:
+        session = store.load(_current_environment(store).name)
+    except (click.ClickException, ModelOnexError):
+        return False
+    if session is None or session.long_lived:
+        return False
+    return read_sign_in_settings().offer_long_lived_token_at_setup
+
+
+def sign_in_ended() -> bool:
+    """Whether this environment's short sign-in ended after a break, read from disk only (OMN-27629 AC15)."""
+    store = _store()
+    try:
+        return store.ended(_current_environment(store).name)
+    except (click.ClickException, ModelOnexError):
+        return False
 
 
 def signed_in_name() -> str | None:
@@ -320,6 +389,9 @@ def _refreshed(
                 return now
             # Refused, not unreachable: this entry can never work again.
             store.clear(session.environment)
+            if not session.long_lived:
+                # OMN-27629 AC15: a short sign-in ends after a break; the onex TUI says so.
+                store.note_ended(session.environment)
         raise
     if fresh is not session:
         store.save(fresh)
@@ -590,11 +662,7 @@ def offer_long_lived_token(*, interactive: bool) -> str:
         return "not-offered"
     if existing is not None and existing.long_lived:
         return "already"
-    if not click.confirm(
-        "Create a long-lived sign-in token, so later onex commands need no new sign-in? "
-        "You get a link and a code to open on any device.",
-        default=False,
-    ):
+    if not click.confirm(LONG_LIVED_OFFER, default=False):
         click.echo("Skipped. Run onex login --create-token any time.")
         return "declined"
     try:
@@ -725,7 +793,10 @@ def logout_command() -> None:
         _warn_server_sign_out_unconfirmed(_plain(unreadable))
         return
     if session is None:
-        click.echo(f"Not signed in to {environment.display_name}. {_NEXT_SIGN_IN}")
+        click.echo(
+            f"Not signed in to {environment.display_name}. "
+            f"{_next_sign_in(environment.name)}"
+        )
         return
     try:
         reason = _sign_out(store, environment, session)
@@ -758,9 +829,9 @@ def settings_view(
 ) -> dict[str, object]:
     """The account, environment and addresses ``onex settings`` shows.
 
-    With ``new_environment`` it first signs out of the current environment
-    (saying so through ``say``) and switches. The TUI's /settings calls this
-    same function, so the two never differ.
+    With ``new_environment`` it switches to that environment and signs nobody out:
+    each environment keeps its own sign-in (OMN-27629 AC2). The TUI's /settings
+    calls this same function, so the two never differ.
     """
     try:
         return _settings_view(new_environment, say)
@@ -773,7 +844,7 @@ def _settings_view(
 ) -> dict[str, object]:
     store = _store()
     default, environments = load_sign_in_environments()
-    current = store.chosen_environment() or default
+    current = chosen_environment_name(store.chosen_environment(), default)
     if new_environment in environments and current not in environments:
         # Nothing can be asked to sign out there; leave it so dev is reachable.
         with store.one_at_a_time():
@@ -787,19 +858,13 @@ def _settings_view(
                 f"{new_environment} is not available yet; onex can sign in to: "
                 f"{_named(environments)}."
             )
+        # OMN-27629 AC2: each environment keeps its own sign-in; leaving one signs
+        # nobody out, so coming back finds it still valid.
         try:
-            old_session = store.load(environment.name)
-        except ModelOnexError:
-            old_session = None
+            store.load(environment.name)
+        except ModelOnexError:  # a damaged sign-in cannot be kept: clear it here only
             with store.one_at_a_time():
                 store.clear(environment.name)
-        if old_session is not None:
-            reason = _sign_out(store, environment, old_session)
-            say(
-                f"Signed out of {environment.display_name} ({old_session.email}) first."
-            )
-            if reason is not None:
-                say(f"The server-side sign-out could not be confirmed: {reason}")
         store.choose_environment(new_environment)
         environment = environments[new_environment]
     try:
@@ -816,8 +881,8 @@ def _settings_view(
     type=click.Choice(_ENVIRONMENT_CHOICES),
     default=None,
     help=(
-        "Switch environment (dev is the OmniNode development service); "
-        "signs you out of the current one first."
+        "Switch environment (dev is the OmniNode development service). "
+        "Each environment keeps its own sign-in."
     ),
 )
 @click.option("--json", "as_json", is_flag=True, default=False, help="Print JSON.")
@@ -836,4 +901,4 @@ def settings_command(new_environment: str | None, as_json: bool) -> None:
     click.echo(f"Environment:  {lines['environment']}{meaning}")
     click.echo(f"Dashboard:    {lines['dashboard']}")
     if not lines["signed_in"]:
-        click.echo(_NEXT_SIGN_IN)
+        click.echo(_next_sign_in(str(lines["environment"])))

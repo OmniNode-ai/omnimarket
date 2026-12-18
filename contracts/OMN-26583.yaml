@@ -135,6 +135,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_agent_message_relay_unit.py -q -m unit -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26583-verbs-retract-upvote
+  binds_ac:
+  - AC1
+  description: 'AC1: the one command has four verbs (post, read, remove, upvote) and the MCP server serves the same four; retract and upvote reference a target message id, only the original sender may retract, a second vote by one sender is a no-op, and read hides retracted messages and shows vote counts; the tests fail when any verb, the sender check or the vote dedupe is removed.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_message_verbs.py tests/unit/nodes/node_agent_message_effect/test_agent_message_target_kinds.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26583-criteria-reaccept
   description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26583-ac1"
   source: manual

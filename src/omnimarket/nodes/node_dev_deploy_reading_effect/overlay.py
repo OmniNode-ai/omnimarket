@@ -78,20 +78,25 @@ class ModelDeployMergeRepo(BaseModel):
 
 
 class ModelDeployAgentSettings(BaseModel):
-    """The deploy agent as the deploy source: its /health and /queue answers, and where its build records live."""
+    """The running dev build as the deploy source: the dev namespace's runtime deployment image tag."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The deploy agent's /health: the job in flight and the newest finished job.
-    health_url: str = Field(min_length=1)
-    #: The deploy agent's /queue: the commands ahead.
-    queue_url: str = Field(min_length=1)
+    #: The read-only kubectl wrapper's argv, e.g. ``["readonly-kubectl"]``; it reads with no exec or proxy rights.
+    kubectl_command: tuple[str, ...] = ()
+    #: The namespace the dev runtime runs in.
+    namespace: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$")
+    #: The deployment whose image tag names the running build.
+    deployment: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$")
+    #: Transition only: the retired Docker deploy agent's URLs, still present in an overlay that has not been updated; never read.
+    health_url: str | None = Field(default=None, exclude=True)
+    queue_url: str | None = Field(default=None, exclude=True)
     timeout_seconds: int = Field(gt=0)
-    #: How long an idle deploy agent may leave a runtime-affecting merge out of the running build before it reads NOT WORKING.
+    #: How long a settled namespace may leave a runtime-affecting merge out of the running build before it reads NOT WORKING.
     idle_grace_seconds: int = Field(gt=0)
-    #: Which section of the runtime's build provenance record names the merge repository.
+    #: Which section of the runtime's build record names the merge repository.
     provenance_section: Literal["siblings", "build_context"]
-    #: The merge repository whose commit the build record names.
+    #: The merge repository whose commit the image tag names.
     source_repo: str = Field(min_length=1)
     #: Every repository the probe-merge verb may read a merge of; the hourly reading uses ``source_repo``.
     merge_repos: tuple[ModelDeployMergeRepo, ...] = Field(min_length=1)
@@ -151,9 +156,9 @@ class ModelDevDeployReadingOverlay(BaseModel):
     #: Whether a later commit's receipt or running sha stands in for the merge's own, and the bounds of it.
     lineage: ModelLineageRule
     receipts: ModelReceiptSettings
-    #: The deploy source of the reading: the lane's lab pass receipts, or the deploy agent itself.
+    #: The deploy source of the reading: the lane's lab pass receipts, or the dev namespace's running image.
     source_rule: Literal["lab_pass_receipt", "deploy_agent"]
-    #: The deploy-agent settings; the source of the reading when ``source_rule`` is deploy_agent.
+    #: The dev settings; the source of the reading when ``source_rule`` is deploy_agent.
     deploy_agent: ModelDeployAgentSettings
     probe: ModelProbeSettings
     #: Applied only by the drill verb, whose rows are tagged so no operational read counts them.
@@ -181,8 +186,8 @@ class ModelDevDeployReadingOverlay(BaseModel):
                 "probe": [self.probe.health_url, list(self.probe.sha_path)],
                 "source_rule": self.source_rule,
                 "deploy_agent": {
-                    "health_url": self.deploy_agent.health_url,
-                    "queue_url": self.deploy_agent.queue_url,
+                    "namespace": self.deploy_agent.namespace,
+                    "deployment": self.deploy_agent.deployment,
                 },
                 "max_age": self.publish.publish_max_age_seconds,
             },

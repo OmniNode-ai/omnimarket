@@ -87,6 +87,27 @@ def test_the_workflow_writes_only_through_the_github_landing_effect() -> None:
     assert workflow["overlay"]["keys"]["act_enabled"].startswith("false")
 
 
+def test_the_post_decision_github_writes_are_a_step_on_the_github_landing_effect() -> (
+    None
+):
+    """OMN-27675: the step that replaces the script's close, comment, retarget and re-run writes."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "class_writes" in steps
+    step = steps["class_writes"]
+    assert step["node"] == "node_pr_landing_github_effect"
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+    for operation in (
+        "close",
+        "comment",
+        "retarget",
+        "rerun_cancelled_job",
+        "rerun_summary_job",
+        "rerun_check_copy",
+    ):
+        assert f"- name: {operation}\n" in contract, operation
+
+
 def test_to_build_nodes_are_not_built_yet_and_private_nodes_are_not_in_omnimarket() -> (
     None
 ):
@@ -180,6 +201,31 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
     assert all(e.writes_performed == 0 for _, e in publisher.published)
 
 
+QUEUE_STEPS = {
+    "queue_plan": (
+        "node_pr_landing_queue_plan_compute",
+        "onex.cmd.omnimarket.pr-landing-queue-plan-requested.v1",
+    ),
+    "green_requeue": (
+        "node_landing_green_requeue_compute",
+        "onex.cmd.omnimarket.landing-green-requeue-requested.v1",
+    ),
+}
+
+
+def test_queue_steps_replace_the_controller_queue_moves_with_their_own_command_topic() -> (
+    None
+):
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    for step_id, (node, topic) in QUEUE_STEPS.items():
+        assert step_id in steps, f"the workflow has no {step_id} step"
+        assert steps[step_id]["node"] == node
+        assert steps[step_id]["command_topic"] == topic
+        assert topic in (NODES / node / "contract.yaml").read_text(encoding="utf-8")
+    workflow = _workflow()
+    assert "node_landing_green_requeue_compute" not in workflow["private_nodes_to_move"]
+
+
 def test_the_escalation_plan_node_is_the_step_that_replaces_the_controller_escalation_step() -> (
     None
 ):
@@ -194,3 +240,18 @@ def test_the_escalation_plan_node_is_the_step_that_replaces_the_controller_escal
     contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
     assert step["command_topic"] in contract
     assert "escalation_plan" not in {i["id"] for i in _workflow()["to_build"]}
+
+
+def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic() -> (
+    None
+):
+    """OMN-27691: the workflow names the node that keeps the tick state; absent, this fails."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "tick_state" in steps
+    step = steps["tick_state"]
+    assert step["node"] == "node_pr_landing_bus_tick_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-tick-state-requested.v1"
+    )
+    assert "replaces" in step["role"]

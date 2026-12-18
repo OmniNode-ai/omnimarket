@@ -18,6 +18,10 @@ class ModelOverlaySettingSetRequest(BaseModel):
     key: str = Field(min_length=1)
     value: JsonValue
     actor: str = Field(min_length=1)
+    # The revision the caller read its value from (``onex settings get --with-revision``). Set: the write is applied only on
+    # that revision, and a store that has moved past it refuses the set instead of building it again on the newer record,
+    # because the caller's value was computed from the older one (OMN-24028: a lane's set from a stale read dropped 82 roots).
+    expected_revision: int | None = Field(default=None, ge=0)
 
     @field_validator("actor")
     @classmethod

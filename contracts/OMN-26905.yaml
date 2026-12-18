@@ -84,3 +84,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_health_required_local_model.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26905-variant-named-peer-is-the-ruled-model
+  description: A local rung serving the ruled model name plus a hyphen and a variant suffix, a spread peer of the ruled tier, raises no LOCAL_RUNG_WRONG_MODEL finding, with the separator read from the node contract; a rung naming another model, or the ruled name with an empty suffix or no separator, still does. Fails at the merge base (the exact-name compare refuses the variant). It also adds a test that a first local rung that does not answer falls through to the next rung and the receipt names it. Bound to AC1 only as a prerequisite (the local rung ruling tick exits 0 on the variant peer); it finishes none of AC1 to AC4.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py tests/nodes/node_delegation_check_probe_effect/test_fall_through_next_rung_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

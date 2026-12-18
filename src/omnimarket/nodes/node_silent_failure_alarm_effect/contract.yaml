@@ -50,6 +50,9 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.silent-failure-alarm-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.silent-failure-alarm-requested.v1
+  external_trigger: The host timer tick runs the tick module every 300 s on a lab host (the unit is declared in the host installer's contract).
+  host_unit:
+    unit: silent-failure-alarm
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.silent-failure-alarm-requested.v1
