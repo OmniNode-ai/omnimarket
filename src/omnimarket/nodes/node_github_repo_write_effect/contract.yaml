@@ -329,6 +329,9 @@ terminal_event: onex.evt.omnimarket.github-repo-write-completed.v1
 runtime_dispatch:
   # The CLI/skill dispatcher (slice 2, onex scm) is this node's producer.
   command_topic: onex.cmd.omnimarket.github-repo-write-requested.v1
+  on_demand:
+    command: onex scm <verb>
+    owner: OmniNode Platform Team
   # ModelRepoWriteFailed carries terminal_failure_cause, so the runtime's
   # failure-terminal guard (OMN-15468) publishes it on the failure topic.
   terminal_events:

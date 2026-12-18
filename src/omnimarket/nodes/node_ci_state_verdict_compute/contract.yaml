@@ -65,6 +65,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.ci-state-verdict-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.ci-state-verdict-requested.v1
+  on_demand:
+    command: onex node node_ci_state_verdict_compute
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.ci-state-verdict-requested.v1
