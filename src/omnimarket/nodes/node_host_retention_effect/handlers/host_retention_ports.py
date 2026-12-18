@@ -331,6 +331,12 @@ class ProcessUvCache:
         if proc.returncode != 0:
             if _IN_USE.search(proc.stderr):
                 raise UvCacheInUseError(proc.stderr[-200:])
+            # uv stops the whole prune at the first entry it cannot remove (OMN-26097: a lab host's cache held 4,794
+            # entries a root process wrote), so the error names that entry instead of only the cache.
+            if denied := _DENIED.search(proc.stderr):
+                raise PermissionError(
+                    errno.EACCES, "uv cache prune: entry not removable", denied.group(1)
+                )
             raise OSError(proc.stderr[:200])
 
 
@@ -339,6 +345,12 @@ PRUNE_LOCK_WAIT_S = 30
 #: What uv prints when it gave up waiting for the cache lock (uv 0.11 and 0.12).
 _IN_USE = re.compile(
     r"Timeout \(\d+s\) when waiting for lock|Cache is currently in-use"
+)
+
+
+#: What uv prints when one entry of the prune cannot be removed; group 1 is the entry.
+_DENIED = re.compile(
+    r"failed to remove (?:file|directory) `([^`]+)`: Permission denied"
 )
 
 

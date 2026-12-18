@@ -54,10 +54,10 @@ requirements:
   - id: AC11
     statement: 'AC11: both host retention units declare the overlay store snapshot directory as a prepended overlay root, the rendered unit names it first and the bootstrap root second, an override names the whole value, and the unit carries no store secret -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_reads_store_snapshot_first_omn26097.py -q --no-cov -n 0 -p no:randomly; the tests fail at the merge base with KeyError environment_prepend_roots'
 - id: req-omn26097-uv-cache-in-use
-  statement: A uv cache prune that finds the cache in use by another uv process is a kept reading with a bounded lock wait, never a failed pass; any other prune failure stays an error.
+  statement: A uv cache prune that finds the cache in use by another uv process is a kept reading with a bounded lock wait, never a failed pass; any other prune failure stays an error, and a prune stopped by an entry it cannot remove names that entry.
   acceptance:
   - id: AC12
-    statement: 'AC12: the prune passes a lock wait below uv''s 300 s default, an in-use answer raises UvCacheInUseError and the pass keeps the cache with reason store_locked and no error, and another prune failure is still an OSError error -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py -q --no-cov -n 0 -p no:randomly; the tests fail at the merge base with ImportError on UvCacheInUseError'
+    statement: 'AC12: the prune passes a lock wait below uv''s 300 s default, an in-use answer raises UvCacheInUseError and the pass keeps the cache with reason store_locked and no error, a prune stopped by an unremovable entry raises PermissionError naming the entry, and another prune failure is still an OSError error -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py tests/nodes/node_host_retention_effect/test_host_retention_uv_denied_entry_omn26097.py -q --no-cov -n 0 -p no:randomly; the tests fail at the merge base with ImportError on UvCacheInUseError'
 - id: req-omn26097-reader-declared-roots
   statement: The overlay store reader tick reads its own overlay only under a root its unit declares, so a reader clone the resolver ranks first never sets the kept list.
   acceptance:
@@ -167,7 +167,7 @@ dod_evidence:
   - AC12
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py tests/nodes/node_host_retention_effect/test_host_retention_uv_denied_entry_omn26097.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26097-retention-store-integration-proof
   description: The pushed head's host retention unit and uv cache tests ran on a lab host through the bus and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
@@ -175,7 +175,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26097 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_reads_store_snapshot_first_omn26097.py tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py -q --no-cov -n 0 -p no:randomly
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26097 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_reads_store_snapshot_first_omn26097.py tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py tests/nodes/node_host_retention_effect/test_host_retention_uv_denied_entry_omn26097.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26097-ac13
   description: 'AC13: the store reader tick reads its own overlay from declared roots only.'
