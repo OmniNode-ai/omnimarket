@@ -28,6 +28,13 @@ requirements:
   acceptance:
   - id: AC15
     statement: 'AC15: a tenant-overlay run whose BYOK backend the catalogue or models.dev lists at $0, with a stored cost of 0.00 or none, is unpriced in priced_spend and in the shared metering refresh, as migration 103''s savings view leaves it; the same run on a free route is measured $0 -- falsifier: tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py (C1 fails before the fix) and the R5 case of tests/test_omn27474_savings_view_free_routes_real_postgres.py (view 1, refresh 0 before the fix).'
+- id: req-omn27474-r6-cloud-reported-charge-and-run-facts
+  statement: 'Spec r6: a cloud run is priced at the charge its provider reported, and its terminal names the run facts.'
+  acceptance:
+  - id: AC26
+    statement: 'AC26 (G1, pricing decision 2026-12-19): the inference effect carries OpenRouter usage.cost as the response''s provider_reported_cost_usd, and on the tenant_overlay tier a positive reported charge prices the attempt and the terminal ahead of the declared catalogue price; no charge, or a reported 0, leaves pricing unchanged, and a house tier keeps its registry price -- falsifier: tests/unit/delegation/test_omn27474_cloud_reported_charge_and_run_facts.py, red at the merge base.'
+  - id: AC28
+    statement: 'AC28 (G2): the canonical terminal names execution_duration_ms, queue_wait_ms (clamped at 0), backend_id and host from the workflow, and the runs table stores them; a terminal built without workflow state names none -- falsifier: the run-facts cases of the same file, red at the merge base.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -98,4 +105,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/test_omn27474_savings_view_free_routes_real_postgres.py
+    cwd: .
+- id: dod-omn27474-r6-ac26-ac28-charge-run-facts
+  description: 'AC26 and AC28: the reported charge prices a cloud run and the terminal names the run facts (needs the omnibase_core release that declares the fields).'
+  source: manual
+  binds_ac:
+  - AC26
+  - AC28
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/delegation/test_omn27474_cloud_reported_charge_and_run_facts.py
     cwd: .
