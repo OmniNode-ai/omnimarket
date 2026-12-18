@@ -1,0 +1,1 @@
+{"now": "2026-12-16T23:46:00Z", "tick_at": "2026-12-16T23:45:08Z", "controller_tick_at": "2026-12-16T23:45:08Z", "pr_reasons": {"repo#1": "worker_running:queue_rejected", "repo#2": "gated:worker_gate:head_cap", "repo#3": "goal_paused"}, "leases": {"repo#1": "lease-a"}}

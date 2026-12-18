@@ -39,3 +39,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_landing_pr_owner_verdict_compute -k stale_tick -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27723-integration-proof"
+    description: "Integration proof: the node runs through onex run-node on a recorded-shape tick and prints one owner cell and one action cell per PR."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run onex run-node node_landing_pr_owner_verdict_compute --input tests/fixtures/landing_pr_owner_verdict_tick.json"
+        cwd: "."
