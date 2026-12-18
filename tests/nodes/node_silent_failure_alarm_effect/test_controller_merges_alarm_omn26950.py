@@ -12,8 +12,10 @@ is deferred fires and names the newest deferral; a merge in the hour is the know
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -69,9 +71,7 @@ def _options(tmp_path: Path) -> ModelSilentFailureAlarmOptions:
 
 def _decisions(
     options: ModelSilentFailureAlarmOptions,
-    rows: list[tuple[int, str, str]]
-    | list[tuple[int, str, str, str]]
-    | list[tuple[int, str, str, str, dict[str, object]]],
+    rows: Sequence[tuple[Any, ...]],
 ) -> None:
     """(minutes before now, outcome, detail[, subject[, extra row fields]]) as kind=merge rows of the controller's decisions.jsonl."""
     body = "".join(
@@ -82,7 +82,7 @@ def _decisions(
                 "subject": row[3] if len(row) > 3 else "omnimarket#1",
                 "outcome": row[1],
                 "detail": row[2],
-                **(row[4] if len(row) > 4 else {}),  # type: ignore[misc]
+                **(row[4] if len(row) > 4 else {}),
             }
         )
         + "\n"
