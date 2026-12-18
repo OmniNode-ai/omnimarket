@@ -16,6 +16,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
+from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.cloud.transport_cloud_delegation import CloudDelegationThrottledError
 from tests.cloud.test_receipt_throttle_omn27696 import (
@@ -24,6 +25,7 @@ from tests.cloud.test_receipt_throttle_omn27696 import (
     _FakeClock,
     _receipt_body,
 )
+from tests.unit.cloud.test_transport_cloud_delegation import _status_body
 
 pytestmark = pytest.mark.unit
 
@@ -108,3 +110,65 @@ def test_receipt_after_terminal_budget_spent_with_none_left_states_one_refusal()
 
     assert "1 receipt reads were refused" in str(excinfo.value)
     assert "0 waited out" in str(excinfo.value)
+
+
+def test_receipt_after_terminal_budget_is_what_the_poll_left() -> None:
+    """With no explicit budget the receipt read draws on the poll's deadline."""
+    clock = _FakeClock()
+    answers = iter(
+        [httpx.Response(200, json=_status_body("completed"))]
+        + [httpx.Response(429, json={"detail": "x"}) for _ in range(20)]
+    )
+    client = _client(lambda _request: next(answers))
+    client.poll_until_terminal(
+        _WORKFLOW_ID,
+        deadline_seconds=40.0,
+        sleep_fn=clock.sleep,
+        monotonic_fn=clock.monotonic,
+        jitter_fn=lambda: 0.0,
+    )
+    with pytest.raises(CloudDelegationThrottledError):
+        client.receipt(
+            _WORKFLOW_ID,
+            runner_identity="my-laptop",
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+            jitter_fn=lambda: 0.0,
+        )
+
+    assert sum(clock.slept) <= 40.0
+
+
+def test_a_429_on_submit_is_surfaced_immediately_while_the_receipt_wait_is_counted() -> (
+    None
+):
+    """Submit is never retried; the receipt wait that follows it states its count."""
+    submits: list[str] = []
+
+    def refuse_submit(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/workflows/contracts":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        submits.append(request.url.path)
+        return httpx.Response(429, json={"detail": "plan quota exhausted"})
+
+    with pytest.raises(ModelOnexError) as submit_excinfo:
+        _client(refuse_submit).submit(
+            prompt="p", task_type="summarization", max_tokens=None
+        )
+    receipt_calls: list[str] = []
+    clock = _FakeClock()
+    with pytest.raises(CloudDelegationThrottledError) as receipt_excinfo:
+        _client(_always_throttled(receipt_calls)).receipt(
+            _WORKFLOW_ID,
+            runner_identity="my-laptop",
+            budget_seconds=5.0,
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+            jitter_fn=lambda: 0.0,
+        )
+
+    assert submit_excinfo.value.error_code == EnumCoreErrorCode.QUOTA_EXCEEDED
+    assert len(submits) == 1
+    assert f"{len(receipt_calls)} receipt reads were refused" in str(
+        receipt_excinfo.value
+    )

@@ -85,7 +85,6 @@ import getpass
 import json
 import socket
 import sys
-import time
 import uuid
 from pathlib import Path
 from typing import Any, Final
@@ -670,7 +669,6 @@ def cloud_delegate(
         budget_seconds = timeout
         budget_source = None
 
-    started_at = time.monotonic()
     try:
         with transport_factory(
             base_url=resolved_base_url,
@@ -690,13 +688,7 @@ def cloud_delegate(
                 interval_seconds=poll_interval,
                 max_interval_seconds=max_poll_interval,
             )
-            receipt = client.receipt(
-                workflow_id,
-                runner_identity=identity,
-                budget_seconds=max(
-                    0.0, budget_seconds - (time.monotonic() - started_at)
-                ),
-            )
+            receipt = client.receipt(workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
         raise _fail(_refusal_line(exc, onex_home)) from exc
 

@@ -71,3 +71,27 @@ def next_throttle_pause(
         retry_after_seconds=retry_after_seconds, base=base, jitter_fn=jitter_fn
     )
     return base, wait
+
+
+def poll_throttle_note(throttled_polls: int) -> str:
+    """The sentence a spent poll budget adds when the gateway refused polls."""
+    if throttled_polls <= 0:
+        return ""
+    return (
+        f" {throttled_polls} poll(s) were refused by the gateway's rate "
+        f"limit and waited out, which is back-pressure on the polling, not "
+        f"a failure of the delegation."
+    )
+
+
+def receipt_refusal_note(refused: int, budget_seconds: float) -> str:
+    """The sentence a spent receipt budget adds (OMN-27740).
+
+    Every refusal but the last was waited out; the last is the one that found
+    no budget left to wait in.
+    """
+    return (
+        f"After the delegation finished, {refused} receipt reads were refused "
+        f"and {refused - 1} waited out within the {budget_seconds:g}s left of "
+        f"its budget."
+    )

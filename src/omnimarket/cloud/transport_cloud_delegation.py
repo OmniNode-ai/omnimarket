@@ -86,6 +86,8 @@ from omnimarket.cloud.model_cloud_delegation import (
 from omnimarket.models.throttle_backoff import (
     DEFAULT_RECEIPT_BUDGET_SECONDS,
     next_throttle_pause,
+    poll_throttle_note,
+    receipt_refusal_note,
 )
 
 __all__ = [
@@ -187,6 +189,7 @@ class TransportCloudDelegation:
             else httpx.Client(timeout=timeout_seconds)  # no-contract-check: the seam
         )
         self._owns_client = http_client is None
+        self._poll_deadline_at: float | None = None
         # OMN-18294. The gateway's declared ``prompt`` ceiling, learned over
         # the wire. Two fields rather than one because ``None`` is a real
         # answer ("this gateway does not advertise it") that must be cached
@@ -379,6 +382,7 @@ class TransportCloudDelegation:
                 are different facts and the message must not merge them.
         """
         started_at = monotonic_fn()
+        self._poll_deadline_at = started_at + deadline_seconds
         last: ModelCloudDelegationStatus | None = None
         interval = interval_seconds
         throttle_base: float | None = None
@@ -410,13 +414,7 @@ class TransportCloudDelegation:
             sleep_fn(min(wait, remaining))
 
         observed = last.status if last is not None else "unknown"
-        throttle_note = (
-            f" {throttled_polls} poll(s) were refused by the gateway's rate "
-            f"limit and waited out, which is back-pressure on the polling, not "
-            f"a failure of the delegation."
-            if throttled_polls > 0
-            else ""
-        )
+        throttle_note = poll_throttle_note(throttled_polls)
         # A budget the caller chose and the platform's own declared bound are
         # different facts about the same elapsed time, and the customer's next
         # move differs: the first says wait longer, the second says the runtime
@@ -441,7 +439,7 @@ class TransportCloudDelegation:
         workflow_id: str,
         *,
         runner_identity: str,
-        budget_seconds: float = DEFAULT_RECEIPT_BUDGET_SECONDS,
+        budget_seconds: float | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         monotonic_fn: Callable[[], float] = time.monotonic,
         jitter_fn: Callable[[], float] = random.random,
@@ -452,11 +450,16 @@ class TransportCloudDelegation:
         receipt's ``verifier`` field. A 429 is back-pressure, as on the status
         poll (OMN-27696): wait ``Retry-After`` or the jittered backoff and ask
         again, within ``budget_seconds``; past it the throttled error is raised.
+        Unset, the budget is what the status poll left of its own deadline
+        (OMN-27740), or one gateway window when no poll ran.
         """
         started_at = monotonic_fn()
+        if budget_seconds is None:
+            budget_seconds = DEFAULT_RECEIPT_BUDGET_SECONDS
+            if self._poll_deadline_at is not None:
+                budget_seconds = max(0.0, self._poll_deadline_at - started_at)
         base: float | None = None
         refused = 0
-        waited = 0
         while True:
             response = self._request(
                 "GET",
@@ -474,9 +477,8 @@ class TransportCloudDelegation:
                 remaining = budget_seconds - (monotonic_fn() - started_at)
                 if remaining <= 0.0:
                     raise CloudDelegationThrottledError(
-                        f"{throttled.message} After the delegation finished, {refused} "
-                        f"receipt reads were refused and {waited} waited out "
-                        f"within the {budget_seconds:g}s left of its budget.",
+                        f"{throttled.message} "
+                        f"{receipt_refusal_note(refused, budget_seconds)}",
                         retry_after_seconds=throttled.retry_after_seconds,
                     ) from throttled
                 base, wait = next_throttle_pause(
@@ -487,7 +489,6 @@ class TransportCloudDelegation:
                     jitter_fn=jitter_fn,
                 )
                 sleep_fn(min(wait, remaining))
-                waited += 1
                 continue
             return ModelCloudDelegationReceipt.model_validate(self._json(response))
 

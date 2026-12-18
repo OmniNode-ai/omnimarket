@@ -209,14 +209,9 @@ class _FakeTransport:
         )
 
     def receipt(
-        self,
-        workflow_id: str,
-        *,
-        runner_identity: str,
-        budget_seconds: float | None = None,
+        self, workflow_id: str, *, runner_identity: str
     ) -> ModelCloudDelegationReceipt:
         self.runner_identity = runner_identity
-        self.receipt_budget_seconds = budget_seconds
         # Recorded because the workflow id is interpolated into the gateway URL
         # path by the real transport; the value that arrives here IS the path
         # segment, so normalisation has to be asserted on it, not inferred.
@@ -1460,30 +1455,3 @@ def test_cloud_autotype_ac43_local_record(tmp_path: Path, resolution: str) -> No
         "review",
         "document",
     }
-
-def test_delegate_bounds_the_receipt_read_by_the_remaining_budget(
-    tmp_path: Path,
-) -> None:
-    """OMN-27740: the receipt's 429 wait draws on what the poll left of --timeout."""
-    home = _logged_in(tmp_path)
-    factory, made = _factory()
-
-    result = CliRunner().invoke(
-        cloud_group,
-        [
-            "delegate",
-            "Summarize what a delegation receipt proves.",
-            "--task-type",
-            "summarization",
-            "--timeout",
-            "90",
-            "--output-dir",
-            str(tmp_path / "runs"),
-            "--onex-home",
-            str(home),
-        ],
-        obj={"transport_factory": factory},
-    )
-
-    assert result.exit_code == 0, result.output
-    assert 0.0 < made[0].receipt_budget_seconds <= 90.0
