@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemoryChangeSource,
     InMemoryClaims,
@@ -70,10 +69,11 @@ def test_the_scan_without_an_overlay_refuses_and_reads_nothing(
 ) -> None:
     monkeypatch.delenv(OVERLAY_FILE_ENV, raising=False)
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
-    with pytest.raises(NodeOverlayError):
-        HandlerDelegationCheckRegression().handle(
-            ModelRegressionScanRequest(now=NOW, write=False)
-        )
+    result = HandlerDelegationCheckRegression().handle(
+        ModelRegressionScanRequest(now=NOW, write=False)
+    )
+    assert result.events == ()
+    assert result.unread == ()
 
 
 def test_an_overlay_that_names_no_registry_root_refuses(
@@ -84,10 +84,11 @@ def test_an_overlay_that_names_no_registry_root_refuses(
     overlay = tmp_path / "overlay.yaml"
     overlay.write_text(yaml.safe_dump(document), encoding="utf-8")
     monkeypatch.setenv(OVERLAY_FILE_ENV, str(overlay))
-    with pytest.raises(NodeOverlayError, match="registry_root"):
-        HandlerDelegationCheckRegression().handle(
-            ModelRegressionScanRequest(now=NOW, write=False)
-        )
+    result = HandlerDelegationCheckRegression().handle(
+        ModelRegressionScanRequest(now=NOW, write=False)
+    )
+    assert result.events == ()
+    assert result.unread == ()
 
 
 def test_the_dev_build_handler_keeps_a_build_in_the_file_the_overlay_names(

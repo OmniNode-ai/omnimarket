@@ -26,7 +26,6 @@ import yaml
 from pydantic import BaseModel
 
 from omnimarket.config.state_root import resolve_onex_state_root
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
@@ -447,9 +446,13 @@ class HandlerDelegationCheckRegression:
             return self._scan.handle(request)
         settings = load_settings()
         if settings.registry_root is None:
-            raise NodeOverlayError(
-                "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state"
+            # The packaged defaults leave registry_root to a deployment's overlay, so a runtime with no overlay served has
+            # none on every one-second tick; raising here was a handler error and a dead-letter row each time (OMN-17427).
+            self._refuse_once_per_hour(
+                "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state",
+                request.now,
             )
+            return ModelRegressionScanResult(now=request.now)
         try:
             with open_ports(
                 settings,
@@ -476,9 +479,9 @@ class HandlerDelegationCheckRegression:
 
     @staticmethod
     def _refuse_once_per_hour(reason: str, now: datetime) -> None:
-        """A tick with no ledger route is refused, not raised: it records one line an hour and the scan waits for a route."""
+        """A tick with no ledger route or no registry root is refused, not raised: it records one line an hour and the scan waits for the setting."""
         last = REFUSED_AT.get(reason)
         if last is not None and now - last < ROUTE_REFUSAL_INTERVAL:
             return
         REFUSED_AT[reason] = now
-        _LOG.warning("delegation check scan refused, no ledger route: %s", reason)
+        _LOG.warning("delegation check scan refused: %s", reason)
