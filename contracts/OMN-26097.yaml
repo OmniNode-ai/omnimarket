@@ -9,6 +9,7 @@ is_seam_ticket: false
 delivers:
 - AC11
 - AC12
+- AC13
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -57,6 +58,11 @@ requirements:
   acceptance:
   - id: AC12
     statement: 'AC12: the prune passes a lock wait below uv''s 300 s default, an in-use answer raises UvCacheInUseError and the pass keeps the cache with reason store_locked and no error, and another prune failure is still an OSError error -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py -q --no-cov -n 0 -p no:randomly; the tests fail at the merge base with ImportError on UvCacheInUseError'
+- id: req-omn26097-reader-declared-roots
+  statement: The overlay store reader tick reads its own overlay only under a root its unit declares, so a reader clone the resolver ranks first never sets the kept list.
+  acceptance:
+  - id: AC13
+    statement: 'AC13: the tick loads its overlay with declared_only, a reader clone beside the registry root never outranks the declared root, and without the bound the clone copy wins -- falsifier: uv run --frozen pytest tests/unit/nodes/node_overlay_store/test_tick_reads_declared_reader_overlay_omn26097.py -q --no-cov -n 0 -p no:randomly; the first test fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: The pytest temp root and pass budget tests pass at the pushed head.
@@ -170,4 +176,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26097 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_reads_store_snapshot_first_omn26097.py tests/nodes/node_host_retention_effect/test_host_retention_uv_in_use_omn26097.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26097-ac13
+  description: 'AC13: the store reader tick reads its own overlay from declared roots only.'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_store/test_tick_reads_declared_reader_overlay_omn26097.py -q --no-cov -n 0 -p no:randomly
     cwd: .
