@@ -5,7 +5,9 @@
 Shape of HandlerBusLoginExposureScheduled: handle takes the runtime tick. A tick inside the settings' interval returns
 nothing; the tick that is due reads the registry tags and the running images through the ports, asks the shared
 rollout decision, applies the one roll it returns, checks sign-in and answer, rolls back when the check fails, and
-writes one STATUS row (from-tag, to-tag, verdict). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
+writes one STATUS row (from-tag, to-tag, verdict). A roll that leaves a workload on another tag (a Deployment the overlay
+does not carry) is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
+change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 """
 
@@ -61,6 +63,7 @@ class HandlerLabRolloutScheduled:
         )
         self._clock = clock
         self._noted = False
+        self._held: ModelRoll | None = None
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -137,6 +140,16 @@ class HandlerLabRolloutScheduled:
             )
         )
         roll = decision.roll
+        held = self._read_hold(ports)
+        if held is not None and roll != held:
+            self._write_hold(ports, None)
+        if roll is not None and roll == held:
+            return self._event(
+                request,
+                "failed",
+                f"no roll; {roll.from_tag} -> {roll.to_tag} was applied and left workloads on {roll.from_tag}"
+                " outside the overlay",
+            )
         if roll is None:
             if decision.alarms:
                 return self._event(
@@ -176,6 +189,18 @@ class HandlerLabRolloutScheduled:
                 f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok}",
             )
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
+        if self._left_behind(overlay, roll, tags, now):
+            self._write_hold(ports, roll)
+            detail = (
+                f"{detail}; workloads still run {roll.from_tag}, outside the overlay,"
+                " so the roll is not applied again"
+            )
+            wrote = self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail)
+            return self._event(
+                request,
+                "failed",
+                detail if wrote else f"{detail}; no STATUS row written",
+            )
         try:
             ports.status.write(
                 self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail)
@@ -187,6 +212,70 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    def _read_hold(self, ports: LabRolloutPorts) -> ModelRoll | None:
+        """The held roll: the port's when a run keeps one between processes, else this handler's own."""
+        if ports.hold is None:
+            return self._held
+        try:
+            return ports.hold.read()
+        except Exception:
+            return None
+
+    def _write_hold(self, ports: LabRolloutPorts, roll: ModelRoll | None) -> None:
+        if ports.hold is None:
+            self._held = roll
+            return
+        try:
+            ports.hold.write(roll)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the held roll could not be kept; the next run may apply it again",
+                NODE_NAME,
+            )
+
+    def _left_behind(
+        self,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        tags: tuple[str, ...],
+        now: datetime,
+    ) -> bool:
+        """True when the namespace, read again after the apply, still asks for the very roll just applied.
+
+        A workload the overlay does not carry keeps the oldest tag, so the decision returns the same roll on every
+        tick. A workload that moved to its own repository's newest tag changes the roll's from-tag, so it is not this.
+        An unreadable namespace is not a finding.
+        """
+        assert self._ports is not None
+        try:
+            images = self._ports.workloads.read_images(overlay.namespace)
+        except Exception:
+            return False
+        again = decide_lab_rollout(
+            ModelLabRolloutDecisionRequest(
+                registry_tags=tags,
+                workload_images=images,
+                now=now,
+                namespace=overlay.namespace,
+                max_age_hours=overlay.max_age_hours,
+            )
+        )
+        return again.roll == roll
+
+    def _write_row(
+        self,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        verdict: EnumRolloutVerdict,
+        detail: str,
+    ) -> bool:
+        assert self._ports is not None
+        try:
+            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+        except Exception:
+            return False
+        return True
 
     @staticmethod
     def _named(exc: Exception) -> str:
