@@ -48,6 +48,11 @@ _CITES = re.compile(
 _COVERED = re.compile(
     r"open pull request ([\w.-]+#\d+) \([^)]*\) already covers this change by ticket"
 )
+# A title may hold parentheses two deep; a plain ``[^)]*`` would stop inside it.
+_SITE_OVERLAP = re.compile(
+    r"open pull request ([\w.-]+#\d+) \((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    r" already changes this brief's declared site"
+)
 _RETIRED_HEAD = re.compile(
     r"([\w.-]+#\d+) is at head [0-9a-f]+ where its newest TERMINAL .{0,80}outcome=blocked"
 )
@@ -104,6 +109,9 @@ def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
             brief = re.sub(rf"\ncites-pr={re.escape(covering)}(?!\d)", "", brief)
             brief += f"\ncontinues-pr={covering}"
             pr = covering
+    for sited in dict.fromkeys(_SITE_OVERLAP.findall(refusal)):
+        if not re.search(rf"-pr={re.escape(sited)}(?!\d)", brief):
+            brief += f"\ncites-pr={sited}"
     for retired in dict.fromkeys(_RETIRED_HEAD.findall(refusal)):
         if f"supersedes-pr={retired}" not in brief:
             brief = re.sub(rf"\ncontinues-pr={re.escape(retired)}(?!\d)", "", brief)
