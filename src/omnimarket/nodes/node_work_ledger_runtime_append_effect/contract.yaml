@@ -61,7 +61,7 @@ event_bus:
 # from outside any contract, so both edges are declared here instead of left to a phantom orphan.
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.work-ledger-runtime-append.v1
-    producer: "the lane ledger writers (onex-ledger and the handoff nodes), which publish the append command directly -- not a node contract"
+    producer: "the lane ledger CLI, onex work-ledger-runtime append (src/omnimarket/handlers/work_ledger_runtime/work_ledger_runtime_cli.py), which publishes the append command directly -- not a node contract"
 externally_consumed_topics:
   - onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
   - onex.evt.omnimarket.work-ledger-runtime-append-failed.v1

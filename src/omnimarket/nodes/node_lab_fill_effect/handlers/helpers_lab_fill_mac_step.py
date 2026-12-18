@@ -17,16 +17,16 @@ from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
+from omnimarket.models.lab_fill_mac_step import (
+    ModelLabFillMacStepRequest,
+    ModelLabFillMacStepResult,
+)
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
 
-from ..models.model_lab_fill_mac_step import (
-    ModelLabFillMacStepRequest,
-    ModelLabFillMacStepResult,
-)
 from ..protocols import ProtocolLabFillClock, ProtocolLabFillStatusAppender
 from .helpers_lab_fill_effect import (
     FIELD,
@@ -120,6 +120,8 @@ def record_mac_step(
         cells.append(
             "terms=" + ",".join(_cell(t).replace(",", ";") for t in request.terms)
         )
+    if request.command:
+        cells.append(f"command={_cell(request.command)}")
     cells += [f"brief-sha={sha}", step_text(request.brief)]
     plain = f"{iso_utc(clock.now_epoch_s())} | " + " | ".join(cells)
     message = ModelWorkLedgerAppendRequest(

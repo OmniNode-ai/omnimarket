@@ -75,6 +75,8 @@ CREATE TABLE {_SCHEMA}.delegation_events (
     data_source TEXT NOT NULL DEFAULT 'real',
     terminal_failure_cause TEXT,
     cost_tier_name TEXT NOT NULL DEFAULT '',
+    -- OMN-27474: node_projection_delegation 0018 adds it; the refresh reads it.
+    cost_tier_type TEXT NOT NULL DEFAULT '',
     cost_measurement_source TEXT NOT NULL DEFAULT ''
 );
 -- OMN-26444: the refresh refills the manifest's priced models first, as

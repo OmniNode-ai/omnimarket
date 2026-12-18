@@ -40,6 +40,7 @@ class _Row:
     terms: tuple[str, ...]
     brief_sha: str
     text: str
+    command: str = ""
 
 
 def _field(cells: list[str], key: str) -> str:
@@ -63,6 +64,7 @@ def _step_row(cells: list[str]) -> _Row | None:
         terms=tuple(t for t in _field(cells, "terms").split(",") if t),
         brief_sha=_field(cells, "brief-sha"),
         text="" if _FIELD.match(last) else last,
+        command=_field(cells, "command"),
     )
 
 
@@ -140,6 +142,7 @@ class HandlerMacStep:
                 age_s=age,
                 stale=age >= request.stale_after_s,
                 lane_brief=_lane_brief(row),
+                command=row.command,
             )
             for row in open_rows[: request.limit]
             for age in (_age_s(request.now, row.written_at),)

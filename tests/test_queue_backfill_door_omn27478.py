@@ -31,7 +31,11 @@ READ_AT = "2026-12-17T14:56:59Z"
 FIX_SITE = "omnimarket@dev:src/omnimarket/nodes/node_queue_backfill_compute/handlers/handler_queue_backfill.py"
 CRITERIA = ["AC1: the line carries a read-at stamp", "AC2: the line names its site"]
 DOOR_MODULE = "omni/nodes/node_dispatch_brief_shape_compute/handlers/handler_dispatch_brief_shape.py"
-DOOR_REFUSALS = ("REFUSED READ-AT", "REFUSED SITE-UNDECLARED")
+DOOR_REFUSALS = (
+    "REFUSED READ-AT",
+    "REFUSED SITE-UNDECLARED",
+    "REFUSED CRITERIA-FIT",
+)
 
 
 def tracker_row(tid: str, **ticket_kw: Any) -> dict[str, Any]:
@@ -71,7 +75,7 @@ def test_tracker_row_with_a_site_yields_one_seven_column_line() -> None:
     assert f"fix-site: {FIX_SITE}" in brief
     assert "ticket-criteria: OMN-5001" in brief
     start = brief.index("ticket-criteria: OMN-5001")
-    assert brief[start + 1 :] == [f"> {c}" for c in CRITERIA]
+    assert brief[start + 1 :] == [f"> {c}" for c in CRITERIA] + ["proves: AC1, AC2"]
     assert "\n" not in result.lines[0].tsv
 
 
