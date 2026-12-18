@@ -50,6 +50,9 @@ from omnimarket.nodes.node_lane_result_sweep_effect.overlay import (
 from omnimarket.nodes.node_lane_result_sweep_effect.receipts import (
     ProtocolLaneRunReceipts,
 )
+from omnimarket.nodes.node_lane_result_sweep_effect.silence_close import (
+    close_silent_claims,
+)
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     stamp_text,
 )
@@ -442,6 +445,20 @@ class HandlerLaneResultSweep:
                 rows_written=tuple(written),
                 failure=closed,
             )
+        silence = close_silent_claims(
+            self._overlay, self._ledger, self._appender, now, write=command.write
+        )
+        if silence.error:
+            return ModelLaneResultSweepResult(
+                correlation_id=command.correlation_id,
+                status="failed",
+                rows_written=(
+                    *written,
+                    *(r for _, r in closed),
+                    *(r for _, r in silence.closed),
+                ),
+                failure=silence.error,
+            )
         reasons = tuple(f"{v.state.value}:{v.lane}" for v in verdicts if v.state.fails)
         self._last_verdicts = tuple(verdicts)
         result = ModelLaneResultSweepResult(
@@ -457,10 +474,18 @@ class HandlerLaneResultSweep:
             triage_over=triage_over,
             would_close=would_close,
             closed=tuple(c for c, _ in closed),
+            silence_closed=tuple(c for c, _ in silence.closed),
+            silence_remaining=silence.remaining,
         )
-        if closed:
+        if closed or silence.closed:
             result = result.model_copy(
-                update={"rows_written": (*result.rows_written, *(r for _, r in closed))}
+                update={
+                    "rows_written": (
+                        *result.rows_written,
+                        *(r for _, r in closed),
+                        *(r for _, r in silence.closed),
+                    )
+                }
             )
         return self._write_reading(command, result, now) if command.write else result
 

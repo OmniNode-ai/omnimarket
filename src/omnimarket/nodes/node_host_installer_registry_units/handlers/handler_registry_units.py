@@ -236,8 +236,8 @@ def run_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(argv, 127, "", str(exc))
 
 
-# launchd's ProcessType of a tick unit that declares none: Background throttles its CPU and disk reads.
-DEFAULT_PROCESS_TYPE = "Background"
+# launchd's ProcessType of a tick unit that declares none: Standard; Background (opt-in) clamps CPU and disk.
+DEFAULT_PROCESS_TYPE = "Standard"
 PROCESS_TYPES = frozenset({"Background", "Standard", "Adaptive", "Interactive"})
 # launchd has no run limit for a StartInterval job, so a hung run holds the job and no tick follows (the overlay store
 # refresh hung 40 minutes at 0% CPU on 2026-11-06 and the alarm opened a missed-interval episode). A unit that declares
@@ -1988,7 +1988,7 @@ class HandlerRegistryUnits:
                             *arguments,
                         ],
                         "WorkingDirectory": request.registry_root,
-                        "ProcessType": "Background",
+                        "ProcessType": unit.get("process_type") or DEFAULT_PROCESS_TYPE,
                         "StartInterval": schedule["start_interval"],
                         "RunAtLoad": schedule["run_at_load"],
                         "EnvironmentVariables": {
