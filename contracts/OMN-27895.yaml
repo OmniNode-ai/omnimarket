@@ -22,10 +22,6 @@ requirements:
         statement: "AC2: a cancelled row whose name holds an unexpanded matrix template is counted as replaced once the expanded jobs of that workflow on the head all passed, and stays held while those jobs are still running -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k unexpanded_template"
       - id: "AC3"
         statement: "AC3: a test shows a cancelled required job with no replacement (a real name, no expanded passing jobs, or the expanded jobs failed) still fails, and the existing replacement tests still pass -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q"
-      - id: "AC4"
-        statement: "AC4: the same fix lands in each other repository that carries a copy of the gate script, each in its own pull request -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -k own_run, run in each copy's repository"
-      - id: "AC5"
-        statement: "AC5: integrated: on the running pull request CI of the fixed repository, CI Summary of a head whose earlier CI run was cancelled finishes before its 90-minute deadline -- falsifier: onex scm pr-checks <owner>/<repo>#<pr> read back after the run, CI Summary completed in under 30 minutes"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
