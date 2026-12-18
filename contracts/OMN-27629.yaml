@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27629"
 title: "onex 0.0.5 talks to dev, staging and prod, each with its own sign-in, and runs cloud work from the CLI and TUI"
-summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) and AC13 are not claimed here; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.6 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.6 version."
+summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) and AC13 are not claimed here; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.7 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.7 version."
 delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12", "AC15", "AC16", "AC39", "AC40", "AC41", "AC42", "AC43", "AC44"]
 is_seam_ticket: false
 interface_change: true
@@ -39,7 +39,7 @@ requirements:
       - id: "AC43"
         statement: "AC43: the cloud run's run.json keeps task_type_resolution next to task_type, and an older run.json without it is still listed -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_ac43 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC44"
-        statement: "AC44: the onex package is 0.0.6 in pyproject.toml, onex_docs.json and tui_design.yaml, with a 0.0.6 changelog entry and the 0.0.5 entry as released -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+        statement: "AC44: the onex package is 0.0.7 in pyproject.toml, onex_docs.json and tui_design.yaml, with a 0.0.7 changelog entry and the 0.0.6 and 0.0.5 entries as released -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
 evidence_requirements:
   - kind: "tests"
     description: "The onex environment, sign-in and cloud tests pass."

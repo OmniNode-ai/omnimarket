@@ -58,7 +58,7 @@ def _with_split(**update: Any) -> ModelCloudDelegationReceipt:
         "status": "completed",
         "submitted_at": "2026-08-29T15:00:00Z",
         "completed_at": "2026-08-29T15:00:08Z",
-        "terminal_model_used": "gemini-2.5-flash-lite",
+        "terminal_model_used": "receipt-model-under-test",
         "terminal_total_tokens": 99,
         "terminal_latency_ms": 1083,
         "result_content": "A delegation receipt proves what ran.",

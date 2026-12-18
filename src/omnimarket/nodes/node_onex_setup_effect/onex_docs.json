@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.6",
+  "onex_version": "0.0.7",
   "commands": [
     {
       "name": "/config",
@@ -400,7 +400,7 @@
   ],
   "changelog": [
     {
-      "version": "0.0.6",
+      "version": "0.0.7",
       "summary": "Ten providers everywhere, a sign-in that lasts, and the cloud picks the task type.",
       "changes": [
         "The onex CLI and the onex TUI offer the same ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible.",
@@ -411,6 +411,13 @@
         "Signed out, the welcome line says local work runs and that signing in adds the cloud.",
         "Cloud work no longer needs a task type: onex picks one from your prompt, the same way local work does, and says which it picked.",
         "A cloud run from the onex CLI or the onex TUI also shows on your local onex dashboard Runs page, with its tokens and cost."
+      ]
+    },
+    {
+      "version": "0.0.6",
+      "summary": "pip and pipx install the newest onex.",
+      "changes": [
+        "pip install omninode-onex and pipx install omninode-onex now install the newest onex instead of the release before it."
       ]
     },
     {

@@ -1,4 +1,4 @@
-"""OMN-27629 (onex 0.0.6): every onex command omnimarket owns prints its --help as plain text.
+"""OMN-27629 (onex 0.0.7): every onex command omnimarket owns prints its --help as plain text.
 
 click prints a docstring as written, so reST markup such as ``local`` showed its backticks in
 `onex models add --help` and eight other commands a customer's onex has. Commands that omnibase_core or
