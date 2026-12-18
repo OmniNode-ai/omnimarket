@@ -144,3 +144,11 @@ def test_refusal_takes_no_slot(tmp_path: Path) -> None:
     assert "job-003" in call
     refused = [r for r in rows if "| STATUS |" in r and "no_terminal" in r]
     assert len(refused) == 3
+
+
+def test_no_umbrella_ticket_reaches_lane_runner(tmp_path: Path) -> None:
+    options, calls = _unmapped(tmp_path, 3)
+    _tick(options, FakeIntake())
+    started = [_ticket_of(c) for c in _wait_for(calls, 3)]
+    assert len(started) == 3
+    assert not set(started) & set(UMBRELLAS)
