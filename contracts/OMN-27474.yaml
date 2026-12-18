@@ -60,13 +60,13 @@ dod_evidence:
     check_value: uv run pytest -q tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py tests/unit/projection/test_free_and_local_run_savings_recompute_omn27474.py
     cwd: .
 - id: dod-omn27474-ac7-dashboard-start-refresh
-  description: 'AC7: onex dashboard folds every day of the stored metering summary with the current rule when it starts, so an upgraded store serves its free and local runs as measured $0 without waiting for a new run; a read-only store is left unchanged and its stored summary served.'
+  description: 'AC7: onex dashboard folds every day of the stored metering summary with the current rule when it starts, so an upgraded store serves its free and local runs as measured $0 without waiting for a new run; a read-only store is left unchanged and its stored summary served. The same run checks that the local Done gate proof dod-omn27474-integration-proof-lab names a resolvable command (it starts with env).'
   source: manual
   binds_ac:
   - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run pytest -q tests/nodes/node_projection_metering_summary/test_dashboard_start_refreshes_metering_omn27474.py
+    check_value: uv run pytest -q tests/nodes/node_projection_metering_summary/test_dashboard_start_refreshes_metering_omn27474.py tests/ci/test_omn27474_integration_proof_command.py
     cwd: .
 - id: dod-omn27474-integration-proof-lab
   description: On a lab host, at the pushed head, the dashboard serve handler starts over a store written before this change and serves its free and local runs as measured $0 with no manual refresh, and the per-run saving of each free and local run is recomputed once. Hosted CI holds no lab bus, so only the local Done gate runs this check; the Chrome reading of the same path over a 209-run store is in the PR body.
@@ -75,13 +75,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27474 --kind test -- uv run --frozen pytest tests/nodes/node_projection_metering_summary/test_dashboard_start_refreshes_metering_omn27474.py tests/unit/projection/test_free_and_local_run_savings_recompute_omn27474.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
-- id: dod-omn27474-ac7-proof-command-resolves
-  description: 'AC7: the local Done gate proof dod-omn27474-integration-proof-lab, which runs the dashboard start refresh and the per-run saving recompute on a lab host, names a resolvable command: it starts with env, so the hosted ticket contract check does not refuse a bare onex as prose. The test fails on the bare onex spelling.'
-  source: manual
-  binds_ac:
-  - AC7
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest -q tests/ci/test_omn27474_integration_proof_command.py
     cwd: .
