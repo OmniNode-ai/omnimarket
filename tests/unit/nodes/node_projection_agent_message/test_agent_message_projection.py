@@ -242,9 +242,15 @@ def _board_db() -> sqlite3.Connection:
         Path(__file__).resolve().parents[4]
         / "src/omnimarket/nodes/node_projection_agent_message/migrations"
     )
-    text = re.sub(
-        r"--[^\n]*", "", (node / "0000_create_agent_messages.sql").read_text()
+    raw = (node / "0000_create_agent_messages.sql").read_text()
+    # The vendored reconciliation block holds Postgres-only DO and ALTER statements.
+    raw = re.sub(
+        r"-- ---- BEGIN OMN-15376 shape reconciliation.*?-- ---- END OMN-15376 shape reconciliation[^\n]*",
+        "",
+        raw,
+        flags=re.DOTALL,
     )
+    text = re.sub(r"--[^\n]*", "", raw)
     text = (
         text.replace("public.", "")
         .replace("CREATE OR REPLACE VIEW", "CREATE VIEW")

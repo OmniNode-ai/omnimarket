@@ -25,8 +25,16 @@ GRANT = NODE / "migrations/0001_grant_tenant_projection_writer_agent_messages.sq
 RESERVED = {"from", "to", "offset", "partition", "order", "user", "group"}
 
 
+_RECONCILE = re.compile(
+    r"-- ---- BEGIN OMN-15376 shape reconciliation.*?-- ---- END OMN-15376 shape reconciliation[^\n]*",
+    re.DOTALL,
+)
+
+
 def _statements(path: Path) -> list[str]:
-    text = re.sub(r"--[^\n]*", "", path.read_text())
+    # The reconciliation block is vendored byte-for-byte from omnibase_infra and holds a DO block; it is
+    # reviewed on its own below, so the statement split here sees only the declared shape.
+    text = re.sub(r"--[^\n]*", "", _RECONCILE.sub("", path.read_text()))
     return [s.strip() for s in text.split(";") if s.strip()]
 
 
@@ -121,3 +129,11 @@ def test_the_grant_asserts_the_role_exists_and_grants_no_more_than_the_node_does
     assert "public.agent_messages" in text
     assert "DELETE" not in text.upper()
     assert "ALL PRIVILEGES" not in text.upper()
+
+
+def test_the_reconciliation_block_only_adds_and_constrains() -> None:
+    match = _RECONCILE.search(CREATE.read_text())
+    assert match is not None
+    for line in match.group(0).splitlines():
+        if line.startswith("ALTER TABLE"):
+            assert "ADD COLUMN IF NOT EXISTS" in line or "SET NOT NULL" in line, line
