@@ -8,8 +8,6 @@ itself (tests/test_omn16375_pyasn1_floor.py), not through the contracts.
 
 from pathlib import Path
 
-import yaml
-
 from omnimarket.handlers.work_contracts.loader import load_corpus, pin_digest
 
 ROOT = Path(__file__).parents[2]
@@ -18,13 +16,12 @@ MOVES_WITH_DEPENDENCIES = {"uv.lock", "pyproject.toml"}
 
 
 def _environment_pins() -> dict[str, dict[str, str]]:
+    """Each command contract's environment pin, read through the corpus loader."""
     pins = {}
-    for path in sorted((CORPUS / "contracts").glob("*.yaml")):
-        spec = (yaml.safe_load(path.read_bytes()).get("acceptance") or {}).get(
-            "spec"
-        ) or {}
-        if isinstance(spec.get("environment"), dict):
-            pins[path.name] = spec["environment"]
+    for contract in load_corpus(CORPUS, input_root=ROOT):
+        if contract.acceptance.kind != "schema":
+            pin = contract.acceptance.spec.environment
+            pins[contract.contract_id] = {"path": pin.path, "sha256": pin.sha256}
     return pins
 
 
