@@ -56,6 +56,26 @@ def known_ticket(
     return None if ticket in UMBRELLA_TICKETS else ticket
 
 
+def _description(episode: ModelJobExitEpisode) -> str:
+    """The child ticket's body: provenance, gate, the episode's facts and falsifiable criteria."""
+    logs = (
+        ", ".join(p for p in (episode.stdout_path, episode.stderr_path) if p)
+        or "none named"
+    )
+    return (
+        f"created-by-lane: {REQUESTED_BY}\n\n"
+        "Gate: OmniNode-ai/omnimarket ci.yml\n\n"
+        f"The silent-failure alarm opened episode {episode.episode} for {episode.label}: "
+        f"cause {episode.cause}, streak {episode.streak}, last exit {episode.last_exit}. "
+        f"Logs: {logs}.\n\n"
+        "## Acceptance criteria\n\n"
+        f"- [ ] AC1: {episode.label} exits 0 on its next scheduled run -- falsifier: "
+        f"`launchctl print gui/<uid>/{episode.label}` reads last exit code = 0\n"
+        f"- [ ] AC2: the alarm's next tick closes episode {episode.episode} -- falsifier: "
+        "the episode reads resolved in job-exits.json\n"
+    )
+
+
 def create_episode_ticket(
     options: ModelSilentFailureAlarmOptions,
     episode: ModelJobExitEpisode,
@@ -66,11 +86,7 @@ def create_episode_ticket(
         return None, UNWIRED
     request = ModelLaneIntakeCreateRequest(
         title=f"Job-exit episode {episode.episode}: {episode.label} {episode.cause}",
-        description=(
-            f"The silent-failure alarm opened episode {episode.episode} for {episode.label} "
-            f"(cause {episode.cause}, streak {episode.streak}, last exit {episode.last_exit}). "
-            "The fix lane for the episode claims this ticket."
-        ),
+        description=_description(episode),
         requested_by_lane=REQUESTED_BY,
         parent=PARENT_TICKET,
         repo="omnimarket",

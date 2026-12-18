@@ -101,6 +101,8 @@ def test_unmapped_job_gets_episode_ticket(tmp_path: Path) -> None:
     [call] = _wait_for(calls, 1)
     [request] = intake.requests
     assert request.parent == "OMN-27751"
+    assert request.description.startswith("created-by-lane: silent-failure-alarm")
+    assert "\nGate: " in request.description
     assert (request.idempotency_key or "").startswith("ep-")
     assert _ticket_of(call) == "OMN-90001"
     assert _ticket_of(call) not in UMBRELLAS
