@@ -59,7 +59,7 @@ def _secret(ref: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     """The whole argv surface. Nothing here can assert health, a revision, a grant or a bypass."""
     parser = argparse.ArgumentParser(
-        prog="python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect",
+        prog="python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect.runtime_prod_runtime_argocd_sync",
         description="Gate, then sync, production's runtime Argo CD application (OMN-20068).",
     )
     parser.add_argument(

@@ -31,9 +31,6 @@ from typing import Any
 import pytest
 import yaml
 
-from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.__main__ import (
-    build_parser,
-)
 from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.adapters import (
     StagingGreenFile,
     TreeCheckout,
@@ -58,6 +55,9 @@ from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models import (
 )
 from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.protocols import (
     FactUnavailableError,
+)
+from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.runtime_prod_runtime_argocd_sync import (
+    build_parser,
 )
 
 pytestmark = pytest.mark.unit
@@ -746,6 +746,21 @@ def test_the_contract_declares_no_command_topic() -> None:
         )
     assert set(contract.get("runtime_dispatch", {})) <= {"on_demand"}, (
         "the node is started on demand by the deploy workflow, never by a topic"
+    )
+
+
+def test_the_command_line_entry_is_the_nodes_runtime_module() -> None:
+    """The canonical file shape ratchet (OMN-20304) refuses a command line entry that is not
+    runtime_*.py beside a contract.yaml, so the entry is that module and the contract names it."""
+    runtime = _NODE_DIR / "runtime_prod_runtime_argocd_sync.py"
+    assert runtime.is_file()
+    assert (_NODE_DIR / "contract.yaml").is_file()
+    assert not (_NODE_DIR / "__main__.py").exists()
+    contract = yaml.safe_load((_NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
+    command = contract["runtime_dispatch"]["on_demand"]["command"]
+    assert (
+        "python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect"
+        ".runtime_prod_runtime_argocd_sync " in command
     )
 
 

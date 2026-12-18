@@ -48,7 +48,7 @@ descriptor:
 runtime_dispatch:
   on_demand:
     command: >-
-      python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect --target-digest <sha256:...>
+      python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect.runtime_prod_runtime_argocd_sync --target-digest <sha256:...>
       --requested-by <dispatcher> --initiated-by <attribution> --staging-green-report <report.json>
       --repo-root <checkout> --target-file <target.yaml> --kubeconfig <job-local kubeconfig>
       (run only by the production deploy workflow's gated sync job)
