@@ -1,0 +1,56 @@
+schema_version: 1.0.0
+ticket_id: OMN-27875
+title: A producer row for a continuing pull request names the criteria its change proves or parks once as a typed ticket request
+summary: declare_row_proves in queue_intake.py returns the labels a contract delivers that the live ticket lists, else an AC label the title names, else bind-first, and parks a Done or Duplicate ticket, a ticket without labelled criteria and a contract with no deliveries once per 24 hours with a typed reason. AC4 is delivered by the producer calling it on the running fill.
+delivers:
+- AC1
+- AC2
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27875-row-proves
+  statement: A producer row for a continuing pull request carries a proves line or is parked once with a typed reason.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: declare_row_proves returns the labels a contract delivers that the live ticket lists, else an AC label the title names, else bind-first with the ticket''s non-integrated labels and the narrowing first step, and never parks an open ticket that has labelled criteria -- falsifier: uv run pytest tests -q -k fill_line_proves_declared in omnimarket, failing when the recorded cases of the Playwright wait change (open ticket, no contract), the launchd round change (contract without delivers) or the overlay change (no contract file) yield a park'
+  - id: AC2
+    statement: 'AC2: a Done or Duplicate ticket, a ticket without labelled criteria and a contract with `delivers: []` each return a park with its own typed reason, declare_or_park records one park row per pull request in 24 hours, and the row carries the contract''s title and requirement statements -- falsifier: uv run pytest tests -q -k fill_line_proves_parked in omnimarket, failing unless a first fill over those three cases writes three park rows and a second fill writes none'
+  - id: AC3
+    statement: 'AC3: every row declare_row_proves lets through passes row_verdict with no CRITERIA-FIT refusal, and a row it parks is never written to the queue -- falsifier: uv run pytest tests -q -k fill_line_proves_door in omnimarket, failing when row_verdict returns a CRITERIA-FIT refusal for a bind-first row'
+evidence_requirements:
+- kind: tests
+  description: The queue intake tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27875-row-proves
+  description: The fill_line_proves tests pass at the pushed head; the test module fails to import at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov -p no:randomly -k fill_line_proves_
+    cwd: .
+- id: dod-omn27875-deploy-probe
+  description: 'Deploy probe: the pushed head carries declare_row_proves that the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: git grep -qF "def declare_row_proves" HEAD -- src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
+    cwd: .
+- id: dod-omn27875-integration-proof
+  description: The pushed head, run on a lab host, passes the proves-declare tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27875 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_proves_declare.py -q --no-cov
+    cwd: .
