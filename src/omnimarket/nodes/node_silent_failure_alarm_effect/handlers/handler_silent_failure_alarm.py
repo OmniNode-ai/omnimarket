@@ -1653,9 +1653,10 @@ class HandlerSilentFailureAlarm:
         file is a controller that has decided nothing here: no deferral, so no alarm (a controller
         that stopped is the tick-liveness alarm's finding)."""
         since = now - timedelta(minutes=window_minutes)
-        merged = enqueued = 0
-        held: dict[str, str] = {}
-        newest: tuple[datetime, str] | None = None
+        merged_subjects: set[str] = set()
+        enqueued_subjects: set[str] = set()
+        # Per subject: the newest deferral in the window (when, detail, held on its own gate).
+        newest_deferral: dict[str, tuple[datetime, str, bool]] = {}
         try:
             with path.open(encoding="utf-8") as lines:
                 for line in lines:
@@ -1668,33 +1669,46 @@ class HandlerSilentFailureAlarm:
                     at = _parse_stamp(str(row.get("ts") or ""))
                     if at is None or not since < at <= now:
                         continue
+                    subject = str(row.get("subject") or "unknown")
                     outcome = row.get("outcome")
                     if outcome == "merged":
-                        merged += 1
+                        merged_subjects.add(subject)
                     elif outcome == "enqueued":
-                        enqueued += 1
+                        enqueued_subjects.add(subject)
                     elif outcome == "deferred":
                         detail = one_line(row.get("detail") or "", "no detail recorded")
-                        lowered = detail.lower()
-                        if any(m in lowered for m in _PR_ROUTE_GATES):
-                            continue
-                        held[str(row.get("subject") or "unknown")] = (
-                            detail.split(":", 1)[0].strip()[:60] or "no detail recorded"
+                        own_gate = (
+                            row.get("needs_proof") is True
+                            or row.get("pipeline") is True
+                            or any(m in detail.lower() for m in _PR_ROUTE_GATES)
                         )
-                        if newest is None or at >= newest[0]:
-                            newest = (at, detail[:300])
+                        previous = newest_deferral.get(subject)
+                        if previous is None or at >= previous[0]:
+                            newest_deferral[subject] = (at, detail, own_gate)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        mix = Counter(held.values()).most_common()
+        # A PR that was merged or enqueued in the window is acted, not held; a PR whose newest
+        # deferral is on its own gate is the controller rightly holding it.
+        acted = merged_subjects | enqueued_subjects
+        held = {
+            subject: entry
+            for subject, entry in newest_deferral.items()
+            if subject not in acted and not entry[2]
+        }
+        newest = max(held.values(), key=lambda entry: entry[0], default=None)
+        mix = Counter(
+            entry[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
+            for entry in held.values()
+        ).most_common()
         return (
-            merged,
-            enqueued,
+            len(merged_subjects),
+            len(enqueued_subjects - merged_subjects),
             len(held),
-            newest[1] if newest else "",
+            newest[1][:300] if newest else "",
             ", ".join(f"{gate} x{n}" for gate, n in mix),
         )
 
