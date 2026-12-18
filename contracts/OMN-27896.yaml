@@ -28,7 +28,7 @@ dod_evidence:
   - id: "dod-omn27896-read-process-start"
     description: >-
       A read process parses the node contract once and imports no SPI protocol package, and a point page asked for
-      lines only carries no row bodies. The start test fails at the merge base.
+      lines only carries no row bodies. The start test file is absent at the merge base, so the check fails there.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
@@ -38,9 +38,8 @@ dod_evidence:
   - id: "dod-omn27896-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the read process start and lines-only tests run through the lab work unit.
-      The Lab line carries the reading.
+      It binds no acceptance criterion; the Lab line carries the reading.
     source: "manual"
-    binds_ac: ["AC1"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
