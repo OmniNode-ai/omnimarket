@@ -160,6 +160,14 @@ def serve_command(
     show_default=True,
 )
 @click.option("--principal", help="Writer principal for the in-memory bus only.")
+@click.option(
+    "--runtime",
+    is_flag=True,
+    help=(
+        "Send to node_work_ledger_runtime_append_effect, the append node the ONEX runtime hosts, on the command topic its "
+        "contract subscribes to (OMN-27843). The runtime's own broker login is the writer, so --principal is refused."
+    ),
+)
 def append_command(
     omnibase_path: Path | None,
     bus: BusKind,
@@ -171,13 +179,18 @@ def append_command(
     rows_file: str,
     timeout_s: float,
     principal: str | None,
+    runtime: bool,
 ) -> None:
     """Send exact rows, print one JSON receipt and exit with the outcome."""
+    if runtime and principal is not None:
+        raise click.UsageError(
+            "--runtime sends under the runtime's own broker login; --principal is not accepted with it"
+        )
     if bus == "kafka" and principal is not None:
         raise click.UsageError(
             "the broker login is the writer identity; --principal is for the in-memory bus only"
         )
-    if bus == "inmemory" and principal is None:
+    if bus == "inmemory" and principal is None and not runtime:
         raise click.UsageError("append with the in-memory bus requires --principal")
     if principal is not None:
         try:
@@ -223,14 +236,19 @@ def append_command(
                     )
                 )
                 return 0
-            caller = WorkLedgerAppendCaller(
-                bound.bus,
-                principal=principal
-                if principal is not None
-                else bound_lane_principal(),
+            caller = (
+                WorkLedgerAppendCaller(bound.bus, runtime=True)
+                if runtime
+                else WorkLedgerAppendCaller(
+                    bound.bus,
+                    principal=principal
+                    if principal is not None
+                    else bound_lane_principal(),
+                )
             )
             try:
-                if bound.decision.binding is EnumBusBinding.DURABLE:
+                # The outbox holds requests of the writer-topic path; they replay through that caller, never this one.
+                if bound.decision.binding is EnumBusBinding.DURABLE and not runtime:
                     replay = await replay_outbox(
                         bound,
                         state_dir,

@@ -76,6 +76,7 @@ from omnimarket.projection.envelope import unwrap_envelope
 
 logger = logging.getLogger(__name__)
 WORK_LEDGER_APPEND_NODE = "node_work_ledger_append_effect"
+WORK_LEDGER_RUNTIME_APPEND_NODE = "node_work_ledger_runtime_append_effect"
 GROUP_SERVICE = "omnimarket"
 WORK_LEDGER_MIRROR_NODE = "node_work_ledger_bus_mirror"
 WORK_LEDGER_DELEGATION_NODE = "node_work_ledger_delegation_mirror"
@@ -158,6 +159,31 @@ def load_work_ledger_append_topics() -> ModelWorkLedgerAppendTopics:
         success=dispatch["terminal_events"]["success"],
         failure=dispatch["terminal_events"]["failure"],
         terminal_refused=published[ModelWorkLedgerTerminalRefused.__name__],
+    )
+
+
+def load_work_ledger_runtime_append_topics() -> ModelWorkLedgerAppendTopics:
+    """The topics of the runtime-hosted append node, all from its contract (OMN-27843).
+
+    The command topic is the one the node subscribes to; the two terminals are its published receipt and command failure.
+    The runtime's own broker login is the writer, so there is no per-principal writer topic.
+    """
+    contract = node_contract(WORK_LEDGER_RUNTIME_APPEND_NODE)
+    subscribed = contract["event_bus"]["subscribe_topics"]
+    if len(subscribed) != 1:
+        raise ValueError(
+            f"{WORK_LEDGER_RUNTIME_APPEND_NODE}: expected one subscribed command topic, found {len(subscribed)}"
+        )
+    published = {
+        entry["event_type"]: entry["topic"] for entry in contract["published_events"]
+    }
+    return ModelWorkLedgerAppendTopics(
+        writer_command_topic_template="{principal}",
+        writer_principal_pattern=".+",
+        command=subscribed[0],
+        success=published[ModelWorkLedgerAppendReceipt.__name__],
+        failure=published["ModelWorkLedgerAppendCommandFailure"],
+        terminal_refused=published["ModelWorkLedgerAppendCommandFailure"],
     )
 
 
@@ -678,11 +704,19 @@ class WorkLedgerAppendCaller:
         bus: ProtocolLabRunBus,
         *,
         topics: ModelWorkLedgerAppendTopics | None = None,
-        principal: str,
+        principal: str | None = None,
+        runtime: bool = False,
     ) -> None:
+        """``runtime`` sends to the runtime-hosted append node (OMN-27843): its own broker login is the writer, so no principal."""
         self._bus = require_ungrouped(bus)
-        self._topics = topics or load_work_ledger_append_topics()
-        self._command_topic = self._topics.writer_command_topic(principal)
+        if runtime:
+            self._topics = topics or load_work_ledger_runtime_append_topics()
+            self._command_topic = self._topics.command
+        else:
+            if principal is None:
+                raise ValueError("a writer principal is required")
+            self._topics = topics or load_work_ledger_append_topics()
+            self._command_topic = self._topics.writer_command_topic(principal)
         self._pending: dict[
             uuid.UUID, asyncio.Future[tuple[str, dict[str, object]]]
         ] = {}
