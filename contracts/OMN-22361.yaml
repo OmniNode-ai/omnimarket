@@ -50,7 +50,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_linear_snapshot_effect/test_page_failure_keeps_yesterday.py -q --no-cov --tb=line
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn22361-deploy-linear-snapshot-node
-  description: 'Runtime smoke with no GitHub token, broker or lab route: run the node through the onex runtime with no Linear key and require a failed result that names the missing key and writes no issue, then resolve node_linear_snapshot_effect through its onex.nodes entry point and write a snapshot from a fake two-issue Linear answer, requiring a written result with two issues and a JSON whose operator is the viewer id and whose issues carry the named fields.'
+  description: 'Runtime smoke with no GitHub token, broker or lab route: run the node through the onex runtime with no Linear key and require a failed result that names the missing key and writes no issue, then import the snapshot tick module the host unit starts (absent at the merge base) and resolve node_linear_snapshot_effect through its onex.nodes entry point and write a snapshot from a fake two-issue Linear answer, requiring a written result with two issues and a JSON whose operator is the viewer id and whose issues carry the named fields.'
   source: manual
   binds_ac:
   - AC2
@@ -63,6 +63,7 @@ dod_evidence:
       trap 'rm -rf "$probe_dir"' EXIT;
       curl --fail --silent --show-error --location --connect-timeout 10 --max-time 60 --output /dev/null "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/dev/pyproject.toml";
       uv sync --locked;
+      uv run --locked python -c 'import omnimarket.nodes.node_linear_snapshot_effect.runtime_linear_snapshot_tick';
       runtime_bin="$(uv run --locked python -c 'import sys; from pathlib import Path; print(Path(sys.executable).parent)')";
       printf '%s' "{\"out_dir\": \"$probe_dir\", \"date\": \"2026-11-03\"}" > "$probe_dir/in.json";
       onex_cmd="$runtime_bin/onex";
