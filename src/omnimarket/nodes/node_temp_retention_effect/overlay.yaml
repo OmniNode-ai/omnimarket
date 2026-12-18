@@ -32,6 +32,14 @@ hosts:
       #   The same windows apply to each pytest-N folder; the pytest-current link is an entry like any other and pytest makes it again.
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
+      # /var/tmp (OMN-26097): Ubuntu ships its age rule commented out, so nothing aged this root out. A pool host read 2026-12-18T20:00Z: five `p2dodv.*` DoD
+      #   verification folders from 2026-11-21 (1.4 GiB, no process holding them) on the root disk that read 91 to 94 percent used. The two other
+      #   entries have their own owners and are never touched here: `onex-prepr` is the pre-PR runtime pool's staging parent (its slots are torn
+      #   down by prepr_teardown_slot, which admits only canonical slot folders under it), `onex-lane-guard` holds the lane guard's records, and
+      #   `systemd-private-*` belongs to root's services.
+      - path: /var/tmp
+        protected_name_patterns: ['onex-prepr', 'onex-lane-guard', 'systemd-private-.*']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
   - name: h053
