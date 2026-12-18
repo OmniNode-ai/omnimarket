@@ -64,6 +64,16 @@ class ModelInferenceProtocolProfile(BaseModel):
     backend_ids: tuple[str, ...] = Field(default_factory=tuple)
     task_types: tuple[str, ...] = Field(default_factory=tuple)
     model_name_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    exclude_model_name_patterns: tuple[str, ...] = Field(
+        default_factory=tuple,
+        description=(
+            "OMN-27898. A model id matching any of these never receives the "
+            "profile, whatever model_name_patterns say. It makes two profiles "
+            "mutually exclusive by provider: a wildcard pattern for one "
+            "provider's ids must not also catch another provider's slug, whose "
+            "request spells the same option differently."
+        ),
+    )
     system_prompt_contains: tuple[str, ...] = Field(default_factory=tuple)
     directive: ModelInferencePromptDirective | None = Field(
         default=None,
@@ -345,6 +355,11 @@ def _profile_matches(
     if profile.model_name_patterns and not any(
         fnmatch.fnmatchcase(model.lower(), pattern.lower())
         for pattern in profile.model_name_patterns
+    ):
+        return False
+    if any(
+        fnmatch.fnmatchcase(model.lower(), pattern.lower())
+        for pattern in profile.exclude_model_name_patterns
     ):
         return False
     if profile.task_types:
