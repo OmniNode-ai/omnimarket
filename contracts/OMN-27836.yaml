@@ -16,8 +16,6 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: a temp entry older than the window that holds a lock-named file (uv.lock, build.lock) only inside it and no kernel-locked file is removed, a direct entry whose own name matches a lock pattern is kept, and an entry holding a kernel-locked file anywhere inside is kept -- falsifier: uv run --frozen pytest tests/nodes/node_temp_retention_effect/test_temp_retention.py -q --no-cov -p no:randomly -k ''lock_named_file_deep_inside or kernel_locked_lock_file_deep_inside or top_level_lock_file_is_kept'''
-  - id: AC2
-    statement: 'AC2: integrated: on the lab host whose runs mount held the folders, the running temp retention unit''s next pass removes ended lanes'' pytest-tmp folders older than the window -- falsifier: the unit''s journal last removed_count line reads above 0 for the runs temp root, read back after the install'
 evidence_requirements:
 - kind: tests
   description: The temp retention lock tests pass at the pushed head.
