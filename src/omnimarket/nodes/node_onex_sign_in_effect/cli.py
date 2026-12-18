@@ -74,20 +74,29 @@ from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session impo
 )
 
 __all__ = [
+    "LONG_LIVED_OFFER",
     "browser_can_open",
     "login_command",
     "logout_command",
     "offer_long_lived_token",
     "settings_command",
     "settings_view",
+    "sign_in_ended",
     "sign_in_required",
     "signed_in_account",
     "signed_in_dashboard",
     "signed_in_name",
     "signed_in_session",
+    "stay_signed_in_offered",
 ]
 
 _ONEX_PACKAGE: Final[str] = "omninode-onex"
+#: The one question for the long-lived token: ``onex setup`` asks it, and the onex TUI shows it
+#: (OMN-26044; OMN-27629 AC15 keeps the two word for word).
+LONG_LIVED_OFFER: Final[str] = (
+    "Create a long-lived sign-in token, so later onex commands need no new sign-in? "
+    "You get a link and a code to open on any device."
+)
 _FIRST_GATED_RELEASE: Final = (0, 0, 2)
 
 _ENVIRONMENT_CHOICES: Final[tuple[str, ...]] = ("dev", "staging", "prod")
@@ -279,6 +288,31 @@ def signed_in_account() -> str | None:
     return session.email if session is not None else None
 
 
+def stay_signed_in_offered() -> bool:
+    """Whether the onex TUI offers the long-lived token now, read from disk only (OMN-27629 AC15).
+
+    True only for a stored short sign-in while the contract's ``offer_long_lived_token_at_setup`` is on:
+    signed out, a long-lived sign-in or an unreadable one gets no offer.
+    """
+    store = _store()
+    try:
+        session = store.load(_current_environment(store).name)
+    except (click.ClickException, ModelOnexError):
+        return False
+    if session is None or session.long_lived:
+        return False
+    return read_sign_in_settings().offer_long_lived_token_at_setup
+
+
+def sign_in_ended() -> bool:
+    """Whether this environment's short sign-in ended after a break, read from disk only (OMN-27629 AC15)."""
+    store = _store()
+    try:
+        return store.ended(_current_environment(store).name)
+    except (click.ClickException, ModelOnexError):
+        return False
+
+
 def signed_in_name() -> str | None:
     """The signed-in person's name, read from disk only; None when unknown."""
     store = _store()
@@ -355,6 +389,9 @@ def _refreshed(
                 return now
             # Refused, not unreachable: this entry can never work again.
             store.clear(session.environment)
+            if not session.long_lived:
+                # OMN-27629 AC15: a short sign-in ends after a break; the onex TUI says so.
+                store.note_ended(session.environment)
         raise
     if fresh is not session:
         store.save(fresh)
@@ -625,11 +662,7 @@ def offer_long_lived_token(*, interactive: bool) -> str:
         return "not-offered"
     if existing is not None and existing.long_lived:
         return "already"
-    if not click.confirm(
-        "Create a long-lived sign-in token, so later onex commands need no new sign-in? "
-        "You get a link and a code to open on any device.",
-        default=False,
-    ):
+    if not click.confirm(LONG_LIVED_OFFER, default=False):
         click.echo("Skipped. Run onex login --create-token any time.")
         return "declined"
     try:

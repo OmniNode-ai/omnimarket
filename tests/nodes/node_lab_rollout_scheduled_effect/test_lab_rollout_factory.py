@@ -92,6 +92,7 @@ class FakeRunner:
     running_by_image: dict[str, str] = field(default_factory=dict)
     tags_by_repository: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra_images: tuple[str, ...] = ("postgres:16.4-alpine",)
+    extra_items: tuple[dict[str, Any], ...] = ()
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
     calls: list[tuple[tuple[str, ...], dict[str, str], str | None]] = field(
         default_factory=list
@@ -118,9 +119,14 @@ class FakeRunner:
                 for image in IMAGES.values()
             ] + [{"image": image} for image in self.extra_images]
             item = {"spec": {"template": {"spec": {"containers": containers}}}}
-            return ModelCommandResult(
-                returncode=0, stdout=json.dumps({"items": [item]})
-            )
+            items = [item, *self.extra_items]
+            return ModelCommandResult(returncode=0, stdout=json.dumps({"items": items}))
+        if exe == EXE_APPLY:
+            for image, tag in (
+                value.rsplit(":", 1) for value in argv[1:] if ":" in value
+            ):
+                self.running_by_image[image] = tag
+            return ModelCommandResult(returncode=0, stdout="")
         if exe == EXE_CHECK:
             return ModelCommandResult(returncode=0, stdout=self.check_json)
         return ModelCommandResult(returncode=0, stdout="")
@@ -388,3 +394,45 @@ def test_check_runs_with_the_deploy_kubeconfig() -> None:
     assert checks
     assert "KUBECONFIG" in checks[0][1]
     assert checks[0][0][-1] == "lab-dev"
+
+
+def test_a_deployment_scaled_to_zero_takes_no_part_in_the_decision() -> None:
+    """A member parked at zero replicas on an old tag runs nothing: it must not make the namespace read as behind."""
+    parked = {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 0,
+            "template": {
+                "spec": {
+                    "containers": [{"image": f"{IMAGES['image_runtime']}:{OLDER_TAG}"}]
+                }
+            },
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (parked,)
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert "no roll" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_a_running_deployment_on_an_old_tag_still_takes_part() -> None:
+    running = {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {
+                    "containers": [{"image": f"{IMAGES['image_runtime']}:{OLDER_TAG}"}]
+                }
+            },
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (running,)
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1

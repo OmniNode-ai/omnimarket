@@ -1,0 +1,60 @@
+schema_version: 1.0.0
+ticket_id: OMN-27834
+title: The dev deploy reading takes the running dev build from the dev namespace, not the retired Docker dev copy
+summary: Piece 11 reads the omninode-runtime deployment image tag of the dev namespace as the running omnibase_infra commit, decides containment by git ancestry, and no longer reads the Docker deploy agent. AC5 is delivered by the install on the lab host.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27834-dev-namespace-source
+  statement: The dev deploy reading takes the running dev build from the dev namespace and never from the Docker dev deploy agent.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: with a recorded dev-namespace deployment answer whose image tag is 20261218T010017Z-7b28780a, the reading takes 7b28780a as the running omnibase_infra commit and reads a merge that commit contains as deployed -- falsifier: uv run pytest tests/nodes/node_dev_deploy_reading_effect -q -k onex_dev_running_tag, failing at the merge base'
+  - id: AC2
+    statement: 'AC2: with the same recorded answer and a recorded Docker deploy agent answer naming a job with requested_by agent/idle-restore and infra_vcs_ref 4086189d, the verdict depends only on the dev-namespace answer, so the four merges of 2026-12-18 read deployed and not NOT_WORKING -- falsifier: uv run pytest tests/nodes/node_dev_deploy_reading_effect -q -k docker_idle_restore_ignored, failing at the merge base'
+  - id: AC3
+    statement: 'AC3: a namespace answer that cannot be read (forbidden, timeout, no omninode-runtime deployment, or a tag that does not parse) writes UNKNOWN with the cause, and never WORKING or NOT_WORKING -- falsifier: uv run pytest tests/nodes/node_dev_deploy_reading_effect -q -k onex_dev_unreadable_unknown, failing at the merge base'
+  - id: AC4
+    statement: 'AC4: the tag parser accepts both minute and second stamps (YYYYMMDDTHHMMZ- and YYYYMMDDTHHMMSSZ- followed by 8 hex characters), the same pattern the roll decision node accepts -- falsifier: uv run pytest tests/nodes/node_dev_deploy_reading_effect -q -k tag_stamp_seconds, failing at the merge base'
+evidence_requirements:
+- kind: tests
+  description: The dev-namespace source, its error chain, the tag parser and the probe-merge verb pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_dev_deploy_reading_effect -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27834-omnimarket
+  description: The piece 11 reading tests pass at the pushed head, the four AC selections (onex_dev_running_tag, docker_idle_restore_ignored, onex_dev_unreadable_unknown, tag_stamp_seconds) having been written red first (they fail at the merge base on the missing dev-namespace source).
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_dev_deploy_reading_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27834-integration-proof
+  description: The pushed head, run on a lab host, passes the piece 11 reading tests, and the probe-merge verb run there reads the dev namespace's running tag. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: uv run onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-p11onexdev-0350c -- uv run --frozen pytest tests/nodes/node_dev_deploy_reading_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27834-deploy-probe
+  description: 'Deploy probe: the pushed head carries the shared build tag parser that the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/lab_rollout_decision.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "parse_build_tag" > /dev/null'
+    cwd: .

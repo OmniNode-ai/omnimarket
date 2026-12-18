@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.5",
+  "onex_version": "0.0.7",
   "commands": [
     {
       "name": "/config",
@@ -399,6 +399,27 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.7",
+      "summary": "Ten providers everywhere, a sign-in that lasts, and the cloud picks the task type.",
+      "changes": [
+        "The onex CLI and the onex TUI offer the same ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible.",
+        "Local Provider is a server you run, with or without a key, and its window shows example addresses for Ollama, LM Studio, vLLM, llama.cpp and another machine. OpenAI-Compatible is any hosted address with a key.",
+        "Hopscotch and the other providers outside the ten are no longer offered, and onex setup refuses them before asking for a key. A key you saved for one earlier still reads.",
+        "A wrong key in onex models add now says the provider refused it, and onex no longer suggests a key option to a Local Provider that has none.",
+        "The onex TUI offers the long-lived sign-in, so you stay signed in, and tells you when a sign-in has ended.",
+        "Signed out, the welcome line says local work runs and that signing in adds the cloud.",
+        "Cloud work no longer needs a task type: onex picks one from your prompt, the same way local work does, and says which it picked.",
+        "A cloud run from the onex CLI or the onex TUI also shows on your local onex dashboard Runs page, with its tokens and cost."
+      ]
+    },
+    {
+      "version": "0.0.6",
+      "summary": "pip and pipx install the newest onex.",
+      "changes": [
+        "pip install omninode-onex and pipx install omninode-onex now install the newest onex instead of the release before it."
+      ]
+    },
     {
       "version": "0.0.5",
       "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",

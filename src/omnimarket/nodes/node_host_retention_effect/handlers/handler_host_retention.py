@@ -41,6 +41,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     LaneLedgerState,
     LaneReceiptsPort,
     PreCommitStorePort,
+    UvCacheInUseError,
     read_references_portable,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
@@ -731,6 +732,10 @@ def _uv_cache(
         after = ports.uv_cache.size_bytes(
             cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
+    except UvCacheInUseError:
+        # Another uv process holds the cache lock (OMN-26097): the prune did not run, which is not a failed pass. The cap
+        # pass below still evicts whole entries no process references, measured from the size read before the prune.
+        out.keep(UV_CACHE, cache.path, "store_locked")
     except OSError as exc:
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
         out.os_error(UV_CACHE, cache.path, exc)

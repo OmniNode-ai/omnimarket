@@ -132,6 +132,20 @@ def test_sibling_pin_negative_control() -> None:
     assert "no recorded core tag" in sibling_pin_conflicts(unknown_sibling)[0]
 
 
+def test_sibling_pin_refusal_clause_exercised() -> None:
+    """The refusal clause: an unresolvable core move yields exactly one conflict.
+
+    Making ``sibling_pin_conflicts`` return ``[]`` turns this red, while the
+    committed pair and the resolving pair both stay conflict-free.
+    """
+    text = _pyproject_text()
+    assert sibling_pin_conflicts(text) == []
+    moved = _moved_core(text, "dev-20261299000000-000000000000")
+    conflicts = sibling_pin_conflicts(moved)
+    assert len(conflicts) == 1
+    assert "dev-20261299000000-000000000000" in conflicts[0]
+
+
 # Every REQUIRED row of .github/required-checks.yaml at the merge base of
 # OMN-27555, as (context name, branch or None for both). A change may add a row;
 # it may not drop or rename one without the branch-protection migration, which
