@@ -102,7 +102,6 @@ from omnimarket.handlers.scm.scm_duplicate_guard import (
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
-from omnimarket.handlers.scm.scm_pr_opened import pr_opened_line
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
@@ -178,9 +177,15 @@ def _emit(answer: ModelScmAnswer, *, attempts: int | None = None) -> int:
     if attempts is not None:
         payload["attempts"] = attempts
     click.echo(json.dumps(payload, separators=(",", ":")))
-    opened = pr_opened_line(answer)
-    if opened is not None:
-        click.echo(opened, err=True)
+    number, url = answer.result.get("pr_number"), answer.result.get("html_url")
+    if (
+        answer.operation == EnumRepoWriteOperation.PR_CREATE
+        and answer.outcome == "completed"
+        and answer.result.get("mode") != "dry_run"
+        and isinstance(number, int)
+        and url
+    ):
+        click.echo(f"PR-OPENED {answer.repo}#{number} {url}", err=True)
     return EXIT_FAILED if answer.outcome == "failed" else 0
 
 
@@ -527,8 +532,6 @@ def verbs_command() -> None:
     )
 
 
-# ------------------------------------------------------------------- reads
-
 # Reads that take a pull request or a branch: the target may or may not name a PR.
 _PR_OR_REPO_READS: Final[frozenset[str]] = frozenset({"code_scanning_alerts"})
 
@@ -840,8 +843,6 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
     return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(command)
 
 
-# ------------------------------------------------------- clone-only reads
-
 # The options each clone-only verb takes, beyond the target and the common ones.
 _LOCAL_OPTIONS: Final[dict[EnumScmLocalRead, tuple[str, ...]]] = {
     EnumScmLocalRead.PR_COMMITS: (),
@@ -950,8 +951,6 @@ def _local_command(spec: ModelScmLocalVerb) -> click.Command:
     decorated = click.argument("target")(decorated)
     return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(decorated)
 
-
-# ------------------------------------------------------------------ writes
 
 # The options each write verb takes, beyond the target and the common ones.
 _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
@@ -1390,9 +1389,6 @@ def _watcher_head(repo: str, number: int | None, watcher_state: str | None) -> s
             f"({local.unanswered_reason or 'no head recorded'})"
         )
     return head
-
-
-# ----------------------------------------------------------------- refused
 
 
 def _refused_command(verb_name: str, handled_by: str) -> click.Command:
