@@ -224,6 +224,16 @@ def _write_engine_file(tmp: Path, document: dict[str, Any]) -> dict[str, str]:
     return {"ONEX_SKILL_OVERLAY_ROOTS": str(root)}
 
 
+@pytest.fixture(autouse=True)
+def _host_overlay_roots_isolated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # OMN-26715: the roots resolver also reads stores under HOME; point them at an empty directory.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+
+
 def _no_overlay_env(tmp: Path) -> dict[str, str]:
     root = tmp / "empty-roots"
     root.mkdir(exist_ok=True)

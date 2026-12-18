@@ -68,6 +68,11 @@ def test_contract_declares_the_settings_mount() -> None:
 
 async def _status(app_root: Path | None, monkeypatch: pytest.MonkeyPatch) -> int:
     monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    # The overlay-roots resolver also reads the host's overlay store and registry clone; a host that carries a real
+    # gateway overlay there must not answer in place of the empty mount.
+    monkeypatch.setenv("HOME", "/nonexistent-onex-home")
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
     app = create_app(settings_mount=app_root)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
