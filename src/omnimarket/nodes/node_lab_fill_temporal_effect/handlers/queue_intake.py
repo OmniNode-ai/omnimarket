@@ -52,6 +52,10 @@ STATE_DIR_FALLBACK = ".local/state/omni/landing"
 
 #: Answers why the landing controller keeps a pull request (``repo#n``) out, or "" when it admits it or says nothing.
 KeptOut = Callable[[str], str]
+#: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
+PartialAt = Callable[[str], str | None]
+#: Time of the latest dev image roll.
+RollAt = Callable[[], str | None]
 
 
 def _unfenced(brief: str) -> str:
@@ -326,6 +330,49 @@ def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool
     return current - PARK_WINDOW <= stamp <= current
 
 
+_READING_UNIT = re.compile(
+    r"Integration reading unit|read one run line of the change", re.IGNORECASE
+)
+READING_REPEAT_FIX = (
+    "fix: wait for the next dev image roll, or, when the receipt names the missing trigger, "
+    "file that trigger as its own ticket"
+)
+
+
+def _utc(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def reading_repeat_refusals(
+    ticket: str,
+    brief: str,
+    last_partial_at: PartialAt | None,
+    latest_roll_at: RollAt | None,
+) -> tuple[str, ...]:
+    """READING-REPEAT for a read-only reading line whose ticket's newest reading ended partial after the latest roll.
+
+    A reader that is absent, raises, answers none or answers an unparseable time refuses nothing.
+    """
+    if (
+        last_partial_at is None
+        or latest_roll_at is None
+        or not is_read_only(brief)
+        or not _READING_UNIT.search(_unfenced(brief))
+    ):
+        return ()
+    try:
+        partial = last_partial_at(ticket)
+        roll = latest_roll_at()
+        if not partial or not roll or _utc(partial) <= _utc(roll):
+            return ()
+    except (OSError, ValueError):
+        return ()
+    return (
+        f"READING-REPEAT {ticket} ended a reading partial at {partial}, after the latest dev image roll at {roll}; "
+        f"a repeat reads the same image; {READING_REPEAT_FIX}",
+    )
+
+
 def row_verdict(
     ticket: str,
     repo: str,
@@ -339,6 +386,8 @@ def row_verdict(
     now: str,
     kept_out: KeptOut | None = None,
     environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
     refusals = [
@@ -347,6 +396,7 @@ def row_verdict(
         *_criteria_refusals(ticket, brief, live_criteria),
         *_fit_refusals(ticket, brief),
         *_text_refusals(brief, repo, public_repos),
+        *reading_repeat_refusals(ticket, brief, last_partial_at, latest_roll_at),
     ]
     if refusals and _parked_within_window(parked, park_key(ticket, pr, brief), now):
         return (f"PARKED {'; '.join(refusals)}",)
@@ -363,6 +413,8 @@ def batch_verdicts(
     now: str,
     kept_out: KeptOut | None = None,
     environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Exactly one ``(name, refusals)`` pair per input row, in order; a short row, blank name, comment or repeat is refused."""
     out: list[tuple[str, tuple[str, ...]]] = []
@@ -396,6 +448,8 @@ def batch_verdicts(
                         now=now,
                         kept_out=kept_out,
                         environ=environ,
+                        last_partial_at=last_partial_at,
+                        latest_roll_at=latest_roll_at,
                     ),
                 )
             )
