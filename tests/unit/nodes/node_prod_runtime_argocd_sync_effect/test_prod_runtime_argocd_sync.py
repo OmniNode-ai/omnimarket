@@ -79,6 +79,7 @@ _TARGET = ModelSyncTarget(
     application="runtime-app",
     application_namespace="argocd",
     source_repository="example-org/infra",
+    source_repo_url="https://git.example.test/example-org/infra.git",
     source_path="deploy/prod/apps/runtime",
     source_revision="main",
     destination_namespace="prod",
@@ -91,6 +92,10 @@ _TARGET = ModelSyncTarget(
     runtime_kustomization="deploy/prod/apps/runtime/kustomization.yaml",
     seed_job="seed-clients",
     bar_engine="scripts/evaluate_staging_green_bar.py",
+    github_api_url="https://api.example.test",
+    command_timeout_seconds=5,
+    sync_timeout_seconds=30,
+    poll_seconds=1,
 )
 
 
@@ -243,7 +248,7 @@ class _Tags:
 
 def _application(phase: str = "Succeeded", **source_overrides: str) -> dict[str, Any]:
     source = {
-        "repoURL": "https://github.com/example-org/infra.git",
+        "repoURL": "https://git.example.test/example-org/infra.git",
         "targetRevision": "main",
         "path": "deploy/prod/apps/runtime",
     }
@@ -622,7 +627,7 @@ def test_unhealthy_prod_does_not_waive_the_rollback_target(world: _World) -> Non
         None,
         _application(targetRevision="dev"),
         _application(path="deploy/prod/apps/web"),
-        _application(repoURL="https://github.com/someone-else/infra.git"),
+        _application(repoURL="https://git.example.test/someone-else/infra.git"),
         _application(phase="Running"),
     ],
     ids=["unreadable", "tracks-dev", "other-path", "other-repo", "operation-running"],
@@ -684,6 +689,31 @@ def test_a_grant_read_off_the_deploy_branch_is_a_usage_error(world: _World) -> N
     assert result.exit_code == EXIT_USAGE
     assert world.grants.calls == 0
     assert world.argo.syncs == []
+
+
+def test_a_target_whose_repo_url_names_another_repository_is_a_usage_error(
+    world: _World,
+) -> None:
+    world.target = _TARGET.model_copy(
+        update={"source_repo_url": "https://git.example.test/someone-else/infra.git"}
+    )
+    result = world.run()
+    assert result.exit_code == EXIT_USAGE
+    assert world.grants.calls == 0
+    assert world.argo.syncs == []
+
+
+def test_a_workload_the_tree_pins_to_its_own_digest_does_not_fail_the_readback(
+    world: _World,
+) -> None:
+    """A writer pinned on purpose to another digest keeps it; only the replaced digest must be gone."""
+    world.live = _Live(
+        pods_after=[f"{_RUNTIME_REPO}@{_CANDIDATE}", f"{_RUNTIME_REPO}@{_OTHER}"]
+    )
+    result = world.run()
+    assert result.exit_code == EXIT_SYNCED
+    assert result.checks[-1].check is EnumGateCheck.READBACK
+    assert result.checks[-1].passed
 
 
 # --------------------------------------------------------------------------
