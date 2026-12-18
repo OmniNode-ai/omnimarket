@@ -45,6 +45,7 @@ inputs:
   deferred: {type: list, required: false}
   leases: {type: object, required: false}
   prs: {type: list, required: false}
+  controller_tick_at: {type: str, required: false, description: Newest tick time of the controller host's ticks.jsonl; an older copy is refused.}
 outputs:
   status: {type: str}
   age_seconds: {type: int}
@@ -75,4 +76,4 @@ metadata:
   description: The landing PR owner verdict
   author: OmniNode Team
   created: "2026-12-17"
-  related_tickets: [OMN-27767]
+  related_tickets: [OMN-27767, OMN-27723]

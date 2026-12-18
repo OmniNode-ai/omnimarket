@@ -17,7 +17,9 @@ from omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing
 )
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
-CONTROLLER_REASONS = frozenset({"worker_running", "pending_ci", "queued", "ready"})
+CONTROLLER_REASONS = frozenset(
+    {"worker_running", "pending_ci", "queued", "ready", "armed", "await_arm"}
+)
 PUSH_REASONS = frozenset({"head_cap", "no_result_file", "escalation_exhausted"})
 EXTERNAL_PREFIX = "external:"
 NO_OWNER = "no live owner"
@@ -31,12 +33,20 @@ def _at(stamp: str) -> datetime:
     return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
 
 
-def _cells(reason: str | None) -> tuple[str, str]:
+def _cells(reason: str | None, gate: str | None = None) -> tuple[str, str]:
     if reason is None:
         return NO_OWNER, "unread: the tick holds no reason"
-    if reason in CONTROLLER_REASONS:
-        return CONTROLLER, reason
-    if reason in PUSH_REASONS:
+    word = reason.split(":", 1)[0]
+    if word in CONTROLLER_REASONS:
+        return CONTROLLER, word
+    if (
+        reason in PUSH_REASONS
+        or gate in PUSH_REASONS
+        or (
+            word == "gated"
+            and any(g in PUSH_REASONS for g in reason.replace(",", ":").split(":"))
+        )
+    ):
         return NO_OWNER, NEEDS_PUSH
     if reason.startswith(EXTERNAL_PREFIX):
         return "external", f"wait for {reason[len(EXTERNAL_PREFIX) :]}"
@@ -52,6 +62,15 @@ class HandlerLandingPrOwnerVerdict:
         self, request: ModelLandingPrOwnerVerdictRequest
     ) -> ModelLandingPrOwnerVerdictResult:
         age = int((_at(request.now) - _at(request.tick_at)).total_seconds())
+        if request.controller_tick_at and request.tick_at < request.controller_tick_at:
+            return ModelLandingPrOwnerVerdictResult(
+                status="stale",
+                age_seconds=age,
+                refusal=(
+                    f"tick {request.tick_at} is older than the controller host's newest "
+                    f"tick {request.controller_tick_at}; this copy of ticks.jsonl is behind"
+                ),
+            )
         if age > request.max_age_seconds or age < 0:
             return ModelLandingPrOwnerVerdictResult(
                 status="stale",
@@ -66,7 +85,8 @@ class HandlerLandingPrOwnerVerdict:
         rows: list[ModelLandingPrOwnerVerdictRow] = []
         for pr in prs:
             reason = request.pr_reasons.get(pr)
-            owner, action = _cells(reason)
+            gate = request.worker_gated.get(pr)
+            owner, action = _cells(reason, gate)
             detail = ""
             if pr in deferred:
                 owner, action = CONTROLLER, DEFERRED
@@ -75,7 +95,6 @@ class HandlerLandingPrOwnerVerdict:
                 detail = (
                     f"lease {lease}" if lease else "no lease in the tick's lease table"
                 )
-            gate = request.worker_gated.get(pr)
             if gate:
                 detail = f"{detail}; gate {gate}".lstrip("; ")
             rows.append(
