@@ -20,9 +20,24 @@ class ModelLandingPrOwnerVerdictRequest(BaseModel):
         pattern=_TS, description="ISO-Z time of the read (the caller's clock)."
     )
     tick_at: str = Field(
-        pattern=_TS, description="ISO-Z time the controller wrote the tick."
+        default="",
+        description="ISO-Z time the controller wrote the tick; read from tick_line when that is given.",
     )
-    pr_reasons: dict[str, str] = Field(description="The tick's repo#n -> reason word.")
+    tick_line: str = Field(
+        default="",
+        description="One ticks.jsonl line (ts, pr_reasons, worker_gated, landing_classes.deferred, leases); replaces the fields below.",
+    )
+    copy_newest_at: str = Field(
+        default="",
+        description="ISO-Z time of the newest line of the ticks.jsonl copy being read.",
+    )
+    controller_newest_at: str = Field(
+        default="",
+        description="ISO-Z time of the newest line of the controller host's ticks.jsonl.",
+    )
+    pr_reasons: dict[str, str] = Field(
+        default_factory=dict, description="The tick's repo#n -> reason word."
+    )
     worker_gated: dict[str, str] = Field(
         default_factory=dict,
         description="The tick's repo#n -> named gate holding the PR.",
