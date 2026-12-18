@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Piece 11's deploy-agent source against a real clone and the agent's own answers (OMN-23655).
+"""Piece 11's deploy source against a real clone and the dev namespace's own answer (OMN-27834).
 
-Exemplar for shape: test_dev_deploy_lineage_facts.py (a real git fixture, injected ``fetch`` and ``run``). The answers are
-shaped like the dev lane's deploy agent ``/health`` and ``/queue`` and the runtime's ``build-provenance.json`` read on
-2026-11-11; the three readings (deployed, queued, failed) each come out of the same fixture with one answer changed, and the
-unreadable halves read UNKNOWN, never a pass and never a zero.
+Exemplar for shape: test_dev_deploy_lineage_facts.py (a real git fixture, injected ``fetch`` and ``run``). The running dev
+build is the image tag of the dev ``omninode-runtime`` deployment, read as ``readonly-kubectl -n dev get deploy
+omninode-runtime -o jsonpath``; its 8-hex suffix is the omnibase_infra commit. The recorded Docker deploy agent answers of
+2026-12-18 (the idle restore job onto the pinned 2026-12-14 image) are in the fixtures to show they are never read. A namespace
+that cannot be read reads UNKNOWN with its cause, never a pass and never a fail.
 """
 
 from __future__ import annotations
@@ -23,13 +24,14 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.models.model_reading import EnumReadingVerdict as V
 from omnimarket.nodes.node_dev_deploy_reading_effect import (
     runtime_dev_deploy_reading as cli,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.adapters import (
-    DeployAgentSource,
     LabDevDeployFacts,
+    OnexDevDeploySource,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts import (
     run_process,
@@ -57,7 +59,7 @@ pytestmark = pytest.mark.unit
 NOW = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
 JOB_LAST = "11111111-1111-4111-8111-111111111111"
 JOB_LIVE = "22222222-2222-4222-8222-222222222222"
-HEALTH = "http://agent.test/health"
+HEALTH = "http://agent.test/health"  # the retired Docker deploy agent, never read
 QUEUE = "http://agent.test/queue"
 RUNTIME = "http://runtime.test/health"
 ENVIRON = {"TEST_CLONE": "", "TEST_SSH_HOST": "lab@host.test"}
@@ -111,61 +113,92 @@ def clone(tmp_path: Path) -> dict[str, str]:
     return {"repo": repo, "old": old, "new": new}
 
 
-def agent_answers(
-    running: str,
+#: The image tag of the dev runtime deployment read on 2026-12-18, and the Docker deploy agent's answers of the same day
+#: (job requested_by agent/idle-restore, infra_vcs_ref 4086189d) trimmed of fields no reader uses.
+LIVE_TAG = "20261218T010017Z-7b28780a"
+LIVE_IMAGE = "registry.example.invalid/omninode/omninode-runtime:" + LIVE_TAG
+DOCKER_HEALTH = json.dumps(
+    {
+        "active_job": None,
+        "last_result": {
+            "correlation_id": "719d8367-0000-4000-8000-000000000000",
+            "status": "success",
+            "requested_by": "agent/idle-restore",
+            "completed_at": "2026-12-18T02:04:42+00:00",
+        },
+    }
+)
+DOCKER_PROVENANCE = json.dumps(
+    {"build_time": "2026-12-14T00:00:00Z", "infra_vcs_ref": "4086189d" + "0" * 32}
+)
+
+
+def canned(tag: str, sha: str) -> Callable[..., Any]:
+    """A runner whose kubectl answers an image with ``tag`` and whose git answers ``sha``."""
+
+    def run(argv: Sequence[str], _stdin: bytes | None, _timeout: int) -> Any:
+        out = sha if argv[0] == "git" else f"img:{tag}"
+        return subprocess.CompletedProcess(list(argv), 0, out.encode(), b"")
+
+    return run
+
+
+def tag_for(sha: str, stamp: str = "20261108T090017Z") -> str:
+    return f"{stamp}-{sha[:8]}"
+
+
+def namespace_answers(
+    sha: str,
     *,
-    active: dict[str, Any] | None = None,
-    last_status: str | None = "success",
-    commands_ahead: Any = 0,
-    queue_reason: str = "",
-    build_time: str = "2026-11-08T09:00:00Z",
-    section: str = "build_context",
-    source_repo: str = "repo-a",
-) -> dict[str, str | Exception]:
-    last = (
-        None
-        if last_status is None
-        else {
-            "correlation_id": JOB_LAST,
-            "status": last_status,
-            "completed_at": "2026-11-08T09:20:00Z",
-        }
-    )
-    provenance: dict[str, Any] = {"build_time": build_time, "vcs_ref": running}
-    if section == "siblings":
-        provenance["per_repo_vcs_provenance"] = {
-            "siblings": {source_repo: {"vcs_ref": running}}
-        }
-    else:
-        provenance["infra_vcs_ref"] = running
+    tag: str | None = None,
+    kubectl: str | Exception | tuple[int, str] | None = None,
+) -> dict[str, Any]:
+    """The namespace's answer (an image whose tag names ``sha``) beside the Docker agent's, which must go unread."""
+    if kubectl is None:
+        kubectl = "registry.example.invalid/omninode/omninode-runtime:" + (
+            tag or tag_for(sha)
+        )
     return {
-        HEALTH: json.dumps({"active_job": active, "last_result": last}),
-        QUEUE: json.dumps(
-            {
-                "commands_ahead": commands_ahead,
-                "control_topic_lag_reason": queue_reason,
-            }
-        ),
+        "kubectl": kubectl,
+        HEALTH: DOCKER_HEALTH,
+        QUEUE: json.dumps({"commands_ahead": 3, "control_topic_lag_reason": ""}),
         RUNTIME: json.dumps({"details": {"healthy": True}}),
-        "ssh": json.dumps(provenance),
+        "ssh": DOCKER_PROVENANCE,
+        "fetched": [],
+        "ran": [],
     }
 
 
 def fakes(
-    answers: dict[str, str | Exception],
+    answers: dict[str, Any],
 ) -> tuple[Callable[[str, int], str], Callable[..., Any]]:
     def fetch(url: str, timeout: int) -> str:
+        answers["fetched"].append(url)
         got = answers[url]
         if isinstance(got, Exception):
             raise got
-        return got
+        return str(got)
 
     def run(argv: Sequence[str], stdin: bytes | None, timeout: int) -> Any:
-        if argv[0] == "ssh":
-            got = answers["ssh"]
+        answers["ran"].append(argv[0])
+        if argv[0] == "readonly-kubectl":
+            assert list(argv[1:7]) == [
+                "-n",
+                "test-ns",
+                "get",
+                "deploy",
+                "omninode-runtime",
+                "-o",
+            ]
+            got = answers["kubectl"]
             if isinstance(got, Exception):
                 raise got
+            if isinstance(got, tuple):
+                return subprocess.CompletedProcess(
+                    list(argv), got[0], got[1].encode(), b"forbidden"
+                )
             return subprocess.CompletedProcess(list(argv), 0, got.encode(), b"")
+        assert argv[0] != "ssh", "the Docker compose build record is never read"
         return run_process(argv, stdin, timeout)
 
     return fetch, run
@@ -173,7 +206,7 @@ def fakes(
 
 def probe_merge(
     clone: dict[str, str],
-    answers: dict[str, str | Exception],
+    answers: dict[str, Any],
     commit: str,
     repo: str = "repo-a",
     now: datetime = NOW,
@@ -185,112 +218,196 @@ def probe_merge(
     ).handle(ModelDevDeployMergeProbeCommand(source_repo=repo, commit=commit))
 
 
-IN_FLIGHT = {
-    "correlation_id": JOB_LIVE,
-    "current_phase": "runtime",
-    "started_at": "2026-11-08T11:30:00Z",
-}
+def docker_unread(answers: dict[str, Any]) -> None:
+    assert HEALTH not in answers["fetched"]
+    assert QUEUE not in answers["fetched"]
+    assert "ssh" not in answers["ran"]
 
 
-# --- the three readings, against a real clone ------------------------------------------------------------------
+# --- AC1 and AC4: the running tag ------------------------------------------------------------------------------
 
 
-def test_deployed_merge_contained_in_the_running_build_with_a_healthy_job_reads_working(
+def test_onex_dev_running_tag_names_the_running_omnibase_infra_commit() -> None:
+    """The recorded answer's tag 20261218T010017Z-7b28780a: 7b28780a is the running commit."""
+    full = "7b28780a" + "c" * 32
+
+    def run(argv: Sequence[str], stdin: bytes | None, timeout: int) -> Any:
+        if argv[0] == "readonly-kubectl":
+            return subprocess.CompletedProcess(list(argv), 0, LIVE_IMAGE.encode(), b"")
+        assert argv[-3:-1] == ["--verify", "--quiet"]
+        assert argv[-1] == "7b28780a^{commit}"
+        return subprocess.CompletedProcess(list(argv), 0, full.encode(), b"")
+
+    source = OnexDevDeploySource(
+        overlay().deploy_agent, overlay().merges, {"TEST_CLONE": "/x"}, run
+    )
+    facts, reason = source.read_facts("build_context", "repo-a", "TEST_CLONE")
+    assert reason is None
+    assert facts is not None
+    assert facts.running_sha == full
+    assert facts.build_time == datetime(2026, 12, 18, 1, 0, 17, tzinfo=UTC)
+    assert facts.last_job_id == f"namespace:{LIVE_TAG}"
+
+
+def test_onex_dev_running_tag_a_merge_the_running_commit_contains_reads_deployed(
     clone: dict[str, str],
 ) -> None:
-    got = probe_merge(clone, agent_answers(clone["new"]), clone["old"][:12])
+    answers = namespace_answers(clone["new"])
+    got = probe_merge(clone, answers, clone["old"][:12])
     assert got.verdict is V.WORKING
     assert got.reasons == ()
     assert got.running_sha == clone["new"]
-    assert got.last_job_id == JOB_LAST
 
 
-def test_queued_merge_reads_unknown_with_its_queue_position_never_not_working(
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "20261218T0100Z-7b28780a",
+        "20261218T010017Z-7b28780a",
+        "20261218T235959Z-00000000",
+    ],
+)
+def test_tag_stamp_seconds_and_minutes_both_parse_as_the_roll_decision_reads_them(
+    tag: str,
+) -> None:
+    stamp = build_time(tag)
+    assert stamp is not None
+    source = OnexDevDeploySource(
+        overlay().deploy_agent,
+        overlay().merges,
+        {"TEST_CLONE": "/x"},
+        canned(tag, "a" * 40),
+    )
+    facts, reason = source.read_facts("build_context", "repo-a", "TEST_CLONE")
+    assert reason is None
+    assert facts is not None
+    assert facts.build_time == stamp
+    assert facts.build_time.second == (
+        17 if "010017" in tag else (59 if "235959" in tag else 0)
+    )
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "20261218T01Z-7b28780a",
+        "20261218T010017Z-7b2878",
+        "20261218T010017Z-7B28780A",
+        "20261218T0100170Z-7b28780a",
+        "latest",
+        "20261318T010017Z-7b28780a",
+    ],
+)
+def test_tag_stamp_seconds_a_tag_the_roll_decision_refuses_is_refused_here(
+    tag: str,
+) -> None:
+    assert build_time(tag) is None
+    source = OnexDevDeploySource(
+        overlay().deploy_agent,
+        overlay().merges,
+        {"TEST_CLONE": "/x"},
+        canned(tag, "a" * 40),
+    )
+    facts, reason = source.read_facts("build_context", "repo-a", "TEST_CLONE")
+    assert facts is None
+    assert reason == "dev namespace unreadable: image tag does not parse"
+
+
+# --- AC2: the retired Docker deploy agent is no source ---------------------------------------------------------
+
+
+def test_docker_idle_restore_ignored_the_verdict_depends_only_on_the_namespace_answer(
     clone: dict[str, str],
 ) -> None:
-    answers = agent_answers(clone["old"], active=IN_FLIGHT, commands_ahead=3)
+    ledger = InMemoryLedger()
+    answers = namespace_answers(clone["new"])
+    result = hourly(clone, answers, ledger)
+    assert result.verdict is V.WORKING
+    assert (result.merges_checked, result.merges_receipted) == (2, 2)
+    assert "kubectl" not in answers["ran"]  # the fake records argv[0]: the wrapper name
+    assert "readonly-kubectl" in answers["ran"]
+    docker_unread(answers)
+    # The same namespace answer with the Docker answers removed reads the same.
+    bare = namespace_answers(clone["new"])
+    for key in (HEALTH, QUEUE):
+        bare[key] = OSError("connection refused")
+    again = hourly(clone, bare, InMemoryLedger())
+    assert (again.verdict, again.reasons) == (result.verdict, result.reasons)
+
+
+def test_docker_idle_restore_ignored_a_merge_the_namespace_lacks_is_not_judged_by_the_docker_job(
+    clone: dict[str, str],
+) -> None:
+    # The namespace runs the old commit; the Docker idle restore job says success. Within the grace the merge is unknown,
+    # past it not deployed: the Docker job never turns either into a pass.
+    answers = namespace_answers(clone["old"])
     got = probe_merge(clone, answers, clone["new"][:12])
     assert got.verdict is V.UNKNOWN
-    assert got.reasons == (f"deploy-queued:{clone['new'][:12]}:ahead-3",)
-    assert got.commands_ahead == 3
-
-
-def test_queued_control_an_idle_agent_past_its_grace_reads_not_working_for_the_same_merge(
-    clone: dict[str, str],
-) -> None:
-    # Same fixture as the queued reading with the queue emptied and the agent idle: this is the edit that flips it.
-    answers = agent_answers(clone["old"], active=None, commands_ahead=0)
-    got = probe_merge(
-        clone, answers, clone["new"][:12], now=datetime(2026, 11, 8, 20, 0, tzinfo=UTC)
+    assert got.reasons[0].startswith(f"deploy-not-started:{clone['new'][:12]}")
+    late = probe_merge(
+        clone,
+        namespace_answers(clone["old"]),
+        clone["new"][:12],
+        now=datetime(2026, 11, 8, 20, 0, tzinfo=UTC),
     )
-    assert got.verdict is V.NOT_WORKING
-    assert got.reasons[0].startswith(
+    assert late.verdict is V.NOT_WORKING
+    assert late.reasons[0].startswith(
         f"not-deployed:{clone['new'][:12]}:idle-agent-age-"
     )
+    docker_unread(answers)
 
 
-def test_failed_roll_reads_not_working_with_the_job_id(clone: dict[str, str]) -> None:
-    answers = agent_answers(clone["old"], last_status="failed")
-    got = probe_merge(clone, answers, clone["new"][:12])
-    assert got.verdict is V.NOT_WORKING
-    assert got.reasons == (f"deploy-failed:{clone['new'][:12]}:job-{JOB_LAST}",)
-    assert got.last_job_status == "failed"
+# --- AC3: a namespace that cannot be read ----------------------------------------------------------------------
 
 
-def test_deployed_a_sibling_merge_reads_the_siblings_section_of_the_build_record(
-    clone: dict[str, str],
+@pytest.mark.parametrize(
+    ("kubectl", "cause"),
+    [
+        ((1, ""), "kubectl exited 1"),
+        (subprocess.TimeoutExpired("kubectl", 5), "timeout"),
+        ("", "the deployment names no image"),
+        ("img-with-no-tag", "image tag does not parse"),
+        ("img:latest", "image tag does not parse"),
+        (OSError("no such file"), "no such file"),
+    ],
+)
+def test_onex_dev_unreadable_unknown_with_the_cause_never_a_pass_or_a_fail(
+    clone: dict[str, str], kubectl: Any, cause: str
 ) -> None:
-    answers = agent_answers(clone["new"], section="siblings", source_repo="repo-b")
-    got = probe_merge(clone, answers, clone["old"][:12], repo="repo-b")
-    assert got.verdict is V.WORKING
-    assert got.running_sha == clone["new"]
-
-
-# --- error chain -----------------------------------------------------------------------------------------------
-
-
-def test_error_chain_an_unreachable_agent_reads_unknown_and_names_why(
-    clone: dict[str, str],
-) -> None:
-    answers = agent_answers(clone["new"])
-    answers[HEALTH] = OSError("connection refused")
+    answers = namespace_answers(clone["new"], kubectl=kubectl)
     got = probe_merge(clone, answers, clone["old"][:12])
     assert got.verdict is V.UNKNOWN
-    assert got.reasons[0].startswith(
-        "deploy-source-unread:deploy agent source unreadable: OSError"
-    )
+    assert got.reasons[0].startswith("deploy-source-unread:dev namespace unreadable")
+    assert cause in got.reasons[0]
+    ledger = InMemoryLedger()
+    result = hourly(clone, namespace_answers(clone["new"], kubectl=kubectl), ledger)
+    assert result.verdict is V.UNKNOWN
+    assert result.verdict not in (V.WORKING, V.NOT_WORKING)
 
 
-def test_error_chain_an_unread_queue_is_unknown_with_its_reason_and_never_zero(
+def test_onex_dev_unreadable_unknown_a_tag_whose_commit_the_clone_lacks_reads_unknown(
     clone: dict[str, str],
 ) -> None:
-    answers = agent_answers(
-        clone["old"],
-        commands_ahead=None,
-        queue_reason="lag sampler has not sampled",
-    )
-    got = probe_merge(clone, answers, clone["new"][:12])
-    assert got.verdict is V.UNKNOWN
-    assert got.reasons == (
-        f"deploy-queue-unread:{clone['new'][:12]}:lag sampler has not sampled",
-    )
-    assert got.commands_ahead is None
-
-
-def test_error_chain_an_unreadable_build_record_reads_unknown(
-    clone: dict[str, str],
-) -> None:
-    answers = agent_answers(clone["new"])
-    answers["ssh"] = "not json"
+    answers = namespace_answers(clone["new"], tag="20261108T090017Z-deadbeef")
     got = probe_merge(clone, answers, clone["old"][:12])
     assert got.verdict is V.UNKNOWN
-    assert got.reasons[0].startswith("deploy-source-unread:")
+    assert "commit deadbeef is not in the clone" in got.reasons[0]
+
+
+def test_onex_dev_unreadable_unknown_a_repo_the_tag_does_not_name_reads_unknown(
+    clone: dict[str, str],
+) -> None:
+    got = probe_merge(
+        clone, namespace_answers(clone["new"]), clone["old"][:12], repo="repo-b"
+    )
+    assert got.verdict is V.UNKNOWN
+    assert "names the repo-a commit only, not repo-b's" in got.reasons[0]
 
 
 def test_error_chain_a_commit_outside_the_clone_or_an_unnamed_repo_is_refused(
     clone: dict[str, str],
 ) -> None:
-    answers = agent_answers(clone["new"])
+    answers = namespace_answers(clone["new"])
     missing = probe_merge(clone, answers, "deadbeef")
     assert missing.verdict is None
     assert missing.failure is not None
@@ -298,30 +415,10 @@ def test_error_chain_a_commit_outside_the_clone_or_an_unnamed_repo_is_refused(
     assert other.failure == "the overlay names no such merge repository"
 
 
-def test_error_chain_a_queue_that_is_not_a_count_is_never_read_as_zero(
-    clone: dict[str, str],
-) -> None:
-    answers = agent_answers(clone["old"], commands_ahead="many")
-    fetch, run = fakes(answers)
-    source = DeployAgentSource(
-        overlay().deploy_agent, overlay().probe, ENVIRON, fetch, run
-    )
-    facts, reason = source.read_facts("build_context", "repo-a")
-    assert reason is None
-    assert facts is not None
-    assert facts.commands_ahead is None
-    assert (
-        facts.commands_ahead_unread_reason
-        == "queue snapshot has no commands_ahead count"
-    )
-
-
 # --- the hourly reading and its row ----------------------------------------------------------------------------
 
 
-def hourly(
-    clone: dict[str, str], answers: dict[str, str | Exception], ledger: InMemoryLedger
-):
+def hourly(clone: dict[str, str], answers: dict[str, Any], ledger: InMemoryLedger):
     fetch, run = fakes(answers)
     environ = {**ENVIRON, "TEST_CLONE": clone["repo"]}
     test_overlay = overlay(source_rule="deploy_agent")
@@ -338,7 +435,7 @@ def test_golden_chain_the_hourly_reading_with_every_merge_deployed_writes_a_work
     clone: dict[str, str],
 ) -> None:
     ledger = InMemoryLedger()
-    result = hourly(clone, agent_answers(clone["new"]), ledger)
+    result = hourly(clone, namespace_answers(clone["new"]), ledger)
     assert result.status == "completed"
     assert result.verdict is V.WORKING
     assert (result.merges_checked, result.merges_receipted) == (2, 2)
@@ -348,79 +445,18 @@ def test_golden_chain_the_hourly_reading_with_every_merge_deployed_writes_a_work
     assert document()["source_rule"] == "lab_pass_receipt"
 
 
-def test_error_chain_the_hourly_reading_with_a_queued_merge_writes_an_unknown_row_not_a_failure(
+def test_error_chain_the_hourly_reading_with_an_unreadable_namespace_writes_an_unknown_row(
     clone: dict[str, str],
 ) -> None:
     ledger = InMemoryLedger()
-    answers = agent_answers(clone["old"], active=IN_FLIGHT, commands_ahead=2)
+    answers = namespace_answers(clone["new"], kubectl=(1, ""))
     result = hourly(clone, answers, ledger)
     assert result.verdict is V.UNKNOWN
-    assert result.reasons == (f"deploy-queued:{clone['new'][:12]}:ahead-2",)
     assert result.row is not None
     assert "verdict=UNKNOWN" in result.row
-    assert f"deploy-queued:{clone['new'][:12]}:ahead-2" in result.row
-
-
-def test_error_chain_the_hourly_reading_with_a_failed_roll_writes_not_working(
-    clone: dict[str, str],
-) -> None:
-    ledger = InMemoryLedger()
-    result = hourly(clone, agent_answers(clone["old"], last_status="failed"), ledger)
-    assert result.verdict is V.NOT_WORKING
-    # The old merge is in the running build but the roll that put it there failed; the new merge never got in.
-    assert result.reasons == (
-        f"deploy-failed:{clone['old'][:12]}:job-{JOB_LAST}",
-        f"deploy-failed:{clone['new'][:12]}:job-{JOB_LAST}",
-    )
 
 
 # --- seams ------------------------------------------------------------------------------------------------------
-
-#: Verbatim answers read from the dev lane's deploy agent on 2026-11-11 (port of the dev instance), trimmed of fields no reader uses.
-LIVE_HEALTH = (
-    '{"state": "deploying", "version": "0.1.0", "loaded_code_sha": "a9e64c8f5ef23b307b533d3e22e8a1703160d069",'
-    ' "uptime_seconds": 130, "active_job": {"correlation_id": "c6ffdae0-80a3-421c-823e-daef825f5788",'
-    ' "current_phase": "seed", "started_at": "2026-11-11T01:52:04.074038+00:00"},'
-    ' "last_result": {"correlation_id": "059d1496-b0f3-41bc-b4bf-1499f2e4c07a", "status": "success",'
-    ' "completed_at": "2026-11-11T01:47:53.163330+00:00", "phase_results": {"preflight": "success"},'
-    ' "settling": false, "settling_stage": null}, "pending_publish_count": 0}'
-)
-LIVE_QUEUE = (
-    '{"observed_at": "2026-11-11T01:53:37.403945+00:00", "in_flight_correlation_id": "c6ffdae0-80a3-421c-823e-daef825f5788",'
-    ' "store_depth": 1, "control_topic_lag": 0, "control_topic_lag_reason": "",'
-    ' "control_topic_lag_basis": "committed+end_offsets", "commands_ahead": 1, "mean_service_time_seconds": 1113.28}'
-)
-LIVE_PROVENANCE = (
-    '{"build_source": "workspace", "build_time": "2026-11-11T01:04:26Z",'
-    ' "infra_vcs_ref": "a21526125aef211060023631d08caad05016ff1c", "vcs_ref": "a21526125aef211060023631d08caad05016ff1c",'
-    ' "per_repo_vcs_provenance": {"siblings": {"omnimarket": {"vcs_ref": "5964561a28f2ee540a2736657cc5d48e584e03a9"}}}}'
-)
-
-
-def test_seam_the_deploy_agents_own_answers_parse_into_facts() -> None:
-    """Fails when the agent renames a field this reader takes from /health, /queue or the build record."""
-    fetch, run = fakes(
-        {
-            HEALTH: LIVE_HEALTH,
-            QUEUE: LIVE_QUEUE,
-            RUNTIME: '{"details": {"healthy": true}}',
-            "ssh": LIVE_PROVENANCE,
-        }
-    )
-    source = DeployAgentSource(
-        overlay().deploy_agent, overlay().probe, ENVIRON, fetch, run
-    )
-    facts, reason = source.read_facts("build_context", "repo-a")
-    assert reason is None
-    assert facts is not None
-    assert facts.running_sha == "a21526125aef211060023631d08caad05016ff1c"
-    assert facts.in_flight_job_id == "c6ffdae0-80a3-421c-823e-daef825f5788"
-    assert facts.commands_ahead == 1
-    assert facts.last_job_status == "success"
-    sibling, reason = source.read_facts("siblings", "omnimarket")
-    assert reason is None
-    assert sibling is not None
-    assert sibling.running_sha == "5964561a28f2ee540a2736657cc5d48e584e03a9"
 
 
 def test_seam_the_request_and_the_effects_facts_carry_the_same_deploy_source_shape() -> (
@@ -459,7 +495,7 @@ def test_seam_the_row_the_effect_writes_reads_unknown_through_the_reading_writer
     )
 
     ledger = InMemoryLedger()
-    answers = agent_answers(clone["old"], active=IN_FLIGHT, commands_ahead=2)
+    answers = namespace_answers(clone["new"], kubectl=(1, ""))
     result = hourly(clone, answers, ledger)
     assert result.row is not None
     parsed = evidence_row_from_text(result.row, None)
@@ -507,14 +543,14 @@ def test_seam_the_row_the_effect_writes_reads_unknown_through_the_reading_writer
     assert reading.reasons == ("source-unknown:dev_deploy_reading",)
 
 
-# --- AC4: the probe-merge verb itself, end to end over the agent's answers -------------------------------------
+# --- the probe-merge verb itself, end to end over the agent's answers -------------------------------------
 
 
 def _run_probe_merge_verb(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     clone: dict[str, str],
-    answers: dict[str, str | Exception],
+    answers: dict[str, Any],
     shas: Sequence[str],
 ) -> tuple[int, list[dict[str, Any]]]:
     """Run ``main(["probe-merge", ...])`` as the command line does; only the overlay file and the two network reads are injected."""
@@ -542,23 +578,22 @@ def test_probe_merge_verb_prints_one_verdict_per_sha_and_exits_zero(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    answers = agent_answers(clone["old"], active=IN_FLIGHT, commands_ahead=2)
+    answers = namespace_answers(clone["old"])
     code, lines = _run_probe_merge_verb(
         monkeypatch, capsys, clone, answers, [clone["old"][:12], clone["new"][:12]]
     )
     assert code == 0
     assert [x["commit"] for x in lines] == [clone["old"][:12], clone["new"][:12]]
     assert [x["verdict"] for x in lines] == ["WORKING", "UNKNOWN"]
-    assert lines[1]["reasons"] == [f"deploy-queued:{clone['new'][:12]}:ahead-2"]
+    assert lines[1]["reasons"][0].startswith(f"deploy-not-started:{clone['new'][:12]}")
 
 
-def test_error_chain_probe_merge_verb_exits_non_zero_when_the_deploy_agent_is_unreachable(
+def test_error_chain_probe_merge_verb_exits_non_zero_when_the_namespace_is_unreadable(
     clone: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    answers = agent_answers(clone["new"])
-    answers[HEALTH] = OSError("connection refused")
+    answers = namespace_answers(clone["new"], kubectl=(1, ""))
     code, lines = _run_probe_merge_verb(
         monkeypatch, capsys, clone, answers, [clone["old"][:12]]
     )
@@ -573,7 +608,7 @@ def test_error_chain_probe_merge_verb_exits_one_for_a_commit_outside_the_clone(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     code, lines = _run_probe_merge_verb(
-        monkeypatch, capsys, clone, agent_answers(clone["new"]), ["deadbeef"]
+        monkeypatch, capsys, clone, namespace_answers(clone["new"]), ["deadbeef"]
     )
     assert code == 1
     assert lines[0]["failure"]
