@@ -11,9 +11,11 @@ import re
 import subprocess
 import sys
 import tempfile
+import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -33,6 +35,10 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
 )
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# The seconds the subprocess limit runs past the command's own bus bound, so the command's typed refusal (not a kill) is what a slow read leaves.
+_SUBPROCESS_GRACE_SECONDS = 15
+_OPEN_CLAIM_LANE = re.compile(r"^OPEN-CLAIM lane=(\S+)")
+_CAUSE_CELL = re.compile(r"\| cause=([^|]+)")
 
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
 
@@ -309,10 +315,16 @@ def _blocker_text(terminals: list[dict[str, str]]) -> str:
 
 
 class LedgerQueryLiveLanes:
-    """Reads the lanes live for a cause from the rolling ledger over the bus (``onex ledger query``).
+    """Reads the lanes live for a cause from the rolling ledger over the bus (``onex ledger query --stdin``).
 
-    A lane covers a cause when a CLAIM row of the lookback window names the cause key and no TERMINAL row
-    of that lane follows. The host's own ledger file is not read: on a lab host it is a stale copy.
+    A lane covers a cause when an open CLAIM of the lookback window names the cause key in its ``cause=`` cell. The
+    open claims are one read on the query node's point lane (about a second on 2026-12-18), never one rows window read
+    per cause key: on that day those rows reads, up to nine to twelve seconds each when the node was quiet, stalled
+    behind each other and every host's pass ended UNREADABLE (``Work-ledger read refused (TimeoutError)``, exit 3,
+    OMN-24239). A cause no open claim names is then read for a lane that stopped (its CLAIM, then that lane's
+    TERMINAL), as before. Every request carries the deadline this caller stops waiting at, so the node drops a read
+    nobody awaits (the typed request the reader nodes send), and the command's own bus bound is the declared one, not
+    its 60 s default. The host's own ledger file is not read: on a lab host it is a stale copy.
     """
 
     def __init__(
@@ -323,6 +335,7 @@ class LedgerQueryLiveLanes:
         timeout_seconds: float,
         clock: Callable[[], datetime],
         run: Run = subprocess.run,
+        new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
     ) -> None:
         self._command = query_command
         self._lookback = timedelta(hours=lookback_hours)
@@ -330,22 +343,29 @@ class LedgerQueryLiveLanes:
         self._timeout = timeout_seconds
         self._clock = clock
         self._run = run
+        self._new_id = new_id
 
-    def _rows(self, *flags: str) -> list[dict[str, str]]:
-        since = (self._clock() - self._lookback).astimezone(UTC).strftime(_STAMP)
-        argv = [
-            *self._command,
-            "--query",
-            "rows",
-            "--since",
-            since,
-            "--limit",
-            str(self._limit),
-            *flags,
-        ]
+    def _since(self) -> str:
+        return (self._clock() - self._lookback).astimezone(UTC).strftime(_STAMP)
+
+    def _ask(self, request: dict[str, object]) -> dict[str, Any]:
+        now = self._clock()
+        body = {
+            "correlation_id": self._new_id(),
+            **request,
+            "deadline": (now + timedelta(seconds=self._timeout))
+            .astimezone(UTC)
+            .strftime(_STAMP),
+        }
+        argv = [*self._command, "--timeout", f"{self._timeout:g}", "--stdin"]
         try:
             done = self._run(
-                argv, capture_output=True, text=True, timeout=self._timeout, check=False
+                argv,
+                input=json.dumps(body),
+                capture_output=True,
+                text=True,
+                timeout=self._timeout + _SUBPROCESS_GRACE_SECONDS,
+                check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LiveLanesUnreadableError(
@@ -368,10 +388,24 @@ class LedgerQueryLiveLanes:
             answer = json.loads(payload)
         except ValueError as exc:
             raise LiveLanesUnreadableError("ledger query answered no JSON") from exc
+        if not isinstance(answer, dict):
+            raise LiveLanesUnreadableError("ledger query answered no JSON object")
         if answer.get("error") or answer.get("refusal"):
             raise LiveLanesUnreadableError(
                 f"ledger query refused: {answer.get('error') or answer.get('refusal')}"
             )
+        return answer
+
+    def _rows(self, kind: str, **flags: str) -> list[dict[str, str]]:
+        answer = self._ask(
+            {
+                "query": "rows",
+                "since": self._since(),
+                "limit": self._limit,
+                "kinds": [kind],
+                **flags,
+            }
+        )
         return [
             {
                 "lane": str(row.get("row_lane") or ""),
@@ -381,15 +415,51 @@ class LedgerQueryLiveLanes:
             for row in answer.get("rows") or []
         ]
 
+    def _open_claims(self) -> list[str]:
+        """The open claims' lines (``OPEN-CLAIM lane=<lane> ... | cause=<key>``) of the lookback window, page by page."""
+        lines: list[str] = []
+        cursor: str | None = None
+        while True:
+            request: dict[str, object] = {
+                "query": "open-claims",
+                "claims_since": self._since(),
+            }
+            if cursor is not None:
+                request["cursor"] = cursor
+            answer = self._ask(request)
+            lines.extend(
+                line
+                for line in answer.get("lines") or ()
+                if isinstance(line, str) and line.startswith("OPEN-CLAIM ")
+            )
+            following = answer.get("next_cursor")
+            if not isinstance(following, str) or not following:
+                return lines
+            if following == cursor:
+                raise LiveLanesUnreadableError(
+                    "ledger query: the open claims cursor did not advance"
+                )
+            cursor = following
+
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
         causes: list[str] = []
         lanes: list[str] = []
         stopped: dict[str, str] = {}
+        open_claims = self._open_claims()
         for key in cause_keys:
-            for row in self._rows("--kind", "CLAIM", "--term", key):
+            for line in open_claims:
+                lane = _OPEN_CLAIM_LANE.match(line)
+                cause = _CAUSE_CELL.search(line)
+                if lane and cause and key in cause.group(1):
+                    causes.append(key)
+                    lanes.append(lane.group(1))
+        for key in cause_keys:
+            if key in causes:
+                continue
+            for row in self._rows("CLAIM", term=key):
                 if row["type"] != "CLAIM" or key not in row["text"] or not row["lane"]:
                     continue
-                terminals = self._rows("--kind", "TERMINAL", "--lane", row["lane"])
+                terminals = self._rows("TERMINAL", lane=row["lane"])
                 if terminals:
                     # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
                     blocker = _blocker_text(terminals)
