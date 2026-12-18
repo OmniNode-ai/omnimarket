@@ -8,16 +8,14 @@
 -- index on (kind), so each read walked every open entry of its kind:
 --   inbox         the open msg and hold entries, filtered by scope_to and ordered by opened_at;
 --   open-claims   the open claim entries, filtered by lane.
--- opened_at is the inbox's ts and the scope_to list is its "to"; the open-claims read pairs lane with
+-- opened_at is the inbox's ts: the window is a range of it, in the order the page reads, and the scope_to
+-- list is filtered on the few entries of the window. (A GIN over the scope_to list was measured on the dev
+-- store and the planner did not choose it, so it is not created.) The open-claims read pairs lane with
 -- opened_at. The activity count of an open claim reads the lane's rows by (row_lane, row_ts).
 -- =============================================================================
 
 CREATE INDEX IF NOT EXISTS idx_work_ledger_state_open_inbox_ts
     ON omninode_internal.work_ledger_state (opened_at, entity_key)
-    WHERE is_open AND kind IN ('msg', 'hold');
-
-CREATE INDEX IF NOT EXISTS idx_work_ledger_state_open_inbox_to
-    ON omninode_internal.work_ledger_state USING gin ((string_to_array(scope_to, ',')))
     WHERE is_open AND kind IN ('msg', 'hold');
 
 CREATE INDEX IF NOT EXISTS idx_work_ledger_state_open_lane
