@@ -1923,6 +1923,8 @@ ticket = "omnimarket.handlers.ticket.ticket_cli:ticket_group"
 ci = "omnimarket.nodes.node_ci_checkout_effect.handlers.adapter_ci_checkout_cli:ci_group"
 # OMN-27843: `onex mcp-adapter generate` sends one generate request to node_mcp_adapter_generate_compute over the bus.
 mcp-adapter = "omnimarket.handlers.mcp_adapter.mcp_adapter_cli:mcp_adapter_group"
+# OMN-27843: `onex work-ledger-runtime append` sends ledger rows to node_work_ledger_runtime_append_effect over the bus.
+work-ledger-runtime = "omnimarket.handlers.work_ledger_runtime.work_ledger_runtime_cli:work_ledger_runtime_group"
 # OMN-17427: `onex lab-archive` -- archive lab history older than seven days to Drive
 # under a CPU, IO and bandwidth budget, then free the local copy. A shim over
 # node_lab_history_archive_effect, discovered over installed distributions like the groups above.
@@ -1976,7 +1978,7 @@ work-ledger = "Append exact lab-host rows to the ledger host over the declared b
 job-log-fill = "Fill the job-log cache from the merge-relevant runs of open pull requests."
 bus-binding = "The bus binding a command used, and the outbox it holds while degraded."
 secret = "Manage the provider credentials this computer resolves references to."
-models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, Z.AI, or a Local Model: any model server you run, by its endpoint URL."
+models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, a Local Provider (a server you run, by its address, with no key) or OpenAI-Compatible (any hosted address that speaks the OpenAI API, with a key)."
 seed = "Seed labelled fixture delegations through the real projection."
 tenant = "Create a tenant and mint and revoke its gateway keys, over the event bus."
 scm = "GitHub work through the source-control nodes: one verb, one typed answer."
@@ -1984,6 +1986,7 @@ settings = "Show your signed-in account, environment and dashboard address."
 ticket = "Create, read, comment on or transition Linear tickets over the event bus."
 ci = "CI operations over the event bus."
 mcp-adapter = "Generate MCP adapter nodes over the event bus."
+work-ledger-runtime = "Send ledger rows to the runtime-hosted append node."
 lab-archive = "Archive lab history older than seven days to Drive, then free the local copy."
 lab-story-log = "Write one ISO week of the work ledger as a sanitized lab story log."
 setup = "Set up this computer for onex: the first command for a new developer."

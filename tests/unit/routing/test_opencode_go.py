@@ -89,7 +89,10 @@ def test_config_offers_opencode_go_before_the_local_model() -> None:
     names = [entry.provider for entry in offered]
     declared = {entry.provider for entry in cli_tui.setup_provider_traits().picker}
     assert names.index("opencode-go") < names.index("local")
-    assert [name for name in names if name in declared][-1] == "local"
+    assert [name for name in names if name in declared][-2:] == [
+        "local",
+        "openai_compatible",
+    ]
 
 
 def test_a_go_request_names_onex_and_its_conversation() -> None:

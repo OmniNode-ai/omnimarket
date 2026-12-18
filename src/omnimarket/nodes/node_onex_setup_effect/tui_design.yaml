@@ -565,6 +565,14 @@ words:
   # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
   cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
   cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
+  # OMN-27629 AC16 words: onex models add
+  models_add_not_offered: "'{provider}' is not a provider onex can add. Use one of {names}."
+  models_local_url_invalid: "That address is not one onex can use. Give it as http://host:port, then try again. Nothing was saved."
+  models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
+  models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
+  setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
+  models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
+  models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # a25 words: settings and plugins
   settings_value_not_json: 'The value you gave onex CLI is not JSON. Write it as JSON, for example ["a"] or true, then run the command again.'
   settings_unknown_key: "onex CLI cannot set {key} for the overlay {overlay}. Run onex settings list to see the settings it can set."
@@ -1042,7 +1050,11 @@ words:
   mode_cloud_where: " ({badge})"
   cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
   cloud_off: "Local: tasks run on this computer."
+  cloud_type_auto: "Auto"
+  cloud_type_picked: "{task_type} (picked)"
+  cloud_type_fallback: "{task_type} (fallback)"
   cloud_type_set: "Cloud task type: {task_type}"
+  cloud_type_local: "The task type is for cloud work: press shift+tab for Cloud, then ctrl+t."
   cloud_open_dashboard: "Open on dashboard: {url}"
   # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.
   cloud_needs_setup: "Cloud needs an API key: choose Set up cloud in /settings and paste one."
@@ -1050,6 +1062,8 @@ words:
   cloud_unknown_environment: "onex can't tell which cloud to use. Quit onex and start it again."
   # Cloud needs the onex sign-in and a cloud key (YES OMN27629-CLOUD-SIGNIN-EDGES).
   cloud_sign_in_first: "Cloud needs you to sign in to {where} first: type /login, then press shift+tab again."
+  # OMN-27629 AC15: a short sign-in that ended after a break.
+  cloud_sign_in_ended: "Your sign-in ended after a break. Type /login, then choose Stay signed in so it doesn't happen again."
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
   cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
@@ -1136,6 +1150,7 @@ words:
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
   url_placeholder: "Address, such as http://<host>:<port>"
+  url_placeholder_hosted: "Address, such as https://<provider>/v1"
   basket_empty: "Selected: none yet (at least one is needed)"
   basket: "Selected: {choices}"
   loading: "loading {provider} models…"
@@ -1348,6 +1363,8 @@ words:
   add_rail_done: "1 Key ✓  ›  2 Test ✓  ›  3 Models"
   add_address_rail: "1 Address  ›  2 Test  ›  3 Models"
   add_address_rail_done: "1 Address ✓  ›  2 Test ✓  ›  3 Models"
+  add_address_key_rail: "1 Address and key  ›  2 Test  ›  3 Models"
+  add_address_key_rail_done: "1 Address and key ✓  ›  2 Test ✓  ›  3 Models"
   add_address: "Address"
   add_test_button: "Test"
   add_choose_models: "Choose models"
@@ -1487,7 +1504,15 @@ words:
   card_unknown: "Its models are read once your key is in."
   card_newest: "Newest  {models}"
   card_host: "Your key is sent only to {host}."
-  card_local: "Runs on a server you name by URL. Nothing is sent anywhere else."
+  card_local: "Any server that speaks the OpenAI API, on this computer, your network or your tailnet. Nothing is sent anywhere else."
+  # OMN-27629 AC16 (screen 2, approved 2026-12-16): greyed under the Address box. Placeholders only:
+  # this is a public repository, so another machine is never named.
+  local_examples: |-
+    Ollama           http://localhost:11434
+    LM Studio        http://localhost:1234
+    vLLM             http://localhost:8000
+    llama.cpp        http://localhost:8080
+    Another machine  http://<its name or address>:8000
   # Under the provider list (operator 2026-11-26: "show count too").
   provider_count: "{total} providers"
   provider_count_shown: "{shown} of {total}"
@@ -1629,6 +1654,12 @@ words:
   signed_in_title: Already signed in
   signed_in_as: "Signed in as: {account}"
   signed_in_again: Sign in again
+  # OMN-27629 AC15 (screen 1, approved 2026-12-16): the long-lived sign-in, in onex setup's words.
+  signed_in_stay: Stay signed in
+  stay_question: "Create a long-lived sign-in token, so later onex commands need no new sign-in? You get a link and a code to open on any device."
+  stay_not_now: Not now
+  stay_yes: "Yes"
+  stay_done_toast: "You stay signed in: your sign-in renews itself."
   signed_in_keys: "↑↓ move · enter choose · esc back"
   dashboard_signed_out: "Sign in first: run onex login, or /login here. The dashboard opens once you are signed in."
   settings_title: Settings
@@ -1676,7 +1707,8 @@ words:
   next_provider: "Next: type /model to choose which models onex tries first."
   next_models: "Next: type /delegation and turn it on, so Claude Code can use your models."
   next_ready: "You're set. Use Claude Code as usual."
-  next_signed_out: "Sign in with /login to start."
+  # Signed out with a provider set up: local work runs; sign-in adds cloud (OMN-27629).
+  next_signed_out: "Type a task to run it here. Sign in with /login for cloud and your dashboard."
   summary_on: "Delegation on"
   summary_on_note: "Claude Code sends tasks to your models"
   summary_off: "Delegation off"
@@ -2332,6 +2364,17 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.7"
+    summary: Ten providers everywhere, a sign-in that lasts, and the cloud picks the task type.
+    changes:
+      - "The onex CLI and the onex TUI offer the same ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible."
+      - "Local Provider is a server you run, with or without a key, and its window shows example addresses for Ollama, LM Studio, vLLM, llama.cpp and another machine. OpenAI-Compatible is any hosted address with a key."
+      - "Hopscotch and the other providers outside the ten are no longer offered, and onex setup refuses them before asking for a key. A key you saved for one earlier still reads."
+      - "A wrong key in onex models add now says the provider refused it, and onex no longer suggests a key option to a Local Provider that has none."
+      - "The onex TUI offers the long-lived sign-in, so you stay signed in, and tells you when a sign-in has ended."
+      - "Signed out, the welcome line says local work runs and that signing in adds the cloud."
+      - "Cloud work no longer needs a task type: onex picks one from your prompt, the same way local work does, and says which it picked."
+      - "A cloud run from the onex CLI or the onex TUI also shows on your local onex dashboard Runs page, with its tokens and cost."
   - version: "0.0.6"
     summary: pip and pipx install the newest onex.
     changes:
