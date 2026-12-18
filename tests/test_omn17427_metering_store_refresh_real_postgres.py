@@ -634,7 +634,7 @@ async def test_a_priced_customer_key_run_is_stored_as_measured_with_spend() -> N
             f"INSERT INTO {_SCHEMA}.delegation_events (correlation_id, tenant_id, "
             "created_at, delegated_to, model_name, task_type, tokens_input, tokens_output, "
             "cost_usd, cost_tier_name, cost_measurement_source) "
-            "VALUES ('byok', $1::uuid, $2, 'openai/gpt-4o-mini', 'openai/gpt-4o-mini', "
+            "VALUES ('byok', $1::uuid, $2, 'vendor-a/model-small', 'vendor-a/model-small', "
             "'summarization', 219, 5, 0.00003585, 'tenant_overlay', 'metered')",
             _TENANT,
             datetime(2026, 10, 19, 9, tzinfo=UTC),
@@ -643,7 +643,7 @@ async def test_a_priced_customer_key_run_is_stored_as_measured_with_spend() -> N
             f"INSERT INTO {_SCHEMA}.delegation_events (correlation_id, tenant_id, "
             "created_at, delegated_to, model_name, task_type, tokens_input, tokens_output, "
             "cost_usd) "
-            "VALUES ('no-source', $1::uuid, $2, 'openai/gpt-4o-mini', 'openai/gpt-4o-mini', "
+            "VALUES ('no-source', $1::uuid, $2, 'vendor-a/model-small', 'vendor-a/model-small', "
             "'summarization', 219, 5, 0.00003585)",
             _TENANT,
             datetime(2026, 10, 19, 9, 1, tzinfo=UTC),

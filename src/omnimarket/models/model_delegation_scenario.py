@@ -195,6 +195,10 @@ class ModelScenarioDaysRunCommand(_Frozen):
     """One run of the green-days reading. It carries no value: the sources are read from the ledger route."""
 
 
+class ModelScenarioR1RunCommand(_Frozen):
+    """One run of scenario R1. It carries no value: every setting is in the node's contract."""
+
+
 class ModelScenarioR2RunCommand(_Frozen):
     """One run of scenario R2. It carries no value: every setting is in the node's contract."""
 
