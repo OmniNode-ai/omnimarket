@@ -23,14 +23,14 @@ from omnimarket.models.agent_message.model_agent_message import ModelAgentMessag
 from omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_message_ingest import (
     HandlerAgentMessageIngest,
 )
-from omnimarket.nodes.node_projection_agent_message.handlers.handler_projection_agent_message import (
-    HandlerProjectionAgentMessage,
-)
 from omnimarket.nodes.node_projection_agent_message.models import (
     ModelAgentMessageDelivery,
     ModelAgentMessageIngestRequest,
     ModelAgentMessageIngestResult,
     ModelAgentMessageRow,
+)
+from omnimarket.nodes.node_projection_agent_message.projector_agent_message import (
+    AgentMessageProjector,
 )
 
 pytestmark = pytest.mark.unit
@@ -105,7 +105,9 @@ class _Store:
 
 
 def _replay(store: _Store) -> ModelAgentMessageIngestResult:
-    handler = HandlerAgentMessageIngest(reader=_Reader(_stream()), store=store)
+    handler = HandlerAgentMessageIngest(
+        reader=_Reader(_stream()), store=store, projection=AgentMessageProjector()
+    )
     return asyncio.run(handler.handle(ModelAgentMessageIngestRequest()))
 
 
@@ -150,7 +152,7 @@ def test_a_refused_record_is_routed_to_the_contract_declared_dead_letter_topic()
     contract = yaml.safe_load(_CONTRACT.read_text())
     dlq_topics = contract["event_bus"]["dlq_topics"]
     assert len(dlq_topics) == 1
-    handler = HandlerProjectionAgentMessage(dlq_topics=dlq_topics)
+    handler = AgentMessageProjector(dlq_topics=dlq_topics)
     refused = [d for d in _stream() if d.offset in (2, 3, 4) and d.partition == 0]
     ok = [d for d in _stream() if d.offset == 0 and d.partition == 0]
     routed = [handler.dlq_envelope(d, handler.handle(d)) for d in refused]

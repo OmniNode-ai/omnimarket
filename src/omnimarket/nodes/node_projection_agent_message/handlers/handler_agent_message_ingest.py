@@ -4,9 +4,6 @@
 
 from __future__ import annotations
 
-from omnimarket.nodes.node_projection_agent_message.handlers.handler_projection_agent_message import (
-    HandlerProjectionAgentMessage,
-)
 from omnimarket.nodes.node_projection_agent_message.models import (
     EnumAgentMessageRowStatus,
     ModelAgentMessageIngestRequest,
@@ -18,6 +15,9 @@ from omnimarket.nodes.node_projection_agent_message.ports.protocol_agent_message
 from omnimarket.nodes.node_projection_agent_message.ports.protocol_agent_message_store import (
     ProtocolAgentMessageStore,
 )
+from omnimarket.nodes.node_projection_agent_message.projector_agent_message import (
+    AgentMessageProjector,
+)
 
 
 class HandlerAgentMessageIngest:
@@ -28,11 +28,11 @@ class HandlerAgentMessageIngest:
         *,
         reader: ProtocolAgentMessageReader,
         store: ProtocolAgentMessageStore,
-        projection: HandlerProjectionAgentMessage | None = None,
+        projection: AgentMessageProjector,
     ) -> None:
         self._reader = reader
         self._store = store
-        self._projection = projection or HandlerProjectionAgentMessage()
+        self._projection = projection
 
     async def handle(
         self, request: ModelAgentMessageIngestRequest

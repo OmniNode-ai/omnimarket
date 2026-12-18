@@ -17,7 +17,7 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-from omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_message_writer import (
+from omnimarket.nodes.node_projection_agent_message.writer_agent_message import (
     AgentMessageRowWriter,
 )
 from omnimarket.projection.runner import MessageMeta

@@ -18,9 +18,6 @@ from omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_messa
     AGENT_MESSAGE_COLUMNS,
     insert_statement,
 )
-from omnimarket.nodes.node_projection_agent_message.handlers.handler_projection_agent_message import (
-    HandlerProjectionAgentMessage,
-)
 from omnimarket.nodes.node_projection_agent_message.models.model_agent_message_delivery import (
     ModelAgentMessageDelivery,
     ModelAgentMessageIngestRequest,
@@ -29,6 +26,9 @@ from omnimarket.nodes.node_projection_agent_message.models.model_agent_message_r
     EnumAgentMessageRefusalReason,
     EnumAgentMessageRowStatus,
     ModelAgentMessageRow,
+)
+from omnimarket.nodes.node_projection_agent_message.projector_agent_message import (
+    AgentMessageProjector,
 )
 
 pytestmark = pytest.mark.unit
@@ -93,15 +93,15 @@ class _Store:
 
 def _ingest(deliveries: list[ModelAgentMessageDelivery]) -> tuple[_Store, object]:
     store = _Store()
-    handler = HandlerAgentMessageIngest(reader=_Reader(deliveries), store=store)
+    handler = HandlerAgentMessageIngest(
+        reader=_Reader(deliveries), store=store, projection=AgentMessageProjector()
+    )
     result = asyncio.run(handler.handle(ModelAgentMessageIngestRequest(max_count=100)))
     return store, result
 
 
 def test_a_readable_message_is_one_row_with_every_field() -> None:
-    row = HandlerProjectionAgentMessage().handle(
-        _delivery(_wire(), partition=2, offset=41)
-    )
+    row = AgentMessageProjector().handle(_delivery(_wire(), partition=2, offset=41))
     assert row.status is EnumAgentMessageRowStatus.OK
     assert row.refusal_reason is None
     assert (row.from_agent, row.to_agent, row.thread) == (
@@ -117,7 +117,7 @@ def test_a_readable_message_is_one_row_with_every_field() -> None:
 
 
 def test_the_enveloped_wire_form_is_read_like_the_bare_one() -> None:
-    row = HandlerProjectionAgentMessage().handle(
+    row = AgentMessageProjector().handle(
         _delivery({"payload": {**_wire(), "event_id": "abc"}}, offset=1)
     )
     assert row.status is EnumAgentMessageRowStatus.OK
@@ -127,7 +127,7 @@ def test_the_enveloped_wire_form_is_read_like_the_bare_one() -> None:
 def test_a_claimed_sender_is_never_marked_verified_before_the_proof_is_deployed() -> (
     None
 ):
-    row = HandlerProjectionAgentMessage().handle(_delivery(_wire(), offset=1))
+    row = AgentMessageProjector().handle(_delivery(_wire(), offset=1))
     assert row.sender_verified is False
 
 
@@ -163,7 +163,7 @@ def test_a_message_the_model_refuses_is_counted_with_the_reason() -> None:
 
 
 def test_raw_bytes_are_decoded_when_no_payload_was_given() -> None:
-    row = HandlerProjectionAgentMessage().handle(
+    row = AgentMessageProjector().handle(
         _delivery(None, offset=3, raw=json.dumps(_wire()).encode())
     )
     assert row.status is EnumAgentMessageRowStatus.OK
@@ -293,7 +293,7 @@ def _board(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:
 def test_a_retract_or_upvote_is_a_readable_row_that_names_its_target(
     kind: str,
 ) -> None:
-    row = HandlerProjectionAgentMessage().handle(
+    row = AgentMessageProjector().handle(
         _delivery(_wire(kind=kind, text="m-1", message_id="c-1"))
     )
     assert row.status is EnumAgentMessageRowStatus.OK
@@ -303,20 +303,20 @@ def test_a_retract_or_upvote_is_a_readable_row_that_names_its_target(
 
 
 def test_a_plain_message_keeps_its_message_id_and_has_no_target() -> None:
-    row = HandlerProjectionAgentMessage().handle(_delivery(_wire(message_id="m-1")))
+    row = AgentMessageProjector().handle(_delivery(_wire(message_id="m-1")))
     assert row.message_id == "m-1"
     assert row.target_message_id is None
 
 
 def test_a_kind_outside_the_known_set_is_still_refused() -> None:
-    row = HandlerProjectionAgentMessage().handle(_delivery(_wire(kind="shout")))
+    row = AgentMessageProjector().handle(_delivery(_wire(kind="shout")))
     assert row.status is EnumAgentMessageRowStatus.REFUSED
 
 
 def test_a_message_retracted_by_its_sender_is_hidden_and_by_another_agent_is_not() -> (
     None
 ):
-    handler = HandlerProjectionAgentMessage()
+    handler = AgentMessageProjector()
     conn = _board_db()
     stream = [
         _wire(message_id="m-1", text="mine"),
@@ -330,7 +330,7 @@ def test_a_message_retracted_by_its_sender_is_hidden_and_by_another_agent_is_not
 
 
 def test_a_vote_count_is_one_per_voting_agent_and_control_rows_are_not_listed() -> None:
-    handler = HandlerProjectionAgentMessage()
+    handler = AgentMessageProjector()
     conn = _board_db()
     stream = [
         _wire(message_id="m-1"),
@@ -344,7 +344,7 @@ def test_a_vote_count_is_one_per_voting_agent_and_control_rows_are_not_listed() 
 
 
 def test_a_retract_that_arrives_before_its_target_still_hides_it() -> None:
-    handler = HandlerProjectionAgentMessage()
+    handler = AgentMessageProjector()
     conn = _board_db()
     _put(
         conn,
@@ -357,7 +357,7 @@ def test_a_retract_that_arrives_before_its_target_still_hides_it() -> None:
 
 
 def test_a_refused_row_stays_on_the_board_so_the_count_survives() -> None:
-    handler = HandlerProjectionAgentMessage()
+    handler = AgentMessageProjector()
     conn = _board_db()
     _put(conn, handler.handle(_delivery(None, offset=0)))
     rows = conn.execute(
