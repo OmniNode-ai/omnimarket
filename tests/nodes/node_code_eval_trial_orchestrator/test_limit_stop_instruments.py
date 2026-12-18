@@ -17,6 +17,9 @@ fails at a tree without the limit-stop handling:
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from omnimarket.models.enum_code_score import EnumCodeScoreVerdict
@@ -30,6 +33,15 @@ from tests.nodes.node_code_eval_trial_orchestrator.support import (
 pytestmark = pytest.mark.unit
 
 NOT_FINISHED = EnumCodeScoreVerdict.NOT_FINISHED
+STOPPED_RUN_TABLE = (
+    Path(__file__).resolve().parents[3]
+    / "docs"
+    / "evals"
+    / "code-harness"
+    / "stopped-run-table.md"
+)
+MODELS = ("Inkling", "Qwen")
+CAUSES = ("reading", "editing", "waiting for tokens")
 
 
 def test_ac1_a_try_stopped_by_a_limit_has_a_row_naming_it_not_finished() -> None:
@@ -48,6 +60,30 @@ def test_ac1_a_try_stopped_by_a_limit_has_a_row_naming_it_not_finished() -> None
     )
     rows = [r for r in out.verdict_rows if not r.is_control]
     assert [r.verdict for r in rows] == [NOT_FINISHED]
+
+
+def test_ac1_stopped_run_table_lists_32_runs_with_a_cause_and_per_model_rates() -> None:
+    text = STOPPED_RUN_TABLE.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    rows = []
+    for line in lines:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 14 and cells[1].startswith(MODELS):
+            rows.append(cells)
+    assert len(rows) == 32
+    assert sum(r[1].startswith("Inkling") for r in rows) == 18
+    assert sum(r[1].startswith("Qwen") for r in rows) == 14
+    # run ids repeat across the two models, so the (model, run) pair is the key
+    assert len({(r[1], r[0]) for r in rows}) == 32
+    for r in rows:
+        assert r[13].startswith(CAUSES), r
+    assert any(re.match(r"\| Inkling\S* \| 18 \|", line) for line in lines)
+    assert any(re.match(r"\| Qwen\S* \| 14 \|", line) for line in lines)
+    heading = "## Causes the kept records cannot show"
+    assert heading in text
+    section = text.split(heading, 1)[1].split("\n## ", 1)[0].lower()
+    assert "repeating" in section
+    assert "tool error" in section
 
 
 def test_ac4_a_replayed_good_fix_that_hit_a_limit_scores_passed_after_the_control() -> (
