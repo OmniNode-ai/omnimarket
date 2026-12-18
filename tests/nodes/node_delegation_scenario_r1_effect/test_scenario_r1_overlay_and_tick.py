@@ -42,7 +42,8 @@ def test_the_overlay_finds_the_key_by_its_existing_name_and_holds_no_key() -> No
     by_env = {setting.env: setting for setting in overlay.settings}
     assert set(by_env) == {RUNTIME.key_env, RUNTIME.model_env}
     assert by_env[RUNTIME.key_env].secret == "OPENROUTER_API_KEY"
-    assert by_env[RUNTIME.model_env].value
+    assert by_env[RUNTIME.model_env].secret == "OPENROUTER_MODEL_NAME"
+    assert not by_env[RUNTIME.model_env].value
     text = (NODE_DIR / str(RUNTIME.settings_overlay_relpath)).read_text(
         encoding="utf-8"
     )

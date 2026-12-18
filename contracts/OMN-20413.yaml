@@ -7,6 +7,7 @@ delivers:
   - AC10
   - AC11
   - AC12
+  - AC13
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -66,6 +67,11 @@ requirements:
     acceptance:
       - id: AC12
         statement: 'AC12: one run_once pass of the snapshot node reads the controller facts file once, where the merge base reads it three times -- falsifier: uv run pytest tests/nodes/node_pr_landing_snapshot_effect/test_facts_file_read_once_omn20413.py -q --no-cov -p no:randomly fails at the merge base'
+  - id: req-omn20413-r1-overlay-model-from-store
+    statement: The scenario R1 settings overlay names the model by the store secret that holds it and carries no model id, so the hard-coded model config guard reads the tree clean against its baseline
+    acceptance:
+      - id: AC13
+        statement: 'AC13: the R1 settings overlay holds no model id and names OPENROUTER_MODEL_NAME as the model secret -- falsifier: a model id written in the overlay turns the hardcoded-model-config check red'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -202,3 +208,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC12
+  - id: dod-omn20413-r1-overlay-model-from-store
+    description: The scenario R1 overlay names the model secret and holds no model id, and the R1 overlay and tick tests pass.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegation_scenario_r1_effect/test_scenario_r1_overlay_and_tick.py -q --no-cov -p no:randomly
+        cwd: .
+    binds_ac:
+      - AC13
