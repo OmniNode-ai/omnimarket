@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
-from omnimarket.inference.protocol_model_match import model_allowed
+from omnimarket.models.protocol_model_match import model_allowed
 
 _DEFAULT_CONFIG_PATH = (
     Path(__file__).resolve().parent.parent / "configs" / "inference_protocols.v1.yaml"
