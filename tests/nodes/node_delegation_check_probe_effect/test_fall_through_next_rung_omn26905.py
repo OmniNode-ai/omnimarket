@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 
 from omnimarket.handlers.routing.delegation_check_responder_chain import (
@@ -20,11 +22,11 @@ from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation
 pytestmark = pytest.mark.unit
 
 
-def _resolution(local_outcome: str) -> ModelChainResolution:
+def _resolution(local_outcome: Literal["unusable-by-override"]) -> ModelChainResolution:
     return ModelChainResolution(
         tier="openrouter",
         attempts=(
-            ModelResponderAttempt(tier="local", outcome=local_outcome),  # type: ignore[arg-type]
+            ModelResponderAttempt(tier="local", outcome=local_outcome),
             ModelResponderAttempt(tier="openrouter", outcome="advanced-to-tier"),
         ),
     )
