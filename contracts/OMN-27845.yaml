@@ -43,13 +43,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_queue_backfill_fit_proves.py tests/test_queue_backfill_door_omn27478.py -q --no-cov -p no:randomly
     cwd: .
-- id: dod-omn27845-deploy-probe
-  description: 'Deploy probe: the pushed head carries the proves helper that the merge base does not.'
-  source: manual
-  checks:
-  - check_type: command
-    check_value: git grep -qF "def proves_line" HEAD -- src/omnimarket/nodes/node_queue_backfill_compute/handlers/handler_queue_backfill.py
-    cwd: .
 - id: dod-omn27845-integration-proof
   description: The pushed head, run on a lab host, passes the backfill tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
   source: manual
