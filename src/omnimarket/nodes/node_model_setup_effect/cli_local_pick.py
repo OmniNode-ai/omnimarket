@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 import click
 
@@ -17,9 +17,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
     ModelModelStatus,
-)
-from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-    setup_provider_traits,
 )
 
 
@@ -53,15 +50,16 @@ def pick_server_model(url: str, *, interactive: bool) -> str:
     return models[chosen - 1]
 
 
-def offered_rows(rows: Iterable[ModelModelStatus]) -> tuple[ModelModelStatus, ...]:
+def offered_rows(
+    rows: Iterable[ModelModelStatus], offered: Sequence[str]
+) -> tuple[ModelModelStatus, ...]:
     """The rows onex models list prints, in the onex TUI's /config order.
 
-    OMN-27629 AC16: the ten the TUI's /config offers, each once, set up or not; a
+    OMN-27629 AC16: the ten the TUI's /config offers (passed in), each once, set up or not; a
     key saved under a provider no longer offered shows only while it holds
     something. OMN-23413: the one tried first still leads.
     """
     rows = tuple(rows)
-    offered = [p.provider for p in setup_provider_traits().offered()]
     have = {row.provider for row in rows}
     rows = (
         *(row for row in rows if row.set_up or row.provider in offered),

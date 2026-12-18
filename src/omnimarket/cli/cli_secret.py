@@ -134,6 +134,9 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+    setup_provider_traits,
+)
 from omnimarket.nodes.node_projection_tenant_credentials.local_catalog_fold import (
     fold_registered_tenant_key,
 )
@@ -972,7 +975,8 @@ def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
-        rows = offered_rows(rows)  # OMN-27629 AC16, OMN-23413
+        offered = [p.provider for p in setup_provider_traits().offered()]
+        rows = offered_rows(rows, offered)  # OMN-27629 AC16, OMN-23413
     for row in rows:
         if as_json:
             click.echo(row.model_dump_json())
