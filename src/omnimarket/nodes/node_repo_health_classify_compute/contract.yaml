@@ -27,9 +27,9 @@ event_bus:
   publish_topics:
     - "onex.evt.omnimarket.repo-health-classified.v1"
 input_model:
-  name: "ModelRepoHealthFailureEnvelope"
+  name: "ModelRepoHealthClassifyRequest"
   module: "omnimarket.events.repo_health"
-  description: "The validation/CI/pre-commit failure to classify by origin."
+  description: "The validation/CI/pre-commit failure to classify by origin; an incomplete one is refused with a typed ModelRepoHealthRefusal."
 output_model:
   name: "ModelRepoHealthClassification"
   module: "omnimarket.events.repo_health"

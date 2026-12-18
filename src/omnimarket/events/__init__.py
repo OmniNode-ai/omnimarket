@@ -34,8 +34,9 @@ _MODULE_NAMES: dict[str, str] = {
         "build_delegation_judge_verdict_event sha256_json sha256_text "
     ),
     "omnimarket.events.repo_health": (
-        "EnumFailureOrigin ModelRepoHealthClassification "
-        "ModelRepoHealthFailureEnvelope "
+        "EnumFailureOrigin EnumRepoHealthRefusalReason ModelRepoHealthClassification "
+        "ModelRepoHealthClassifyRequest ModelRepoHealthFailureEnvelope "
+        "ModelRepoHealthRefusal "
     ),
     "omnimarket.events.generation": (
         "EnumGoldenChainGenerationStatus EnumTestGenerationStatus "
@@ -73,9 +74,7 @@ def __getattr__(name: str) -> Any:
     module = _EXPORTS.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(import_module(module), name)
-    globals()[name] = value
-    return value
+    return globals().setdefault(name, getattr(import_module(module), name))
 
 
 def __dir__() -> list[str]:

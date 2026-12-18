@@ -37,6 +37,10 @@ from typing import Any, Protocol, cast, runtime_checkable
 import yaml
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.events.repo_health import (
+    EnumRepoHealthRefusalReason,
+    ModelRepoHealthRefusal,
+)
 from omnimarket.handlers.handler_lane_intake import (
     LaneIntakeGate,
     declared_lane,
@@ -341,7 +345,7 @@ class HandlerRepoHealthRepairEffect:
 
     async def handle(
         self, command: ModelRepoHealthRepairCommand
-    ) -> ModelRepoHealthRepairEmittedEvent:
+    ) -> ModelRepoHealthRepairEmittedEvent | ModelRepoHealthRefusal:
         """Emit (or idempotently reference) a durable Linear repair task.
 
         Args:
@@ -352,6 +356,13 @@ class HandlerRepoHealthRepairEffect:
             ticket ref (or None in dry_run mode).
         """
         cls = command.classification
+        if cls is None:
+            return ModelRepoHealthRefusal(
+                reason=EnumRepoHealthRefusalReason.MISSING_REQUIRED_FIELDS,
+                node="node_repo_health_repair_effect",
+                missing_fields=("classification",),
+                correlation_id=command.correlation_id,
+            )
         content_key = _derive_content_key(cls.failing_command, cls.matched_paths)
 
         logger.info(

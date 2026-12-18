@@ -38,8 +38,11 @@ from typing import Literal
 
 from omnimarket.events.repo_health import (
     EnumFailureOrigin,
+    EnumRepoHealthRefusalReason,
     ModelRepoHealthClassification,
+    ModelRepoHealthClassifyRequest,
     ModelRepoHealthFailureEnvelope,
+    ModelRepoHealthRefusal,
 )
 
 logger = logging.getLogger(__name__)
@@ -159,18 +162,38 @@ class HandlerRepoHealthClassify:
 
     async def handle(
         self,
-        envelope: ModelRepoHealthFailureEnvelope,
-    ) -> ModelRepoHealthClassification:
-        """Classify a failure envelope by origin.
+        envelope: ModelRepoHealthClassifyRequest,
+    ) -> ModelRepoHealthClassification | ModelRepoHealthRefusal:
+        """Classify a failure envelope by origin, or refuse an incomplete one.
 
         Args:
-            envelope: The failure to classify.
+            envelope: The failure to classify. ``branch``, ``failing_command`` and
+                ``exit_code`` are required to classify; a command missing any of
+                them gets a typed refusal naming the missing fields (OMN-27777).
 
         Returns:
             ModelRepoHealthClassification with origin, evidence reason, and the
-            paths that drove the decision.
+            paths that drove the decision, or ModelRepoHealthRefusal.
         """
-        result = _classify(envelope)
+        missing = tuple(
+            name
+            for name in ("branch", "failing_command", "exit_code")
+            if getattr(envelope, name) is None
+        )
+        if missing:
+            logger.info(
+                "Refused classify (correlation_id=%s): missing %s",
+                envelope.correlation_id,
+                ", ".join(missing),
+            )
+            return ModelRepoHealthRefusal(
+                reason=EnumRepoHealthRefusalReason.MISSING_REQUIRED_FIELDS,
+                node="node_repo_health_classify_compute",
+                missing_fields=missing,
+                correlation_id=envelope.correlation_id,
+            )
+        complete = ModelRepoHealthFailureEnvelope.model_validate(envelope.model_dump())
+        result = _classify(complete)
         logger.info(
             "Classified failure (correlation_id=%s repo=%s pr=%s) as %s",
             envelope.correlation_id,

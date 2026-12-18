@@ -28,11 +28,12 @@ class ModelRepoHealthRepairCommand(BaseModel):
     correlation_id: UUID = Field(
         ..., description="Correlation ID threading this command through the lane."
     )
-    classification: ModelRepoHealthClassification = Field(
-        ...,
+    classification: ModelRepoHealthClassification | None = Field(
+        default=None,
         description=(
             "The REPO_BASELINE classification from node_repo_health_classify_compute "
-            "that triggered this repair dispatch."
+            "that triggered this repair dispatch. Absent, the handler returns a "
+            "typed refusal (OMN-27777)."
         ),
     )
     parent_issue_id: str = Field(
