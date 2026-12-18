@@ -179,6 +179,15 @@ class ModelWorkLedgerQueryRequest(BaseModel):
             self.lane or self.lanes
         ):
             raise ValueError("inbox requires a lane or lanes")
+        if (
+            self.query
+            in (EnumWorkLedgerQueryKind.HOLDS, EnumWorkLedgerQueryKind.OPEN_CLAIMS)
+            and self.since is not None
+        ):
+            raise ValueError(
+                "since narrows a rows, inbox, latest-state or open-rulings lane read; "
+                "an open-claims read names claims_since"
+            )
         if self.query is not EnumWorkLedgerQueryKind.LATEST_STATE and (
             self.subject_kind is not None or self.tickets
         ):
