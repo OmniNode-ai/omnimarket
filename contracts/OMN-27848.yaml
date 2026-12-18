@@ -29,7 +29,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn27848-tracker-routes
-  description: The three route tests pass at the pushed head; they were written red first and fail at the merge base.
+  description: The three route tests (prs_terminal, umbrella_row, done_ticket) pass at the pushed head; they were written red first and fail at the merge base.
   source: manual
   binds_ac:
   - AC1
@@ -42,8 +42,6 @@ dod_evidence:
 - id: dod-omn27848-deploy-probe
   description: 'Deploy probe: the pushed head carries the reading route that the merge base does not.'
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: command
     check_value: grep -qF "def _reading_brief" src/omnimarket/nodes/node_queue_backfill_compute/handlers/handler_queue_backfill.py
