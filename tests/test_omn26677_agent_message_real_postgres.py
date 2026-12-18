@@ -17,6 +17,9 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
+from omnimarket.nodes.node_projection_agent_message.handlers import (
+    handler_agent_message_tables as tables,
+)
 from omnimarket.nodes.node_projection_agent_message.writer_agent_message import (
     AgentMessageRowWriter,
 )
@@ -46,13 +49,15 @@ def _wire(text: str) -> dict[str, Any]:
 
 @pytest.mark.integration
 async def test_replays_partitions_and_refusals_on_postgres(
-    integration_postgres_dsn: str,
+    integration_postgres_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     schema = f"omn26677_agent_message_{uuid4().hex[:8]}"
     admin = await asyncpg.connect(integration_postgres_dsn)
     runner = AgentMessageRowWriter()
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
+        # The writer's INSERT names public.agent_messages; aim it at the throwaway schema.
+        monkeypatch.setattr(tables, "_TABLE", f"{schema}.agent_messages")
         await admin.execute(f"SET search_path TO {schema}")
         await admin.execute(
             (_NODE / "migrations" / "0000_create_agent_messages.sql")
@@ -108,13 +113,15 @@ async def test_replays_partitions_and_refusals_on_postgres(
 
 @pytest.mark.integration
 async def test_the_board_hides_a_retracted_message_and_counts_votes_on_postgres(
-    integration_postgres_dsn: str,
+    integration_postgres_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     schema = f"omn26677_board_{uuid4().hex[:8]}"
     admin = await asyncpg.connect(integration_postgres_dsn)
     runner = AgentMessageRowWriter()
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
+        # The writer's INSERT names public.agent_messages; aim it at the throwaway schema.
+        monkeypatch.setattr(tables, "_TABLE", f"{schema}.agent_messages")
         await admin.execute(f"SET search_path TO {schema}")
         await admin.execute(
             (_NODE / "migrations" / "0000_create_agent_messages.sql")
