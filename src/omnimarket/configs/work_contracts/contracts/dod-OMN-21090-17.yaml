@@ -31,8 +31,8 @@ acceptance:
     - --answer
     - '{answer}'
     environment:
-      path: uv.lock
-      sha256: bd1b6882bf88a8cada8d6beae88dd7696976f7cf4d55e5826a26a7aafd84436f
+      path: src/omnimarket/configs/work_contracts/inputs/environment.txt
+      sha256: 351006d5cd2a3b8478e9e35d504ab712587489ab4d2748ee5c18ac766a2ba767
     expected_exit: 0
     ticket: OMN-21090
     evidence_id: dod-omn21090-ac3-measurement-canonical-node

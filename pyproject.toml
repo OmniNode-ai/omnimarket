@@ -1353,6 +1353,7 @@ node_process_spine_reading_compute = "omnimarket.nodes.node_process_spine_readin
 node_process_watchdog = "omnimarket.nodes.node_process_watchdog"
 node_prod_promotion_gate_compute = "omnimarket.nodes.node_prod_promotion_gate_compute"
 node_prod_promotion_grant_resolver_effect = "omnimarket.nodes.node_prod_promotion_grant_resolver_effect"
+node_prod_runtime_argocd_sync_effect = "omnimarket.nodes.node_prod_runtime_argocd_sync_effect"
 node_product_floor_verdict_compute = "omnimarket.nodes.node_product_floor_verdict_compute"
 node_projection_agent_actions = "omnimarket.nodes.node_projection_agent_actions"
 node_projection_alert_channel_liveness = "omnimarket.nodes.node_projection_alert_channel_liveness"
