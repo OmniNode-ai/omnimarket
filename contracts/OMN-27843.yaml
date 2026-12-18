@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-27843
 title: Declare the trigger for four merged omnimarket nodes nothing runs
-summary: The daily report tick sends today's report on the daily report check command topic its contract declares, the check node subscribes to that topic and names the tick as its caller, and a refused send never fails the tick. The runtime reading of one check line is not delivered by this change. onex mcp-adapter generate publishes one generate request on the command topic node_mcp_adapter_generate_compute subscribes to and reads the generated package from its terminal topic, both read from that node's contract, which names the CLI as its caller. The runtime reading of one generate run is not delivered by this change. onex work-ledger append --runtime publishes the append request on the command topic node_work_ledger_runtime_append_effect subscribes to, reading the receipt from the two topics that node publishes; the contract names the CLI as the producer. The runtime reading of one append line is not delivered by this change.
+summary: The daily report tick sends today's report on the daily report check command topic its contract declares, the check node subscribes to that topic and names the tick as its caller, and a refused send never fails the tick. The runtime reading of one check line is not delivered by this change. onex mcp-adapter generate publishes one generate request on the command topic node_mcp_adapter_generate_compute subscribes to and reads the generated package from its terminal topic, both read from that node's contract, which names the CLI as its caller. The runtime reading of one generate run is not delivered by this change. onex work-ledger-runtime append publishes the append request on the command topic node_work_ledger_runtime_append_effect subscribes to, reading the receipt from the two topics that node publishes, all three read from its contract, which names the CLI as the producer.. The runtime reading of one append line is not delivered by this change.
 delivers:
 - AC2
 - AC4
@@ -28,7 +28,7 @@ context:
       criterion_hash: ee1351326d22c888691a19ac62f0068221ca904186ccfe47980a5bc58e4c5035
       proposed_by: lane=q-trig4-0735
       accepted_by: lane=q-trig4-0735
-      accepted_at: '2026-12-18T06:22:15Z'
+      accepted_at: '2026-12-18T07:07:31Z'
 requirements:
 - id: req-omn27843-ac2
   statement: 'One merged node has a declared trigger: a producer or a sender.'
@@ -86,7 +86,7 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27843 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_mcp_adapter_cli_omn27843.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn27843-ledger-runtime-append-sender
-  description: onex work-ledger append --runtime publishes the append request on the command topic node_work_ledger_runtime_append_effect subscribes to, reading the receipt from the two topics that node publishes; the contract names the CLI as the producer. The runtime reading of one append line is not delivered by this change.
+  description: onex work-ledger-runtime append publishes the append request on the command topic node_work_ledger_runtime_append_effect subscribes to, reading the receipt from the two topics that node publishes, all three read from its contract, which names the CLI as the producer. The runtime reading of one append line is not delivered by this change.
   source: manual
   binds_ac:
   - AC3

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The lane ledger CLI sends to the runtime-hosted append node (OMN-27843).
 
-``onex work-ledger append --runtime`` publishes the append request on the command topic that
+``onex work-ledger-runtime append`` publishes the append request on the command topic that
 node_work_ledger_runtime_append_effect subscribes to and reads the receipt from the two topics that node publishes.
 """
 
@@ -26,18 +26,14 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
     event_type_for,
 )
+from omnimarket.handlers.work_ledger_runtime import work_ledger_runtime_cli as cli
 from omnimarket.lab_work.bus import _bytes
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
-from omnimarket.work_ledger_bus import cli
-from omnimarket.work_ledger_bus.bus import (
-    WorkLedgerAppendCaller,
-    load_work_ledger_runtime_append_topics,
-    node_contract,
-)
+from omnimarket.work_ledger_bus.bus import node_contract
 from tests.unit.work_ledger_bus.test_work_ledger_append_bus import (
     _Bus,
     _receipt,
@@ -51,7 +47,7 @@ RUNTIME_NODE = "node_work_ledger_runtime_append_effect"
 
 def test_the_runtime_topics_are_the_runtime_nodes_own_contract_topics() -> None:
     contract = node_contract(RUNTIME_NODE)
-    topics = load_work_ledger_runtime_append_topics()
+    topics = cli.load_runtime_topics()
     assert [topics.command] == contract["event_bus"]["subscribe_topics"]
     assert [topics.success, topics.failure] == contract["event_bus"]["publish_topics"]
 
@@ -59,7 +55,7 @@ def test_the_runtime_topics_are_the_runtime_nodes_own_contract_topics() -> None:
 async def _answer_as_the_runtime(
     bus: EventBusInmemory, seen: list[ModelWorkLedgerAppendRequest]
 ) -> None:
-    topics = load_work_ledger_runtime_append_topics()
+    topics = cli.load_runtime_topics()
 
     async def on_command(message: ProtocolBusMessage) -> None:
         raw = json.loads(message.value)
@@ -75,7 +71,7 @@ async def _answer_as_the_runtime(
             topics.success, str(request.request_id).encode(), _bytes(envelope)
         )
 
-    await bus.subscribe(topics.command, on_command, "runtime-test")
+    await bus.subscribe(topics.command, on_message=on_command, group_id="runtime-test")
 
 
 def test_the_runtime_caller_publishes_the_command_and_reads_the_receipt() -> None:
@@ -84,7 +80,7 @@ def test_the_runtime_caller_publishes_the_command_and_reads_the_receipt() -> Non
         await bus.start()
         seen: list[ModelWorkLedgerAppendRequest] = []
         await _answer_as_the_runtime(bus, seen)
-        caller = WorkLedgerAppendCaller(bus, runtime=True)
+        caller = cli.WorkLedgerRuntimeAppendCaller(bus)
         try:
             request = _request()
             receipt = await caller.append(request, timeout_s=2)
@@ -98,44 +94,26 @@ def test_the_runtime_caller_publishes_the_command_and_reads_the_receipt() -> Non
     assert receipt.status is EnumWorkLedgerAppendStatus.ACCEPTED
 
 
-def test_the_writer_caller_still_needs_a_principal() -> None:
-    with pytest.raises(ValueError, match="writer principal"):
-        WorkLedgerAppendCaller(EventBusInmemory(environment="local", group="x"))
-
-
 def _invoke(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra: list[str]
-) -> tuple[Any, list[bool]]:
-    built: list[bool] = []
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, answer: bool, extra: list[str]
+) -> Any:
+    seen: list[ModelWorkLedgerAppendRequest] = []
 
     @contextlib.asynccontextmanager
-    async def open_bus(**_opened: object) -> AsyncIterator[ProtocolLabRunBus]:
-        yield EventBusInmemory(environment="local", group="cli-test")
+    async def open_bus(_opts: dict[str, object]) -> AsyncIterator[ProtocolLabRunBus]:
+        bus = EventBusInmemory(environment="local", group="cli-test")
+        await bus.start()
+        if answer:
+            await _answer_as_the_runtime(bus, seen)
+        try:
+            yield bus
+        finally:
+            await bus.close()
 
-    class Caller:
-        def __init__(
-            self,
-            bus: ProtocolLabRunBus,
-            *,
-            principal: str | None = None,
-            runtime: bool = False,
-        ) -> None:
-            built.append(runtime)
-
-        async def append(
-            self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float
-        ) -> ModelWorkLedgerAppendReceipt:
-            return _receipt(request)
-
-        async def stop(self) -> None:
-            pass
-
-    monkeypatch.setattr(cli, "open_lab_run_bus", open_bus)
-    monkeypatch.setattr(cli, "WorkLedgerAppendCaller", Caller)
-    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(cli, "_open_bus", open_bus)
     request_id = uuid4()
     result = CliRunner().invoke(
-        cli.work_ledger_group,
+        cli.work_ledger_runtime_group,
         [
             "append",
             "--bus",
@@ -146,30 +124,35 @@ def _invoke(
             "host",
             "--request-id",
             str(request_id),
-            "--omnibase-path",
-            str(tmp_path),
             *extra,
         ],
         input=f"2026-12-18T06:00:00Z | STATUS | req={request_id}\n",
     )
-    return result, built
+    assert [item.request_id for item in seen] == ([request_id] if answer else [])
+    return result
 
 
-def test_the_cli_runtime_flag_builds_the_runtime_caller(
+def test_the_cli_sends_the_rows_and_prints_the_runtimes_receipt(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    result, built = _invoke(monkeypatch, tmp_path, ["--runtime"])
+    result = _invoke(monkeypatch, tmp_path, answer=True, extra=[])
     assert result.exit_code == 0, result.output
-    assert built == [True]
     assert json.loads(result.stdout.splitlines()[-1])["status"] == "accepted"
 
 
-def test_the_cli_refuses_a_principal_with_the_runtime_flag(
+def test_a_runtime_that_never_answers_reads_as_pending(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    result, built = _invoke(
-        monkeypatch, tmp_path, ["--runtime", "--principal", "developer"]
-    )
-    assert result.exit_code == 2
-    assert "--principal is not accepted" in result.output
-    assert built == []
+    result = _invoke(monkeypatch, tmp_path, answer=False, extra=["--timeout-s", "0.2"])
+    assert result.exit_code == cli.EXIT_NO_ANSWER
+    assert json.loads(result.stdout.splitlines()[-1])["status"] == "pending"
+
+
+def test_the_group_is_registered_as_an_onex_command() -> None:
+    from importlib.metadata import entry_points
+
+    registered = {
+        entry.name: entry.load for entry in entry_points(group="onex.cli")
+    }.get("work-ledger-runtime")
+    assert registered is not None
+    assert registered() is cli.work_ledger_runtime_group
