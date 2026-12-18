@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-20893
 title: The main session refuses a blocking shell wait (sleep, --watch, long timeout) in both access modes and points to a background Workflow
 summary: The foreground Bash guard also refuses, in an operator-facing main session, an inline interpreter program, a recursive scan of the home or session-transcript folder and a glob over *.jsonl transcripts, and names the background Workflow. Single-file reads, gh and short scripts by path stay admitted.
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
