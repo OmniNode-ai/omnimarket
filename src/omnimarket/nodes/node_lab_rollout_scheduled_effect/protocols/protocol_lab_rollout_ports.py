@@ -42,20 +42,30 @@ class ProtocolStatusWriter(Protocol):
     def write(self, row: ModelRolloutStatusRow) -> None: ...
 
 
+class ProtocolRollHold(Protocol):
+    """The roll a run applied that left workloads outside the overlay on the old tag, kept between runs (OMN-27834)."""
+
+    def read(self) -> ModelRoll | None: ...
+
+    def write(self, roll: ModelRoll | None) -> None: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
-    """The five ports one run uses."""
+    """The five ports one run uses, and the hold a host that starts a fresh process per run keeps between them."""
 
     registry: ProtocolRegistryTagReader
     workloads: ProtocolWorkloadReader
     applier: ProtocolRolloutApplier
     check: ProtocolRolloutCheck
     status: ProtocolStatusWriter
+    hold: ProtocolRollHold | None = None
 
 
 __all__: list[str] = [
     "LabRolloutPorts",
     "ProtocolRegistryTagReader",
+    "ProtocolRollHold",
     "ProtocolRolloutApplier",
     "ProtocolRolloutCheck",
     "ProtocolStatusWriter",

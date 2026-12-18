@@ -4,18 +4,21 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27553"
 title: "The gateway's workflow receipt and status carry prompt tokens, completion tokens and billed cost as new fields"
 summary: >-
-  The gateway's workflow receipt and status gain prompt_tokens, completion_tokens and cost_usd as new fields only.
-  Every field returned before is unchanged in name, type and value. The split is null until the terminal row stores
-  it; cost_usd is null when no declared price applies.
-delivers: ["AC2"]
+  The gateway's Postgres stores write and read the prompt and completion token columns. The terminal store writes the
+  usage split the terminal carries, and the workflow store reads it back, so the receipt and status renderers that
+  already return prompt_tokens, completion_tokens and cost_usd see real values. The columns come from the separate
+  gateway_workflows migration.
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-omn27553-additive-fields"
+  - id: "req-omn27553-usage-split-store"
     statement: >-
-      The receipt and status add the usage split and cost without changing any field read today.
+      The gateway stores persist and read the prompt and completion token split so the receipt and status return it.
     acceptance:
+      - id: "AC1"
+        statement: "AC1: for a completed delegation-inference workflow, GET /v1/workflows/{id}/receipt and GET /v1/workflows/{id}/status each return prompt_tokens, completion_tokens and cost_usd, with cost_usd null when the cost was not measured -- falsifier: a gateway test that reads a completed workflow's receipt and status and fails when any of the three fields is missing"
       - id: "AC2"
         statement: "AC2: every field the receipt and status return today is unchanged in name, type and value, so existing readers keep working -- falsifier: the existing receipt and status tests pass unchanged, and a test comparing the old field set with the new one fails if any existing field is removed or renamed"
 evidence_requirements: []
@@ -24,15 +27,24 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-omn27553-additive-fields"
+  - id: "dod-omn27553-store-usage-split"
     description: >-
-      The field-set comparison test fails if an old receipt or status field is removed or renamed, and the pinned
-      terminal event hash test still passes.
+      Runs the two store tests: the terminal store writes prompt and completion tokens in its update, and the workflow
+      store selects them and maps them onto the row. Both fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect/test_store_postgres_sql.py tests/nodes/node_workflow_gateway_effect/test_store_postgres_sql.py -k omn27553 -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27553-existing-readers"
+    description: >-
+      Runs the existing receipt render, receipt outcome and golden-chain tests of both gateway nodes, unchanged, together with the new workflow-store read test. Each test file is named, so at the merge base, where that test does not exist, the run fails.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py tests/nodes/node_workflow_gateway_effect/test_receipt_tests_outcome.py tests/nodes/node_workflow_gateway_effect/test_golden_chain_workflow_gateway.py tests/nodes/node_gateway_workflow_terminal_effect/test_golden_chain_gateway_workflow_terminal.py tests/nodes/node_workflow_gateway_effect/test_store_postgres_sql.py::test_fetch_reads_the_usage_split_columns_omn27553 -q --no-cov -p no:randomly -m 'not kafka'"
         cwd: "."
   - id: "dod-omn27553-integration-proof"
     description: >-
@@ -44,16 +56,4 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27553 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py -q --no-cov -p no:randomly"
-        cwd: "."
-  - id: "dod-omn27553-terminal-parses-split"
-    description: >-
-      The terminal writer reads the optional prompt_tokens and completion_tokens of a terminal event into its update, null
-      when absent, and dead-letters a boolean or negative count. The store still
-      writes no split until the gateway_workflows columns exist, so AC1 stays unbound. The item binds AC2
-      because the same run keeps the frozen receipt and status field sets passing on this head.
-    source: "manual"
-    binds_ac: ["AC2"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_terminal_token_split_omn27553.py tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py -q --no-cov -p no:randomly"
         cwd: "."

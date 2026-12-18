@@ -90,6 +90,29 @@ def test_tick_failed_run_exits_one(tmp_path: Path) -> None:
     assert "registry could not be read" in reading["detail"]
 
 
+def test_file_roll_hold_keeps_a_roll_between_processes(tmp_path: Path) -> None:
+    from omnimarket.models.lab_rollout.model_lab_rollout_decision import ModelRoll
+    from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+        FileRollHold,
+    )
+
+    path = tmp_path / "state" / "held-roll.json"
+    roll = ModelRoll(
+        namespace="ns",
+        from_tag="20261214T1345Z-06b13144",
+        to_tag="20261217T150159Z-46578dc8",
+    )
+    assert FileRollHold(path).read() is None
+    FileRollHold(path).write(roll)
+    assert FileRollHold(path).read() == roll
+    FileRollHold(path).write(None)
+    assert FileRollHold(path).read() is None
+    assert not path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not json", encoding="utf-8")
+    assert FileRollHold(path).read() is None
+
+
 SMOKE_OK = """== onex-api pod: onex-api-1
 == delegation_events row for correlation 1f2e3d4c-0000-4000-8000-000000000001 ==
 1f2e3d4c-0000-4000-8000-000000000001|tenant|uuid|2026-12-17|local|qwen|t|0.01
