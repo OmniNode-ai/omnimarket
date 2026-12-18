@@ -102,3 +102,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py -k append_criteria_verb -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27663-admitted-assignees-from-store"
+    description: "The admitted-assignee set is a settable setting of node_ticket_write_admission: a store record naming an assignee admits it, the environment variable wins over the store, no record gives the empty set, a store that does not answer refuses, and the setter contract row and its document model exist (a list validates, a non-list is refused). Red at the merge base, where the key is no declared setting."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_create_ticket/test_admitted_assignees_store.py -q --no-cov -p no:randomly"
+        cwd: "."

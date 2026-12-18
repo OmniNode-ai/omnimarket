@@ -248,14 +248,20 @@ def test_a_429_on_submit_is_surfaced_immediately_and_never_retried() -> None:
     assert len(calls) == 1
 
 
-def test_a_429_on_receipt_retrieval_is_still_a_refusal() -> None:
-    """The other end of the same boundary, asserted rather than assumed."""
+def test_a_429_on_receipt_retrieval_past_its_budget_is_a_refusal() -> None:
+    """The other end of the same boundary, asserted rather than assumed.
+
+    OMN-27696: a receipt fetch waits out a 429 within its budget; with none
+    left the refusal is the same throttled error as before.
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, json={"detail": "plan quota exhausted"})
 
     with pytest.raises(CloudDelegationThrottledError) as excinfo:
-        _client(handler).receipt(_WORKFLOW_ID, runner_identity="my-laptop")
+        _client(handler).receipt(
+            _WORKFLOW_ID, runner_identity="my-laptop", budget_seconds=0.0
+        )
 
     assert excinfo.value.error_code == EnumCoreErrorCode.QUOTA_EXCEEDED
 

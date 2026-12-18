@@ -31,6 +31,10 @@ class EnumRefusalReason(StrEnum):
     HOST_TABLE = "host_table"
     #: A unit declared the gh-login need (OMN-27153): a defect, refused on every host.
     GH_LOGIN_DEFECT = "gh_login_defect"
+    #: Every fresh host is refused for disk, run root or clone (OMN-27764): named, not the host-table cause.
+    DISK_WATERMARK = "disk_watermark"
+    RUN_ROOT = "run_root"
+    CLONE = "clone"
 
 
 class ModelHostVerdict(BaseModel):

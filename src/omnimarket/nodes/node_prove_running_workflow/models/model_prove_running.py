@@ -301,3 +301,5 @@ class ModelProveRunningHostsOverlay(_Frozen):
     """The deployment overlay of the batch workflow: the host names a change's target is matched against, in order."""
 
     hosts: tuple[str, ...] = Field(min_length=1)
+    # The file that keeps each merge sha the read step has read, so a retried or later step reads it once. Empty: no file.
+    merge_sha_cache: str = ""

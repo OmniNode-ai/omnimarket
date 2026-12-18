@@ -82,6 +82,15 @@ canary:
 # The copies and their paths are that overlay's; only the fault that turns the reading red is named here.
 host_table_copies:
   injected_fault: Change one field of one host in one declared copy of the lab host table in a sandbox
+# The runtime-ready probe (OMN-21592): a host that lists it reads the /ready body of the runtime whose address the
+# named variable holds, and reads the boot wired count, the parse counts per contract and the time to ready from it.
+# A number the body does not serve reads as unread and the reading is NOT WORKING, never a pass.
+runtime_ready:
+  url_env: EXAMPLE_RUNTIME_READY_URL
+  timeout_seconds: 10
+  parse_counts_path: [details, supplemental_readiness, parse_counts]
+  time_to_ready_path: [details, supplemental_readiness, time_to_ready_seconds]
+  injected_fault: Stop the runtime before its contracts attach so the body reports fewer attached than required
 # Join J1, the code graph to hosts and capacity: the nodes host discovery and placement depend on, and the
 # emission journal the floor reads its receipts from.
 join_j1:
@@ -162,3 +171,11 @@ hosts:
     environment:
       ONEX_LEDGER_HOST_NAME: example-table-host
       ONEX_LEDGER_BUS_APPEND_COMMAND: /example/venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev
+  - name: example-runtime-host
+    scheduler: systemd-user
+    probes: [runtime-ready]
+    venv: example-venv
+    environment:
+      ONEX_LEDGER_HOST_NAME: example-runtime-host
+      ONEX_LEDGER_BUS_APPEND_COMMAND: /example/venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev
+      EXAMPLE_RUNTIME_READY_URL: http://example-runtime-host.invalid:8085/ready

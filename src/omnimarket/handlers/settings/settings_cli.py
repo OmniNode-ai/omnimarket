@@ -15,9 +15,8 @@ reply names the committed row; a get or list reads the table, never a cache (OMN
 end, so every read answers with the newest revision. ``get --with-revision`` names that revision and ``set --expect-revision``
 refuses a value read from an older one.
 
-A set that succeeded in the store also rewrites that overlay's local file (``<root>/<overlay>/overlay.yaml`` under
-``ONEX_SKILL_OVERLAY_ROOTS``) with the new value and a ``# settings-set:`` provenance line (path, actor, time and the value's
-digest, never the value), so the next bootstrap seeds the latest value.
+A set writes the store only (OMN-27741): the overlay's file under ``ONEX_SKILL_OVERLAY_ROOTS`` is a tracked file in a canonical
+clone and is never rewritten, so a bootstrap seeds its defaults from the committed file and the store holds every later value.
 """
 
 from __future__ import annotations
@@ -41,7 +40,6 @@ from pydantic import JsonValue
 
 from omnimarket.handlers.cli_failure import fail, log_detail, say
 from omnimarket.handlers.node_overlay_reader import (
-    OVERLAY_ROOTS_ENV,
     find_node_overlay,
 )
 from omnimarket.handlers.overlay_store.bootstrap_file import (
@@ -53,8 +51,6 @@ from omnimarket.handlers.overlay_store.bootstrap_file import (
 from omnimarket.handlers.overlay_store.setting_paths import (
     MISSING,
     get_at,
-    set_at,
-    value_digest,
 )
 from omnimarket.handlers.overlay_store.settings_seed import seed_defaults
 from omnimarket.nodes.node_onex_sign_in_effect.cli import settings_command
@@ -73,7 +69,6 @@ from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_se
 
 BOOTSTRAP_FILE_ENV = "ONEX_BOOTSTRAP_FILE"
 ACTOR_ENV = "ONEX_ACTOR"
-PROVENANCE_PREFIX = "# settings-set:"
 UNSET = "<unset>"
 _SET_NODE = "node_overlay_setting_set_effect"
 PROVISION_NODE = "node_settings_store_provision_effect"
@@ -247,10 +242,10 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
 def set_command(
     overlay: str, key: str, value_json: str, actor: str, expect_revision: int | None
 ) -> None:
-    """Set one declared setting in the store, with an audit row, then rewrite the overlay's local file."""
-    setting, path = _resolve(overlay, key)
+    """Set one declared setting in the store, with an audit row; no overlay file is written."""
+    _resolve(overlay, key)
     try:
-        value = json.loads(value_json)
+        json.loads(value_json)
     except json.JSONDecodeError as exc:
         fail(
             "settings_value_not_json",
@@ -287,17 +282,9 @@ def set_command(
         click.echo(say("settings_setter_failed"), err=True)
         sys.exit(code)
     sys.stderr.write(setter_stderr.getvalue())
-    with _plain_failure("onex settings set", "settings_overlay_file_unusable"):
-        rewritten = write_back_overlay_file(
-            setting, path, value, actor, datetime.now(UTC), os.environ
-        )
-    if rewritten is None:
-        click.echo(
-            f"no local overlay file for {overlay} under {OVERLAY_ROOTS_ENV}; "
-            "the store holds the new value, nothing was rewritten"
-        )
-    else:
-        click.echo(f"rewrote {rewritten}")
+    # The store is the settings home (OMN-27741): the overlay file under the roots is a tracked file in a canonical clone and a
+    # set never rewrites it.
+    click.echo(f"set {overlay} {key} in the store; no overlay file was rewritten")
 
 
 class _OverlayRef(NamedTuple):
@@ -311,47 +298,6 @@ def _local_overlay_file(
 ) -> Path | None:
     """The local overlay file an overlay id names under the roots, or ``None``."""
     return find_node_overlay(setting.overlay_id, environ)
-
-
-def write_back_overlay_file(
-    setting: ModelSettableSetting,
-    path: str,
-    value: JsonValue,
-    actor: str,
-    now: datetime,
-    environ: Mapping[str, str],
-) -> Path | None:
-    """Put ``value`` into the overlay's local file with one more provenance line; ``None`` when no file is under the roots."""
-    file = _local_overlay_file(setting, environ)
-    if file is None:
-        return None
-    text = file.read_text(
-        encoding="utf-8"
-    )  # an unreadable file is the caller's plain failure
-    provenance = [
-        line for line in text.splitlines() if line.startswith(PROVENANCE_PREFIX)
-    ]
-    document = yaml.safe_load(text)
-    if not isinstance(document, dict):
-        raise click.ClickException(
-            say("settings_overlay_file_shape", overlay=setting.overlay_id)
-        )
-    if setting.whole_document:
-        if not isinstance(value, dict):
-            raise click.ClickException(
-                say("settings_value_not_mapping", key=setting.key)
-            )
-        document.update(value)
-        marked = ",".join(sorted(value))
-    else:
-        set_at(document, path, value)
-        marked = path
-    provenance.append(
-        f"{PROVENANCE_PREFIX} path={marked} actor={actor} at={now.isoformat()} digest={value_digest(value)}"
-    )
-    body = yaml.safe_dump(document, sort_keys=False)
-    file.write_text("\n".join(provenance) + "\n" + body, encoding="utf-8")
-    return file
 
 
 def _declared_bootstrap_path(environ: Mapping[str, str]) -> Path | None:
@@ -575,4 +521,4 @@ def bootstrap_file_command(intake: Path, out: Path) -> None:
     click.echo(f"wrote {out}")
 
 
-__all__ = ["settings_group", "write_back_overlay_file"]
+__all__ = ["settings_group"]

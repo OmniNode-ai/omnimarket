@@ -40,18 +40,26 @@ def test_emptied_queue_file_gets_at_least_ten_valid_lines(tmp_path: Path) -> Non
     )
     rows = [r for r in q.read_text().splitlines() if r]
     assert result.appended == len(rows) == 11
-    assert all(len(r.split("\t")) == 4 for r in rows)
+    assert all(len(r.split("\t")) == 7 for r in rows)
     assert result.printed == rows
 
 
-def test_non_empty_queue_is_left_alone(tmp_path: Path) -> None:
+def test_non_empty_queue_still_gets_new_lines_and_never_repeats_a_ticket(
+    tmp_path: Path,
+) -> None:
     q = tmp_path / "goal-backlog.tsv"
-    q.write_text("lane\tsprint\tOMN-99\tx\n")
-    result = HandlerQueueBackfillAppend().handle(
-        ModelQueueBackfillAppendRequest(queue_path=str(q), facts=facts())
-    )
-    assert result.appended == 0
-    assert q.read_text() == "lane\tsprint\tOMN-99\tx\n"
+    q.write_text("lane\tOMN-1\trepo\tlab\t-\tbrief\tsonnet\n")
+    handler = HandlerQueueBackfillAppend()
+    request = ModelQueueBackfillAppendRequest(queue_path=str(q), facts=facts())
+    first = handler.handle(request)
+    assert first.appended == 10
+    rows = q.read_text().splitlines()
+    assert rows[0].startswith("lane\tOMN-1\t")
+    assert len(rows) == 11
+    assert sum("\tOMN-1\t" in r for r in rows) == 1
+    second = handler.handle(request)
+    assert second.appended == 0
+    assert q.read_text().splitlines() == rows
 
 
 def test_unread_feed_prints_typed_line_not_queue_empty(tmp_path: Path) -> None:

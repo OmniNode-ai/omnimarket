@@ -16,6 +16,7 @@ context:
       proposed_by: lane=q-gp26962-1215c
       accepted_by: lane=orchestrator-31d9-swarm
       accepted_at: '2026-12-05T22:05:00Z'
+delivers: ["AC1"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -170,3 +171,21 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k "ended or resent or lane_error or never_reopened"
+- id: dod-omn26962-umbrella-tickets-from-store
+  description: 'The umbrella ticket set is a settable setting of node_umbrella_ticket_compute and the node reads it from the settings store (ONEX_UMBRELLA_TICKETS still wins, the overlay file only bootstraps while the store holds no record, a store that does not answer refuses): an injected store value is read and used, and with env, store and file all missing the node raises NodeOverlayError and the lane queue load ends 69. Without this the scheduled fill exits 69 on a host with neither the variable nor the file. This is a fix for AC1''s scheduled run; AC2 and AC3 stay unproven.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_umbrella_ticket_compute/test_golden_chain_umbrella_ticket_compute.py::test_store_value_is_read_and_used tests/nodes/node_umbrella_ticket_compute/test_golden_chain_umbrella_ticket_compute.py::test_env_store_and_file_all_missing_is_refused tests/nodes/node_umbrella_ticket_compute/test_golden_chain_umbrella_ticket_compute.py::test_the_setting_is_declared_settable_through_the_set_node tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py::test_a_load_with_no_umbrella_tickets_anywhere_exits_69 -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26962-worker-reads-settings-snapshot
+  description: 'The temporal worker unit appends the overlay store reader snapshot directory as the last ONEX_SKILL_OVERLAY_ROOTS root (the roots declared before it still answer first) and writes no store bootstrap name, so the lane queue plan finds umbrella_tickets on a lab host instead of exiting 69. This is a fix for AC1''s scheduled run; AC2 and AC3 stay unproven.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_temporal_worker_reads_settings_snapshot_omn26962.py -q --no-cov -p no:randomly
+    cwd: .

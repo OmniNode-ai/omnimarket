@@ -1,7 +1,8 @@
 schema_version: 1.0.0
 ticket_id: OMN-26236
-title: A customer session on its own key connects only to the provider it chose; the model price list is read at setup and by a refresh command, and a call's cost says whether the provider reported it
-summary: The customer-key probe went red on clause no_omninode because a delegation call read models.dev live to price a model. The price list is now read by onex setup and by onex models refresh-prices and kept under the ONEX home; a delegation call reads only that copy (whatever its age), else the price list shipped in the install, and never the network. The call's cost receipt prefers the charge the provider reported in its usage accounting and carries cost_source, reported or estimated.
+title: The M4 beta board check C29 (probe c29-customer-byo-key) reads green against what exists now, or its real product defect is named with a ticket
+summary: 'The C29 probe run 49852697194 failed at the step that drives one customer session on the customer''s key with FAIL names_provider: receipt status is ''failed''. A short plain prompt was told its task class''s acceptance rules, the delegated answer echoed the rules, and the quality gate ended the run quality_veto then no_higher_tier_available. A prompt that states no task is now a declared conversational shape with no rules block.'
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -10,11 +11,11 @@ requirements:
   statement: A delegation call's pricing path makes no socket connect and no name lookup, and with no stored copy prices from the shipped list marked estimated.
   acceptance:
   - id: AC1
-    statement: 'AC1: the cause of the red is the delegation call reading models.dev live for pricing (five connects to models.dev in the keyed step), and the call no longer does -- falsifier: tests/unit/delegation/test_shipped_price_list_no_fetch.py records a getaddrinfo or connect during the call'
+    statement: 'AC1: the cause of the red is named from the probe''s newest failure text, with the run id and the failure lines read -- falsifier: the lane report names a cause with no run id or no quoted failure line'
   - id: AC2
-    statement: 'AC2: the probe reads green against what exists now with no clause widened -- falsifier: the newest c29-customer-byo-key run after a release carrying this change reads red'
+    statement: 'AC2: the probe''s next run reads green against what exists now, with no retired thing restored and no clause removed unless a ruling retires the fact it graded -- falsifier: the newest c29-customer-byo-key run reads red, or the clause table in the report lists a removed assertion that no ruling retires'
   - id: AC3
-    statement: 'AC3: the lane writes one STATUS row for the probe -- falsifier: a ledger grep for the probe finds no STATUS row'
+    statement: 'AC3: the lane writes one STATUS row `crit=C29 probe=c29-customer-byo-key verdict=<green|red> read_at=<UTC>` -- falsifier: a ledger grep for `crit=C29 probe=c29-customer-byo-key` finds no STATUS row after this ticket''s creation'
 evidence_requirements:
 - kind: tests
   description: The no-connect, kept-copy, shipped-list, refresh, setup and cost-source tests pass at the pushed head.
@@ -58,3 +59,18 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26236 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_shipped_price_list_no_fetch.py tests/unit/delegation/test_delegation_cost_source.py tests/unit/nodes/node_model_setup_effect/test_refresh_prices.py -q --no-cov
+- id: "dod-omn26236-ac1-cause-short-prompt"
+  description: >-
+    Probe c29-customer-byo-key run 49852697194 failed with FAIL names_provider: receipt status is 'failed' because a short plain prompt ("explain what a calendar app needs" and "go ahead") was told its task class's acceptance rules, so the delegated answer echoed the rules and the quality gate ended the run quality_veto then no_higher_tier_available. The change makes a prompt that states no task a conversational shape with no rules block.
+  source: "manual"
+  binds_ac: ["AC1"]
+  checks:
+    - check_type: "test_passes"
+      check_value: "uv run pytest tests/unit/delegation/test_omn26044_acceptance_rules_trigger.py -q -n 0 --no-cov -p no:cacheprovider"
+      cwd: "."
+    - check_type: "test_passes"
+      check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_omn26044_five_prompts_through_the_port.py -k test_each_of_the_five_prompts_is_answered -q -n 0 --no-cov -p no:cacheprovider"
+      cwd: "."
+    - check_type: "test_passes"
+      check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_omn26044_five_prompts_through_the_port.py -k 'not test_each_of_the_five_prompts_is_answered' -q -n 0 --no-cov -p no:cacheprovider"
+      cwd: "."

@@ -3,7 +3,7 @@
 """Derive queue lines from live sources when the fill finds its queue empty.
 
 Pure: the effect reads the sources and hands the facts over. Order: beta readiness reds
-(goal rank first), open sprint tickets, unmechanized rulings with a pending ticket, and
+(goal rank first), stalled or dropped tracker rows with no open PR, open sprint tickets, unmechanized rulings with a pending ticket, and
 exception classes seen twice with no mechanize lane. A Done or Canceled ticket, a
 collaborator's ticket, an umbrella and any ticket a live CLAIM holds are skipped. An
 unread source prints a typed unread line and never QUEUE-EMPTY.
@@ -20,6 +20,7 @@ from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill im
 )
 
 NO_TICKET = "NONE"
+TRACKER_LABELS = frozenset({"STALLED", "DROPPED"})
 TICKET_FEED_SOURCES = frozenset({"ticket-feed", "sprint-feed"})
 
 
@@ -30,6 +31,22 @@ def _clean(text: str) -> str:
 def _lane(source: str, key: str) -> str:
     slug = "".join(c if c.isalnum() else "-" for c in key.lower()).strip("-")
     return f"q-{source}-{slug}"
+
+
+def _brief(request: ModelQueueBackfillRequest, text: str) -> list[str]:
+    read = [f"Read at: {request.read_at}"] if request.read_at else []
+    return [*read, text]
+
+
+def _site_brief(
+    request: ModelQueueBackfillRequest, text: str, fact: ModelTicketFact
+) -> list[str]:
+    return [
+        *_brief(request, text),
+        f"fix-site: {_clean(fact.fix_site)}",
+        f"ticket-criteria: {fact.id}",
+        *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
+    ]
 
 
 class HandlerQueueBackfill:
@@ -84,6 +101,36 @@ class HandlerQueueBackfill:
                         text=_clean(
                             f"{where}: turn it green under {red.ticket.id} {red.ticket.title}"
                         ),
+                    )
+                )
+
+        for row in request.tracker_rows:
+            if row.label.strip().upper() not in TRACKER_LABELS:
+                continue
+            if row.has_open_pr or row.mac_only:
+                skipped.append(
+                    ModelSkipped(
+                        ticket=row.ticket.id,
+                        reason="has-open-pr" if row.has_open_pr else "mac-only",
+                    )
+                )
+                continue
+            if not row.ticket.fix_site.strip():
+                skipped.append(ModelSkipped(ticket=row.ticket.id, reason="NEEDS-SITE"))
+                continue
+            if admit(row.ticket):
+                text = _clean(
+                    f"tracker row {row.row_id} reads {row.label.strip().upper()} "
+                    f"with no owner and no queue line: {row.next_step}"
+                )
+                lines.append(
+                    ModelQueueLine(
+                        lane=_lane("tracker", row.ticket.id),
+                        source="tracker",
+                        ticket=row.ticket.id,
+                        text=text,
+                        repo=row.ticket.repo.strip() or "-",
+                        brief=_site_brief(request, text, row.ticket),
                     )
                 )
 
@@ -142,6 +189,12 @@ class HandlerQueueBackfill:
             else:
                 unread.append(f"SOURCE-UNREAD source={u.source} reason={u.reason}")
 
+        lines = [
+            line
+            if line.brief
+            else line.model_copy(update={"brief": _brief(request, line.text)})
+            for line in lines
+        ]
         empty = "QUEUE-EMPTY" if not lines and not unread else None
         return ModelQueueBackfillResult(
             lines=lines, skipped=skipped, unread_lines=unread, queue_empty_line=empty

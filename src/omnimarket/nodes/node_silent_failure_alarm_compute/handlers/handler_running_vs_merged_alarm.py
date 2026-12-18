@@ -302,6 +302,15 @@ def _surface(
             "(node_host_installer_registry_units; it rewrites the pinned tree at the clone's "
             "declared ref and its omnimarket.install-record.json), then read the unit's next run",
         )
+    if item.kind == "claude-session":
+        # A running claude session takes its hook set at start: one that began before the plugin
+        # tree's hooks/hooks.json changed never loads the change (OMN-23275). The item's
+        # observed text carries the pid, the start time and the tree change time.
+        return (
+            f"session-hooks-stale:{name}",
+            f"on {host}: restart the session or run /reload-plugins in it (pid {name}; "
+            "a session takes its hook set at start)",
+        )
     if item.kind == "launchd-plist" and any(
         marker in item.observed for marker in LIB_MARKERS
     ):

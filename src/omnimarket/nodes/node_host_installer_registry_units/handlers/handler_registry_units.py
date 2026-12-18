@@ -862,6 +862,15 @@ class HandlerRegistryUnits:
                     del document[key]
         return json.dumps(fill(document), indent=1) + "\n"
 
+    @staticmethod
+    def branch_install(
+        request: ModelRegistryUnitsRequest, canonical: bool
+    ) -> dict[str, str] | None:
+        """The branch-install entry of an install record: a non-canonical project with an expiry, else None."""
+        if canonical or not request.branch_install_expires_at:
+            return None
+        return {"expires_at": request.branch_install_expires_at}
+
     def config_inputs(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
@@ -1194,6 +1203,8 @@ class HandlerRegistryUnits:
                     "label": label,
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1666,6 +1677,8 @@ class HandlerRegistryUnits:
                     "platform": "systemd",
                     "project": str(project),
                     "project_is_canonical": canonical,
+                    "held": request.held,
+                    "branch_install": self.branch_install(request, canonical),
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),

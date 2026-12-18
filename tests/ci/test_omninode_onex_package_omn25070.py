@@ -513,3 +513,25 @@ def test_the_omnimarket_pin_carries_the_sign_in_setting() -> None:
         f"omnimarket=={spec[0].version} predates {setting}, first released in "
         f"{SIGN_IN_SETTING_RELEASE}"
     )
+
+
+# Amended 2026-12-17 (OMN-26044, onex 0.0.5): omnimarket#8041 makes a prompt that
+# states no task (one or two words, one short plain question) a conversational
+# shape that is sent no acceptance-rules block, so the customer's `onex delegate`
+# answers "What is 2+2?" and "go ahead" instead of refusing them. 0.4.354 is the
+# first release carrying it; 0.4.353 does not. The release is a constant, as for
+# the codes above, because a hosted checkout holds no release tags to derive it
+# from.
+SHORT_QUESTION_DELEGATION_FIX_RELEASE = Version("0.4.354")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_short_question_delegation_fix() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= SHORT_QUESTION_DELEGATION_FIX_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the short-question delegation "
+        f"fix, first released in {SHORT_QUESTION_DELEGATION_FIX_RELEASE}"
+    )

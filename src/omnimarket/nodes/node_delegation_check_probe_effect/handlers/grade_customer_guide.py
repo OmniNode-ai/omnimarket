@@ -60,6 +60,11 @@ _UV_VALUE_OPTIONS = frozenset(
     }
 )
 _REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+_EXACT_PIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*==\d+\.\d+\.\d+$")
+#: The released omninode-onex the probe installs (OMN-26043): a new client release must not change what the probe grades.
+#: Move it deliberately, to a version on the package index, when the probe is meant to grade a newer client.
+ONEX_CLIENT_PIN = "0.0.4"
+CLIENT_PACKAGE = "omninode-onex"
 
 
 def split_primary_path(text: str) -> str:
@@ -190,7 +195,10 @@ def parse_install_line(raw: str, python_floor: str | None = None) -> InstallLine
     name = _REQUIREMENT_NAME.match(positionals[0])
     if not name:
         return refuse(f"cannot read a package name from {positionals[0]!r}")
-    return InstallLine(raw, tuple(argv), python, name.group(0), None, python_floor)
+    package = name.group(0)
+    if package == CLIENT_PACKAGE and not _EXACT_PIN.match(positionals[0]):
+        argv[argv.index(positionals[0])] = f"{package}=={ONEX_CLIENT_PIN}"
+    return InstallLine(raw, tuple(argv), python, package, None, python_floor)
 
 
 def install_lines(guide_text: str) -> list[InstallLine]:

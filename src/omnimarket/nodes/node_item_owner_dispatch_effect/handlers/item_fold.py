@@ -194,7 +194,11 @@ def _seeds(
                     done=succeeded,
                 ),
             )
-        elif row.row_type == "RULING" and row.value(policy.ruling_pending_cell):
+        elif (
+            row.row_type == "RULING"
+            and row.value("kind") != "decision"
+            and any(row.value(cell) for cell in policy.ruling_pending_cells)
+        ):
             ref = f"{row.stamp} {lane}"
             item_id = item_id_for(EnumItemSource.RULING, ref)
             seeds.setdefault(

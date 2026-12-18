@@ -42,7 +42,9 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.models.github_landing.model_transport_error import (
     GitHubNotFoundError,
+    GitHubRateLimitedError,
     GitHubTransportError,
+    refusal_error,
 )
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_LOG_TAIL_BYTES,
@@ -53,6 +55,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelJobLogFillResult,
     ModelJobLogTailResult,
     ModelNotFoundResult,
+    ModelRateLimitedResult,
 )
 from omnimarket.models.model_job_log_cache_miss import (
     JOB_LOG_BUSY,
@@ -62,6 +65,7 @@ from omnimarket.models.model_job_log_cache_miss import (
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import (
     dispatch_typed,
     not_found_result,
+    rate_limited_result,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.miss_fill_budget import (
     MissFillBudget,
@@ -179,11 +183,18 @@ class JobLogCacheTransport:
 
     def handle(
         self, request: ModelGithubGatewayRequest
-    ) -> ModelJobLogTailResult | ModelJobLogFillResult | ModelNotFoundResult:
+    ) -> (
+        ModelJobLogTailResult
+        | ModelJobLogFillResult
+        | ModelNotFoundResult
+        | ModelRateLimitedResult
+    ):
         try:
             return self._handle(request)
         except GitHubNotFoundError as exc:
             return not_found_result(request, exc)
+        except GitHubRateLimitedError as exc:
+            return rate_limited_result(request, exc)
 
     def _handle(
         self, request: ModelGithubGatewayRequest
@@ -365,14 +376,11 @@ class JobLogCacheTransport:
                 )
                 response = transport.send_bytes_window_sync(request, window=window)
                 if response.status != 200 or response.over_limit:
-                    error = (
-                        GitHubNotFoundError
-                        if response.status == 404
-                        else GitHubTransportError
-                    )
-                    raise error(
+                    raise refusal_error(
+                        response.status,
+                        response.headers,
                         f"job log not cached: HTTP {response.status}, "
-                        f"read_ceiling_hit={response.over_limit}"
+                        f"read_ceiling_hit={response.over_limit}",
                     )
                 if stream.tell() != response.total_bytes:
                     raise GitHubTransportError("job log stream was incomplete")

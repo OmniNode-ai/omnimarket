@@ -418,14 +418,19 @@ class CommandParkNotice:
         self._timeout = timeout_seconds
         self._clock = clock
 
-    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
         if not self._command:
             return
         stamp = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         row = (
             f"{stamp} | MSG | lane=host-drift-owner-dispatch | to=orchestrator-31d9-swarm | cause={cause_key} | "
-            f"host drift fix parked: the blocker text names a missing OPERATOR-CONSENT; names: {', '.join(names)}; "
-            "no lane dispatched until the consent row exists"
+            f"host drift fix parked: {reason.replace('|', ' ') or 'the blocker text names a missing OPERATOR-CONSENT'}; "
+            f"names: {', '.join(names)}; "
+            + (
+                "no lane dispatched until the window passes"
+                if reason
+                else "no lane dispatched until the consent row exists"
+            )
         )
         try:
             subprocess.run(

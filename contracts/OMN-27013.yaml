@@ -66,3 +66,37 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/contracts/test_lane_pr_open_declares_on_demand_trigger_omn27013.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27013-pr-open-tick-unit"
+    description: >-
+      Runs the pr-open tick tests: of a needs-pr-open TERMINAL with a saved body, a pr-state=unknown TERMINAL with a saved
+      body and a branch whose PR exists, the first two are opened once each and the third is answered with no open call;
+      a refusal is one FRICTION row that is not repeated on the next tick, and an unreadable body is answered with no open
+      call. The module does not exist at the merge base, so the test fails to import there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27013-tick-unknown-rows-generated-body"
+    description: >-
+      Runs the tick tests: a pr-state=unknown TERMINAL carrying unknown-repo and unknown-branch (comma-joined) opens one
+      request per branch, and a row with no body cell or an unreadable body file opens with a body the tick writes
+      under its state directory, with one answer per row.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27013-tick-fixed-reader-and-probe-reads"
+    description: >-
+      Runs the tick's main with a host name in the environment and a recording rows runner: the rows read is made under the
+      fixed reader name lane-pr-open, never the host name, and --probe exits non-zero when the rows runner exits 69. Both
+      tests fail at the merge base (the read carries the host name; the probe prints PROBE ok without reading).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -k 'fixed_reader_name or probe_exits_non_zero' -q --no-cov -p no:randomly"
+        cwd: "."

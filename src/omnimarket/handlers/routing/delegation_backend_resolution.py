@@ -640,6 +640,20 @@ def _select_backend(
     and that has a populated ``endpoint_url``; otherwise falls back to the first
     backend with any populated ``endpoint_url``.
     """
+    # OMN-27728: a backend the overlay places as the LEAD rung of its tier for
+    # this task class is the first choice (OMN-23329), ahead of the contract-order
+    # rungs. Only a ``lead`` placement that names the class counts; a placement
+    # that does not list the class never wins it.
+    for backend in backends:
+        if not backend.get("endpoint_url") or backend.get("explicit_pin_only", False):
+            continue
+        placement = backend.get("placement")
+        if (
+            isinstance(placement, dict)
+            and str(placement.get("mode", "")).lower() == "lead"
+            and task_type in (placement.get("use_for") or ())
+        ):
+            return backend
     for backend in backends:
         if not backend.get("endpoint_url") or backend.get("explicit_pin_only", False):
             continue

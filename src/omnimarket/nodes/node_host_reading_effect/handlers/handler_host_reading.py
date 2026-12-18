@@ -30,6 +30,9 @@ from omnimarket.models.model_host_reading import (
     ModelProbeReading,
 )
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
+from omnimarket.nodes.node_host_reading_effect.adapters.runtime_ready import (
+    HttpRuntimeReadySource,
+)
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_host_canary import (
     read_canary,
 )
@@ -47,6 +50,9 @@ from omnimarket.nodes.node_host_reading_effect.handlers.probe_ledger_old_names i
 )
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_ledger_outbox import (
     read_outbox,
+)
+from omnimarket.nodes.node_host_reading_effect.handlers.probe_runtime_ready import (
+    read_runtime_ready,
 )
 from omnimarket.nodes.node_host_reading_effect.overlay import ModelHostReadingOverlay
 from omnimarket.nodes.node_host_reading_effect.protocols import (
@@ -217,6 +223,16 @@ class HandlerHostReading:
                     self._clock,
                     drill=settings.drill if settings is not None else False,
                 )
+            if probe is EnumHostProbe.RUNTIME_READY:
+                ready = self._overlay.runtime_ready
+                assert ready is not None
+                return read_runtime_ready(
+                    HttpRuntimeReadySource(
+                        ready.url_env, ready.timeout_seconds, self._environ
+                    ),
+                    ready,
+                    drill=ready.drill,
+                )
             assert self._overlay.old_names is not None
             return read_old_names(self._overlay.old_names, self._files, self._environ)
         except OSError as exc:
@@ -264,6 +280,9 @@ class HandlerHostReading:
         if probe is EnumHostProbe.HOST_TABLE_COPIES:
             assert self._overlay.host_table_copies is not None
             return self._overlay.host_table_copies.injected_fault
+        if probe is EnumHostProbe.RUNTIME_READY:
+            assert self._overlay.runtime_ready is not None
+            return self._overlay.runtime_ready.injected_fault
         assert self._overlay.old_names is not None
         return self._overlay.old_names.injected_fault
 

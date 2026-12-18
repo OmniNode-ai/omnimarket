@@ -16,8 +16,9 @@ import os
 import socket
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from scripts.hooks.prepush_override_grant import (
     GrantError,
@@ -29,6 +30,12 @@ from scripts.hooks.prepush_override_grant import (
     resolve_repo_root,
 )
 
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_pytest_full_suite_host_guard import (
+        HandlerPytestFullSuiteHostGuard as _Guard,
+    )
+
+_Env = Mapping[str, str]
 _NODE_PACKAGE = "omnimarket.nodes.node_pytest_full_suite_host_guard"
 _SRC = str(Path(__file__).resolve().parents[2] / "src")
 _RESOLVER = Path(__file__).with_name("prepush_dispatch.sh")
@@ -93,9 +100,7 @@ def resolve_local_login() -> str:
 
 
 def _raw_table_text(
-    repo_root: Path,
-    env: dict[str, str] | os._Environ[str],
-    private_rel: str = PRIVATE_TABLE_REL,
+    repo_root: Path, env: _Env, private_rel: str = PRIVATE_TABLE_REL
 ) -> str:
     """Shipped and private tables read atomically; divergent working bytes refuse."""
     shipped = _io().shipped_table_text(repo_root, HOST_TABLE_REL)
@@ -104,7 +109,7 @@ def _raw_table_text(
 
 def _decide(
     table_text: str,
-    env: dict[str, str] | os._Environ[str],
+    env: _Env,
     *,
     host: str = "",
     login: str | None = None,
@@ -112,65 +117,62 @@ def _decide(
 ) -> Any:
     """The node's answer for a host and login over the table as read (OMN-23367)."""
     who = resolve_local_login() if login is None else login
-    return (
-        _node()
-        .HandlerPytestFullSuiteHostGuard()
-        .handle(
-            _io().request(
-                table_text,
-                env,
-                host=host,
-                login=who,
-                login_home=_io().login_home(who),
-                private_table_rel=private_rel,
-                host_table_rel=HOST_TABLE_REL,
-                overlay_name=LOGIN_OVERLAY_NAME,
-                roots_env=OVERLAY_ROOTS_ENV,
-            )
+    guard = _node().HandlerPytestFullSuiteHostGuard()
+    return _check_login(guard, table_text, env, host, who, private_rel)
+
+
+def _check_login(
+    guard: _Guard, table: str, env: _Env, host: str, login: str, private_rel: str
+) -> Any:
+    reader = _io()
+    return guard.handle(
+        reader.request(
+            table,
+            env,
+            host=host,
+            login=login,
+            login_home=reader.login_home(login),
+            private_table_rel=private_rel,
+            host_table_rel=HOST_TABLE_REL,
+            overlay_name=LOGIN_OVERLAY_NAME,
+            roots_env=OVERLAY_ROOTS_ENV,
         )
     )
 
 
 def _table_text(
     repo_root: Path,
-    env: dict[str, str] | os._Environ[str],
+    env: _Env,
     private_rel: str = PRIVATE_TABLE_REL,
     login: str | None = None,
 ) -> str:
     """The table with the invoking login's own uv and run folder in place of the host row's.
 
     ``login=""`` reads none (OMN-23355)."""
-    return _decide(
-        _raw_table_text(repo_root, env, private_rel),
-        env,
-        login=login,
-        private_rel=private_rel,
-    ).merged_table_text
+    raw = _raw_table_text(repo_root, env, private_rel)
+    return _decide(raw, env, login=login, private_rel=private_rel).merged_table_text
 
 
 def designated_hostnames(env: dict[str, str] | None = None) -> tuple[str, ...]:
     """Authorizing identities from the shared trusted table reader, with row overrides."""
-    active_env: dict[str, str] | os._Environ[str] = os.environ if env is None else env
-    return _decide(
-        _raw_table_text(resolve_repo_root(), active_env), active_env
-    ).designated_hostnames
+    active_env: _Env = os.environ if env is None else env
+    raw = _raw_table_text(resolve_repo_root(), active_env)
+    return _decide(raw, active_env).designated_hostnames
 
 
-def _workspace_config_root(env: dict[str, str] | os._Environ[str]) -> Path | None:
+def _workspace_config_root(env: _Env) -> Path | None:
     """Private config root from injection or the workspace owner beside OMNI_HOME."""
     return _io().workspace_config_root(env, PRIVATE_TABLE_REL, _RESOLVER)
 
 
-def _private_table_text(
-    env: dict[str, str] | os._Environ[str], private_rel: str = PRIVATE_TABLE_REL
-) -> str | None:
+def _private_table_text(env: _Env, private_rel: str = PRIVATE_TABLE_REL) -> str | None:
     """Read private bytes; absence is neutral, present untrusted state refuses."""
     return _io().private_table_text(_workspace_config_root(env), private_rel)
 
 
 def is_ci_environment(env: dict[str, str] | None = None) -> bool:
     """True when running under a CI runner -- this guard never gates CI."""
-    active_env: dict[str, str] | os._Environ[str] = os.environ if env is None else env
+    active_env: _Env = os.environ if env is None else env
     return bool(active_env.get("CI") or active_env.get("GITHUB_ACTIONS"))
 
 

@@ -17,6 +17,7 @@ of its name claimed.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -349,6 +350,14 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     return parse_line(document)
 
 
+def _is_analysis_line(queue: HandlerFloorFillWorkQueue, lane: str) -> bool:
+    """A line that no longer parses is not an analysis line: the intake refusal below handles it."""
+    try:
+        return bool(_ANALYSIS_KIND.search(_line_of(queue, lane).brief))
+    except LaneQueueError:
+        return False
+
+
 def retire_gone_pr(
     queue: HandlerFloorFillWorkQueue,
     lane: str,
@@ -391,6 +400,7 @@ def _told(
 
 
 END_MARK = "Previous end of this lane"
+_ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
 
 
@@ -434,7 +444,7 @@ def plan_tick(
     lane error), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
     never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
     and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
-    second time is refused and ``on_queue_ended(lane, ticket, outcome)`` is told once.
+    second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
@@ -446,7 +456,10 @@ def plan_tick(
     lookback = timedelta(seconds=bounds.claim_lookback_seconds)
     never_started: list[str] = []
     gave_up: list[str] = []
-    for lane, row in queue.rows().items():
+    # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
+    rows = queue.rows()
+    changed: list[str] = []
+    for lane, row in list(rows.items()):
         age = _age(row, "placed_at", now)
         # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
         placed = None if age is None else now - age
@@ -470,9 +483,25 @@ def plan_tick(
             or not queue.reopen(lane, reason)
         ):
             continue
+        changed.append(lane)
+        if (
+            reason.startswith("ended-")
+            and _is_analysis_line(queue, lane)
+            and queue.lease(lane, placer)
+        ):
+            queue.complete(lane, placer, f"analysis-{reason}")
+            if on_queue_ended is not None:
+                on_queue_ended(
+                    lane,
+                    _cells_named(queue.document(lane) or "")[1],
+                    reason.removeprefix("ended-"),
+                )
+            continue
         if int(row.get("restarts", 0)) < bounds.max_restarts:
             if crash_age is not None and reason != "crashed":
-                _carry_end(queue, lane, notes.get(lane, {}))
+                # A line stored before today's intake rules stays reopened and the lease loop below refuses it.
+                with contextlib.suppress(LaneQueueError):
+                    _carry_end(queue, lane, notes.get(lane, {}))
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
@@ -490,15 +519,18 @@ def plan_tick(
                     _told(on_refused, queue, lane, reason)
             gave_up.append(lane)
 
-    take = list(queue.held_by(placer))
+    for lane in changed:
+        rows[lane] = queue.row(lane) or {}
+    take = list(queue.held_by(placer, rows))
     tickets = {_line_of(queue, lane).ticket for lane in take}
     already, unsettled, malformed = [], [], []
     pr_merged: list[str] = []
     pr_closed: list[str] = []
-    for lane in queue.pending():
+    waiting = queue.pending(rows)
+    for lane in waiting:
         if lane in take:
             continue
-        row = queue.row(lane) or {}
+        row = rows.get(lane) or {}
         if lane in claimed:
             if queue.lease(lane, placer) and queue.complete(lane, placer):
                 already.append(lane)
@@ -536,7 +568,16 @@ def plan_tick(
         take=tuple(take),
         room=room,
         leased=len(take),
-        pending=len(queue.pending()),
+        pending=len(
+            [
+                lane
+                for lane in waiting
+                if lane not in already
+                and lane not in malformed
+                and lane not in pr_merged
+                and lane not in pr_closed
+            ]
+        ),
         already_claimed=tuple(already),
         never_started=tuple(never_started),
         gave_up=tuple(gave_up),

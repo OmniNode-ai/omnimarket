@@ -237,7 +237,73 @@ def test_at_least_ten_valid_lines_from_a_full_input() -> None:
     assert len(result.lines) >= 10
     for line in result.lines:
         cells = line.tsv.split("\t")
-        assert len(cells) == 4
+        assert len(cells) == 7
         assert cells[0] == line.lane
-        assert cells[2] == line.ticket
+        assert cells[1] == line.ticket
         assert "\n" not in line.tsv
+
+
+def tracker_row(
+    row_id: str, label: str, tid: str, state: str = "Backlog", **kw: Any
+) -> dict[str, Any]:
+    return {
+        "row_id": row_id,
+        "label": label,
+        "ticket": ticket(
+            tid,
+            state,
+            repo="omnimarket",
+            fix_site="omnimarket@dev:src/omnimarket/x.py",
+            criteria=["AC1: x"],
+        ),
+        "next_step": f"next step of {row_id}",
+        **kw,
+    }
+
+
+def test_tracker_rows_stalled_or_dropped_become_lines() -> None:
+    result = run(
+        tracker_rows=[
+            tracker_row("R1", "STALLED", "OMN-1001"),
+            tracker_row("R2", "DROPPED", "OMN-1002", state="Todo"),
+            tracker_row("R3", "STALLED", "OMN-1001"),
+        ]
+    )
+    assert [line.lane for line in result.lines] == [
+        "q-tracker-omn-1001",
+        "q-tracker-omn-1002",
+    ]
+    assert all(line.source == "tracker" for line in result.lines)
+    assert "R1" in result.lines[0].text
+    assert "next step of R1" in result.lines[0].text
+    assert "R2" in result.lines[1].text
+    assert result.queue_empty_line is None
+    assert [(s.ticket, s.reason) for s in result.skipped] == [("OMN-1001", "duplicate")]
+
+
+def test_tracker_rows_open_pr_mac_only_and_live_claim_are_named_skipped() -> None:
+    result = run(
+        tracker_rows=[
+            tracker_row("R1", "STALLED", "OMN-2001", has_open_pr=True),
+            tracker_row("R2", "DROPPED", "OMN-2002", mac_only=True),
+            tracker_row("R3", "STALLED", "OMN-2003"),
+            tracker_row("R4", "ACTIVE", "OMN-2004"),
+        ],
+        live_claim_tickets=["OMN-2003"],
+    )
+    assert result.lines == []
+    assert {(s.ticket, s.reason) for s in result.skipped} == {
+        ("OMN-2001", "has-open-pr"),
+        ("OMN-2002", "mac-only"),
+        ("OMN-2003", "live-claim"),
+    }
+
+
+def test_queue_empty_not_printed_while_a_tracker_row_is_admitted() -> None:
+    admitted = run(tracker_rows=[tracker_row("R1", "STALLED", "OMN-3001")])
+    assert admitted.queue_empty_line is None
+    assert len(admitted.lines) == 1
+    none_admitted = run(
+        tracker_rows=[tracker_row("R1", "STALLED", "OMN-3001", has_open_pr=True)]
+    )
+    assert none_admitted.queue_empty_line == "QUEUE-EMPTY"

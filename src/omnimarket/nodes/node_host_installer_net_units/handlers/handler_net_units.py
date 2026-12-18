@@ -177,6 +177,7 @@ class UnitPlan:
     kind: str
     service: str
     slice: str = ""
+    restart: str = ""
     files: list[FilePlan] = field(default_factory=list)
     interface: str = ""
     rendered: str = ""
@@ -302,7 +303,13 @@ class HandlerNetUnits:
             raise RefusalError(
                 "slice-not-declared", f"{request.unit} declares no slice"
             )
-        plan = UnitPlan(name=request.unit, kind=kind, service=service, slice=slice_name)
+        plan = UnitPlan(
+            name=request.unit,
+            kind=kind,
+            service=service,
+            slice=slice_name,
+            restart=str(spec.get("restarts_service") or ""),
+        )
         plan.serving = bool(unit.get("serving"))
         plan.gpu_budget = unit.get("gpu_budget")
         plan.active_services = [str(s) for s in unit.get("active_services") or []]
@@ -711,9 +718,10 @@ class HandlerNetUnits:
             if defect:
                 out += f"{plan.slice} {defect[0]} is not limited as declared\n"
                 failed = True
-        elif plan.service:
-            active = self.is_active(plan.service)
-            out += f"{plan.service} {'active' if active else 'NOT RUNNING: inactive'}\n"
+        elif plan.service or plan.restart:
+            service = plan.service or plan.restart
+            active = self.is_active(service)
+            out += f"{service} {'active' if active else 'NOT RUNNING: inactive'}\n"
             failed |= not active
         else:
             check = self.run([*self.sudo, str(self.contract["sshd"]["binary"]), "-t"])
@@ -737,6 +745,8 @@ class HandlerNetUnits:
             return self.install_slice(request, plan, todo)
         if plan.service:
             return self.install_service(request, plan, todo)
+        if plan.restart:
+            return self.install_restarted(request, plan, todo)
         return self.install_dropins(request, plan, todo)
 
     def install_service(
@@ -783,6 +793,36 @@ class HandlerNetUnits:
                 )
         return self.result(
             request, 0, out=out + f"{plan.service} active\n", plan=plan, changed=True
+        )
+
+    def install_restarted(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
+    ) -> ModelNetUnitsResult:
+        """Write the declared files and restart the kind's service; never enable, disable or stop it."""
+        if not todo:
+            return self.result(
+                request,
+                0,
+                out=f"no change: {plan.name} already matches its declaration\n",
+                plan=plan,
+            )
+        out = ""
+        for item in todo:
+            self.write(item.path, item.data, item.mode, item.group)
+            out += f"wrote {item.destination} (sha256 {item.digest})\n"
+        self.systemctl("restart", plan.restart)
+        out += f"restarted {plan.restart}\n"
+        if not self.is_active(plan.restart):
+            return self.result(
+                request,
+                1,
+                out=out,
+                error=f"{plan.restart} is not active after the install\n",
+                plan=plan,
+                changed=True,
+            )
+        return self.result(
+            request, 0, out=out + f"{plan.restart} active\n", plan=plan, changed=True
         )
 
     def install_dropins(
@@ -858,6 +898,13 @@ class HandlerNetUnits:
                     self.remove(item.path)
                     out += f"removed {item.destination}\n"
                 self.systemctl("daemon-reload")
+        elif plan.restart:
+            for item in present:
+                self.remove(item.path)
+                out += f"removed {item.destination}\n"
+            if present:
+                self.systemctl("restart", plan.restart)
+                out += f"restarted {plan.restart}\n"
         elif plan.service:
             if present:
                 self.systemctl("disable", "--now", plan.service)

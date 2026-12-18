@@ -56,6 +56,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_pool_snapshot_open_claims_timeout.py -q --no-cov -k test_a_zero_time_limit_writes_nothing
     cwd: .
+- id: dod-omn27135-resend-keeps-refused-budget
+  description: A queue-activate that names a refused line takes it back from refused keeping its attempts and restarts when its stored document is unchanged since the refusal, so the 4-attempt cap still binds the next failed placement; an edited document starts with fresh counters. At the merge base the first test fails (the row read back without attempts).
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py -q --no-cov -k fill_uses_controller_admission
+    cwd: .
 - id: dod-omn27135-integration-proof
   description: On a lab host, at the pushed sha, the setting tests run; hosted CI holds no lab bus, so only the local Done gate runs this unbound check (the lab reading is in the PR's Lab line).
   source: manual
@@ -63,4 +71,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27135 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_pool_snapshot_open_claims_timeout.py -q --no-cov
+    cwd: .
+- id: dod-omn27135-analysis-partial-is-final
+  description: A queued line whose brief carries kind analysis ends on its first TERMINAL whatever the outcome, with one queue-ended STATUS row and no re-send or ended-partial refusal; a line without it that ended partial is reopened as before. At the merge base the analysis test fails (the line is re-sent).
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k fill_uses_controller_admission
     cwd: .

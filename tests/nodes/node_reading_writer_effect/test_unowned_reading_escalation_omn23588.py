@@ -23,8 +23,10 @@ from omnimarket.nodes.node_reading_writer_effect.handlers.handler_reading_writer
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
 from tests.nodes.node_reading_writer_effect.reading_support import (
+    LIVE_ORCHESTRATOR,
     RUN_AT,
     START,
+    live_orchestrator_row,
     overlay_document,
     stamp,
 )
@@ -57,7 +59,11 @@ def _hourly_run(ledger: InMemoryLedger, hour: int) -> None:
 
 
 def _msgs(ledger: InMemoryLedger) -> list[str]:
-    return [line for line in ledger.lines if " | MSG | " in line]
+    return [
+        line
+        for line in ledger.lines
+        if " | MSG | " in line and f"from={LIVE_ORCHESTRATOR} " not in line
+    ]
 
 
 def _seeded_reading(
@@ -92,13 +98,13 @@ def _seeded_reading(
 
 
 def _third_run_after(history: list[str]) -> InMemoryLedger:
-    ledger = InMemoryLedger(history)
+    ledger = InMemoryLedger([live_orchestrator_row(), *history])
     _hourly_run(ledger, 2)
     return ledger
 
 
 def test_three_red_hourly_runs_give_one_msg_per_piece_and_a_fourth_none() -> None:
-    ledger = InMemoryLedger()
+    ledger = InMemoryLedger([live_orchestrator_row()])
     _hourly_run(ledger, 0)
     _hourly_run(ledger, 1)
     _hourly_run(ledger, 2)
@@ -108,14 +114,14 @@ def test_three_red_hourly_runs_give_one_msg_per_piece_and_a_fourth_none() -> Non
     assert len(msgs) == 2
     for piece, reason in ((6, STALE_6), (15, STALE_15)):
         (row,) = [m for m in msgs if f"piece={piece} " in m or f"piece={piece}|" in m]
-        assert "to=orchestrator" in row
+        assert f"to={LIVE_ORCHESTRATOR} " in row
         assert reason in row
     _hourly_run(ledger, 4)
     assert len(_msgs(ledger)) == 2
 
 
 def test_a_piece_with_no_producer_is_never_escalated() -> None:
-    ledger = InMemoryLedger()
+    ledger = InMemoryLedger([live_orchestrator_row()])
     for hour in range(3):
         _hourly_run(ledger, hour)
     assert not [m for m in _msgs(ledger) if "no-producer" in m or "piece=1 " in m]

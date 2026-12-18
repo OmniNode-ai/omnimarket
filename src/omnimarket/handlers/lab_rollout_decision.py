@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Decide the lab rollout from the registry tags, the running images and the clock (OMN-27589).
 
-Pure: no clock read, no I/O. A tag is YYYYMMDDTHHMMZ-sha8; its build time is the stamp in it. The newest tag is the
+Pure: no clock read, no I/O. A tag is YYYYMMDDTHHMM[SS]Z-sha8; its build time is the stamp in it. The merge build
+stamps seconds (``%Y%m%dT%H%M%SZ``) and a hand-pushed tag does not; both parse, and a tag of any other shape is not
+ranked. The newest tag is the
 latest build time (equal times break by the larger sha8). At most one roll is returned, from the oldest running tag
 that differs from the newest. An image whose tag was built more than max_age_hours before now, or whose tag the
 registry no longer lists, raises an alarm.
@@ -21,8 +23,8 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelRolloutAlarm,
 )
 
-_TAG = re.compile(r"^(\d{8}T\d{4}Z)-([0-9a-f]{8})$")
-_STAMP = "%Y%m%dT%H%MZ"
+_TAG = re.compile(r"^(\d{8}T\d{4})(\d{2})?Z-([0-9a-f]{8})$")
+_STAMP = "%Y%m%dT%H%M%S"
 _OLDEST = datetime.min.replace(tzinfo=UTC)
 
 
@@ -32,7 +34,9 @@ def build_time(tag: str) -> datetime | None:
     if match is None:
         return None
     try:
-        return datetime.strptime(match.group(1), _STAMP).replace(tzinfo=UTC)
+        return datetime.strptime(
+            match.group(1) + (match.group(2) or "00"), _STAMP
+        ).replace(tzinfo=UTC)
     except ValueError:
         return None
 
