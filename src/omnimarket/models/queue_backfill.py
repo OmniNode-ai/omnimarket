@@ -67,6 +67,11 @@ class ModelTrackerRow(BaseModel):
     has_open_pr: bool = False
     mac_only: bool = False
     next_step: str = ""
+    # True when the row's pull request cell holds only merged or closed pull requests.
+    prs_terminal: bool = False
+    area: str = ""
+    # Further tickets the row names; a row is umbrella-only when every ticket is an umbrella.
+    other_tickets: list[ModelTicketFact] = Field(default_factory=list)
 
 
 class ModelQueueBackfillRequest(BaseModel):
@@ -116,4 +121,6 @@ class ModelQueueBackfillResult(BaseModel):
     lines: list[ModelQueueLine]
     skipped: list[ModelSkipped]
     unread_lines: list[str]
+    # Printed, never appended: NEEDS-CHILD-TICKET and CLOSE-ROW lines.
+    typed_lines: list[str] = Field(default_factory=list)
     queue_empty_line: str | None
