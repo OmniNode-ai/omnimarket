@@ -72,13 +72,19 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         for r in handler.requests
     ] == [
         ("h-test", ("lane_results",), False, True),
+        ("h-test", ("runner_work",), False, True),
         ("h-test", ("pre_commit_store",), False, True),
         ("h-test", ("uv_cache",), False, True),
     ]
     line = _line(capsys)
     assert line["status"] == "ok"
     assert line["host"] == "h-test"
-    assert line["classes"] == ["lane_results", "pre_commit_store", "uv_cache"]
+    assert line["classes"] == [
+        "lane_results",
+        "runner_work",
+        "pre_commit_store",
+        "uv_cache",
+    ]
 
 
 def test_the_cheapest_largest_gain_class_runs_first_and_each_class_has_its_own_budget(
@@ -113,6 +119,7 @@ def test_a_class_that_fails_does_not_stop_the_classes_after_it(
     assert main([], handler=_as_handler(handler)) == 3
     assert [r.classes for r in handler.requests] == [
         ("lane_results",),
+        ("runner_work",),
         ("pre_commit_store",),
         ("uv_cache",),
     ]
