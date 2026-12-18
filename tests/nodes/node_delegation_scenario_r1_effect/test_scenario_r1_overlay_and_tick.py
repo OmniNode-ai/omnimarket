@@ -9,6 +9,7 @@ runs the scenario once as a SCHEDULE run and records its conclusion; a missing l
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -42,7 +43,8 @@ def test_the_overlay_finds_the_key_by_its_existing_name_and_holds_no_key() -> No
     by_env = {setting.env: setting for setting in overlay.settings}
     assert set(by_env) == {RUNTIME.key_env, RUNTIME.model_env}
     assert by_env[RUNTIME.key_env].secret == "OPENROUTER_API_KEY"
-    assert by_env[RUNTIME.model_env].value
+    assert by_env[RUNTIME.model_env].secret == "ONEX_OPENROUTER_DEFAULT_MODEL"
+    assert not by_env[RUNTIME.model_env].value
     text = (NODE_DIR / str(RUNTIME.settings_overlay_relpath)).read_text(
         encoding="utf-8"
     )
@@ -117,3 +119,26 @@ def test_the_tick_with_no_ledger_route_refuses_with_65(tmp_path: Path) -> None:
 def test_the_overlay_reads_the_provider_key_folder() -> None:
     overlay = load_settings_overlay(NODE_DIR / str(RUNTIME.settings_overlay_relpath))
     assert overlay.folder == "/lab-provider-keys"
+
+
+def test_no_model_literal_in_the_overlay_or_the_node_source() -> None:
+    """The model is resolved from the declared setting by name; no model-id literal is in the node's files."""
+    # The shape of a provider model id: a vendor slug, a slash, a name that carries a version number or a size.
+    model_id = re.compile(
+        r"\b[a-z][a-z0-9-]*/[a-z0-9._:-]*(?:\d\.\d|-\d+b\b)[a-z0-9._:-]*", re.IGNORECASE
+    )
+    assert model_id.search("vendor/some-model-3.1-8b"), (
+        "positive control: the shape matches a model id"
+    )
+    offenders = [
+        str(path.relative_to(NODE_DIR))
+        for path in sorted(NODE_DIR.rglob("*"))
+        if path.is_file()
+        and path.suffix in {".py", ".yaml"}
+        and model_id.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+    overlay = load_settings_overlay(NODE_DIR / str(RUNTIME.settings_overlay_relpath))
+    by_env = {setting.env: setting for setting in overlay.settings}
+    assert by_env[RUNTIME.model_env].secret == "ONEX_OPENROUTER_DEFAULT_MODEL"
+    assert by_env[RUNTIME.model_env].value is None
