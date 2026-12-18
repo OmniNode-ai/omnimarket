@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 """OMN-27474 AC7: the headline, the savings view and model-routing price free and local runs alike.
 
-Operator rulings 2026-12-17, "yes free = $0" and "yes local models also $0": a run
-on a free model (an id ending ":free") or on a free route (the ``local`` tier our
-own GPUs serve) with a cost of 0 or none and tokens recorded is spend $0. The
-metering headline reads it through priced_spend; the savings view's
+Operator rulings 2026-12-17, "yes free = $0" and "yes local models also $0",
+limited by Jonah on 2026-12-18 to routes the routing settings declare free or
+local: a run on such a route (``local`` on our own GPUs, ``cheap_frontier``) with
+a cost of 0 or none and tokens recorded is spend $0, and a ":free" model id on
+any other route stays unpriced. The metering headline reads it through priced_spend; the savings view's
 unpriced_call_count and model-routing's unmeasured_cost_count read it in SQL. One
 store, three readings, one count. Each case fails on today's dev, where the views
 and the headline count these runs as unpriced, and the deliberate break below
@@ -44,13 +45,19 @@ def _run(cid: str, model: str, cost: float | None, **fields: Any) -> dict[str, A
 
 # case: (run fields, unpriced count expected in all three readings)
 _CASES: dict[str, tuple[dict[str, Any], int]] = {
-    # A cloud run on a free OpenRouter model, on the customer's own key.
-    "free_model_zero_cost": (
+    # A cloud run on a free OpenRouter model, on the customer's own key: the
+    # tenant_overlay route is not declared free, so it stays unpriced (Jonah 2026-12-18).
+    "free_model_off_free_route_zero_cost": (
         {"model": _OPENROUTER_FREE, "cost": 0.0, "cost_tier_name": "tenant_overlay"},
-        0,
+        1,
     ),
-    "free_model_no_cost": (
+    "free_model_off_free_route_no_cost": (
         {"model": _OPENROUTER_FREE, "cost": None, "cost_tier_name": "tenant_overlay"},
+        1,
+    ),
+    # The same model on the route the routing settings declare free.
+    "free_model_on_frontier_route_no_cost": (
+        {"model": _OPENROUTER_FREE, "cost": None, "cost_tier_name": "cheap_frontier"},
         0,
     ),
     # A local run on our own GPUs: the local route, no tier type recorded (as every local store row is).
@@ -116,7 +123,9 @@ def test_a_free_local_run_is_served_at_zero_session_cost(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("view", [_SAVINGS_VIEW, _ROUTING_VIEW])
-@pytest.mark.parametrize("case", ["free_model_no_cost", "local_route_no_cost"])
+@pytest.mark.parametrize(
+    "case", ["free_model_on_frontier_route_no_cost", "local_route_no_cost"]
+)
 def test_the_comparison_fails_when_a_view_drops_the_free_rule(
     tmp_path: Path, case: str, view: str
 ) -> None:

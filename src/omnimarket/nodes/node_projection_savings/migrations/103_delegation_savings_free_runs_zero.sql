@@ -1,16 +1,17 @@
 -- SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 -- SPDX-License-Identifier: MIT
--- OMN-27474 AC7: the shared savings view counts a run on a free model or a free
--- route as priced, as the shared metering refresh does through priced_spend
--- (operator rulings 2026-12-17, "yes free = $0" and "yes local models also $0").
+-- OMN-27474 AC7: the shared savings view counts a run on a free route as priced,
+-- as the shared metering refresh does through priced_spend (operator rulings
+-- 2026-12-17, limited by Jonah 2026-12-18 to routes the routing settings declare
+-- free or local).
 --
 -- 102 counted a run unpriced when its cost had no named price. A run is now
--- priced at 0 when its cost is 0 or none, it recorded tokens, and it is free:
--- a model id it records ends in ":free", savings_priced_models lists its model
--- as free, it records the
--- free_local tier type, or, recording no tier type, its tier is one the routing
--- registry declares free_local. The two free_local tiers are named here, and
--- tests/unit/projection/test_free_tiers_match_registry_omn27474.py fails when
+-- priced at 0 when its cost is 0 or none, it recorded tokens, and its route is
+-- free: it records the free_local tier type, or, recording no tier type, its
+-- tier is one the routing registry declares free_local. A ":free" model id or a
+-- price-list entry alone never makes a missing cost free. The two free_local
+-- tiers are named here, and
+-- -- tests/unit/projection/test_free_tiers_match_registry_omn27474.py fails when
 -- routing_tiers.yaml declares a different set. A positive cost on a free run is
 -- still no price. This revision changes only the unpriced_run flag; every served
 -- column keeps its name, type and position. No table or grant changes.
@@ -126,11 +127,10 @@ event_sessions AS (
                 OR COALESCE(pm_exact.free, pm_lower.free) IS NULL
                 OR (cost_usd > 0 AND COALESCE(pm_exact.free, pm_lower.free))
             )
-            -- OMN-27474 AC7: a run on a free model or a free route with a cost
-            -- of 0 or none and tokens recorded is priced at 0, as priced_spend
-            -- prices it.
+            -- OMN-27474 AC7: a run on a free route with a cost of 0 or none and
+            -- tokens recorded is priced at 0, as priced_spend prices it.
             AND NOT (
-                (lower(trim(COALESCE(delegation_events.model_name, ''))) LIKE '%:free' OR lower(trim(COALESCE(delegation_events.delegated_to, ''))) LIKE '%:free' OR lower(trim(COALESCE(delegation_events.routed_model, ''))) LIKE '%:free' OR COALESCE(pm_exact.free, pm_lower.free) IS TRUE OR lower(trim(COALESCE(delegation_events.cost_tier_type, ''))) = 'free_local' OR (trim(COALESCE(delegation_events.cost_tier_type, '')) = '' AND lower(trim(COALESCE(delegation_events.cost_tier_name, ''))) IN ('cheap_frontier', 'local')))
+                (lower(trim(COALESCE(delegation_events.cost_tier_type, ''))) = 'free_local' OR (trim(COALESCE(delegation_events.cost_tier_type, '')) = '' AND lower(trim(COALESCE(delegation_events.cost_tier_name, ''))) IN ('cheap_frontier', 'local')))
                 AND COALESCE(cost_usd, 0) = 0
                 AND (COALESCE(tokens_input, 0) <> 0 OR COALESCE(tokens_output, 0) <> 0)
             )

@@ -12,7 +12,7 @@ requirements:
   statement: A run on a free model or a free_local route with no cost and tokens recorded is measured spend $0.
   acceptance:
   - id: AC2
-    statement: 'AC2: a run on a :free model, a manifest-free model or a free_local route with a cost of 0 or none and tokens recorded folds as one measured run with spend $0; a positive cost on a free run and an unpriced paid model stay unknown, and a run with no tokens stays out -- falsifier: a pytest through the projection cost step and the metering fold, failing at the merge base (4 failed, 3 passed)'
+    statement: 'AC2: a run on a route the routing settings declare free or local (a free_local route) with a cost of 0 or none and tokens recorded folds as one measured run with spend $0; a :free model id or a price-list entry on any other route, a positive cost on a free run and an unpriced paid model stay unknown, and a run with no tokens stays out (Jonah 2026-12-18) -- falsifier: a pytest through the projection cost step and the metering fold, failing at the merge base (4 failed, 3 passed)'
 - id: req-omn27474-delegation-latency-served
   statement: The decisions read serves a cloud run's model call time.
   acceptance:
@@ -33,7 +33,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn27474-ac2-free-and-local-zero
-  description: 'AC2: 12 :free overlay runs and local route runs fold as measured spend $0; a positive cost on a free run, a paid unpriced model and a no-token run do not.'
+  description: 'AC2: 12 customer-key runs on the cheap_frontier route and local route runs fold as measured spend $0; the same :free model on the tenant_overlay route, a positive cost on a free run, a paid unpriced model and a no-token run do not.'
   source: manual
   binds_ac:
   - AC2
@@ -67,6 +67,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/nodes/node_projection_metering_summary/test_dashboard_start_refreshes_metering_omn27474.py tests/ci/test_omn27474_integration_proof_command.py
+    cwd: .
+- id: dod-omn27474-ac7-savings-view-routes-pg
+  description: 'AC7 on real Postgres: migration 103''s savings view and the shared metering refresh read one unpriced count for runs on the local and cheap_frontier routes (priced at $0), a :free id on tenant_overlay and an unlisted model on a paid route (unpriced), a recorded tier type either way, and a positive cost on a free route. At the merge base the view has no route rule and the refresh reads no recorded tier type, so it fails there.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn27474_savings_view_free_routes_real_postgres.py
     cwd: .
 - id: dod-omn27474-integration-proof-lab
   description: On a lab host, at the pushed head, the dashboard serve handler starts over a store written before this change and serves its free and local runs as measured $0 with no manual refresh, and the per-run saving of each free and local run is recomputed once. Hosted CI holds no lab bus, so only the local Done gate runs this check; the Chrome reading of the same path over a 209-run store is in the PR body.

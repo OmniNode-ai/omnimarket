@@ -1,9 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-27474 AC2: a run on a free model, or on our own local models, is measured at $0.
+"""OMN-27474 AC2: a run on a route declared free or local is measured at $0.
 
 Operator rulings 2026-12-17: "yes free = $0" and "yes local models also $0". They
 replace the 2026-12-05 rule that a model off the price list stays "Not measured".
+Jonah limited them on 2026-12-18: only a route the routing settings declare free
+or local counts as a measured $0; a paid route with no stored cost, including a
+":free" model id on the customer's tenant_overlay route, stays "Not measured", so
+a missing cost never reads as free.
 
 Measured 2026-12-17: on dev.dash.omninode.ai all 19 runs of the test tenant used
 free OpenRouter models and the metering summary read 0 of 19 measured; the local
@@ -15,8 +19,9 @@ spend, although ``historical_unpriced_zero`` beside it already reads both as fre
 
 Failure modes this file is written against:
 
-* a ``:free`` customer-key run with tokens and a zero cost folds as unknown spend
-  (the cloud bug);
+* a customer-key run on the route the routing settings declare free
+  (``cheap_frontier``) with tokens and a zero cost folds as unknown spend;
+* a ``:free`` model id on a route not declared free folds as measured $0;
 * a run on the ``local`` route with a zero or missing cost folds as unknown spend
   (the local bug), including because the local SQLite read never selects the
   route columns;
@@ -80,8 +85,10 @@ BASELINE = ModelCounterfactualBaseline(
 )
 
 
-def _free_terminal(prompt: int, completion: int) -> dict[str, object]:
-    """One completed customer-key run on a free OpenRouter model, as dev stored them."""
+def _free_terminal(
+    prompt: int, completion: int, tier: str = "tenant_overlay"
+) -> dict[str, object]:
+    """One completed customer-key run on a free OpenRouter model; dev stored them on tenant_overlay."""
     result = ModelDelegationResult(
         correlation_id=uuid4(),
         task_type="summarization",
@@ -100,11 +107,11 @@ def _free_terminal(prompt: int, completion: int) -> dict[str, object]:
         fallback_to_claude=False,
         cumulative_attempt_cost=0.0,
         final_attempt_cost=0.0,
-        cost_tier_name="tenant_overlay",
+        cost_tier_name=tier,
         tenant_id=str(UUID("b5143306-28e4-4e8d-a8c2-f4a25b9cd23b")),
         escalation_history=(
             {
-                "tier_name": "tenant_overlay",
+                "tier_name": tier,
                 "model_used": FREE_MODEL,
                 "prompt_tokens": prompt,
                 "completion_tokens": completion,
@@ -180,8 +187,13 @@ def _fold_rows(rows: list[dict[str, object]]) -> ModelMeteringSummary:
     return _fold([r for r in map(metering_record_from_row, rows) if r is not None])
 
 
-def test_free_customer_key_runs_fold_as_measured_zero_spend_with_savings() -> None:
-    rows = [_stored_cloud_row(_free_terminal(400 + i, 120 + i)) for i in range(12)]
+def test_free_route_customer_key_runs_fold_as_measured_zero_spend_with_savings() -> (
+    None
+):
+    rows = [
+        _stored_cloud_row(_free_terminal(400 + i, 120 + i, tier="cheap_frontier"))
+        for i in range(12)
+    ]
 
     summary = _fold_rows(rows)
 
@@ -191,6 +203,18 @@ def test_free_customer_key_runs_fold_as_measured_zero_spend_with_savings() -> No
     assert summary.spend_usd == Decimal("0")
     assert summary.savings_usd is not None
     assert summary.savings_usd > 0
+
+
+def test_a_free_model_off_a_free_route_stays_unknown_spend() -> None:
+    """Jonah 2026-12-18: a ":free" id on the customer's tenant_overlay route is not a declared free route."""
+    rows = [_stored_cloud_row(_free_terminal(400 + i, 120 + i)) for i in range(12)]
+    assert all(priced_spend(row) is None for row in rows)
+
+    summary = _fold_rows(rows)
+
+    assert summary.runs_total == 12
+    assert summary.runs_unknown_spend == 12
+    assert summary.runs_measured == 0
 
 
 @pytest.mark.parametrize("cost", [0.0, None])
@@ -207,7 +231,7 @@ def test_a_local_route_run_folds_as_measured_zero_spend(cost: float | None) -> N
 
 
 def test_a_positive_cost_on_a_free_model_or_route_is_not_spend() -> None:
-    cloud = _stored_cloud_row(_free_terminal(400, 120))
+    cloud = _stored_cloud_row(_free_terminal(400, 120, tier="cheap_frontier"))
     cloud["cost_usd"] = 0.0042
     cloud["cost_measurement_source"] = "no_cost_model"
     assert priced_spend(cloud) is None

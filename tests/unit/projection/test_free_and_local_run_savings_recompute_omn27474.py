@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """OMN-27474 AC2/AC7: a store written before the free and local rule gets each free and local run's saving.
 
-Operator rulings 2026-12-17 ("yes free = $0", "yes local models also $0"): a run on a free model, or on a free_local
-route, with a cost of 0 or none and tokens recorded is spend $0, and its saving is its tokens at the baseline price.
+Operator rulings 2026-12-17 ("yes free = $0", "yes local models also $0"), limited by Jonah on 2026-12-18 to routes
+the routing settings declare free or local: a run on a free_local route with a cost of 0 or none and tokens recorded
+is spend $0, and its saving is its tokens at the baseline price; a ":free" model id on another route stays unknown.
 The live writer prices each new run with that rule. A store written before it holds no saving for those runs: the
 local dashboard on the lab NUC (209 runs on the ``local`` route, read 2026-12-17) showed every run's Saving as
 "Not measured" and the savings view's cumulative saving as $0.00, while the headline read $1.07 saved.
@@ -70,9 +71,17 @@ def _store_from_before(tmp_path: Path) -> Path:
             cost_usd=None,
             cost_tier_name="local",
         ),
-        # A cloud run on a free OpenRouter model, on the customer's key.
+        # A cloud run on a free OpenRouter model, on the route the routing settings declare free.
         _delegation(
             "free",
+            model_name=_OPENROUTER_FREE,
+            delegated_to=_OPENROUTER_FREE,
+            cost_usd=0.0,
+            cost_tier_name="cheap_frontier",
+        ),
+        # The same model on the customer's tenant_overlay route is not a declared free route.
+        _delegation(
+            "free_off_route",
             model_name=_OPENROUTER_FREE,
             delegated_to=_OPENROUTER_FREE,
             cost_usd=0.0,
@@ -129,6 +138,7 @@ def test_f1_f2_opening_the_store_prices_each_free_and_local_run(tmp_path: Path) 
         assert saving is not None, cid
         assert float(saving) > 0, cid
     assert stored["unpriced"] == (None, "unknown_spend")
+    assert stored["free_off_route"] == (None, "unknown_spend")
 
 
 def test_f3_the_savings_view_and_the_headline_read_one_saving(tmp_path: Path) -> None:

@@ -1,8 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 -- SPDX-License-Identifier: MIT
 -- OMN-27474 AC7: the revision of delegation_model_routing_view_v6.sql (OMN-26413). One change, nothing else: a run
--- on a free model or a free route with a cost of 0 or none and tokens recorded is priced at 0, by the same rule as the savings view's
--- revision delegation_savings_view_free_runs_zero.sql and priced_spend (operator rulings 2026-12-17). The two
+-- on a route the routing settings declare free or local, with a cost of 0 or none and tokens recorded, is priced at 0,
+-- by the same rule as the savings view's revision delegation_savings_view_free_runs_zero.sql and priced_spend
+-- (operator rulings 2026-12-17, limited by Jonah 2026-12-18: only routes the routing settings declare free or
+-- local; a model id or price list alone never makes a missing cost free). The two
 -- free_local tiers are named here; tests/unit/projection/test_free_tiers_match_registry_omn27474.py fails when
 -- routing_tiers.yaml declares a different set. Every served field is unchanged in name and type.
 --
@@ -30,12 +32,10 @@ events AS (
         de.*,
         COALESCE(de.cost_tier_name, '') AS tier_name,
         COALESCE(NULLIF(de.model_name, ''), de.delegated_to) AS resolved_model,
-        CASE WHEN (lower(trim(COALESCE(de.model_name, ''))) LIKE '%:free' OR lower(trim(COALESCE(de.delegated_to, ''))) LIKE '%:free' OR lower(trim(COALESCE(de.routed_model, ''))) LIKE '%:free' OR lower(trim(COALESCE(de.cost_tier_type, ''))) = 'free_local' OR (trim(COALESCE(de.cost_tier_type, '')) = '' AND lower(trim(COALESCE(de.cost_tier_name, ''))) IN ('cheap_frontier', 'local')))
+        CASE WHEN (lower(trim(COALESCE(de.cost_tier_type, ''))) = 'free_local' OR (trim(COALESCE(de.cost_tier_type, '')) = '' AND lower(trim(COALESCE(de.cost_tier_name, ''))) IN ('cheap_frontier', 'local')))
                 AND COALESCE(de.cost_usd, 0) = 0
                 AND (CAST(COALESCE(de.tokens_input, 0) AS INTEGER) <> 0
                     OR CAST(COALESCE(de.tokens_output, 0) AS INTEGER) <> 0) THEN 0.0
-            WHEN COALESCE(pm_exact.free, pm_lower.free) = 1 AND de.cost_usd IS NULL
-                AND (CAST(COALESCE(de.tokens_input, 0) AS INTEGER) <> 0 OR CAST(COALESCE(de.tokens_output, 0) AS INTEGER) <> 0) THEN 0.0
             WHEN COALESCE(pm_exact.free, pm_lower.free) IS NULL
             OR (de.cost_usd > 0 AND COALESCE(pm_exact.free, pm_lower.free) = 1) THEN NULL
             ELSE de.cost_usd END AS priced_cost_usd,

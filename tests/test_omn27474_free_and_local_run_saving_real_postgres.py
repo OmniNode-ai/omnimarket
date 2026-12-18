@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """OMN-27474 on the real Postgres write path: a free or local run stores its own saving.
 
-Operator rulings 2026-12-17 ("yes free = $0", "yes local models also $0"): a run on a free model, or on a
-free_local route, with a cost of 0 or none and tokens recorded is spend $0, and its saving is its tokens at the
-baseline price. The delegation projection derives each row's modelled_savings_usd while it writes
+Operator rulings 2026-12-17 ("yes free = $0", "yes local models also $0"), limited by Jonah on 2026-12-18 to
+routes the routing settings declare free or local: a run on a free_local route with a cost of 0 or none and tokens
+recorded is spend $0, and its saving is its tokens at the baseline price; a ":free" model id on another route is not. The delegation projection derives each row's modelled_savings_usd while it writes
 (modelled_run_savings_columns), from the columns RUN_SAVINGS_INPUT_COLUMNS hands it; without the route among them a
 local run on a model the manifest does not list stored no saving, while the headline counted it.
 
@@ -14,7 +14,8 @@ INTEGRATION_POSTGRES_* database in a disposable schema with the live migrations 
 skips when that database is not configured.
 
 Failure modes, each with a test below:
-  F1  a run on a free model at cost 0 stores no saving
+  F1  a run on the declared free cheap_frontier route at cost 0 stores no saving, or a ":free" model id on the
+      customer's tenant_overlay route stores one
   F2  a run on the local route, on a model the manifest does not list, stores no saving
   F3  the fix prices a paid model the manifest does not list (an unpriced run stores a saving)
 """
@@ -49,6 +50,14 @@ class TestFreeAndLocalRunSavingOnRealPostgres:
             for label, extra in (
                 (
                     "free",
+                    {
+                        "model_used": "vendor/neutral-model:free",
+                        "cumulative_attempt_cost": 0.0,
+                        "cost_tier_name": "cheap_frontier",
+                    },
+                ),
+                (
+                    "free_off_route",
                     {
                         "model_used": "vendor/neutral-model:free",
                         "cumulative_attempt_cost": 0.0,
@@ -104,6 +113,9 @@ class TestFreeAndLocalRunSavingOnRealPostgres:
             assert rows["unpriced"] is not None
             assert rows["unpriced"]["modelled_savings_usd"] is None
             assert rows["unpriced"]["savings_measurement"] == "unknown_spend"
+            assert rows["free_off_route"] is not None
+            assert rows["free_off_route"]["modelled_savings_usd"] is None
+            assert rows["free_off_route"]["savings_measurement"] == "unknown_spend"
 
     async def test_the_route_columns_the_saving_reads_are_delegation_events_columns(
         self,
