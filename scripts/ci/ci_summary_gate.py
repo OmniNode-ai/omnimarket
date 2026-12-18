@@ -1400,9 +1400,6 @@ def replacement_run_in_flight(
     )
 
 
-_UNEXPANDED_TEMPLATE_RE = re.compile(r"\$\{\{.*?\}\}")
-
-
 # Whether a cancelled row with an unfilled matrix name was replaced.
 #
 # OMN-27895. A run cancelled before its matrix expanded leaves a row named by
@@ -1428,13 +1425,11 @@ def unexpanded_template_replacement(
 
     if state.conclusion != "cancelled" or "${{" not in state.name:
         return None
-    workflow_of = {
-        _run_int(r, "id"): _run_int(r, "workflow_id") for r in head_workflow_runs or []
-    }
+    runs = head_workflow_runs or []
+    workflow_of = {_run_int(r, "id"): _run_int(r, "workflow_id") for r in runs}
     workflow_id = workflow_of.get(state.workflow_run_id or 0, 0)
-    pattern = re.compile(
-        ".+?".join(re.escape(p) for p in _UNEXPANDED_TEMPLATE_RE.split(state.name))
-    )
+    parts = re.split(r"\$\{\{.*?\}\}", state.name)
+    pattern = re.compile(".+?".join(map(re.escape, parts)))
     expanded = [
         other
         for name, other in latest.items()
@@ -1961,13 +1956,11 @@ def evaluate_external_sweep(
         elif state.conclusion in check_modes.get(name, ()):
             excluded.append(f"{name} ({state.conclusion}, declared advisory)")
         elif (
-            template := unexpanded_template_replacement(
-                state, every_latest, workflow_runs
-            )
+            tpl := unexpanded_template_replacement(state, every_latest, workflow_runs)
         ) == "replaced":
             excluded.append(f"{name} (cancelled, replaced by expanded jobs)")
         elif (
-            template == "pending"
+            tpl == "pending"
             or verdict_is_provisional(state, now)
             or replacement_run_in_flight(state, workflow_runs, own_run_ids=own_run_ids)
         ):

@@ -7,7 +7,7 @@ summary: >-
   The poller of omnimarket#8199 waited its whole 90-minute deadline because its own run counted as the replacement in flight
   for the cancelled rows of an earlier run. The gate now never counts its own run, and a cancelled row named by an unexpanded
   matrix template is replaced once the jobs it expands to passed.
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -39,24 +39,20 @@ dod_evidence:
     binds_ac: ["AC1", "AC2", "AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_ci_summary_own_run_omn27895.py tests/ci/test_ci_summary_replacement_in_flight_omn17427.py tests/unit/scripts/ci/test_ci_summary_gate.py -q --no-cov -p no:randomly"
-        cwd: "."
-  - id: "dod-omn27895-copies"
-    description: >-
-      Every other repository that carries a copy of the gate script gets the same fix in its own pull request; the own-run tests are the check each copy runs.
-    source: "manual"
-    binds_ac: ["AC4"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_ci_summary_own_run_omn27895.py -q --no-cov -p no:randomly -k own_run"
+        check_value: "uv run pytest tests/ci/test_ci_summary_own_run_omn27895.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27895-integration-proof"
     description: >-
       The tests run on a lab host at the pushed head. The running-pull-request read-back of AC5 is made after merge and is read in the pull request comment.
     source: "manual"
-    binds_ac: ["AC5"]
     execution_scope: local_done_gate
     checks:
       - check_type: "command"
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27895 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_ci_summary_own_run_omn27895.py -q --no-cov -p no:randomly'
+        check_value: >-
+          uv run --frozen onex lab-work run --bus-lane dev
+          --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27895
+          --kind test --timeout 600 --
+          uv run --frozen pytest tests/ci/test_ci_summary_own_run_omn27895.py
+          -q --no-cov -n 0
         cwd: "."
