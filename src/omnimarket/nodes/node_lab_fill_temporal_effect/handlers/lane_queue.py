@@ -437,6 +437,7 @@ def plan_tick(
     why: Mapping[str, str] | None = None,
     notes: Mapping[str, Mapping[str, str]] | None = None,
     on_queue_ended: Callable[[str, str, str], None] | None = None,
+    no_host: Mapping[str, str] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -445,6 +446,8 @@ def plan_tick(
     never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
     and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
+    ``no_host`` maps a lane to the text of its newest ``status=no-host`` STATUS row; a line that ends never-started after the
+    maximum sends carries it on its refusal, the admission verdict and not the bare phrase.
     ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
@@ -506,6 +509,10 @@ def plan_tick(
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
             reason = f"{reason} after {sends} sends"
+            if reason.startswith("never-started") and (
+                verdict := (no_host or {}).get(lane)
+            ):
+                reason = f"{reason}: {verdict}"
             if queue.refuse(lane, placer, reason):
                 if on_queue_ended is not None and why.get(lane, "").startswith(
                     "ended-"

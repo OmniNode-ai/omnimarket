@@ -29,7 +29,7 @@ import shlex
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -127,7 +127,11 @@ def _status_appender(
     """Append one STATUS row (``row_of``) through the append command the step environment carries; a row the ledger
     cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry."""
     route = config["ledger_append"]
-    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    # A step over ssh carries no step environment: the contract's own append command takes the row then.
+    command = shlex.split(
+        environ.get(str(route["command_env"]), "")
+        or str(route.get("contract_command", ""))
+    )
     host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
 
     def append(lane: str, ticket: str, detail: str) -> None:
@@ -177,7 +181,14 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
             return {key: filled(item) for key, item in value.items()}
         return value
 
-    return cast(dict[str, Any], filled(document["lane_queue"]))
+    config = cast(dict[str, Any], filled(document["lane_queue"]))
+    route = config["ledger_append"]
+    carried = document["lab_fill_temporal"]["step_environment"].get(
+        route["command_env"]
+    )
+    if carried:
+        route["contract_command"] = str(carried).format(**values)
+    return config
 
 
 #: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
@@ -191,6 +202,7 @@ _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
 _DIGEST_SHAPE = 2
+_NO_ADMISSION_CELL = "status=no-host"
 
 
 class ModelLaneRows(NamedTuple):
@@ -225,12 +237,19 @@ def _stamp(moment: datetime) -> str:
 
 
 def _rows_between(
-    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    since: datetime,
+    until: datetime,
+    kinds: Sequence[str] = ("CLAIM", "TERMINAL"),
+    *,
+    whole: bool = True,
 ) -> list[dict[str, Any]]:
-    """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
+    """The ``kinds`` rows of one window; an answer that is not whole refuses unless ``whole`` is off (a truncated answer
+    then gives the rows it has)."""
     query = {
         "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL"],
+        "kinds": list(kinds),
         "since": _stamp(since),
         "until": _stamp(until),
         "limit": int(config["row_limit"]),
@@ -248,7 +267,7 @@ def _rows_between(
             said = (done.stderr.strip().splitlines() or ["no output"])[-1]
             raise LaneQueueInputError(f"lane-rows: exit={done.returncode} {said[:200]}")
         answer = json.loads(done.stdout)
-        if answer["status"] != "ok" or answer["truncated"]:
+        if answer["status"] != "ok" or (whole and answer["truncated"]):
             raise LaneQueueInputError(
                 f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
             )
@@ -263,6 +282,67 @@ class ProtocolWindowCache(Protocol):
     def document(self, item: str) -> str | None: ...
 
     def put_document(self, item: str, text: str) -> None: ...
+
+
+class _NoHostVerdicts(Mapping[str, str]):
+    """Each lane's newest ``status=no-host`` STATUS row text, read over the lookback the first time a line gives up (a plan
+    that gives up none pays no read); a read that fails, or that is cut short, leaves the bare reason."""
+
+    def __init__(
+        self,
+        config: Mapping[str, Any],
+        since: datetime,
+        until: datetime,
+        environ: Mapping[str, str],
+    ) -> None:
+        self._config, self._since, self._until = config, since, until
+        self._environ = environ
+        self._found: dict[str, str] | None = None
+
+    def _read(self) -> dict[str, str]:
+        if self._found is None:
+            self._found = {}
+            command = shlex.split(
+                self._environ.get(str(self._config["command_env"]), "")
+            )
+            argv = [*command, *map(str, self._config["command_args"])]
+            try:
+                rows = _rows_between(
+                    self._config,
+                    argv,
+                    self._since,
+                    self._until,
+                    ("STATUS",),
+                    whole=False,
+                )
+            except LaneQueueInputError as exc:
+                sys.stderr.write(f"lane-queue NO-HOST-REASON-UNREAD {exc}\n")
+                rows = []
+            for lane, _at, text in sorted(
+                (e[0], e[1], e[2]) for e in _no_host_entries(rows)
+            ):
+                self._found[lane] = text
+        return self._found
+
+    def __getitem__(self, lane: str) -> str:
+        return self._read()[lane]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._read())
+
+    def __len__(self) -> int:
+        return len(self._read())
+
+
+def _no_host_entries(rows: Sequence[Mapping[str, Any]]) -> list[list[str]]:
+    """Each ``status=no-host`` STATUS row as [lane, stamp, the text after the cell]: the lane's admission verdict."""
+    found: list[list[str]] = []
+    for r in rows:
+        raw = str(r.get("raw_row", ""))
+        if r.get("row_type") == "STATUS" and _NO_ADMISSION_CELL in raw:
+            text = raw.split(_NO_ADMISSION_CELL, 1)[1].strip(" |")
+            found.append([str(r["row_lane"]), _stamp_of(r), text[:_NOTE_LIMIT]])
+    return found
 
 
 def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
@@ -642,6 +722,7 @@ def _answer(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             why=lanes.why,
             notes=lanes.notes,
+            no_host=_NoHostVerdicts(config["lane_rows"], since, until, env),
             on_queue_ended=ended_appender(config, env, now),
             now=now(),
             bounds=bounds,
@@ -686,7 +767,8 @@ def _answer(
         loaded = _stamp(now())
         for lane in lines:
             queue.put_document(LOADED_AT_PREFIX + lane, loaded)
-        stored = sum(queue.document(lane) is not None for lane in lines)
+        stored_names = [lane for lane in lines if queue.document(lane) is not None]
+        stored = len(stored_names)
         append = refusal_appender(config, env, now)
         for each in refused:
             append(each.lane, each.ticket, each.reason)
@@ -695,6 +777,8 @@ def _answer(
                 "read": len(lines),
                 "added": added,
                 "stored": stored,
+                "stored_names": stored_names,
+                "refused_names": [each.lane for each in refused],
                 "refused": [each.model_dump() for each in refused],
             }
         )
