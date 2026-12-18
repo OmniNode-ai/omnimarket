@@ -1225,6 +1225,69 @@ def test_failed_write_terminal_exits_one_on_the_failure_topic(
     assert answer["result"]["reason"] == "head_moved"
 
 
+class _RecordedCreateBus(FakeBus):
+    """A pr_create answer recorded with enough sent requests to push html_url past 2,000 characters."""
+
+    def __init__(self, *, replayed: bool = False, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._replayed = replayed
+
+    def _respond(
+        self, topic: str, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
+        terminal_topic, answer = super()._respond(topic, payload)
+        if terminal_topic == WRITE.success:
+            answer["replayed"] = self._replayed
+            answer["requests"] = [
+                {"method": "GET", "path": f"/repos/{REPO}/pulls?page={page}"}
+                for page in range(40)
+            ]
+        return terminal_topic, answer
+
+
+_OPENED = f"PR-OPENED {REPO}#77 https://github.com/{REPO}/pull/77"
+
+
+@pytest.mark.parametrize("replayed", [False, True])
+def test_pr_opened_line_follows_a_completed_pr_create(
+    monkeypatch: pytest.MonkeyPatch, replayed: bool
+) -> None:
+    _install(monkeypatch, _RecordedCreateBus(replayed=replayed))
+
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines() == [_OPENED]
+    assert result.output.splitlines()[-1] == _OPENED
+
+
+def test_pr_opened_line_is_absent_for_a_failed_create_and_other_verbs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, _RecordedCreateBus(fail_writes=True))
+    failed = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+    assert failed.exit_code == scm_cli.EXIT_FAILED
+    assert "PR-OPENED" not in failed.output
+
+    _install(monkeypatch, _RecordedCreateBus())
+    other = _run(["pr-ready", *_WRITE_ARGS["pr-ready"], "--lane", "lane-x"])
+    assert other.exit_code == 0, other.output
+    assert "PR-OPENED" not in other.output
+
+
+def test_pr_opened_survives_trim(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, _RecordedCreateBus())
+
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert len(result.stdout.splitlines()) == 1
+    answer = json.loads(result.stdout)
+    assert answer["result"]["html_url"] not in result.stdout[:2000]
+    trimmed = [line[:300] for line in result.output.splitlines()[-5:]]
+    assert trimmed[-1] == _OPENED
+
+
 @pytest.fixture
 def retry_pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     pauses: list[float] = []

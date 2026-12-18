@@ -1,0 +1,58 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27872"
+title: "onex scm pr-create names the opened pull request on a last line that output trimming cannot remove"
+summary: "After a completed pr_create (created or replayed) onex scm prints a last stderr line PR-OPENED <repo>#<n> <html_url>; stdout stays one JSON line. The running reading after the merge (AC4) is not delivered by this change."
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27872-pr-opened-line:
+      - label: "AC1"
+        criterion_hash: "2ebc10bf31c49032c82035a6c2a3453c19da9cf6d1915dcb1175b79ecd9f9a4c"
+        proposed_by: "lane=q-5wprnumberline-0130cg"
+        accepted_by: "lane=q-5wprnumberline-0130cg"
+        accepted_at: "2026-12-18T17:10:00Z"
+      - label: "AC2"
+        criterion_hash: "00afddf1c57e1632aafa0152b8fbaef5c43548e94ffec71f7ff34f96ab6dd655"
+        proposed_by: "lane=q-5wprnumberline-0130cg"
+        accepted_by: "lane=q-5wprnumberline-0130cg"
+        accepted_at: "2026-12-18T17:10:00Z"
+      - label: "AC3"
+        criterion_hash: "f084331507cbfc56f56df06e12775a1994bdb426d7909c445a97bff96547ae57"
+        proposed_by: "lane=q-5wprnumberline-0130cg"
+        accepted_by: "lane=q-5wprnumberline-0130cg"
+        accepted_at: "2026-12-18T17:10:00Z"
+requirements:
+  - id: "req-omn27872-pr-opened"
+    statement: "A lane that opens a pull request reads its number from a last stderr line."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: after a completed pr-create (created or replayed) the command prints a final stderr line `PR-OPENED <repo>#<number> <html_url>` and no PR-OPENED line for a failed or refused create -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened_line"
+      - id: "AC2"
+        statement: "AC2: the PR-OPENED line is the last line of the combined output and survives `2>&1 | tail -5 | cut -c1-300`, while stdout stays exactly one JSON line that parses -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened_survives_trim"
+      - id: "AC3"
+        statement: "AC3: the tests of AC1 and AC2 fail when run at the merge base of the change and pass at its head -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened at the merge base exits non-zero"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27872-pr-opened-line"
+    description: "After a completed pr_create (created or replayed) onex scm prints a last stderr line PR-OPENED <repo>#<n> <html_url>; stdout stays one JSON line. The running reading after the merge (AC4) is not delivered by this change."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27872-integration-proof-ac1"
+    description: "Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27872 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened -q --no-cov -p no:randomly"
+        cwd: "."
