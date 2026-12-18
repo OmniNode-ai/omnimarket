@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -265,12 +266,8 @@ def test_command_line_prints_after_the_prefix(
 ) -> None:
     _reader(monkeypatch, _ROWS)
 
-    class _FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, _tz: object = None) -> datetime:  # type: ignore[override]
-            return _NOW
-
-    monkeypatch.setattr(runtime_compact_live_state, "datetime", _FrozenDatetime)
+    frozen_clock = SimpleNamespace(now=lambda _tz=None: _NOW)
+    monkeypatch.setattr(runtime_compact_live_state, "datetime", frozen_clock)
     buffer = io.StringIO()
     argv = ["--prefix", "[session-goal]", "--active-work-path"]
     argv += [str(_active_work(tmp_path)), "--lane", _LANE]
