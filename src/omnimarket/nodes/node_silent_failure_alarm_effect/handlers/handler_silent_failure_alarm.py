@@ -1653,9 +1653,9 @@ class HandlerSilentFailureAlarm:
         file is a controller that has decided nothing here: no deferral, so no alarm (a controller
         that stopped is the tick-liveness alarm's finding)."""
         since = now - timedelta(minutes=window_minutes)
-        merged = enqueued = 0
-        held: dict[str, str] = {}
-        newest: tuple[datetime, str] | None = None
+        merged_subjects: set[str] = set()
+        enqueued = 0
+        newest_by_subject: dict[str, tuple[datetime, dict[str, object]]] = {}
         try:
             with path.open(encoding="utf-8") as lines:
                 for line in lines:
@@ -1669,29 +1669,42 @@ class HandlerSilentFailureAlarm:
                     if at is None or not since < at <= now:
                         continue
                     outcome = row.get("outcome")
+                    subject = str(row.get("subject") or "unknown")
                     if outcome == "merged":
-                        merged += 1
+                        merged_subjects.add(subject)
                     elif outcome == "enqueued":
                         enqueued += 1
                     elif outcome == "deferred":
-                        detail = one_line(row.get("detail") or "", "no detail recorded")
-                        lowered = detail.lower()
-                        if any(m in lowered for m in _PR_ROUTE_GATES):
-                            continue
-                        held[str(row.get("subject") or "unknown")] = (
-                            detail.split(":", 1)[0].strip()[:60] or "no detail recorded"
-                        )
-                        if newest is None or at >= newest[0]:
-                            newest = (at, detail[:300])
+                        previous = newest_by_subject.get(subject)
+                        if previous is None or at >= previous[0]:
+                            newest_by_subject[subject] = (at, row)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
+        # A subject that merged in the window is merged only. A subject whose newest deferral is
+        # held on its own gate (needs_proof, the pipeline route, or a PR-route gate) is waiting by
+        # design, not deferred.
+        held: dict[str, str] = {}
+        newest: tuple[datetime, str] | None = None
+        for subject, (at, row) in newest_by_subject.items():
+            if subject in merged_subjects:
+                continue
+            detail = one_line(row.get("detail") or "", "no detail recorded")
+            if (
+                row.get("needs_proof")
+                or row.get("pipeline")
+                or any(m in detail.lower() for m in _PR_ROUTE_GATES)
+            ):
+                continue
+            held[subject] = detail.split(":", 1)[0].strip()[:60] or "no detail recorded"
+            if newest is None or at >= newest[0]:
+                newest = (at, detail[:300])
         mix = Counter(held.values()).most_common()
         return (
-            merged,
+            len(merged_subjects),
             enqueued,
             len(held),
             newest[1] if newest else "",
