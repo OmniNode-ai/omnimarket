@@ -86,7 +86,7 @@ from omnimarket.models.throttle_backoff import (
     poll_budget_note,
     poll_throttle_note,
     receipt_budget,
-    receipt_refusal_note,
+    receipt_refusal,
 )
 
 __all__ = [
@@ -188,7 +188,7 @@ class TransportCloudDelegation:
             else httpx.Client(timeout=timeout_seconds)  # no-contract-check: the seam
         )
         self._owns_client = http_client is None
-        self._poll_deadline_at: float | None = None
+        self._poll_ends_at: float | None = None
         # OMN-18294. The gateway's declared ``prompt`` ceiling, learned over
         # the wire. Two fields rather than one because ``None`` is a real
         # answer ("this gateway does not advertise it") that must be cached
@@ -381,7 +381,7 @@ class TransportCloudDelegation:
                 are different facts and the message must not merge them.
         """
         started_at = monotonic_fn()
-        self._poll_deadline_at = started_at + deadline_seconds
+        self._poll_ends_at = started_at + deadline_seconds
         last: ModelCloudDelegationStatus | None = None
         interval = interval_seconds
         throttle_base: float | None = None
@@ -447,9 +447,7 @@ class TransportCloudDelegation:
         """
         started_at = monotonic_fn()
         # OMN-27740: unset, the budget is what the poll left of its deadline.
-        budget_seconds = receipt_budget(
-            budget_seconds, self._poll_deadline_at, started_at
-        )
+        budget_seconds = receipt_budget(budget_seconds, self._poll_ends_at, started_at)
         base: float | None = None
         refused = 0
         while True:
@@ -469,8 +467,7 @@ class TransportCloudDelegation:
                 remaining = budget_seconds - (monotonic_fn() - started_at)
                 if remaining <= 0.0:
                     raise CloudDelegationThrottledError(
-                        f"{throttled.message} "
-                        f"{receipt_refusal_note(refused, budget_seconds)}",
+                        receipt_refusal(throttled.message, refused, budget_seconds),
                         retry_after_seconds=throttled.retry_after_seconds,
                     ) from throttled
                 base, wait = next_throttle_pause(

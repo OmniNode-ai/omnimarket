@@ -84,16 +84,16 @@ def poll_throttle_note(throttled_polls: int) -> str:
     )
 
 
-def receipt_refusal_note(refused: int, budget_seconds: float) -> str:
-    """The sentence a spent receipt budget adds (OMN-27740).
+def receipt_refusal(message: str, refused: int, budget_seconds: float) -> str:
+    """The throttled message plus how many receipt reads were refused (OMN-27740).
 
     Every refusal but the last was waited out; the last is the one that found
     no budget left to wait in.
     """
     return (
-        f"After the delegation finished, {refused} receipt reads were refused "
-        f"and {refused - 1} waited out within the {budget_seconds:g}s left of "
-        f"its budget."
+        f"{message} After the delegation finished, {refused} receipt reads "
+        f"were refused and {refused - 1} waited out within the "
+        f"{budget_seconds:g}s left of its budget."
     )
 
 
