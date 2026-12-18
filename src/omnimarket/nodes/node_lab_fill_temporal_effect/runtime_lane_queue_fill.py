@@ -29,6 +29,7 @@ import shlex
 import socket
 import subprocess
 import sys
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
@@ -127,8 +128,17 @@ def _status_appender(
     """Append one STATUS row (``row_of``) through the append command the step environment carries; a row the ledger
     cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry."""
     route = config["ledger_append"]
-    command = shlex.split(environ.get(str(route["command_env"]), ""))
-    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+    # A verb run over ssh carries no step environment: the contract's own value is the fallback.
+    declared = config.get("step_environment") or {}
+    command = shlex.split(
+        environ.get(str(route["command_env"]), "")
+        or str(declared.get(str(route["command_env"]), ""))
+    )
+    host = (
+        environ.get(str(route["host_env"]), "").strip()
+        or str(declared.get(str(route["host_env"]), "")).strip()
+        or socket.gethostname()
+    )
 
     def append(lane: str, ticket: str, detail: str) -> None:
         lost = f"lane-queue LEDGER-ROW-LOST {lane} {what}"
@@ -166,7 +176,7 @@ def ended_appender(
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
     document = cast(dict[str, Any], yaml.safe_load(CONTRACT.read_text()))
-    values = {"registry_root": registry_root, "home": str(Path.home())}
+    values: dict[str, str] = {"registry_root": registry_root, "home": str(Path.home())}
 
     def filled(value: object) -> object:
         if isinstance(value, str):
@@ -177,7 +187,15 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
             return {key: filled(item) for key, item in value.items()}
         return value
 
-    return cast(dict[str, Any], filled(document["lane_queue"]))
+    loaded = cast(dict[str, Any], filled(document["lane_queue"]))
+    # The step environment of the scheduled steps: the append command's fallback for a verb run over ssh.
+    # A placeholder this verb does not fill (the schedule's own) reads empty: only the append command is used.
+    unfilled = defaultdict(str, values)
+    loaded["step_environment"] = {
+        key: str(text).format_map(unfilled)
+        for key, text in document["lab_fill_temporal"]["step_environment"].items()
+    }
+    return loaded
 
 
 #: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
@@ -206,6 +224,8 @@ class ModelLaneRows(NamedTuple):
     #: TERMINAL row gives the re-sent brief.
     why: Mapping[str, str] = {}
     notes: Mapping[str, Mapping[str, str]] = {}
+    #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
+    no_host: Mapping[str, str] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -647,6 +667,7 @@ def _answer(
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
             on_refused=refusal_appender(config, env, now),
+            no_host=lanes.no_host,
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
@@ -695,6 +716,10 @@ def _answer(
                 "read": len(lines),
                 "added": added,
                 "stored": stored,
+                "stored_names": [
+                    lane for lane in lines if queue.document(lane) is not None
+                ],
+                "refused_names": [each.lane for each in refused],
                 "refused": [each.model_dump() for each in refused],
             }
         )
