@@ -118,6 +118,8 @@ from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
+from .job_exit_log_tails import _log_tails as log_tails
+from .job_exit_ticket import CreateTicket, create_episode_ticket, known_ticket
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
 
@@ -156,7 +158,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_LOG_TAIL_LINES = 60
 _HOST_CELL = re.compile(r"^h\d+$")
 # A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
 # sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
@@ -190,32 +191,6 @@ def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
 
 
-def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
-    """The last lines of the job's stdout and stderr logs, quoted for a lane on another host."""
-    parts: list[str] = []
-    for name, raw in (("stdout", episode.stdout_path), ("stderr", episode.stderr_path)):
-        if not raw:
-            continue
-        path = Path(raw)
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            parts.append(
-                f"{name} ({path}) could not be read: {one_line(exc, 'unreadable')}\n"
-            )
-            continue
-        tail = "\n".join(lines[-_LOG_TAIL_LINES:])
-        parts.append(
-            f"{name} ({path}), last {_LOG_TAIL_LINES} lines:\n\n```text\n{tail}\n```\n"
-        )
-    if not parts:
-        return (
-            f"launchd names no stdout or stderr path; read `launchctl print "
-            f"gui/{uid}/{episode.label}` for the job's paths.\n"
-        )
-    return "\n".join(parts)
-
-
 # Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
 _PR_ROUTE_GATES = ("criteria_drift", "needs-proof", "needs proof")
 
@@ -236,12 +211,14 @@ class HandlerSilentFailureAlarm:
         unavailable_hosts: Callable[[], tuple[frozenset[str], str]] | None = None,
         ledger: ProtocolAlarmLedger | None = None,
         policy_source: PostPolicySource | None = None,
+        create_ticket: CreateTicket | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
+        self._create_ticket = create_ticket
         # The window this tick read over the bus; a fix-lane brief reads its ledger from it, not from a second read.
         self._tick_rows: str | None = None
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
@@ -719,6 +696,7 @@ class HandlerSilentFailureAlarm:
                 continue  # one row of the alarm's own for the day, below, not one per job
             dispatched = False
             attempted = False
+            ticket: str | None = None
             if not request.apply:
                 detail = ""
             elif attempts >= attempts_left:
@@ -729,11 +707,24 @@ class HandlerSilentFailureAlarm:
             elif episode.label in laned:
                 detail = "a lane is already open for this job label"
             else:
-                attempted = True
-                attempts += 1
-                dispatched, detail = self._dispatch_job(episode)
-                if dispatched:
-                    laned.add(episode.label)
+                detail = ""
+                ticket = known_ticket(options, episode)
+                if ticket is None and attempts < attempts_left:
+                    ticket, detail = create_episode_ticket(
+                        options, episode, self._create_ticket
+                    )
+                if ticket is not None and attempts >= attempts_left:
+                    detail = f"dispatch cap reached ({attempts_left} lanes a run); this episode is retried on a later run"
+                elif ticket is None and not detail:
+                    detail = "no ticket owns this job, and the cap leaves no slot to create one"
+                elif ticket is None:
+                    attempted = True  # a refused ticket takes no lane slot (OMN-27880)
+                else:
+                    attempted = True
+                    attempts += 1
+                    dispatched, detail = self._dispatch_job(episode, ticket)
+                    if dispatched:
+                        laned.add(episode.label)
             outcome = (
                 f"lane {episode.lane_kind} dispatched for episode {episode.episode}"
                 if dispatched
@@ -766,7 +757,7 @@ class HandlerSilentFailureAlarm:
             # The dispatch is an action, so it leaves its own row: the ledger's bus dual write
             # publishes it as an event, and a lane that never started reads as dispatched=no.
             status = (
-                f"{_stamp(now)} | STATUS | lane=silent-failure-alarm | {ticket_cell(options.job_tickets.get(episode.label))} | "
+                f"{_stamp(now)} | STATUS | lane=silent-failure-alarm | {ticket_cell(ticket)} | "
                 f"actor=launchd:silent-failure-alarm | episode={episode.episode} | "
                 f"job={episode.label} | cause={episode.cause} | lane_kind={episode.lane_kind} | "
                 f"dispatched={'yes' if dispatched else 'no'} | "
@@ -1225,7 +1216,9 @@ class HandlerSilentFailureAlarm:
             "ONEX_SILENT_FAILURE_ALARM_CONFIG"
         )
 
-    def _dispatch_job(self, episode: ModelJobExitEpisode) -> tuple[bool, str]:
+    def _dispatch_job(
+        self, episode: ModelJobExitEpisode, ticket: str
+    ) -> tuple[bool, str]:
         """Write the episode's checked brief and start one detached remote-lane run for it."""
         options = self._options
         try:
@@ -1251,7 +1244,7 @@ class HandlerSilentFailureAlarm:
                 f"Label: {episode.label}\n"
                 f"Cause: {episode.cause}\n"
                 f"streak: {episode.streak}\nlast exit: {episode.last_exit}\n\n"
-                f"{_log_tails(episode, options.uid)}\n"
+                f"{log_tails(episode, options.uid)}\n"
                 f"{task}; "
                 f"cite episode={episode.episode} in your CLAIM. A cause that lives only on the "
                 f"operator host (a credential, a login, a missing file) is reported in your final "
@@ -1260,9 +1253,6 @@ class HandlerSilentFailureAlarm:
             brief.write_text(body, encoding="utf-8")
             if options.dispatch_command is None:
                 return False, "dispatch unconfigured (dispatch_command unset)"
-            ticket = options.job_tickets.get(episode.label)
-            if ticket is None:
-                return False, "no ticket owns this job, so no lane can claim it"
             absent = [
                 part
                 for part in options.dispatch_command

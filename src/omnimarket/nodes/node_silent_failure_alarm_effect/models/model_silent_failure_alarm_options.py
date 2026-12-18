@@ -156,6 +156,12 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         default_factory=lambda: dict(ALARM_CLASS_TICKETS)
     )
     job_tickets: dict[str, str] = Field(default_factory=lambda: dict(JOB_TICKETS))
+    # A job with no table entry gets one child ticket per episode, kept here for later attempts (OMN-27880).
+    job_ticket_state_file: Path = Field(
+        default_factory=lambda: (
+            _state_home() / "omni/silent-failure-alarm/job-tickets.json"
+        )
+    )
     # One failed exit opens an episode (OMN-19998): a daily job at three runs in a row stayed
     # unseen for three days. The cooldown and the per-tick cap keep that from flooding the lab.
     job_exit_threshold: int = Field(default=1, gt=0)
