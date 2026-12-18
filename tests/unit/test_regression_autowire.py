@@ -15,6 +15,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.database_stores import (
+    DEV_BUILDS,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemoryChangeSource,
     InMemoryClaims,
@@ -32,6 +35,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
     ModelRebuildCompletedObserved,
     ModelRegressionScanRequest,
 )
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from tests.unit.regression_support import Rig, settings
 
 pytestmark = pytest.mark.unit
@@ -91,7 +95,7 @@ def test_an_overlay_that_names_no_registry_root_refuses(
     assert result.unread == ()
 
 
-def test_the_dev_build_handler_keeps_a_build_in_the_file_the_overlay_names(
+def test_the_dev_build_handler_keeps_a_build_in_the_database_not_a_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     document = yaml.safe_load((NODE / "overlay.example.yaml").read_text("utf-8"))
@@ -101,14 +105,14 @@ def test_the_dev_build_handler_keeps_a_build_in_the_file_the_overlay_names(
     monkeypatch.setenv(OVERLAY_FILE_ENV, str(overlay))
     monkeypatch.setenv("ONEX_STATE_ROOT", str(tmp_path / "state"))
     monkeypatch.delenv("ONEX_STATE_DIR", raising=False)
+    database = InmemoryDatabaseAdapter()
     request = ModelRebuildCompletedObserved(
         git_sha="a" * 40, completed_at=NOW, runtime_lane="dev"
     )
-    recorded = HandlerDevBuildRecord().handle(request)
+    recorded = HandlerDevBuildRecord(database=database).handle(request)
     assert recorded.recorded is True
-    kept = tmp_path / "state/delegation-check-regression/dev-builds.jsonl"
-    assert kept.is_file()
-    assert "a" * 40 in kept.read_text("utf-8")
+    assert [r["git_sha"] for r in database.query(DEV_BUILDS, None)] == ["a" * 40]
+    assert not (tmp_path / "state").exists()
 
 
 def test_explicit_ports_are_used_as_given() -> None:

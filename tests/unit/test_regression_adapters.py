@@ -22,15 +22,14 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.change_so
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.claims import (
     LedgerClaimHolders,
 )
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.database_stores import (
+    DatabaseDevBuildStore,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.gateway_runs import (
     GatewayProbeRunSource,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemoryDevBuildStore,
-)
-from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
-    FileDevBuildStore,
-    FileSeenStore,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_dev_build_record import (
     HandlerDevBuildRecord,
@@ -47,6 +46,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
 )
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 
 NODE_DIR = (
     Path(__file__).resolve().parents[2]
@@ -211,17 +211,10 @@ def test_an_unreadable_change_source_is_named_not_dropped() -> None:
     assert "unreadable" in changes[0].summary
 
 
-def test_the_seen_store_survives_a_restart(tmp_path: Path) -> None:
-    path = tmp_path / "state" / "seen.json"
-    FileSeenStore(path).record("abc")
-    assert FileSeenStore(path).seen("abc") is True
-    assert FileSeenStore(path).seen("other") is False
-
-
 def test_a_dev_build_record_keeps_only_the_watched_lane_and_is_read_between_two_runs(
     tmp_path: Path,
 ) -> None:
-    store = FileDevBuildStore(tmp_path / "builds.jsonl")
+    store = DatabaseDevBuildStore(InmemoryDatabaseAdapter())
     handler = HandlerDevBuildRecord(store=store, runtime_lane="dev")
     inside = ModelRebuildCompletedObserved.model_validate(
         {

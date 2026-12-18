@@ -125,18 +125,11 @@ class ModelRegressionSettings(_Frozen):
         Field(discriminator="route"),
     ]
     bus_lane: Lane = "dev"
-    #: The registry root that holds the clones, the ledger and the state directory. The runtime builds the node's ports from
+    #: The registry root that holds the clones and the ledger. The runtime builds the node's ports from
     #: it; a command-line run names it with ``--registry-root`` instead.
     registry_root: Path | None = None
     #: The runtime lane whose rebuilds are the dev builds between two probe runs.
     dev_runtime_lane: str = Field(default="dev", min_length=1)
-    dev_builds_relpath: str = Field(
-        default=".onex_state/delegation-check-regression/dev-builds.jsonl", min_length=1
-    )
-    #: The file holding the transitions already raised, relative to the registry root.
-    seen_relpath: str = Field(
-        default=".onex_state/delegation-check-regression/seen.json", min_length=1
-    )
 
     @model_validator(mode="after")
     def _consistent(self) -> ModelRegressionSettings:

@@ -25,7 +25,6 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import BaseModel
 
-from omnimarket.config.state_root import resolve_onex_state_root
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
@@ -63,6 +62,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
 )
+from omnimarket.protocols.protocol_projection_database_sync import DatabaseAdapter
 
 _LOG = logging.getLogger(__name__)
 
@@ -415,8 +415,11 @@ class HandlerDelegationCheckRegression:
         seen: ProtocolSeenStore | None = None,
         publisher: ProtocolRegressionPublisher | None = None,
         topics: dict[str, str] | None = None,
+        database: DatabaseAdapter | None = None,
     ) -> None:
         self._scan: RegressionScan | None = None
+        #: The database of the seen record and the dev build history; the contract's Postgres binding when none is given.
+        self._database = database
         self._topics = topics
         #: When this instance last ran a tick scan; held here and never in a file, so a restarted runtime scans on its first tick.
         self._last_tick_scan: datetime | None = None
@@ -463,15 +466,19 @@ class HandlerDelegationCheckRegression:
                 request.now,
             )
             return ModelRegressionScanResult(now=request.now)
+        if self._database is None:
+            self._refuse_once_per_hour(
+                "no DatabaseAdapter is bound to this handler, so the seen record and the dev build history have nowhere to be kept",
+                request.now,
+            )
+            return ModelRegressionScanResult(now=request.now)
         self._last_tick_scan = request.now
         try:
             with open_ports(
                 settings,
                 now=request.now,
                 registry_root=settings.registry_root,
-                state_root=resolve_onex_state_root(
-                    purpose="node_delegation_check_transition_effect scan state"
-                ),
+                database=self._database,
                 bus="kafka",
                 replay=False,
             ) as ports:

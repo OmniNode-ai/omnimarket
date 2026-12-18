@@ -51,7 +51,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [workflow-run-read, ledger-read, git-log-read, bus-publish, state-file-write]
+  side_effects: [workflow-run-read, ledger-read, git-log-read, bus-publish, database-write]
   timeout_ms: 300000
 
 input_model:
@@ -119,6 +119,28 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-check-regression-scan-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-check-regression-scan-completed.v1, operation: DESCRIBE}
+
+# The seen record (the transitions already raised) and the dev build history are tables of the runtime's Postgres binding
+# (OMN-17427), read and written through the same DatabaseAdapter pattern as node_merge_override_alarm_effect. No row is deleted.
+writes_source:
+  binding_ref: omninode_runtime_service
+  dsn_env: OMNINODE_INTERNAL_DB_URL
+  schema: omninode_internal
+
+db_io:
+  db_tables:
+    - name: delegation_check_regression_seen
+      database_ref: application
+      schema: omninode_internal
+      migration: "0001_create_delegation_check_regression_tables.sql"
+      access: read_write
+      role: delegation_check_regression_seen
+    - name: delegation_check_dev_builds
+      database_ref: application
+      schema: omninode_internal
+      migration: "0001_create_delegation_check_regression_tables.sql"
+      access: read_write
+      role: delegation_check_dev_builds
 
 overlay:
   id: node_delegation_check_transition_effect

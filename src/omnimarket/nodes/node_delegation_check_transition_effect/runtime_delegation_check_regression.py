@@ -37,6 +37,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.overlay import (
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
 )
+from omnimarket.protocols.protocol_projection_database_sync import DatabaseAdapter
 
 
 def run_scan(
@@ -46,11 +47,17 @@ def run_scan(
     write: bool,
     replay: bool,
     registry_root: Path,
+    database: DatabaseAdapter,
     bus: str,
     out: TextIO = sys.stdout,
 ) -> int:
     with open_ports(
-        settings, now=now, registry_root=registry_root, bus=bus, replay=replay
+        settings,
+        now=now,
+        registry_root=registry_root,
+        database=database,
+        bus=bus,
+        replay=replay,
     ) as ports:
         handler = HandlerDelegationCheckRegression(
             settings=settings,
@@ -70,7 +77,10 @@ def run_scan(
     return 2 if raised else 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, *, database: DatabaseAdapter | None = None
+) -> int:
+    """``database`` holds the seen record and the dev build history; a run with none is refused, since the node keeps no file (OMN-17427)."""
     parser = argparse.ArgumentParser(prog="node_delegation_check_transition_effect")
     parser.add_argument("verb", choices=("scan", "probe", "replay"))
     parser.add_argument(
@@ -86,6 +96,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.verb == "replay" and not args.at:
         parser.error("replay needs --at")
+    if database is None:
+        sys.stderr.write(
+            json.dumps(
+                {
+                    "refused": "NoDatabaseAdapter",
+                    "detail": "the seen record and the dev build history are database tables and none is bound to this run",
+                }
+            )
+            + "\n"
+        )
+        return 1
     try:
         settings = load_settings()
         now = (
@@ -99,9 +120,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             write=args.verb != "probe",
             replay=args.verb == "replay",
             registry_root=args.registry_root,
+            database=database,
             bus=args.bus,
         )
-    except (NodeOverlayError, LedgerRouteError, OSError, ValueError) as exc:
+    except (
+        NodeOverlayError,
+        LedgerRouteError,
+        OSError,
+        ValueError,
+    ) as exc:
         sys.stderr.write(
             json.dumps({"refused": type(exc).__name__, "detail": str(exc)[:240]}) + "\n"
         )

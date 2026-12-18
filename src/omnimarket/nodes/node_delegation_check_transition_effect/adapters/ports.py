@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from omnimarket.handlers.state_path import resolve_state_path_under
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.bus_publisher import (
     BusRegressionPublisher,
 )
@@ -22,6 +21,10 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.change_so
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.claims import (
     LedgerClaimHolders,
 )
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.database_stores import (
+    DatabaseDevBuildStore,
+    DatabaseSeenStore,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.gateway_runs import (
     GatewayProbeRunSource,
 )
@@ -30,10 +33,6 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ledger_rows import (
     resolve_row_source,
-)
-from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
-    FileDevBuildStore,
-    FileSeenStore,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelProbeRun,
@@ -47,6 +46,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolRegressionPublisher,
     ProtocolSeenStore,
 )
+from omnimarket.protocols.protocol_projection_database_sync import DatabaseAdapter
 
 
 class UntilRunSource:
@@ -69,32 +69,23 @@ class RegressionPorts:
     publisher: ProtocolRegressionPublisher
 
 
-def _state_file(relpath: str, registry_root: Path, state_root: Path | None) -> Path:
-    """A state file: under the declared state root when the runtime gives one, else under the registry root."""
-    if state_root is None:
-        return registry_root / relpath
-    return resolve_state_path_under(state_root, relpath)
-
-
 @contextmanager
 def open_ports(
     settings: ModelRegressionSettings,
     *,
     now: datetime,
     registry_root: Path,
-    state_root: Path | None = None,
+    database: DatabaseAdapter,
     bus: str,
     replay: bool,
 ) -> Iterator[RegressionPorts]:
-    """The ports of one scan; the bus opened for it is closed after it. ``state_root`` (the runtime's declared writable state root) holds the build history and the seen record; None keeps them under ``registry_root`` for a command-line run. A replay reads runs only up to ``now`` and keeps no seen record."""
+    """The ports of one scan; the bus opened for it is closed after it. ``database`` holds the build history and the seen record; nothing is written under ``registry_root``. A replay reads runs only up to ``now`` and keeps no seen record."""
     rows = resolve_row_source(settings.ledger_read)
     changes = CompositeChangeSource(
         [
             LedgerMarkerChangeSource(rows, settings.change_markers),
             GitMergeChangeSource(registry_root, settings.merge_sources),
-            FileDevBuildStore(
-                _state_file(settings.dev_builds_relpath, registry_root, state_root)
-            ),
+            DatabaseDevBuildStore(database),
         ]
     )
     source: ProtocolProbeRunSource = GatewayProbeRunSource(
@@ -103,11 +94,7 @@ def open_ports(
     if replay:
         source = UntilRunSource(source, now)
     seen: ProtocolSeenStore = (
-        InMemorySeenStore()
-        if replay
-        else FileSeenStore(
-            _state_file(settings.seen_relpath, registry_root, state_root)
-        )
+        InMemorySeenStore() if replay else DatabaseSeenStore(database)
     )
     with BusRegressionPublisher(
         "kafka" if bus == "kafka" else "inmemory", settings.bus_lane, registry_root
