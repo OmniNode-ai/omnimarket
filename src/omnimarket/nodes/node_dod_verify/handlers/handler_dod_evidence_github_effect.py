@@ -115,7 +115,11 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelRepoEvidenceCheckRun,
     ModelTicketMergedPr,
 )
-from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
+    DISPATCH_BUDGET_MARKER,
+    budget_exhausted,
+    clamp_to_budget,
+)
 from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     REPO_EVIDENCE_CHECK_NAME,
     DurableEvidenceGate,
@@ -157,6 +161,16 @@ _default_gateway_client = HandlerGatewayReadClient
 # it is the one GitHub read a local run keeps. Read once per (repo, base) per
 # process: a ticket binds several PRs of the same repository.
 _REQUIRED_CONTEXTS_CACHE: dict[tuple[str, str], tuple[object, str, object, str]] = {}
+
+# OMN-27905: the facts of a MERGED pull request (head, merge commit, merge time)
+# never change, so they are kept for the life of the process. Listing the merged
+# PRs of a ticket that 565 of them name reads each one through the gateway
+# (0.96 s a read measured on the dev runtime); without this each dod-verify-start
+# record for that ticket re-read them all and ran into the 600 s dispatch
+# deadline, so the consumer group committed one record per 10 minutes. A listing
+# that runs out of budget now stops, and the next dispatch resumes from what this
+# one kept.
+_MERGED_PR_FACTS: dict[tuple[str, int], ModelTicketMergedPr] = {}
 
 # OMN-20838: a MERGED PR's rollup is terminal, and a ticket's contract binds the
 # same PR from several evidence items; one rollup per merged PR per process.
@@ -1300,7 +1314,20 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         self, repo: str, number: int
     ) -> ModelTicketMergedPr | str | None:
         """A merged PR's head, merge commit and merge time; ``None`` when the PR
-        is not merged; a string saying why when the facts are unreadable."""
+        is not merged; a string saying why when the facts are unreadable.
+
+        OMN-27905: a merged PR's facts are kept for the process, and a read the
+        dispatch budget has no time for is refused, never started.
+        """
+        kept = _MERGED_PR_FACTS.get((repo, number))
+        if kept is not None:
+            return kept
+        if budget_exhausted():
+            return (
+                f"{repo}#{number}: {DISPATCH_BUDGET_MARKER} the dispatch's "
+                "wall-clock budget was spent reading the ticket's merged pull "
+                "requests; the facts read so far are kept for the next dispatch"
+            )
         view: object = self._local.pr_view(repo, number)
 
         def _complete(data: object) -> bool:
@@ -1333,13 +1360,15 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
             return None
         merge = view["mergeCommit"]
         assert isinstance(merge, dict)
-        return ModelTicketMergedPr(
+        facts = ModelTicketMergedPr(
             repo=repo,
             pr_number=number,
             head_sha=str(view["headRefOid"]),
             merge_commit_sha=str(merge["oid"]),
             merged_at=str(view["mergedAt"]),
         )
+        _MERGED_PR_FACTS[(repo, number)] = facts
+        return facts
 
     def _read_repo_contract(
         self, command: ModelDodEvidenceGithubLookupCommand
