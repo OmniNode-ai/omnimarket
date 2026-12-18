@@ -141,6 +141,7 @@ class ModelDelegationHealthRules(_Frozen):
     timeout_min_events: int = Field(ge=1)
     expected_rung_rule: EnumExpectedRungRule
     required_local_tier: str = Field(min_length=1)
+    local_model_variant_separator: str = Field(min_length=1)
     agent_call_outside_delegation_max: int = Field(ge=0)
     exit_codes: dict[EnumDelegationHealthVerdict, int]
     smoke_command: str = Field(min_length=1)
