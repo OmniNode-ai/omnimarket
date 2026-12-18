@@ -6,5 +6,14 @@ from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_batch_pull imp
     ModelBatchPullRequest,
     ModelBatchPullResponse,
 )
+from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_own_machine import (
+    ModelOwnMachineCall,
+    ModelOwnMachineOutcome,
+)
 
-__all__ = ["ModelBatchPullRequest", "ModelBatchPullResponse"]
+__all__ = [
+    "ModelBatchPullRequest",
+    "ModelBatchPullResponse",
+    "ModelOwnMachineCall",
+    "ModelOwnMachineOutcome",
+]

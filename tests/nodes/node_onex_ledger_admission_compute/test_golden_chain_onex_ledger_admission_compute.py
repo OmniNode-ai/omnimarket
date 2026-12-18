@@ -223,7 +223,7 @@ def test_a_terminal_without_its_delegation_cells_is_refused_with_65(
         "delegated=1,; codex=t1",
         "delegated=0 delegation_reason=no-text-or-code",
         "delegated=0 delegation_reason=route-refused:503",
-        "delegated=0 delegation_reason=route-unavailable:run:1",
+        "delegated=0 delegation_reason=route-unavailable:3f2b8c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
         "delegated=0 delegation_reason=read-only-lane",
         "delegation=na:read-only",
     ],

@@ -33,6 +33,8 @@ _SHAPE_PRECEDENCE: tuple[EnumRequestedResponseShape, ...] = (
     EnumRequestedResponseShape.EXACT_LITERAL,
     EnumRequestedResponseShape.SINGLE_WORD,
     EnumRequestedResponseShape.LENGTH_CONSTRAINED,
+    # OMN-26044: lowest, so a prompt that declares any other shape keeps it.
+    EnumRequestedResponseShape.CONVERSATIONAL,
 )
 
 # A directive is a self-description of the ANSWER, so only the instruction
@@ -69,17 +71,11 @@ def resolve_requested_response_shape(
 ) -> EnumRequestedResponseShape:
     """Return the response shape ``prompt`` declares for itself.
 
-    Args:
-        prompt: the caller's prompt text.
-        directives: the contract-declared patterns, keyed by the shape they
-            declare. An empty mapping — the contract declares no directives, or
-            the contract file is absent — always resolves ``UNCONSTRAINED``, so
-            a deployment that has not adopted the declaration keeps the exact
-            prior behaviour rather than silently acquiring a new one.
-
-    Returns:
-        The single most specific declared shape that matched, or
-        ``UNCONSTRAINED`` when none did.
+    ``directives`` are the contract-declared patterns keyed by the shape they
+    declare. An empty mapping (no directives declared, or the contract file
+    absent) always resolves ``UNCONSTRAINED``, so a deployment that has not
+    adopted the declaration keeps its prior behaviour. The result is the single
+    most specific declared shape that matched, else ``UNCONSTRAINED``.
     """
     head = prompt[:_DIRECTIVE_SCAN_CHARS]
     framed = _head_and_tail_window(prompt)
@@ -91,6 +87,10 @@ def resolve_requested_response_shape(
         # prompt whose last list item read "a bare one-word answer blanked"
         # resolved single_word from its tail.
         window = framed if shape is EnumRequestedResponseShape.EXACT_LITERAL else head
+        if shape is EnumRequestedResponseShape.CONVERSATIONAL:
+            # OMN-26044: its patterns describe the WHOLE prompt (one or two
+            # words, one short question), so a long prompt's head cannot match.
+            window = prompt
         for pattern in directives.get(shape, ()):
             if _compile(pattern).search(window):
                 return shape

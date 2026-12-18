@@ -29,11 +29,12 @@ import shlex
 import socket
 import subprocess
 import sys
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, Protocol, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import yaml
@@ -116,65 +117,66 @@ class LaneQueueInputError(Exception):
     """An input of the pass could not be read; the text names the source."""
 
 
+def _status_appender(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+    row_of: Callable[[str, str, str, datetime], str],
+    kind: str,
+    what: str,
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row (``row_of``) through the append command the step environment carries; a row the ledger
+    cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry."""
+    route = config["ledger_append"]
+    # A verb run over ssh carries no step environment: the contract's own value is the fallback.
+    declared = config.get("step_environment") or {}
+    command = shlex.split(
+        environ.get(str(route["command_env"]), "")
+        or str(declared.get(str(route["command_env"]), ""))
+    )
+    host = (
+        environ.get(str(route["host_env"]), "").strip()
+        or str(declared.get(str(route["host_env"]), "")).strip()
+        or socket.gethostname()
+    )
+
+    def append(lane: str, ticket: str, detail: str) -> None:
+        lost = f"lane-queue LEDGER-ROW-LOST {lane} {what}"
+        if not command:
+            sys.stderr.write(f"{lost}: {route['command_env']} is not set\n")
+            return
+        row = row_of(lane, ticket, detail, now())
+        result = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:{kind}:{row}")))
+        if result.status not in ("accepted", "duplicate"):
+            sys.stderr.write(f"{lost}: append {result.status}: {result.message}\n")
+
+    return append
+
+
 def refusal_appender(
     config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
 ) -> Callable[[str, str, str], None]:
-    """Append one STATUS row for a line that ended refused, through the append command the step environment carries.
-
-    A row the ledger cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry.
-    """
-    route = config["ledger_append"]
-    command = shlex.split(environ.get(str(route["command_env"]), ""))
-    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
-
-    def append(lane: str, ticket: str, reason: str) -> None:
-        if not command:
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} refused: {route['command_env']} is not set\n"
-            )
-            return
-        row = refusal_status_row(lane, ticket, reason, now())
-        outcome = CommandLedgerAppender(
-            command, str(route["lane"]), host, int(route["timeout_seconds"])
-        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-refused:{row}")))
-        if outcome.status not in ("accepted", "duplicate"):
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} refused: append {outcome.status}: {outcome.message}\n"
-            )
-
-    return append
+    """Append one STATUS row for a line that ended refused."""
+    return _status_appender(
+        config, environ, now, refusal_status_row, "queue-refused", "refused"
+    )
 
 
 def ended_appender(
     config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
 ) -> Callable[[str, str, str], None]:
-    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended unfinished a second time, through the same
-    append command as a refused line; a row the ledger cannot take is named on stderr and never undoes the settled line."""
-    route = config["ledger_append"]
-    command = shlex.split(environ.get(str(route["command_env"]), ""))
-    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
-
-    def append(lane: str, ticket: str, outcome: str) -> None:
-        if not command:
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: {route['command_env']} is not set\n"
-            )
-            return
-        row = ended_status_row(lane, ticket, outcome, now())
-        result = CommandLedgerAppender(
-            command, str(route["lane"]), host, int(route["timeout_seconds"])
-        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-ended:{row}")))
-        if result.status not in ("accepted", "duplicate"):
-            sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: append {result.status}: {result.message}\n"
-            )
-
-    return append
+    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended with no re-send: unfinished a second
+    time, or an analysis line that ended on its first TERMINAL."""
+    return _status_appender(
+        config, environ, now, ended_status_row, "queue-ended", "ended"
+    )
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
     document = cast(dict[str, Any], yaml.safe_load(CONTRACT.read_text()))
-    values = {"registry_root": registry_root, "home": str(Path.home())}
+    values: dict[str, str] = {"registry_root": registry_root, "home": str(Path.home())}
 
     def filled(value: object) -> object:
         if isinstance(value, str):
@@ -185,7 +187,15 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
             return {key: filled(item) for key, item in value.items()}
         return value
 
-    return cast(dict[str, Any], filled(document["lane_queue"]))
+    loaded = cast(dict[str, Any], filled(document["lane_queue"]))
+    # The step environment of the scheduled steps: the append command's fallback for a verb run over ssh.
+    # A placeholder this verb does not fill (the schedule's own) reads empty: only the append command is used.
+    unfilled = defaultdict(str, values)
+    loaded["step_environment"] = {
+        key: str(text).format_map(unfilled)
+        for key, text in document["lab_fill_temporal"]["step_environment"].items()
+    }
+    return loaded
 
 
 #: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
@@ -197,6 +207,8 @@ _UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open"})
 _LANE_ERROR_TEXT = "ended status=lane-error"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
 _NOTE_LIMIT = 1200
+#: The layout of a kept hour; a hour kept in another layout is read again.
+_DIGEST_SHAPE = 3
 
 
 class ModelLaneRows(NamedTuple):
@@ -212,6 +224,8 @@ class ModelLaneRows(NamedTuple):
     #: TERMINAL row gives the re-sent brief.
     why: Mapping[str, str] = {}
     notes: Mapping[str, Mapping[str, str]] = {}
+    #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
+    no_host: Mapping[str, str] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -236,7 +250,7 @@ def _rows_between(
     """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
     query = {
         "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL"],
+        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
         "since": _stamp(since),
         "until": _stamp(until),
         "limit": int(config["row_limit"]),
@@ -263,31 +277,154 @@ def _rows_between(
         raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
 
 
+class ProtocolWindowCache(Protocol):
+    """The fill's shared store, where a read hour's digest is kept for the next plan, on whichever host it runs."""
+
+    def document(self, item: str) -> str | None: ...
+
+    def put_document(self, item: str, text: str) -> None: ...
+
+
+def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
+    """What the plan keeps of one window: each CLAIM's lane, stamp and remote flag, each TERMINAL's lane, stamp, the
+    reason its line is reopened (empty when it is not) and the note the re-sent brief takes from it."""
+    return {
+        "marker": marker,
+        "shape": _DIGEST_SHAPE,
+        "claims": [
+            [str(r["row_lane"]), _stamp_of(r), marker in str(r["raw_row"])]
+            for r in rows
+            if r["row_type"] == "CLAIM"
+        ],
+        "terminals": [
+            [
+                str(r["row_lane"]),
+                _stamp_of(r),
+                _end_why(r),
+                dict(_end_note(r)) if _crashed(r) else {},
+            ]
+            for r in rows
+            if r["row_type"] == "TERMINAL"
+        ],
+        "no_host": [
+            [str(r["row_lane"]), _stamp_of(r), reason]
+            for r in rows
+            if r["row_type"] == "STATUS"
+            for cells in [_cells(r)]
+            for reason in [cells.get("reason", "")]
+            if cells.get("status") == "no-host" and reason
+        ],
+    }
+
+
+def _stamp_of(row: Mapping[str, Any]) -> str:
+    return str(
+        row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0]
+    ).strip()
+
+
+def _window_key(start: datetime) -> str:
+    """The cache key of the hour; it starts with ``@``, which no lane name does."""
+    return f"@lane-rows/{_stamp(start)}"
+
+
+def _cached_digest(
+    cache: ProtocolWindowCache | None, start: datetime, marker: str
+) -> dict[str, Any] | None:
+    if cache is None:
+        return None
+    try:
+        text = cache.document(_window_key(start))
+        found = None if text is None else json.loads(text)
+    except (ValueError, RuntimeError):
+        return None
+    if not isinstance(found, dict) or (
+        found.get("marker") != marker or found.get("shape") != _DIGEST_SHAPE
+    ):
+        return None
+    return cast(dict[str, Any], found)
+
+
 def lane_rows(
     config: Mapping[str, Any],
     since: datetime,
     until: datetime,
     environ: Mapping[str, str],
+    cache: ProtocolWindowCache | None = None,
 ) -> ModelLaneRows:
-    """The lanes that claimed and the remote lanes still running between the two, read over the bus window by window."""
+    """The lanes that claimed and the remote lanes still running between the two, read over the bus window by window.
+
+    The windows are the clock's own ``window_seconds`` slots, so the same slot is the same read on every run (the first reaches back to the start of
+    the slot ``since`` falls in, never short of it). A slot that ended more than
+    ``seal_seconds`` ago is read once and its digest kept in ``cache``; the next plan reads the open slots only. A slot
+    that was read when another was refused stays kept, so the retry reads the one that failed.
+    """
     command = shlex.split(environ.get(str(config["command_env"]), ""))
     if not command:
         raise LaneQueueInputError(f"lane-rows: {config['command_env']} is not set")
     argv = [*command, *map(str, config["command_args"])]
-    step = timedelta(seconds=int(config["window_seconds"]))
-    starts = [since]
-    while starts[-1] + step < until:
-        starts.append(starts[-1] + step)
-    with ThreadPoolExecutor(len(starts)) as pool:
-        windows = pool.map(
-            lambda start: _rows_between(config, argv, start, min(start + step, until)),
-            starts,
-        )
-        rows = [row for window in windows for row in window]
     marker = str(config["remote_lane_cell"])
+    step = int(config["window_seconds"])
+    seal = timedelta(seconds=int(config["seal_seconds"]))
+    first = int(since.timestamp()) // step * step
+    starts = [
+        datetime.fromtimestamp(at, UTC)
+        for at in range(first, int(until.timestamp()), step)
+    ]
+
+    def sealed(start: datetime) -> bool:
+        return start + timedelta(seconds=step) <= until - seal
+
+    digests: dict[datetime, dict[str, Any]] = {}
+    unread: list[datetime] = []
+    for start in starts:
+        found = _cached_digest(cache, start, marker) if sealed(start) else None
+        if found is None:
+            unread.append(start)
+        else:
+            digests[start] = found
+
+    def read(start: datetime) -> dict[str, Any] | LaneQueueInputError:
+        end = min(start + timedelta(seconds=step), until)
+        try:
+            return _digest(_rows_between(config, argv, start, end), marker)
+        except LaneQueueInputError as exc:
+            return exc
+
+    refused: LaneQueueInputError | None = None
+    with ThreadPoolExecutor(
+        max(1, min(len(unread), int(config["max_parallel_reads"])))
+    ) as pool:
+        pending = {pool.submit(read, start): start for start in unread}
+        # Each slot is kept the moment it is read: a plan the start deadline ends mid-lookback leaves the slots it read, so
+        # the next run is warmer instead of cold again.
+        for done in as_completed(pending):
+            start, answer = pending[done], done.result()
+            if isinstance(answer, LaneQueueInputError):
+                refused = refused or answer
+                continue
+            digests[start] = answer
+            if cache is not None and sealed(start):
+                try:
+                    cache.put_document(_window_key(start), json.dumps(answer))
+                except RuntimeError as exc:
+                    sys.stderr.write(
+                        f"lane-rows: hour {_stamp(start)} not kept: {exc}\n"
+                    )
+    if refused is not None:
+        raise refused
     alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))
-    claims = [row for row in rows if row["row_type"] == "CLAIM"]
-    terminals = [row for row in rows if row["row_type"] == "TERMINAL"]
+
+    claims = [
+        {"row_lane": lane, "row_timestamp": stamp, "raw_row": marker if remote else ""}
+        for start in starts
+        for lane, stamp, remote in digests[start]["claims"]
+    ]
+    terminals = [
+        {"row_lane": lane, "row_timestamp": stamp, "why": why, "note": note}
+        for start in starts
+        for lane, stamp, why, note in digests[start]["terminals"]
+    ]
     ended = {str(row["row_lane"]) for row in terminals}
     claim_at = _newest(claims)
     terminal_at = _newest(terminals)
@@ -296,36 +433,39 @@ def lane_rows(
         for row in sorted(terminals, key=_row_time)
         for lane in [str(row["row_lane"])]
     }
+    no_host = {
+        lane: reason
+        for stamp, lane, reason in sorted(
+            (stamp, lane, reason)
+            for start in starts
+            for lane, stamp, reason in digests[start]["no_host"]
+        )
+    }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     remote = {
         str(row["row_lane"])
         for row in claims
-        if marker in str(row["raw_row"]) and _may_run(row, alive_since)
+        if row["raw_row"] and _may_run(row, alive_since)
     }
     return ModelLaneRows(
         claimed=claimed,
         running=frozenset(remote - ended),
         claim_at=claim_at,
         terminal_at=terminal_at,
-        crashed=frozenset(
-            lane for lane, row in newest_terminal.items() if _crashed(row)
-        ),
-        why={
-            lane: _end_why(row)
-            for lane, row in newest_terminal.items()
-            if _crashed(row)
-        },
+        crashed=frozenset(lane for lane, row in newest_terminal.items() if row["why"]),
+        why={lane: row["why"] for lane, row in newest_terminal.items() if row["why"]},
         notes={
-            lane: _end_note(row)
-            for lane, row in newest_terminal.items()
-            if _crashed(row)
+            lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
+        no_host=no_host,
     )
 
 
 def _row_time(row: Mapping[str, Any]) -> datetime:
     """A row's stamp; one that cannot be read sorts first and so is never the newest."""
-    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    stamp = str(
+        row.get("row_timestamp") or str(row.get("raw_row", "")).split(" | ", 1)[0]
+    )
     try:
         return datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=UTC
@@ -389,7 +529,9 @@ def _end_note(row: Mapping[str, Any]) -> Mapping[str, str]:
 
 def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
     """Whether a CLAIM is young enough for its lane to be running; a row whose stamp cannot be read counts as running."""
-    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    stamp = str(
+        row.get("row_timestamp") or str(row.get("raw_row", "")).split(" | ", 1)[0]
+    )
     try:
         claimed_at = datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ")
     except ValueError:
@@ -528,7 +670,7 @@ def _answer(
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
-        lanes = lane_rows(config["lane_rows"], since, until, env)
+        lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         return plan_tick(
             queue,
             placer=placer,
@@ -542,6 +684,7 @@ def _answer(
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
             on_refused=refusal_appender(config, env, now),
+            no_host=lanes.no_host,
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
@@ -590,6 +733,10 @@ def _answer(
                 "read": len(lines),
                 "added": added,
                 "stored": stored,
+                "stored_names": [
+                    lane for lane in lines if queue.document(lane) is not None
+                ],
+                "refused_names": [each.lane for each in refused],
                 "refused": [each.model_dump() for each in refused],
             }
         )

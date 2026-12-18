@@ -13,7 +13,7 @@ row goes to ``HandlerLanePrOpen``. Each row is answered once: an ACK (opened, al
 FRICTION row (the opener refused or failed, with its output, so a PR-DUPLICATE-REFUSED names the overlapping
 PRs once). A row already answered by this tick's lane is not answered again.
 
-``--probe`` loads the settings and prints ``PROBE ok``: it reads no row and writes nothing.
+``--probe`` makes the same rows read and prints ``PROBE ok`` only when it answers (exit 1 when it is unreadable); it writes nothing.
 ``--omni-home`` and ``--state-dir`` are the installer's tick arguments. Exit codes: 0 the pass ran,
 1 a read or an append failed, 3 a deployment fact (the host name or the bus append command) is missing.
 """
@@ -52,7 +52,10 @@ TICK_LANE = "lane-pr-open-tick"
 WINDOW_HOURS = 48
 #: The ticket that owns the tick; a FRICTION row names an existing ticket and a cost.
 OWNER_TICKET = "OMN-27013"
+#: The append identity of this host; never the name the rows read is made under.
 LEDGER_READER_ENV = "ONEX_LEDGER_HOST_NAME"
+#: The reader the work ledger reader node's overlay names in ``moved_readers`` for this tick.
+LEDGER_READER = "lane-pr-open"
 BUS_APPEND_COMMAND_ENV = "ONEX_LEDGER_BUS_APPEND_COMMAND"
 _SEPARATOR = " | "
 _ANSWERED = (EnumLanePrOpenOutcome.OPENED, EnumLanePrOpenOutcome.ALREADY_OPEN)
@@ -268,19 +271,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     environ = dict(process_environment())
     host = environ.get(LEDGER_READER_ENV, "").strip()
-    if args.probe:
-        sys.stdout.write("PROBE ok\n")
-        return 0
-    if not host or not environ.get(BUS_APPEND_COMMAND_ENV, "").strip():
+    if not args.probe and (
+        not host or not environ.get(BUS_APPEND_COMMAND_ENV, "").strip()
+    ):
         sys.stderr.write(
             f"{LEDGER_READER_ENV} and {BUS_APPEND_COMMAND_ENV} must be set\n"
         )
         return 3
     try:
-        rows = read_ledger_rows_via_node(host, WINDOW_HOURS)
+        rows = read_ledger_rows_via_node(LEDGER_READER, WINDOW_HOURS)
     except LedgerRowsUnreadableError as exc:
         sys.stderr.write(f"ledger rows unreadable: {exc}\n")
         return 1
+    if args.probe:
+        sys.stdout.write("PROBE ok\n")
+        return 0
     handler = HandlerLanePrOpen(ModelONEXContainer())
 
     def append(row: str) -> str:

@@ -436,25 +436,25 @@ class HandlerCanonicalCloneDirtyConvergeEffect:
         return False
 
     def _open_claims(self) -> dict[str, str]:
-        """Every lane's open CLAIM row in the ledger reader node's window, read once per tick."""
+        """Each open lane's CLAIM row, read once per tick: the open-claims point query names the lanes, one read takes theirs."""
         if self._claims is None:
             reader = self._ledger_reader or SubprocessLedgerRowsReader(self._env)
-            lines = reader.rows(
+            hours = CLAIMS_WINDOW_HOURS
+            opened = reader.open_claims(reader=CLAIMS_READER, window_hours=hours)
+            lanes = re.findall(r"^OPEN-CLAIM lane=(\S+)", "\n".join(opened), re.M)
+            rows = lanes and reader.rows(
                 reader=CLAIMS_READER,
-                window_hours=CLAIMS_WINDOW_HOURS,
+                window_hours=hours,
                 kinds=("CLAIM", "TERMINAL"),
+                lanes=lanes,
             )
-            claims: dict[str, str] = {}
-            for line in sorted(lines, key=lambda row: row[:20]):
-                parts = [p.strip() for p in line.split(" | ", 3)]
-                if len(parts) < 3 or not parts[2].startswith("lane="):
-                    continue
-                lane = parts[2][5:]
-                if parts[1] == "CLAIM":
-                    claims[lane] = line
-                elif parts[1] == "TERMINAL":
-                    claims.pop(lane, None)
-            self._claims = claims
+            claims = self._claims = {}
+            for line in sorted(rows, key=lambda row: row[:20]):
+                row = re.match(r"[^|]*\| (CLAIM|TERMINAL) \| lane=(\S+)", line)
+                if row and row[1] == "CLAIM":
+                    claims[row[2]] = line
+                elif row:
+                    claims.pop(row[2], None)
         return self._claims
 
     def _open_claim_naming(self, clone: Path) -> str:

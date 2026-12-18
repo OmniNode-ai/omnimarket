@@ -30,6 +30,32 @@ class EnumAlarmFailure(StrEnum):
     APPEND_FAILED = "append_failed"
 
 
+class EnumAlarmCause(StrEnum):
+    """Bounded class of why a read failed, chosen from the exception type and never its text."""
+
+    TIMED_OUT = "timeout"
+    GATEWAY_REFUSED = "gateway-refused"
+    PAYLOAD_INVALID = "payload-invalid"
+    TRANSPORT = "transport"
+    OTHER = "other"
+
+
+def classify_cause(exc: BaseException) -> EnumAlarmCause:
+    """The cause class of an exception, by type only: its text can carry a secret or an address."""
+    # TimeoutError is an OSError, so it is tested first.
+    if isinstance(exc, TimeoutError):
+        return EnumAlarmCause.TIMED_OUT
+    # The ports raise RuntimeError when the SCM gateway refuses or answers another request.
+    if isinstance(exc, RuntimeError):
+        return EnumAlarmCause.GATEWAY_REFUSED
+    # A pydantic ValidationError is a ValueError.
+    if isinstance(exc, ValueError):
+        return EnumAlarmCause.PAYLOAD_INVALID
+    if isinstance(exc, OSError):
+        return EnumAlarmCause.TRANSPORT
+    return EnumAlarmCause.OTHER
+
+
 class ModelAlarmRepository(_Frozen):
     """One default branch the alarm reads, with the owner the repository map declares.
 
@@ -85,6 +111,7 @@ class ModelAlarmFailure(_Frozen):
     detail: str
     repo: Repository | None = None
     branch: Branch | None = None
+    cause: EnumAlarmCause = EnumAlarmCause.OTHER
 
 
 class ModelAlarmInventory(_Frozen):
@@ -109,6 +136,7 @@ class ModelUnreadableAlarm(_Frozen):
     repo: Repository
     branch: Branch
     failure: EnumAlarmFailure
+    cause: EnumAlarmCause = EnumAlarmCause.OTHER
     first_seen_at: Annotated[datetime, AwareDatetime]
     owner: Owner
     owner_source: Literal["declared", "parent"]

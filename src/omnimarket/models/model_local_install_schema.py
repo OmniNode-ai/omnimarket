@@ -574,7 +574,10 @@ LOCAL_RUN_STORE_STEPS: tuple[
 
 # OMN-25863: the version of the per-run savings rule, handler_run_savings.modelled_run_savings_columns. Change it
 # whenever that function changes what it computes; every local store then recomputes its stored savings once.
-RUN_SAVINGS_RULE_VERSION = "2026-11-19: priced by the model that ran (model_name, then delegated_to), spend from a named price only"
+RUN_SAVINGS_RULE_VERSION = (
+    "2026-12-17: priced by the model that ran (model_name, then delegated_to), spend from a named price only;"
+    " a free model or free_local route with a cost of 0 or none and tokens recorded is spend 0 (OMN-27474)"
+)
 
 
 _RUN_SAVINGS_RULE_STEP_PREFIX = "omn25863_run_savings_rule_"

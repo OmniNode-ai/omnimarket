@@ -17,6 +17,9 @@ class ModelTicketFact(BaseModel):
     state: str = "Backlog"
     collaborator: bool = False
     umbrella: bool = False
+    repo: str = ""
+    fix_site: str = ""
+    criteria: list[str] = Field(default_factory=list)
 
 
 class ModelUnreadSource(BaseModel):
@@ -53,29 +56,54 @@ class ModelExceptionClass(BaseModel):
     has_mechanize_lane: bool = False
 
 
+class ModelTrackerRow(BaseModel):
+    """One row of the orchestrator's work tracker (label STALLED, DROPPED or other text)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    row_id: str
+    label: str
+    ticket: ModelTicketFact
+    has_open_pr: bool = False
+    mac_only: bool = False
+    # The pull request cell holds only merged or closed pull requests.
+    prs_terminal: bool = False
+    area: str = ""
+    next_step: str = ""
+
+
 class ModelQueueBackfillRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     unread_sources: list[ModelUnreadSource] = Field(default_factory=list)
     readiness_reds: list[ModelReadinessRed] = Field(default_factory=list)
+    tracker_rows: list[ModelTrackerRow] = Field(default_factory=list)
     sprint_tickets: list[ModelTicketFact] = Field(default_factory=list)
     rulings: list[ModelRulingFact] = Field(default_factory=list)
     exception_classes: list[ModelExceptionClass] = Field(default_factory=list)
     live_claim_tickets: list[str] = Field(default_factory=list)
     queued_tickets: list[str] = Field(default_factory=list)
+    read_at: str = ""
 
 
 class ModelQueueLine(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     lane: str
-    source: Literal["readiness", "sprint", "ruling", "exception"]
+    source: Literal["readiness", "tracker", "sprint", "ruling", "exception"]
     ticket: str
     text: str
+    repo: str = "-"
+    # The brief cell lines; empty means the text alone. Joined by backslash and n in the file.
+    brief: list[str] = Field(default_factory=list)
 
     @property
     def tsv(self) -> str:
-        return "\t".join((self.lane, self.source, self.ticket, self.text))
+        """The queue file's 7 columns: name, ticket, repo, lab, pr, brief, model."""
+        brief = "\\n".join(self.brief or [self.text])
+        return "\t".join(
+            (self.lane, self.ticket, self.repo or "-", "lab", "-", brief, "sonnet")
+        )
 
 
 class ModelSkipped(BaseModel):
@@ -83,6 +111,7 @@ class ModelSkipped(BaseModel):
 
     ticket: str
     reason: str
+    row_id: str = ""
 
 
 class ModelQueueBackfillResult(BaseModel):
@@ -91,4 +120,6 @@ class ModelQueueBackfillResult(BaseModel):
     lines: list[ModelQueueLine]
     skipped: list[ModelSkipped]
     unread_lines: list[str]
+    # NEEDS-CHILD-TICKET and CLOSE-ROW lines, printed once per row per run.
+    printed_lines: list[str] = Field(default_factory=list)
     queue_empty_line: str | None

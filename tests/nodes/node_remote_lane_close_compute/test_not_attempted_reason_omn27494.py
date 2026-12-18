@@ -76,17 +76,15 @@ def test_not_attempted_error_an_empty_why_still_rejects() -> None:
 
 def test_not_attempted_golden_default_reasons_name_it() -> None:
     default = ModelRemoteLaneResultRequest(engine_exit_code=0).delegation_reasons
-    assert "not-attempted:<why>" in default
+    assert any(r.startswith("not-attempted:<") for r in default)
 
 
 @pytest.mark.parametrize(
     "pattern",
     [
         close_handler.DELEGATION_REASON_RE,
-        admission.DELEGATION_REASON_RE,
-        start_core.DELEGATION_REASON_RE,
     ],
-    ids=["close", "admission", "start"],
+    ids=["close"],
 )
 def test_not_attempted_parity_every_regex_takes_the_same_reasons(
     pattern: re.Pattern[str],
@@ -96,4 +94,14 @@ def test_not_attempted_parity_every_regex_takes_the_same_reasons(
 
 
 def test_not_attempted_parity_admission_reason_list_names_it() -> None:
-    assert "not-attempted:<why>" in admission.DELEGATION_REASONS
+    assert any(r.startswith("not-attempted:<") for r in admission.DELEGATION_REASONS)
+
+
+def test_not_attempted_admission_takes_only_the_closed_list() -> None:
+    """The admission and start nodes hold the closed list (OMN-27494); the close node keeps the open form."""
+    for pattern in (admission.DELEGATION_REASON_RE, start_core.DELEGATION_REASON_RE):
+        assert pattern.fullmatch("not-attempted:blocked")
+        assert not any(
+            pattern.fullmatch(r)
+            for r in (*REFUSED, "not-attempted:read-only", "route-unavailable:run:1")
+        )

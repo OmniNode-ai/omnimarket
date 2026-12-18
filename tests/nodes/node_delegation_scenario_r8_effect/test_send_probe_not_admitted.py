@@ -134,3 +134,82 @@ def test_not_admitted_wait_covers_the_declared_probe_minimum_interval() -> None:
         "probe_admission"
     ]["min_interval_seconds"]
     assert SETTINGS.probe_retry_wait_seconds >= declared
+
+
+# -- an organic flight is a retry, not a reading (OMN-27757) ---------------------------------------------------------------
+
+IN_FLIGHT = (
+    "probe_not_admitted: reason=organic_work_in_flight; a probe request "
+    "runs once per check per minimum interval and never ahead of lane work, so no "
+    "rung was run"
+)
+UNITS_CONTRACT = (
+    Path(adapter_r8_lane.__file__).resolve().parents[2]
+    / "node_host_installer_registry_units"
+    / "contract.yaml"
+)
+READINESS_WAIT_SECONDS = (
+    850  # the unit's wait for the dev host's /ready, before the scenario starts
+)
+
+
+def test_golden_organic_flight_is_sent_again_until_the_flight_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lane, sleeps, runs = _lane(
+        monkeypatch,
+        [_failed(IN_FLIGHT), _failed(IN_FLIGHT), _failed(IN_FLIGHT), _success()],
+    )
+    assert lane.send(_request()) == "run-2"
+    assert sleeps == [SETTINGS.probe_organic_flight_poll_seconds] * 3
+    assert len(runs) == 4
+
+
+def test_error_chain_a_flight_that_outlasts_the_budget_is_named_after_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    polls = int(
+        SETTINGS.probe_organic_flight_wait_seconds
+        // SETTINGS.probe_organic_flight_poll_seconds
+    )
+    lane, sleeps, runs = _lane(monkeypatch, [_failed(IN_FLIGHT)] * (polls + 2))
+    with pytest.raises(LaneReadError) as raised:
+        lane.send(_request())
+    assert "organic_work_in_flight" in str(raised.value)
+    assert sum(sleeps) == SETTINGS.probe_organic_flight_wait_seconds
+    assert len(runs) == polls + 1
+
+
+def test_the_flight_wait_does_not_spend_the_minimum_interval_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lane, sleeps, runs = _lane(
+        monkeypatch, [_failed(IN_FLIGHT), _failed(NOT_ADMITTED), _success()]
+    )
+    assert lane.send(_request()) == "run-2"
+    assert sleeps == [
+        SETTINGS.probe_organic_flight_poll_seconds,
+        SETTINGS.probe_retry_wait_seconds,
+    ]
+    assert len(runs) == 3
+
+
+def test_the_waits_fit_inside_the_unit_run_timeout() -> None:
+    """The unit kills a run at run_timeout_s: the readiness wait, both send waits and the run's own two waits must fit."""
+    run_timeout = yaml.safe_load(UNITS_CONTRACT.read_text(encoding="utf-8"))["units"][
+        "scenario-r8-systemd"
+    ]["schedule"]["run_timeout_s"]
+    inputs = yaml.safe_load(
+        (
+            Path(adapter_r8_lane.__file__).resolve().parents[1]
+            / "inputs"
+            / "r8_run.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    worst = (
+        READINESS_WAIT_SECONDS
+        + SETTINGS.probe_organic_flight_wait_seconds
+        + SETTINGS.probe_retry_wait_seconds
+        + 2 * inputs["wait_timeout_seconds"]
+    )
+    assert worst <= run_timeout

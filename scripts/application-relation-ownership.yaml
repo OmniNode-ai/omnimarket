@@ -1321,6 +1321,16 @@ db_io:
       migration: docker/migrations/forward/118_create_work_state_panel_state.sql
       access: read_write
       role: work_state_panel_reducer_state
+    # OMN-26677: the agent message projection table. omnibase_infra vendors
+    # migrations 0000 and 0001 before this repository ships the node, and its
+    # application SQL gate needs one typed owner for the table 0000 creates and
+    # 0001 grants to the tenant projection writer.
+    - name: agent_messages
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+      access: read_write
+      role: agent_message_projection_table
 
 database_objects:
   # OMN-23888: the trigger helper migration 114 creates for code_eval_trial_state.
@@ -1395,6 +1405,15 @@ database_objects:
     owner_declaration: service:omnimarket_projection_migration_runner
     writers: []
   - name: merge_state_transitions_projection_cursor_seq
+    kind: sequence
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    writers: []
+  # OMN-26677: the sequence behind agent_messages.projection_cursor, which
+  # migration 0001 grants by its static name.
+  - name: agent_messages_projection_cursor_seq
     kind: sequence
     database_ref: application
     schema: public
@@ -2130,3 +2149,18 @@ relation_evidence:
       tenant read view over savings_estimates and delegation_events that exposes
       daily delegation-savings series rows and preserves tier-mix semantics while
       deriving provenance from persisted served-token evidence.
+  - name: agent_message_board
+    kind: view
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    producer: src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+    readers: []
+    writers: []
+    authoritative_sources:
+      - src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql
+    classification_evidence: >-
+      read view over agent_messages that hides a message its own sender retracted
+      and counts distinct upvoters, so the floor page lists the messages the
+      topic carried (OMN-26677). Vendored into omnibase_infra with the same change.

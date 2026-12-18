@@ -17,7 +17,9 @@ its reason, and a held line is stored but not placeable until ``activate``.
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -66,7 +68,7 @@ class HandlerFloorFillWorkQueue:
     ) -> None:
         self._store = store
         self._now = now
-        self._ttl = timedelta(seconds=lease_ttl_seconds)
+        self._ttl_seconds = lease_ttl_seconds
 
     def _index(self) -> tuple[list[str], int]:
         read = self._store.load(INDEX_KEY)
@@ -111,16 +113,20 @@ class HandlerFloorFillWorkQueue:
 
     def counts(self) -> dict[str, int]:
         """How many keys are in each state."""
-        out: dict[str, int] = {}
-        for row in self.rows().values():
-            state = str(row.get("state", STATE_QUEUED))
-            out[state] = out.get(state, 0) + 1
-        return out
+        rows = self.rows().values()
+        return dict(Counter(str(r.get("state", STATE_QUEUED)) for r in rows))
 
-    def pending(self) -> tuple[str, ...]:
-        """The queued keys that are neither placed, refused nor held, in queue order."""
+    def pending(
+        self, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> tuple[str, ...]:
+        """The queued keys that are neither placed, refused nor held, in queue order.
+
+        ``rows`` is a reading the caller already took with ``rows()``: the live store answers one key at a time, so a
+        caller that asks several questions of one moment reads once.
+        """
+        read = self.rows() if rows is None else rows
         return tuple(
-            item for item, row in self.rows().items() if row.get("state") not in _CLOSED
+            item for item, row in read.items() if row.get("state") not in _CLOSED
         )
 
     def document(self, item: str) -> str | None:
@@ -186,16 +192,17 @@ class HandlerFloorFillWorkQueue:
     def activate(self, items: Iterable[str] | None = None) -> int:
         """Make held keys placeable, all of them when ``items`` is None; a key named here is also taken back from refused.
 
-        Answers how many changed."""
+        A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh. Answers how many changed."""
         wanted = None if items is None else set(items)
         closed = {STATE_HELD} if wanted is None else {STATE_HELD, STATE_REFUSED}
         changed = 0
-        for item in self.rows():
-            if wanted is not None and item not in wanted:
-                continue
+        for item in self.rows() if wanted is None else wanted:
             row, version = self._lease_row(item)
-            if row is not None and row.get("state") in closed:
-                changed += self._write(item, version, {"state": STATE_RELEASED})
+            row = row or {}
+            if row.get("state") in closed:
+                same = row.get("document") == self._digest(item)
+                kept = _carried(row) if same and "document" in row else {}
+                changed += self._write(item, version, {**kept, "state": STATE_RELEASED})
         return changed
 
     def lease(self, item: str, placer: str) -> bool:
@@ -219,12 +226,15 @@ class HandlerFloorFillWorkQueue:
             },
         )
 
-    def held_by(self, placer: str) -> tuple[str, ...]:
-        """The keys ``placer`` holds a live lease on, in queue order (what a repeated step resumes)."""
+    def held_by(
+        self, placer: str, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> tuple[str, ...]:
+        """The keys ``placer`` holds a live lease on, in queue order (what a repeated step resumes); ``rows`` as in ``pending``."""
         now = self._now()
+        read = self.rows() if rows is None else rows
         return tuple(
             item
-            for item, row in self.rows().items()
+            for item, row in read.items()
             if row.get("state") == STATE_LEASED
             and row.get("holder") == placer
             and datetime.fromisoformat(str(row["expires_at"])) > now
@@ -253,19 +263,12 @@ class HandlerFloorFillWorkQueue:
         """Mark ``item`` placed; only the current holder may, so a placer that lost its lease cannot.
 
         ``reason`` says why a line is done without a placement; it is kept on the row."""
-        row, version = self._mine(item, placer)
-        if row is None:
-            return False
-        return self._write(
+        return self._close(
             item,
-            version,
-            {
-                **_carried(row),
-                "holder": placer,
-                "state": STATE_DONE,
-                "placed_at": self._now().astimezone(UTC).isoformat(),
-                **({"reason": reason} if reason else {}),
-            },
+            placer,
+            STATE_DONE,
+            placed_at=self._now().astimezone(UTC).isoformat(),
+            **({"reason": reason} if reason else {}),
         )
 
     def release(
@@ -297,18 +300,8 @@ class HandlerFloorFillWorkQueue:
 
     def refuse(self, item: str, placer: str, reason: str) -> bool:
         """End ``item`` unplaced, with its reason; it is never leased again."""
-        row, version = self._mine(item, placer)
-        if row is None:
-            return False
-        return self._write(
-            item,
-            version,
-            {
-                **_carried(row),
-                "holder": placer,
-                "state": STATE_REFUSED,
-                "reason": reason,
-            },
+        return self._close(
+            item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
         )
 
     def reopen(self, item: str, reason: str) -> bool:
@@ -327,8 +320,25 @@ class HandlerFloorFillWorkQueue:
             },
         )
 
+    def _close(self, item: str, placer: str, state: str, **extra: str | None) -> bool:
+        row, version = self._mine(item, placer)
+        if row is None:
+            return False
+        return self._write(
+            item,
+            version,
+            {**_carried(row), "holder": placer, "state": state, **extra},
+        )
+
     def _lapses_at(self) -> str:
-        return (self._now() + self._ttl).astimezone(UTC).isoformat()
+        return (
+            (self._now() + timedelta(seconds=self._ttl_seconds))
+            .astimezone(UTC)
+            .isoformat()
+        )
+
+    def _digest(self, item: str) -> str:
+        return hashlib.sha256((self.document(item) or "").encode()).hexdigest()
 
     def _mine(self, item: str, placer: str) -> tuple[dict[str, Any] | None, int]:
         """The row and its version while ``placer`` holds it, else None."""

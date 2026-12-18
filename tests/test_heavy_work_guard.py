@@ -156,6 +156,36 @@ class TestRefusalText:
         assert _RETIRED_FLAG not in reason
 
 
+class TestRefusalDefaultTransport:
+    """The printed lab line uses the lab-run default transport (fetch first, push on need)."""
+
+    @pytest.mark.parametrize("has_remote_ref", [True, False])
+    def test_refusal_has_no_transport_flag(
+        self, tmp_path: Path, has_remote_ref: bool
+    ) -> None:
+        repo = tmp_path / "repo"
+        _init_clone(repo, "https://github.com/Org/repo.git")
+        if has_remote_ref:
+            _git(["update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo)
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "uv run pytest tests/a.py tests/b.py"},
+            "cwd": str(repo),
+        }
+        code, reason = guard.decide(
+            payload,
+            load1=99.0,
+            cores=24,
+            bar=0.75,
+            environ={},
+            install_path="/fake/install",
+        )
+        assert code == 2
+        assert "onex_lab_run.py" in reason
+        assert "--transport" not in reason
+        assert (f"{_PUSH_HINT} origin" in reason) is (not has_remote_ref)
+
+
 # ---------------------------------------------------------------------------
 # 3. cd-awareness
 # ---------------------------------------------------------------------------

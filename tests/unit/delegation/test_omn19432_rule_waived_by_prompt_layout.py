@@ -154,7 +154,10 @@ def test_the_resolution_records_which_rules_the_prompt_waived() -> None:
     waived = resolve_task_class_dod_resolution("reasoning", _ONE_LINE_PER_ITEM)
     assert waived.waived_rules == ("step_by_step_explanation",)
     open_question = resolve_task_class_dod_resolution("reasoning", _OPEN_QUESTION)
-    assert open_question.waived_rules == ()
+    # OMN-26044: an open question drafts no document and asks for no decision,
+    # so operator_voice is waived by its own trigger; the layout waives nothing.
+    assert "step_by_step_explanation" not in open_question.waived_rules
+    assert set(open_question.waived_rules) <= {"numbers_grounded", "operator_voice"}
 
 
 def test_no_prompt_resolves_the_class_band_unchanged() -> None:

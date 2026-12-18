@@ -14,6 +14,8 @@ from typing import Any, cast
 
 import pytest
 
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.nodes.node_lane_pr_open_effect import runtime_lane_pr_open_tick as tick
 from omnimarket.nodes.node_lane_pr_open_effect.handlers import HandlerLanePrOpen
 from omnimarket.nodes.node_lane_pr_open_effect.models import ModelLanePrOpenRequest
 from omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick import (
@@ -148,3 +150,36 @@ def test_a_missing_body_file_is_replaced_by_a_generated_one(tmp_path: Path) -> N
     assert Path(opener.bodies[0]).is_file()
     assert len(appended) == 1
     assert " | ACK | " in appended[0]
+
+
+HOST_ENV = {
+    "ONEX_LEDGER_HOST_NAME": "somehost",
+    "ONEX_LEDGER_BUS_APPEND_COMMAND": "x",
+}
+
+
+def test_main_reads_rows_under_the_fixed_reader_name_not_the_host_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    readers: list[str] = []
+
+    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+        readers.append(reader)
+        return ()
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", recording_rows)
+    tick.main(["--state-dir", str(tmp_path)])
+    assert readers == ["lane-pr-open"]
+
+
+def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+
+    def exits_69(reader: str, hours: int) -> tuple[str, ...]:
+        raise LedgerRowsUnreadableError("the rows loader exited 69")
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
+    assert tick.main(["--probe"]) != 0

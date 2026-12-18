@@ -20,7 +20,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -70,6 +70,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     HandlerLabAlarmDeliver,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
+from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 from tests.helpers.fake_ledger_rows import FakeLedgerRows
 
 pytestmark = pytest.mark.unit
@@ -392,7 +393,9 @@ def test_a_clone_an_open_claim_names_is_left_alone(
     (outcome,) = handler.tick()
     assert outcome.status is EnumDirtyConvergeStatus.SKIPPED
     assert "other-lane" in outcome.reason
+    assert ledger.point_calls == [("clone-dirty-converge-claims", 168)]
     assert ledger.calls == [("clone-dirty-converge-claims", 168, ("CLAIM", "TERMINAL"))]
+    assert ledger.lanes_asked == [("other-lane",)]
     assert (
         _git("diff", "--cached", "--name-only", cwd=staged_case.clone) == "a.txt\nb.txt"
     )
@@ -967,6 +970,125 @@ def test_a_bare_flagged_clone_is_left_alone_while_an_image_build_holds_the_lock(
     assert outcome.status is EnumDirtyConvergeStatus.SKIPPED
     assert BUILD_LOCK in outcome.reason
     assert _git("config", "--get", "core.bare", cwd=bare_flagged_case.clone) == "true"
+
+
+# -- the open-CLAIM read never reads the whole window (OMN-24240) --------------------------------
+
+
+class _SlowWholeWindowRows(FakeLedgerRows):
+    """Raises on whole-window reads (no lanes) but delegates lane-scoped reads normally."""
+
+    def rows(
+        self,
+        *,
+        reader: str,
+        window_hours: int,
+        kinds: Sequence[str] = (),
+        lanes: Sequence[str] = (),
+    ) -> tuple[str, ...]:
+        if not lanes:
+            raise LedgerReadError(
+                "reader clone-dirty-converge-claims timed out after 120s"
+            )
+        return super().rows(
+            reader=reader, window_hours=window_hours, kinds=kinds, lanes=lanes
+        )
+
+
+class _LaneReadRaisesRows(FakeLedgerRows):
+    """Raises on lane-scoped reads but delegates whole-window reads normally."""
+
+    def rows(
+        self,
+        *,
+        reader: str,
+        window_hours: int,
+        kinds: Sequence[str] = (),
+        lanes: Sequence[str] = (),
+    ) -> tuple[str, ...]:
+        if lanes:
+            raise LedgerReadError(
+                "reader clone-dirty-converge-claims timed out after 120s"
+            )
+        return super().rows(
+            reader=reader, window_hours=window_hours, kinds=kinds, lanes=lanes
+        )
+
+
+def test_a_bare_flagged_clone_converges_when_the_whole_window_read_times_out(
+    bare_flagged_case: Planted,
+) -> None:
+    ledger = _SlowWholeWindowRows([])
+    handler = bare_flagged_case.handler(
+        ledger, **{AGE_ENV: str(AGE), DETACHED_AGE_ENV: str(DETACHED_AGE)}
+    )
+    _report_bare(handler, bare_flagged_case, 2 * DETACHED_AGE)
+    (outcome,) = handler.tick()
+    assert outcome.status is EnumDirtyConvergeStatus.CONVERGED
+    assert _git("config", "--get", "core.bare", cwd=bare_flagged_case.clone) == "false"
+
+
+def test_bare_skipped_when_an_open_claim_names_it_despite_the_whole_window_timeout(
+    bare_flagged_case: Planted,
+) -> None:
+    ledger = _SlowWholeWindowRows(
+        [
+            "2026-11-03T10:00:00Z | CLAIM | lane=other-lane | ticket=OMN-1 | works in "
+            f"{bare_flagged_case.clone} right now"
+        ]
+    )
+    handler = bare_flagged_case.handler(
+        ledger, **{AGE_ENV: str(AGE), DETACHED_AGE_ENV: str(DETACHED_AGE)}
+    )
+    _report_bare(handler, bare_flagged_case, 2 * DETACHED_AGE)
+    (outcome,) = handler.tick()
+    assert outcome.status is EnumDirtyConvergeStatus.SKIPPED
+    assert "other-lane" in outcome.reason
+
+
+def test_bare_skipped_when_the_open_claims_read_fails(
+    bare_flagged_case: Planted,
+) -> None:
+    ledger = FakeLedgerRows(
+        error="reader clone-dirty-converge-claims exited 3: not-moved"
+    )
+    handler = bare_flagged_case.handler(
+        ledger, **{AGE_ENV: str(AGE), DETACHED_AGE_ENV: str(DETACHED_AGE)}
+    )
+    _report_bare(handler, bare_flagged_case, 2 * DETACHED_AGE)
+    (outcome,) = handler.tick()
+    assert outcome.status is EnumDirtyConvergeStatus.SKIPPED
+    assert "ledger could not be read" in outcome.reason
+
+
+def test_bare_skipped_when_the_lane_read_fails(
+    bare_flagged_case: Planted,
+) -> None:
+    ledger = _LaneReadRaisesRows(
+        [
+            "2026-11-03T10:00:00Z | CLAIM | lane=other-lane | ticket=OMN-1 | works elsewhere"
+        ]
+    )
+    handler = bare_flagged_case.handler(
+        ledger, **{AGE_ENV: str(AGE), DETACHED_AGE_ENV: str(DETACHED_AGE)}
+    )
+    _report_bare(handler, bare_flagged_case, 2 * DETACHED_AGE)
+    (outcome,) = handler.tick()
+    assert outcome.status is EnumDirtyConvergeStatus.SKIPPED
+    assert "ledger could not be read" in outcome.reason
+
+
+def test_a_bare_flagged_clone_with_zero_open_lanes_reads_no_rows(
+    bare_flagged_case: Planted,
+) -> None:
+    ledger = FakeLedgerRows([])
+    handler = bare_flagged_case.handler(
+        ledger, **{AGE_ENV: str(AGE), DETACHED_AGE_ENV: str(DETACHED_AGE)}
+    )
+    _report_bare(handler, bare_flagged_case, 2 * DETACHED_AGE)
+    handler.tick()
+    assert ledger.calls == []
+    assert len(ledger.point_calls) == 1
 
 
 # -- a clone with local work is never converged (OMN-19998) ------------------------------------

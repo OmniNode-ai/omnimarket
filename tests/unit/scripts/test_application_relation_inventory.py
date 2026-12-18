@@ -955,7 +955,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # hand-edit alarm tables = 166.
     # +1 for OMN-26444's savings_priced_models, declared with its CREATE in the same change = 167.
     # +1 for OMN-26623's projection_delegation_quality_weekly view, declared with its CREATE in the same change = 168.
-    assert census["source_declared_tables"] == 168
+    # +1 for OMN-26677's agent_messages, declared before the migration vendored by omnibase_infra = 169.
+    assert census["source_declared_tables"] == 169
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

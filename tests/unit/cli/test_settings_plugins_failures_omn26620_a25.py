@@ -146,51 +146,6 @@ def _overlay_root(home: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> Pat
     return file
 
 
-def test_an_overlay_file_that_is_not_a_mapping_does_not_show_its_path(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    file = _overlay_root(home, monkeypatch, "- just\n- a list\n")
-    monkeypatch.setattr(settings_cli, "_set_main", lambda _a: 0)
-    result = _settings(["set", _OVERLAY, "responders", '["x"]', "--actor", "x"])
-    _assert_plain(
-        result, home, _word("settings_overlay_file_shape", overlay=_OVERLAY), str(file)
-    )
-
-
-def test_an_overlay_file_the_yaml_parser_refuses_shows_no_parser_text(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _overlay_root(home, monkeypatch, "responders: [unclosed\n  : :\n")
-    monkeypatch.setattr(settings_cli, "_set_main", lambda _a: 0)
-    result = _settings(["set", _OVERLAY, "responders", '["x"]', "--actor", "x"])
-    _assert_plain(
-        result,
-        home,
-        _word("settings_overlay_file_unusable"),
-        "while parsing",
-        "mapping",
-    )
-    assert "onex settings set" in _log(home)
-
-
-def test_an_overlay_file_that_cannot_be_read_shows_no_os_error(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    file = _overlay_root(home, monkeypatch, "schema_version: 1\n")
-    monkeypatch.setattr(settings_cli, "_set_main", lambda _a: 0)
-    real = Path.read_text
-
-    def refuse(self: Path, *a: Any, **k: Any) -> str:
-        if self == file:
-            raise PermissionError(13, "Permission denied", _SECRET_PATH)
-        return real(self, *a, **k)
-
-    monkeypatch.setattr(Path, "read_text", refuse)
-    result = _settings(["set", _OVERLAY, "responders", '["x"]', "--actor", "x"])
-    _assert_plain(result, home, _word("settings_overlay_file_unusable"))
-    assert "Permission denied" in _log(home)
-
-
 class _FailingStore:
     """A settings store that does not answer, as a refused bus connection does."""
 

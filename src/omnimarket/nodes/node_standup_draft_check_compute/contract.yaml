@@ -10,7 +10,7 @@ node_version:
   major: 1
   minor: 0
   patch: 0
-description: Deterministic narrative standup draft checks and ordered advisory warnings. Every report opens with the Milestone paragraph (its name and state match the facts, a stated date is the recorded one and not past, no sprint name, no missed goal), groups of work are only the milestone's own work (no group counts more changes than the facts link to the milestone), the M4 sentence quotes the scheduled runs only, and Still blocked is read live.
+description: Deterministic narrative standup draft checks and ordered advisory warnings. Every report opens with the P0 paragraph the people decided (each item named with its live state; no blocker that is not a P0 item, OMN-27788) and then the Milestone paragraph (its name and state match the facts, a stated date is the recorded one and not past, no sprint name, no missed goal), groups of work are only the milestone's own work (no group counts more changes than the facts link to the milestone), the M4 sentence quotes the scheduled runs only, and Still blocked is read live.
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -67,5 +67,9 @@ metadata:
   transport_type: kafka
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.standup-draft-check-requested.v1
+  external_trigger: python -m omnimarket.nodes.node_standup_draft_check_compute --request, one JSON request on stdin, from the standup skill's checker script.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_standup_draft_check_compute
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.standup-draft-checked.v1

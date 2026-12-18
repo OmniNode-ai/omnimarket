@@ -16,6 +16,7 @@ capabilities:
   side_effect_class: filesystem_read_write
 dependencies:
   - "omnibase_core>=0.39.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "work-state", "projection"]

@@ -27,6 +27,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderQuery,
     EnumReaderStatus,
     ModelPointAnswer,
+    ModelPointQuery,
     ModelReaderRequest,
 )
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
@@ -50,8 +51,18 @@ def since_until_request(**fields: object) -> ModelReaderRequest:
     return ModelReaderRequest(reader="rows", query=EnumReaderQuery.ROWS, **fields)
 
 
+class _TailProbedRead(PagedPointRead):
+    """Pages for the read; one fresh answer for the live-tail probe (OMN-23280)."""
+
+    def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+        if query.limit == 1:
+            self.requests.append(query)
+            return ModelPointAnswer(lines=("tail",), matched=1, watermark=WATERMARK)
+        return super().read(query)
+
+
 def one_line_read() -> PagedPointRead:
-    return PagedPointRead(
+    return _TailProbedRead(
         [ModelPointAnswer(lines=("line-1",), matched=1, watermark=WATERMARK)]
     )
 
