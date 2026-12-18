@@ -16,6 +16,10 @@ runtime_dispatch:
   point_command_topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-query-completed.v1
+  # What asks it (OMN-26490): the work ledger reader sends each point and window read to the request topics
+  # above, and the node answers on the completed topic. The bus runtime starts it; no timer does.
+  callers:
+    - path: src/omnimarket/nodes/node_work_ledger_reader_effect/handlers/handler_work_ledger_reader.py
 input_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryRequest
 output_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryResult
 description: >
