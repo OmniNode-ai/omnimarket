@@ -33,6 +33,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.probe_admission import (
     PROBE_NOT_ADMITTED_PREFIX,
     ProbeAdmission,
+    is_probe,
     probe_check_key,
 )
 
@@ -142,3 +143,56 @@ async def test_the_handler_dispatches_one_of_fifty_probes() -> None:
         is EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
         for r in held
     )
+
+
+def _gateway_probe(check_id: str = "C14") -> ModelDelegateSkillRequest:
+    """The request shape gateway_checks._task_payload builds: four keys, no provenance (OMN-27805)."""
+    return ModelDelegateSkillRequest.model_validate(
+        {
+            "prompt": (
+                f"Reply with exactly the word: alive. Automated {check_id} delegation check."
+            ),
+            "task_type": "document",
+            "source": "external-client",
+            "max_tokens": 512,
+            "correlation_id": str(uuid4()),
+        }
+    )
+
+
+def test_gateway_probe_is_probe() -> None:
+    assert _gateway_probe().provenance is None
+    assert is_probe(_gateway_probe())
+    assert is_probe(_gateway_probe("C30"))
+    assert not is_probe(_organic())
+
+
+def test_gateway_probe_single_flight() -> None:
+    admission = ProbeAdmission(min_interval_seconds=300, clock=_Clock())
+    first = admission.admit(_gateway_probe())
+    second = admission.admit(_gateway_probe())
+    assert first.admitted is True
+    assert second.admitted is False
+    assert second.reason == "check_ran_within_minimum_interval"
+
+
+@pytest.mark.asyncio
+async def test_gateway_probe_behind_lane_work() -> None:
+    port = _Port()
+    handler = HandlerDelegateSkill(
+        dispatch_port=port,
+        probe_admission=ProbeAdmission(min_interval_seconds=300, clock=_Clock()),
+    )
+    admission = handler._probe_admission
+    with admission.organic_flight():
+        verdict = admission.admit(_gateway_probe())
+        assert not verdict.admitted
+        assert verdict.reason == "organic_work_in_flight"
+    # the lane request is dispatched; the probe never took its slot
+    await handler.handle(_organic())
+    assert port.calls == 1
+    refused = await handler.handle(_gateway_probe())
+    ran_again = await handler.handle(_gateway_probe())
+    assert port.calls == 2
+    assert isinstance(refused, ModelDelegateSkillFailed)
+    assert (ran_again.error_message or "").startswith(PROBE_NOT_ADMITTED_PREFIX)
