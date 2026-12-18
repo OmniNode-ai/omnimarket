@@ -37,7 +37,7 @@ pytestmark = pytest.mark.unit
 
 def _resolve(
     h, kind="zz-kind-structured", consumer="zz-consumer", length=1000, client=None
-):  # type: ignore[no-untyped-def]
+):
     bind_client(h, client)
     return h.handle(
         ModelRecordSummaryPolicyRequest.model_validate(
@@ -268,43 +268,43 @@ def test_resolver_refuses_the_same_row_injected_past_the_writer_with_zero_calls(
 # Schema validation -----------------------------------------------------------
 def test_zero_or_two_effective_strategies_in_a_cell_are_refused() -> None:
     d = document_dict()
-    d["kinds"][0]["bands"][0]["strategies"][1]["effective"] = True  # type: ignore[index]
+    d["kinds"][0]["bands"][0]["strategies"][1]["effective"] = True
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)
     d = document_dict()
-    d["kinds"][0]["bands"][1]["strategies"][0]["effective"] = False  # type: ignore[index]
+    d["kinds"][0]["bands"][1]["strategies"][0]["effective"] = False
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)
 
 
 def test_none_class_kind_accepts_no_model_strategy_and_no_rung() -> None:
     d = document_dict()
-    d["kinds"][1]["bands"][0]["strategies"][0]["strategy"] = "whole"  # type: ignore[index]
+    d["kinds"][1]["bands"][0]["strategies"][0]["strategy"] = "whole"
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)
     d = document_dict()
-    d["kinds"][1]["rungs"] = [{"backend_id": "zz-lab-x", "timeout_seconds": 5}]  # type: ignore[index]
+    d["kinds"][1]["rungs"] = [{"backend_id": "zz-lab-x", "timeout_seconds": 5}]
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)
 
 
 def test_unknown_class_and_duplicate_kind_are_refused() -> None:
     d = document_dict()
-    d["kinds"][0]["summary_class"] = "summarization"  # type: ignore[index]
+    d["kinds"][0]["summary_class"] = "summarization"
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)
     d = document_dict()
-    d["kinds"].append(d["kinds"][0])  # type: ignore[attr-defined]
+    d["kinds"].append(d["kinds"][0])
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)
 
 
 def test_diff_kind_accepts_only_diffstat() -> None:
     d = document_dict()
-    d["kinds"][1]["name"] = "diff"  # type: ignore[index]
+    d["kinds"][1]["name"] = "diff"
     with pytest.raises(ValidationError):
         ModelRecordSummaryPolicyDocument.model_validate(d)  # mechanical is not diffstat
-    for band in d["kinds"][1]["bands"]:  # type: ignore[index]
+    for band in d["kinds"][1]["bands"]:
         band["strategies"][0]["strategy"] = "diffstat"
     ModelRecordSummaryPolicyDocument.model_validate(d)
 

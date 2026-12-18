@@ -74,7 +74,7 @@ def test_bar_is_fixed_before_any_measurement(name: str) -> None:
     # adequate 40 of 50 is a required bar of 0.8 in the bars file's own shape.
     assert support.bar_body(support.overlay(), name)["required_bar"] == 0.8
     quality_gate = support.contract_class(support.contracts(), name)["quality_gate"]
-    assert quality_gate["required_bar"] == 0.8  # type: ignore[index]
+    assert quality_gate["required_bar"] == 0.8
 
 
 @pytest.mark.parametrize("name", NEW_CLASSES)
@@ -83,9 +83,9 @@ def test_class_is_unmeasured_internal_and_free_text_unreachable(name: str) -> No
     assert entry["lab_rubric"] == {"verdict": "unmeasured"}
     assert entry["gateway_exposure"] == "internal"
     selection = entry["selection"]
-    assert selection["phrases"] == []  # type: ignore[index]
-    assert "short_prompt" not in selection  # type: ignore[operator]
-    assert "min_words" not in selection  # type: ignore[operator]
+    assert selection["phrases"] == []
+    assert "short_prompt" not in selection
+    assert "min_words" not in selection
 
 
 def test_shipped_overlay_check_passes_with_all_three_classes() -> None:
@@ -105,7 +105,7 @@ def test_a_deleted_bar_is_bar_missing(name: str) -> None:
 def test_an_edited_bar_without_its_hash_is_hash_mismatch(name: str) -> None:
     overlay = support.overlay()
     body = support.bar_body(overlay, name)
-    body["required_bar"] = support.other_required_bar(float(body["required_bar"]))  # type: ignore[arg-type]
+    body["required_bar"] = support.other_required_bar(float(body["required_bar"]))
     assert (name, EnumOverlayFindingClass.HASH_MISMATCH) in support.findings(
         support.check(overlay_doc=overlay)
     )
@@ -125,11 +125,11 @@ def _load(path: Path) -> dict[str, object]:
 @pytest.mark.parametrize("name", NEW_CLASSES)
 def test_execution_budget_and_tier_listing_declared(name: str) -> None:
     contract = _load(_CONFIGS / "task_class_contracts.v1.yaml")
-    assert name in contract["execution_budgets"]  # type: ignore[operator]
+    assert name in contract["execution_budgets"]
     tiers = _load(_CONFIGS / "routing_tiers.yaml")["tiers"]
     served = [
         model["backend_id"]
-        for tier in tiers  # type: ignore[union-attr]
+        for tier in tiers
         for model in tier["models"]
         if name in model.get("use_for", ())
     ]

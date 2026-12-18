@@ -21,7 +21,7 @@ from .support import SAFETY, FakeClient, bind_client, document, handler, write
 pytestmark = pytest.mark.unit
 
 
-def _resolve(h, client):  # type: ignore[no-untyped-def]
+def _resolve(h, client):
     bind_client(h, client)
     return h.handle(
         ModelRecordSummaryPolicyRequest.model_validate(

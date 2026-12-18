@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
@@ -100,6 +101,12 @@ class ContractClassVerdicts:
         return str(rubric.get("verdict", "unmeasured"))
 
 
+PROTOCOLRECORDSUMMARYPOLICYSTORE_TYPE: type[Any] = ProtocolRecordSummaryPolicyStore
+PROTOCOLBACKENDCLASSIFIER_TYPE: type[Any] = ProtocolBackendClassifier
+PROTOCOLCLASSVERDICTS_TYPE: type[Any] = ProtocolClassVerdicts
+PROTOCOLSUMMARYCLIENT_TYPE: type[Any] = ProtocolSummaryClient
+
+
 class HandlerRecordSummaryPolicy:
     handler_type = "node_handler"
     handler_category = "effect"
@@ -109,15 +116,24 @@ class HandlerRecordSummaryPolicy:
 
     @property
     def _store(self) -> ProtocolRecordSummaryPolicyStore:
-        return self._container.get_service(ProtocolRecordSummaryPolicyStore)  # type: ignore[type-abstract]
+        return cast(
+            ProtocolRecordSummaryPolicyStore,
+            self._container.get_service(PROTOCOLRECORDSUMMARYPOLICYSTORE_TYPE),
+        )
 
     @property
     def _classifier(self) -> ProtocolBackendClassifier:
-        return self._container.get_service(ProtocolBackendClassifier)  # type: ignore[type-abstract]
+        return cast(
+            ProtocolBackendClassifier,
+            self._container.get_service(PROTOCOLBACKENDCLASSIFIER_TYPE),
+        )
 
     @property
     def _verdicts(self) -> ProtocolClassVerdicts:
-        return self._container.get_service(ProtocolClassVerdicts)  # type: ignore[type-abstract]
+        return cast(
+            ProtocolClassVerdicts,
+            self._container.get_service(PROTOCOLCLASSVERDICTS_TYPE),
+        )
 
     @property
     def _settings(self) -> ModelRecordSummaryPolicySettings:
@@ -294,7 +310,7 @@ class HandlerRecordSummaryPolicy:
     def _resolve(
         self, request: ModelRecordSummaryPolicyRequest
     ) -> ModelRecordSummaryPolicyReceipt:
-        client = self._container.get_service_optional(ProtocolSummaryClient)  # type: ignore[type-abstract]
+        client = self._container.get_service_optional(PROTOCOLSUMMARYCLIENT_TYPE)
         read = self._read()
         if read.document is None:
             return read

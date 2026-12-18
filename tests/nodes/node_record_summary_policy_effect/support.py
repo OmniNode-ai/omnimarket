@@ -158,7 +158,7 @@ def document_dict(
 
 
 def document(**kwargs: object) -> ModelRecordSummaryPolicyDocument:
-    return ModelRecordSummaryPolicyDocument.model_validate(document_dict(**kwargs))  # type: ignore[arg-type]
+    return ModelRecordSummaryPolicyDocument.model_validate(document_dict(**kwargs))
 
 
 class FakeContainer:
@@ -200,7 +200,7 @@ def handler(
             ),
         }
     )
-    return HandlerRecordSummaryPolicy(container), store  # type: ignore[arg-type]
+    return HandlerRecordSummaryPolicy(container), store
 
 
 def write(
@@ -210,7 +210,7 @@ def write(
     principal: str = OPERATOR,
     expected_revision: int = 0,
     verdict_ref: dict[str, str] | None = None,
-):  # type: ignore[no-untyped-def]
+):
     return h.handle(
         ModelRecordSummaryPolicyRequest.model_validate(
             {
