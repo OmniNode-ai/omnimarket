@@ -55,6 +55,9 @@ dod_evidence:
   binds_ac:
   - AC2
   checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_linear_snapshot_effect/test_snapshot_tick_exit.py -q --no-cov --tb=line
+    cwd: ${OMNI_HOME}/omnimarket
   - check_type: command
     check_value: |
       set -eu;
