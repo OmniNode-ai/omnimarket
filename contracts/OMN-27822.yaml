@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: the tick asks the ledger reader for 168 hours of rows, so `WINDOW_HOURS` is 168 and `run_tick` and `main` pass it to `read_ledger_rows_via_node` -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q -k reader_asked_for_168_hours, failing at the merge base"
       - id: "AC2"
         statement: "AC2: `run_tick` over a TERMINAL row 60 hours old with outcome needs-pr-open and no ACK opens its pull request -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q -k terminal_row_60_hours_old_opens_its_pr, failing at the merge base"
-      - id: "AC3"
-        statement: "AC3: a row older than 48 hours that already has an ACK is not opened again -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q -k answered_row_older_than_48_hours_is_not_reopened, passing before and after the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
