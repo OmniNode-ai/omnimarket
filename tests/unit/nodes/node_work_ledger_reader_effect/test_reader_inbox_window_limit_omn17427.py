@@ -13,6 +13,7 @@ from datetime import timedelta
 import pytest
 from pydantic import ValidationError
 
+from omnimarket.models.model_point_query import ModelPointQuery
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import InMemoryEventSink
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
     HandlerWorkLedgerReader,
@@ -20,6 +21,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderQuery,
     EnumReaderStatus,
+    ModelPointAnswer,
     ModelReaderRequest,
 )
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
@@ -85,3 +87,40 @@ def test_control_inbox_without_window_or_limit_sends_neither() -> None:
     [sent] = reader.requests  # type: ignore[attr-defined]
     assert sent.since is None
     assert sent.limit is None
+
+
+class CursorEverPointRead:
+    """A query node that predates the limit: every page answers a cursor to the next."""
+
+    def __init__(self) -> None:
+        self.requests: list[ModelPointQuery] = []
+
+    def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+        self.requests.append(query)
+        return ModelPointAnswer(
+            lines=(
+                "inbox lane-x: 1 open, 1 need action (HOLD:0 ask:1), 0 FYI, newest=none",
+            ),
+            matched=1,
+            watermark=NOW,
+            next_cursor=f"c{len(self.requests)}",
+        )
+
+
+def test_error_chain_a_limited_read_is_one_page_even_when_the_node_answers_a_cursor() -> (
+    None
+):
+    """A node that predates the limit pages on with a cursor; the reader reads one page, never the open set."""
+    reader = CursorEverPointRead()
+    result = HandlerWorkLedgerReader(
+        overlay(moved_readers=("cutover-owner",)),
+        reader,
+        InMemoryEventSink(),
+        clock=lambda: NOW,
+    ).handle(
+        ModelReaderRequest(
+            reader="cutover-owner", query=EnumReaderQuery.INBOX, lane="lane-x", limit=50
+        )
+    )
+    assert result.status is EnumReaderStatus.OK
+    assert len(reader.requests) == 1
