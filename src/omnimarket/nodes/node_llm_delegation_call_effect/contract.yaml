@@ -332,6 +332,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnibase-infra.inference-response.v1"
     failure: "onex.evt.omnibase-infra.inference-response-failed.v1"
+  # OMN-26043: the local dispatch port builds this handler in process for each rung of a delegation.
+  callers:
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
 
 externally_consumed_topics:
   - "onex.evt.omnimarket.delegation-target-completed.v1"
