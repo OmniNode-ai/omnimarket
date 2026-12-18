@@ -120,6 +120,8 @@ def record_mac_step(
         cells.append(
             "terms=" + ",".join(_cell(t).replace(",", ";") for t in request.terms)
         )
+    if request.command:
+        cells.append(f"command={_cell(request.command)}")
     cells += [f"brief-sha={sha}", step_text(request.brief)]
     plain = f"{iso_utc(clock.now_epoch_s())} | " + " | ".join(cells)
     message = ModelWorkLedgerAppendRequest(
