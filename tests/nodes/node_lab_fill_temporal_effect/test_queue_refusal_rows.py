@@ -303,3 +303,27 @@ def test_never_started_reason_carries_no_host() -> None:
     assert reason.startswith("never-started after 2 sends")
     assert "capability:terraform" in reason
     assert [r for lane, _t, r in told if lane == "q-a"] == [reason]
+
+
+def test_digest_keeps_the_newest_no_host_reason_per_lane() -> None:
+    """A STATUS row with ``status=no-host`` and a reason is kept in the window digest; other STATUS rows are not."""
+    rows = [
+        {
+            "row_type": "STATUS",
+            "row_lane": "q-a",
+            "raw_row": "2026-12-14T20:00:00Z | STATUS | lane=q-a | status=no-host | reason=no host passed admission (capability:terraform)",
+        },
+        {
+            "row_type": "STATUS",
+            "row_lane": "q-a",
+            "raw_row": "2026-12-14T20:01:00Z | STATUS | lane=q-a | state=queue-refused | reason=other",
+        },
+    ]
+    digest = fill._digest(rows, "marker")
+    assert digest["no_host"] == [
+        [
+            "q-a",
+            "2026-12-14T20:00:00Z",
+            "no host passed admission (capability:terraform)",
+        ]
+    ]

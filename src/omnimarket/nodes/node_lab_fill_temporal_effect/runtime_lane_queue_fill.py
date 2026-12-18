@@ -208,7 +208,7 @@ _LANE_ERROR_TEXT = "ended status=lane-error"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 2
+_DIGEST_SHAPE = 3
 
 
 class ModelLaneRows(NamedTuple):
@@ -250,7 +250,7 @@ def _rows_between(
     """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
     query = {
         "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL"],
+        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
         "since": _stamp(since),
         "until": _stamp(until),
         "limit": int(config["row_limit"]),
@@ -305,6 +305,14 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             ]
             for r in rows
             if r["row_type"] == "TERMINAL"
+        ],
+        "no_host": [
+            [str(r["row_lane"]), _stamp_of(r), reason]
+            for r in rows
+            if r["row_type"] == "STATUS"
+            for cells in [_cells(r)]
+            for reason in [cells.get("reason", "")]
+            if cells.get("status") == "no-host" and reason
         ],
     }
 
@@ -425,6 +433,14 @@ def lane_rows(
         for row in sorted(terminals, key=_row_time)
         for lane in [str(row["row_lane"])]
     }
+    no_host = {
+        lane: reason
+        for stamp, lane, reason in sorted(
+            (stamp, lane, reason)
+            for start in starts
+            for lane, stamp, reason in digests[start]["no_host"]
+        )
+    }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     remote = {
         str(row["row_lane"])
@@ -441,6 +457,7 @@ def lane_rows(
         notes={
             lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
+        no_host=no_host,
     )
 
 
