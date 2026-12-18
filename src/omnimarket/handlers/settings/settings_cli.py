@@ -442,7 +442,7 @@ def seed_command(
     """Load each declared overlay's default into the store through the seed, never over a live value.
 
     An overlay the store already holds is kept as it is and reported; a second run writes nothing. The bootstrap file is
-    ``--bootstrap-file``, ``ONEX_BOOTSTRAP_FILE`` or the path the store provision node's overlay declares.
+    --bootstrap-file, ONEX_BOOTSTRAP_FILE or the path the store provision node's overlay declares.
     """
     command = "onex settings seed"
     path = bootstrap_file

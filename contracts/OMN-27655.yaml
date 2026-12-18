@@ -55,3 +55,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_tui_pilot_split_omn27617.py -k \"short_enough or matrix_runs_every\" -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27655-brief-check-skips-ledger"
+    description: >-
+      A dispatch whose watcher state is unread refuses at once and never calls the ledger rows reader, whose
+      timeout is 120 s (the brief shape check read 120.23 s per run). The new test fails at the merge base,
+      where the reader is called once.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_wip_admission_compute/test_brief_gate.py -k unread_state_does_not_wait -q --no-cov -p no:randomly"
+        cwd: "."
