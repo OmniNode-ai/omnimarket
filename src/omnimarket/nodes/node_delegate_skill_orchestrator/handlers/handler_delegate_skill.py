@@ -108,6 +108,9 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 )
 from omnimarket.models.delegation.wire.model_probe_faults import ModelProbeFaults
 from omnimarket.models.delegation.wire.model_probe_ladder import ModelProbeLadder
+from omnimarket.models.delegation.wire.model_quality_gate_record import (
+    ModelQualityGateRecord,
+)
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
@@ -873,6 +876,13 @@ def _attempt_records(
                 rubric_verdict = ModelAttemptRubricVerdict.model_validate(raw_verdict)
             except ValidationError:
                 rubric_verdict = None
+        gate_record = None
+        raw_gate_record = raw.get("gate_record")
+        if isinstance(raw_gate_record, dict):
+            try:
+                gate_record = ModelQualityGateRecord.model_validate(raw_gate_record)
+            except ValidationError:
+                gate_record = None
         if from_escalation_history:
             failure_reasons = _as_str_list(raw.get("failure_reasons"))
             decision = _as_acceptance_decision(raw.get("acceptance_decision"))
@@ -967,6 +977,8 @@ def _attempt_records(
                 finish_reason=_as_finish_reason(raw.get("finish_reason")),
                 **truncated_fields,
                 rubric_verdict=rubric_verdict,
+                # OMN-21842: the port's gate decision, so the receipt carries it.
+                gate_record=gate_record,
                 reasoning_preamble=str(raw.get("reasoning_preamble") or ""),
                 # OMN-18297: the budget comparison, when one was performed.
                 input_tokens_measured=_as_optional_int(

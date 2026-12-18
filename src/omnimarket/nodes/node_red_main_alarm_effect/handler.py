@@ -45,6 +45,7 @@ from omnimarket.nodes.node_red_main_alarm_effect.models import (
     ModelRedMainAlarm,
     ModelRedMainAlarmResult,
     ModelUnreadableAlarm,
+    classify_cause,
 )
 
 logger = logging.getLogger(__name__)
@@ -223,7 +224,7 @@ def _unreadable_request(
 ) -> ModelWorkLedgerAppendRequest:
     """One STATUS and one owner MSG, the same pair a red head raises.
 
-    The row names the failure kind only: a failure's detail can carry a secret name or a
+    The row names the failure kind and its cause class only: a failure's detail text can carry a secret name or a
     deployment address, and the owner needs the kind, the repository and the branch.
     """
     at = alarm.first_seen_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -232,7 +233,8 @@ def _unreadable_request(
     status = (
         f"{at} | STATUS | lane={_ACTOR} | actor=node:{_NODE} | model=none"
         f" | src=alarm | alarm=main-unreadable | {location}"
-        f" | failure={alarm.failure.value} | first_seen_at={at}"
+        f" | failure={alarm.failure.value} | cause={alarm.cause.value}"
+        f" | first_seen_at={at}"
         f" | owner={alarm.owner} | owner_source={alarm.owner_source}"
         f" | host={settings.host}{drill} | req={request_id}"
         " | Default-branch source is unreadable, so its required checks were not read"
@@ -240,7 +242,7 @@ def _unreadable_request(
     message = (
         f"{at} | MSG | from={_ACTOR} | to={alarm.owner} | id={at}-{_ACTOR}"
         f" | {location}{drill} | req={request_id}"
-        f" | {alarm.owner}: {alarm.repo} {alarm.branch} could not be read ({alarm.failure.value})"
+        f" | {alarm.owner}: {alarm.repo} {alarm.branch} could not be read ({alarm.failure.value}, cause={alarm.cause.value})"
     )
     return ModelWorkLedgerAppendRequest(
         request_id=request_id,
@@ -317,7 +319,9 @@ class HandlerRedMainAlarm:
                 fire_id=request.fire_id,
                 failures=(
                     ModelAlarmFailure(
-                        kind=EnumAlarmFailure.CONFIGURATION_UNREADABLE, detail=str(exc)
+                        kind=EnumAlarmFailure.CONFIGURATION_UNREADABLE,
+                        detail=str(exc),
+                        cause=classify_cause(exc),
                     ),
                 ),
             )
@@ -336,7 +340,9 @@ class HandlerRedMainAlarm:
                 fire_id=request.fire_id,
                 failures=(
                     ModelAlarmFailure(
-                        kind=EnumAlarmFailure.INVENTORY_UNREADABLE, detail=str(exc)
+                        kind=EnumAlarmFailure.INVENTORY_UNREADABLE,
+                        detail=str(exc),
+                        cause=classify_cause(exc),
                     ),
                 ),
             )
@@ -414,6 +420,7 @@ class HandlerRedMainAlarm:
                 repo=repo,
                 branch=branch,
                 failure=failure.kind,
+                cause=failure.cause,
                 first_seen_at=hour,
                 owner=owner,
                 owner_source=source,
@@ -441,6 +448,7 @@ class HandlerRedMainAlarm:
                         repo=repo,
                         branch=branch,
                         detail=str(exc),
+                        cause=classify_cause(exc),
                     )
             return alarm if delivered else None
 
@@ -487,7 +495,11 @@ class HandlerRedMainAlarm:
             return appended
         except (OSError, RuntimeError, ValueError, RuntimeHostError) as exc:
             return ModelAlarmFailure(
-                kind=kind, repo=target.repo, branch=target.branch, detail=str(exc)
+                kind=kind,
+                repo=target.repo,
+                branch=target.branch,
+                detail=str(exc),
+                cause=classify_cause(exc),
             )
 
     @staticmethod
