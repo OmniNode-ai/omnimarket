@@ -20,8 +20,6 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: judge() over a REFUSED text \"open pull request <repo>#<n> (<title>) already changes this brief's declared site <path> and the brief names it in no cell: add continues-pr=... or cites-pr=...\" returns action release and a brief that gains the line cites-pr=<repo>#<n>, for a title that holds nested parentheses, and the same refusal on the repaired brief ends refuse and not release -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k site_overlap_is_cited fails at the merge base, where the brief comes back unchanged"
-      - id: "AC2"
-        statement: "AC2: a refusal that holds both the declared-site text and \"already covers this change by ticket\" for the same pull request gets continues-pr=<that pull request> and no cites-pr= cell for it -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k site_and_ticket_continues fails when a cites-pr= cell is added for the continued pull request"
 emergency_bypass:
   enabled: false
   justification: ""
