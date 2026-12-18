@@ -118,16 +118,14 @@ def _generate(*, request_file: str, timeout_s: float, **bus_fields: Any) -> None
             }
         )
         sys.exit(EXIT_REFUSED)
+    listed = terminal.payload.get("files", [])
+    files = listed if isinstance(listed, list) else []
     _answer(
         {
             "status": "generated",
             "correlation_id": str(correlation_id),
             "node_name": terminal.payload["node_name"],
-            "files": [
-                entry["path"]
-                for entry in terminal.payload.get("files", [])  # type: ignore[union-attr]
-                if isinstance(entry, dict)
-            ],
+            "files": [entry["path"] for entry in files if isinstance(entry, dict)],
         }
     )
     sys.exit(0)
