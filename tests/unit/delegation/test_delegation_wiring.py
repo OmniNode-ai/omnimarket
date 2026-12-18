@@ -51,10 +51,12 @@ from omnimarket.nodes.node_delegation_orchestrator.wiring import (
     ROUTE_ID_INFERENCE_RESPONSE,
     ROUTE_ID_INVOCATION_COMMAND,
     ROUTE_ID_QUALITY_GATE_RESULT,
-    ROUTE_ID_ROUTING_DECISION,
     get_shared_delegation_workflow_handler,
     wire_delegation_dispatchers,
     wire_delegation_handlers,
+)
+from omnimarket.nodes.node_delegation_orchestrator.wiring_routing_decision import (
+    ROUTE_ID_ROUTING_DECISION,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -146,8 +148,9 @@ class TestWireDelegationDispatchers:
         assert result["dispatchers"] == [
             "dispatcher.delegation.workflow.command",
             "dispatcher.delegation.workflow.event",
+            "dispatcher.delegation.routing-decision",
         ]
-        assert len(recording_engine.dispatcher_calls) == 2
+        assert len(recording_engine.dispatcher_calls) == 3
 
     @pytest.mark.asyncio
     async def test_registers_routes(
@@ -180,6 +183,7 @@ class TestWireDelegationDispatchers:
         assert result["dispatchers"] == [
             "dispatcher.delegation.workflow.command",
             "dispatcher.delegation.workflow.event",
+            "dispatcher.delegation.routing-decision",
         ]
 
     @pytest.mark.asyncio
@@ -215,7 +219,7 @@ class TestWireDelegationDispatchers:
             for call in recording_engine.dispatcher_calls
         ]
 
-        assert len(dispatcher_handlers) == 2
+        assert len(dispatcher_handlers) == 3
         assert len({id(handler) for handler in dispatcher_handlers}) == 1
 
     @pytest.mark.asyncio
@@ -231,13 +235,16 @@ class TestWireDelegationDispatchers:
         assert route_dispatcher_ids == {
             "dispatcher.delegation.workflow.command",
             "dispatcher.delegation.workflow.event",
+            "dispatcher.delegation.routing-decision",
         }
         registered_dispatchers = [
             call.kwargs["dispatcher"].__self__
             for call in recording_engine.dispatcher_calls
         ]
         assert all(
-            isinstance(dispatcher, DispatcherDelegationWorkflow)
+            isinstance(
+                dispatcher, DispatcherDelegationWorkflow | DispatcherRoutingDecision
+            )
             for dispatcher in registered_dispatchers
         )
 
