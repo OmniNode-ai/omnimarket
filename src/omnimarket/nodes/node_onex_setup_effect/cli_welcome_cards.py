@@ -452,10 +452,13 @@ def _sign_in_required() -> bool:
 def next_step(status: ModelTuiStatus) -> Text:
     """The one line that says what to do next (screen review R1-10, R1-11): in
     the foreground, with each command in the accent colour; nothing until the
-    setup is read. A signed-out person signs in first; then the first step not
-    done: a provider, a model, delegation; all done says so."""
+    setup is read. A signed-out person with nothing set up adds a provider
+    first; with one set up, is told local work runs and sign-in adds cloud
+    (OMN-27629); then the first step not done: a provider, a model,
+    delegation; all done says so."""
     words = tui_design().words
-    if status.signed_in is False and _sign_in_required():
+    nothing_set_up = status.models == 0 and not status.providers
+    if status.signed_in is False and not nothing_set_up and _sign_in_required():
         key = "next_signed_out"
     elif status.models is None:
         return Text()

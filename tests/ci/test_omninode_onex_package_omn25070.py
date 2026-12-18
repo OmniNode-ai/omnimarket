@@ -146,7 +146,10 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
     # Amended 2026-12-17 (OMN-26044): 0.0.6 carries the OpenTelemetry caps, so an
     # unpinned pip or pipx install lands on it and not on the release before.
-    assert _project()["version"] == "0.0.6"
+    # Amended 2026-12-18 (OMN-27629 AC44, operator): 0.0.6 is on PyPI
+    # (2026-12-18T03:33:02Z), so the ten providers, the long-lived sign-in and the
+    # cloud task type picked automatically ship as 0.0.7.
+    assert _project()["version"] == "0.0.7"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
