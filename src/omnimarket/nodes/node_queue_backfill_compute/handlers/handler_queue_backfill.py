@@ -19,10 +19,12 @@ from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill im
     ModelQueueLine,
     ModelSkipped,
     ModelTicketFact,
+    ModelTrackerRow,
 )
 
 NO_TICKET = "NONE"
 TRACKER_LABELS = frozenset({"STALLED", "DROPPED"})
+CLOSED_STATES = frozenset({"done", "canceled", "cancelled", "duplicate"})
 TICKET_FEED_SOURCES = frozenset({"ticket-feed", "sprint-feed"})
 
 
@@ -65,6 +67,23 @@ def _site_brief(
     ]
 
 
+def _reading_brief(
+    request: ModelQueueBackfillRequest, text: str, row: ModelTrackerRow
+) -> list[str]:
+    fact = row.ticket
+    return [
+        "kind: analysis",
+        f"proves: {fact.id} {_clean(row.next_step) or 'the next step of the row'} "
+        "read on the running system",
+        *_brief(request, text),
+        f"ticket-criteria: {fact.id}",
+        *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
+        "Task: the row's pull requests are merged or closed; take the row's next step "
+        "as the reading owed on the running system. Answer it in the TERMINAL text. "
+        "No fix-site and no pull request.",
+    ]
+
+
 class HandlerQueueBackfill:
     def handle(self, request: ModelQueueBackfillRequest) -> ModelQueueBackfillResult:
         lines: list[ModelQueueLine] = []
@@ -73,10 +92,10 @@ class HandlerQueueBackfill:
         queued = set(request.queued_tickets)
         seen: set[str] = set()
 
-        def admit(fact: ModelTicketFact) -> bool:
+        def admit(fact: ModelTicketFact, row_id: str = "") -> bool:
             reason = None
             state = fact.state.strip().lower()
-            if state in ("done", "canceled", "cancelled"):
+            if state in CLOSED_STATES:
                 reason = "done" if state == "done" else "canceled"
             elif fact.collaborator:
                 reason = "collaborator"
@@ -89,7 +108,9 @@ class HandlerQueueBackfill:
             elif fact.id in seen:
                 reason = "duplicate"
             if reason is not None:
-                skipped.append(ModelSkipped(ticket=fact.id, reason=reason))
+                skipped.append(
+                    ModelSkipped(ticket=fact.id, reason=reason, row_id=row_id)
+                )
                 return False
             seen.add(fact.id)
             return True
@@ -120,6 +141,8 @@ class HandlerQueueBackfill:
                     )
                 )
 
+        printed: list[str] = []
+        printed_rows: set[str] = set()
         for row in request.tracker_rows:
             if row.label.strip().upper() not in TRACKER_LABELS:
                 continue
@@ -128,22 +151,42 @@ class HandlerQueueBackfill:
                     ModelSkipped(
                         ticket=row.ticket.id,
                         reason="has-open-pr" if row.has_open_pr else "mac-only",
+                        row_id=row.row_id,
                     )
                 )
                 continue
-            if not row.ticket.fix_site.strip():
-                skipped.append(ModelSkipped(ticket=row.ticket.id, reason="NEEDS-SITE"))
+            state = row.ticket.state.strip()
+            if state.lower() in CLOSED_STATES:
+                if row.row_id not in printed_rows:
+                    printed_rows.add(row.row_id)
+                    printed.append(f"CLOSE-ROW {row.row_id} {row.ticket.id} {state}")
+                continue
+            if row.ticket.umbrella:
+                if row.row_id not in printed_rows:
+                    printed_rows.add(row.row_id)
+                    printed.append(f"NEEDS-CHILD-TICKET {row.row_id} {row.area}")
                 continue
             if not proves_line(row.ticket.criteria):
                 skipped.append(
                     ModelSkipped(ticket=row.ticket.id, reason="needs-proves")
                 )
                 continue
-            if admit(row.ticket):
+            if not row.prs_terminal and not row.ticket.fix_site.strip():
+                skipped.append(
+                    ModelSkipped(
+                        ticket=row.ticket.id, reason="NEEDS-SITE", row_id=row.row_id
+                    )
+                )
+                continue
+            if admit(row.ticket, row.row_id):
                 text = _clean(
                     f"tracker row {row.row_id} reads {row.label.strip().upper()} "
                     f"with no owner and no queue line: {row.next_step}"
                 )
+                if row.prs_terminal:
+                    brief = _reading_brief(request, text, row)
+                else:
+                    brief = _site_brief(request, text, row.ticket)
                 lines.append(
                     ModelQueueLine(
                         lane=_lane("tracker", row.ticket.id),
@@ -151,7 +194,7 @@ class HandlerQueueBackfill:
                         ticket=row.ticket.id,
                         text=text,
                         repo=row.ticket.repo.strip() or "-",
-                        brief=_site_brief(request, text, row.ticket),
+                        brief=brief,
                     )
                 )
 
@@ -218,5 +261,9 @@ class HandlerQueueBackfill:
         ]
         empty = "QUEUE-EMPTY" if not lines and not unread else None
         return ModelQueueBackfillResult(
-            lines=lines, skipped=skipped, unread_lines=unread, queue_empty_line=empty
+            lines=lines,
+            skipped=skipped,
+            unread_lines=unread,
+            printed_lines=printed,
+            queue_empty_line=empty,
         )

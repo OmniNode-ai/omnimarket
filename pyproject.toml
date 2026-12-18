@@ -1921,6 +1921,8 @@ scm = "omnimarket.handlers.scm.scm_cli:scm_group"
 ticket = "omnimarket.handlers.ticket.ticket_cli:ticket_group"
 # `onex ci checkout`: check a repository out at a sha from this host's clones over the bus, never from GitHub (node_ci_checkout_effect).
 ci = "omnimarket.nodes.node_ci_checkout_effect.handlers.adapter_ci_checkout_cli:ci_group"
+# OMN-27843: `onex mcp-adapter generate` sends one generate request to node_mcp_adapter_generate_compute over the bus.
+mcp-adapter = "omnimarket.handlers.mcp_adapter.mcp_adapter_cli:mcp_adapter_group"
 # OMN-17427: `onex lab-archive` -- archive lab history older than seven days to Drive
 # under a CPU, IO and bandwidth budget, then free the local copy. A shim over
 # node_lab_history_archive_effect, discovered over installed distributions like the groups above.
@@ -1981,6 +1983,7 @@ scm = "GitHub work through the source-control nodes: one verb, one typed answer.
 settings = "Show your signed-in account, environment and dashboard address."
 ticket = "Create, read, comment on or transition Linear tickets over the event bus."
 ci = "CI operations over the event bus."
+mcp-adapter = "Generate MCP adapter nodes over the event bus."
 lab-archive = "Archive lab history older than seven days to Drive, then free the local copy."
 lab-story-log = "Write one ISO week of the work ledger as a sanitized lab story log."
 setup = "Set up this computer for onex: the first command for a new developer."
