@@ -8,7 +8,7 @@ the first two, none for the third, one answer row each.
 """
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,7 +17,11 @@ import pytest
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.nodes.node_lane_pr_open_effect import runtime_lane_pr_open_tick as tick
 from omnimarket.nodes.node_lane_pr_open_effect.handlers import HandlerLanePrOpen
-from omnimarket.nodes.node_lane_pr_open_effect.models import ModelLanePrOpenRequest
+from omnimarket.nodes.node_lane_pr_open_effect.models import (
+    EnumLanePrOpenOutcome,
+    ModelLanePrOpenRequest,
+    ModelLanePrOpenResult,
+)
 from omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick import (
     run_tick,
 )
@@ -183,3 +187,74 @@ def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
 
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
     assert tick.main(["--probe"]) != 0
+
+
+def test_reader_asked_for_168_hours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    asked: list[int] = []
+
+    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+        asked.append(hours)
+        return ()
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", recording_rows)
+    tick.main(["--state-dir", str(tmp_path)])
+    assert tick.WINDOW_HOURS == 168
+    assert asked == [168]
+
+
+def _old_terminal(hours_old: int) -> str:
+    stamp = (NOW - timedelta(hours=hours_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"{stamp} | TERMINAL | lane=lane-a | ticket=OMN-27000 | outcome=needs-pr-open | "
+        f"repo={REPO} | branch=omn-1-a | done"
+    )
+
+
+def test_terminal_row_60_hours_old_opens_its_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through ``main``: the reader hands back a row only when it is asked for a wide enough window."""
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    row = _old_terminal(60)
+
+    def windowed_rows(reader: str, hours: int) -> tuple[str, ...]:
+        return (row,) if hours >= 60 else ()
+
+    opened: list[str] = []
+
+    class FakeHandler:
+        def __init__(self, _container: object) -> None:
+            pass
+
+        async def handle(
+            self, request: ModelLanePrOpenRequest
+        ) -> ModelLanePrOpenResult:
+            opened.append(request.raw_row)
+            return ModelLanePrOpenResult(outcome=EnumLanePrOpenOutcome.OPENED)
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", windowed_rows)
+    monkeypatch.setattr(tick, "HandlerLanePrOpen", FakeHandler)
+    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch: False)
+    monkeypatch.setattr(
+        tick, "append_row_via_bus", lambda *_args, **_kwargs: (True, "")
+    )
+    assert tick.main(["--state-dir", str(tmp_path)]) == 0
+    assert len(opened) == 1
+    assert "branch=omn-1-a" in opened[0]
+
+
+def test_answered_row_older_than_48_hours_is_not_reopened(tmp_path: Path) -> None:
+    row = _old_terminal(60)
+    stamp = (NOW - timedelta(hours=59)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ack = (
+        f"{stamp} | ACK | from=lane-pr-open-tick | id={stamp}-lane-pr-open-tick | to=lane-a | "
+        f"re={row.split(' | ', 1)[0]}-lane-a | ticket=OMN-27013 | opened"
+    )
+    opener = FakeOpener()
+    report, appended = run([row, ack], tmp_path, opener, set())
+    assert opener.created == []
+    assert appended == []
+    assert report.opened == 0
