@@ -418,6 +418,8 @@ class HandlerDelegationCheckRegression:
     ) -> None:
         self._scan: RegressionScan | None = None
         self._topics = topics
+        #: When this instance last ran a tick scan; held here and never in a file, so a restarted runtime scans on its first tick.
+        self._last_tick_scan: datetime | None = None
         given = (settings, runs, changes, claims, seen, publisher)
         if any(p is not None for p in given):
             if (
@@ -445,6 +447,14 @@ class HandlerDelegationCheckRegression:
         if self._scan is not None:
             return self._scan.handle(request)
         settings = load_settings()
+        # The scan is bound to the runtime tick, which fires once a second; the overlay's scan_interval_seconds is the node's
+        # schedule, so a tick inside it is answered with the empty result before any port is opened (OMN-17427).
+        last = self._last_tick_scan
+        if (
+            last is not None
+            and (request.now - last).total_seconds() < settings.scan_interval_seconds
+        ):
+            return ModelRegressionScanResult(now=request.now)
         if settings.registry_root is None:
             # The packaged defaults leave registry_root to a deployment's overlay, so a runtime with no overlay served has
             # none on every one-second tick; raising here was a handler error and a dead-letter row each time (OMN-17427).
@@ -453,6 +463,7 @@ class HandlerDelegationCheckRegression:
                 request.now,
             )
             return ModelRegressionScanResult(now=request.now)
+        self._last_tick_scan = request.now
         try:
             with open_ports(
                 settings,
