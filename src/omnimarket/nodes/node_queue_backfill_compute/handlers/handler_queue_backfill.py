@@ -11,6 +11,8 @@ unread source prints a typed unread line and never QUEUE-EMPTY.
 
 from __future__ import annotations
 
+import re
+
 from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
@@ -22,6 +24,19 @@ from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill im
 NO_TICKET = "NONE"
 TRACKER_LABELS = frozenset({"STALLED", "DROPPED"})
 TICKET_FEED_SOURCES = frozenset({"ticket-feed", "sprint-feed"})
+
+
+_LABELLED = re.compile(r"^(AC\d+):\s*(.*)$")
+
+
+def proves_line(criteria: list[str]) -> str:
+    """``proves: AC1, AC2`` naming every quoted label whose text is not integrated, else empty."""
+    labels: list[str] = []
+    for c in criteria:
+        m = _LABELLED.match(_clean(c))
+        if m and not m[2].lower().startswith("integrated"):
+            labels.append(m[1])
+    return f"proves: {', '.join(labels)}" if labels else ""
 
 
 def _clean(text: str) -> str:
@@ -46,6 +61,7 @@ def _site_brief(
         f"fix-site: {_clean(fact.fix_site)}",
         f"ticket-criteria: {fact.id}",
         *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
+        proves_line(fact.criteria),
     ]
 
 
@@ -117,6 +133,11 @@ class HandlerQueueBackfill:
                 continue
             if not row.ticket.fix_site.strip():
                 skipped.append(ModelSkipped(ticket=row.ticket.id, reason="NEEDS-SITE"))
+                continue
+            if not proves_line(row.ticket.criteria):
+                skipped.append(
+                    ModelSkipped(ticket=row.ticket.id, reason="needs-proves")
+                )
                 continue
             if admit(row.ticket):
                 text = _clean(

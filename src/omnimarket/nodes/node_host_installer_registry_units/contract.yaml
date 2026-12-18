@@ -3088,6 +3088,14 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26097: the host retention overlay is a setting the store holds (node_host_retention_effect hosts, revision 3 on
+    # 2026-12-18, measured on four lab hosts), and the bootstrap root holds its default. With the clone as the only root every unit read the
+    # default and no store revision changed a pass. The overlay store reader's snapshot directory (the host's read of the
+    # central store) is the first root, so the store's copy answers and the clone answers only for an overlay the store
+    # reader does not keep.
+    environment_prepend_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     environment_inputs:
@@ -3126,6 +3134,14 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26097: the host retention overlay is a setting the store holds (node_host_retention_effect hosts, revision 3 on
+    # 2026-12-18, measured on four lab hosts), and the bootstrap root holds its default. With the clone as the only root every unit read the
+    # default and no store revision changed a pass. The overlay store reader's snapshot directory (the host's read of the
+    # central store) is the first root, so the store's copy answers and the clone answers only for an overlay the store
+    # reader does not keep.
+    environment_prepend_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     environment_inputs:
