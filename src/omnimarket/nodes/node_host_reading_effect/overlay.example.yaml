@@ -179,3 +179,10 @@ hosts:
       ONEX_LEDGER_HOST_NAME: example-runtime-host
       ONEX_LEDGER_BUS_APPEND_COMMAND: /example/venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev
       EXAMPLE_RUNTIME_READY_URL: http://example-runtime-host.invalid:8085/ready
+  - name: example-forwarder-host
+    scheduler: systemd-user
+    probes: [forwarder-roots]
+    venv: example-venv
+    environment:
+      ONEX_LEDGER_HOST_NAME: example-forwarder-host
+      ONEX_LEDGER_BUS_APPEND_COMMAND: /example/venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev

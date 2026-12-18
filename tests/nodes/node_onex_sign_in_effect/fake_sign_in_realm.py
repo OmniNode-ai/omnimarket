@@ -17,6 +17,7 @@ import hashlib
 import json
 import threading
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -58,6 +59,12 @@ class FakeRealm:
     _device_challenge: str = ""
     _nonce: str = ""
     _serial: int = 0
+    #: OMN-27629 AC15: Keycloak refuses a short (online) refresh token left unused past the SSO idle
+    #: limit; an offline one has none. None keeps the old behaviour: no limit.
+    idle_limit_seconds: int | None = None
+    #: The realm's clock, which a test moves forward; when each refresh token was last used.
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    last_used: dict[str, datetime] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -148,6 +155,8 @@ class FakeRealm:
         if grant == "refresh_token":
             if self.refresh_refused or form.get("refresh_token") not in self.issued:
                 return httpx.Response(400, json={"error": "invalid_grant"})
+            if self._idle_too_long(form.get("refresh_token", "")):
+                return httpx.Response(400, json={"error": "invalid_grant"})
             return httpx.Response(
                 200,
                 json=self._grant_tokens(
@@ -164,6 +173,13 @@ class FakeRealm:
                 200, json=self._grant_tokens(offline=self._device_offline)
             )
         return httpx.Response(400, json={"error": "unsupported_grant_type"})
+
+    def _idle_too_long(self, refresh: str) -> bool:
+        """Whether a short refresh token sat unused past the idle limit (an offline one never does)."""
+        if self.idle_limit_seconds is None or refresh in self.offline_issued:
+            return False
+        idle = self.clock() - self.last_used.get(refresh, self.clock())
+        return idle > timedelta(seconds=self.idle_limit_seconds)
 
     def _grant_tokens(self, *, offline: bool) -> dict[str, object]:
         """Tokens for a refresh or device grant; the offline marker is passed only when it is set."""
@@ -187,6 +203,7 @@ class FakeRealm:
         )
         refresh = f"refresh-token-{self._serial}"
         self.issued.append(refresh)
+        self.last_used[refresh] = self.clock()
         if offline:
             self.offline_issued.add(refresh)
         id_claims = {**base, "iss": self.token_issuer, "aud": CLIENT_ID, "email": EMAIL}

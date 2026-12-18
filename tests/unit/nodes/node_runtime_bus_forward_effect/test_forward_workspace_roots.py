@@ -21,11 +21,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from omnimarket.models.model_workspace_roots import (
+    ModelWorkspaceRoots,
+)
 from omnimarket.nodes.node_runtime_bus_forward_effect import (
     adapter_core_forwarder as adapter,
-)
-from omnimarket.nodes.node_runtime_bus_forward_effect.models.model_workspace_roots import (
-    ModelWorkspaceRoots,
 )
 from omnimarket.nodes.node_runtime_bus_forward_effect.overlay import (
     ModelRuntimeBusForwardOverlay,

@@ -26,6 +26,7 @@ from omnimarket.models.pr_handoff.enum_pr_handoff_error_code import (
     DECISION_REFUSAL_CODES,
 )
 from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import (
+    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
     PR_HANDOFF_EVENT_TOPICS,
     publish_topic_for,
 )
@@ -101,6 +102,7 @@ def test_published_events_are_the_event_topic_map() -> None:
         topics.PR_HANDOFF_REQUESTED_TOPIC_V1,
         topics.PR_STATE_OBSERVED_TOPIC_V1,
         topics.PR_HANDOFF_LEDGER_APPENDED_TOPIC_V1,
+        CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
     }
     with pytest.raises(ValueError, match="not an emission"):
         publish_topic_for(b.request(b.new_cid()))

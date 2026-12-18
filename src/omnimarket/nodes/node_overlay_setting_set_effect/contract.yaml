@@ -135,6 +135,22 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27788 (RULING 2026-12-17T15:49:29Z): what the people decided is P0 and what they said is a fast follow, not a blocker. Every
+  # daily report (the standup skill, the owner summary, the deep-dive runbook) leads with p0_items, shows each item's live state and names
+  # no other blocker. The readers take the list from the store first; the overlay file only bootstraps while the store holds no record. The
+  # milestone's own keys (name, steps, blocking work) stay in the overlay file, so the first set creates a record holding this key alone.
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: p0_items
+    path: p0_items
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: fast_follow
+    path: fast_follow
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
   # OMN-26962: the umbrella ticket ids whose PRs and lanes carry no evidence of their own. node_umbrella_ticket_compute reads the list
   # from the store (ONEX_UMBRELLA_TICKETS still wins); the overlay file only bootstraps while the store holds no record.
   - overlay_id: node_umbrella_ticket_compute
@@ -240,6 +256,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_reader_effect.models:ModelReaderOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27759: the reader names the reader answers for (a name not listed answers not-moved, exit 3). The list is operational, so a
+  # new name is set here, never added to the overlay file, which the overlay home's bootstrap-only check refuses. A set replaces the whole list and
+  # is validated against the whole document; the record must exist (the `reader` row above writes the first one). No name is a secret.
+  - overlay_id: node_work_ledger_reader_effect
+    loader_asserted: false
+    key: moved_readers
+    path: moved_readers
+    document_model: "omnimarket.nodes.node_work_ledger_reader_effect.models:ModelReaderOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
   # is the whole document, and the first set creates the record.
@@ -855,6 +879,33 @@ settable_settings:
     key: paused_prs
     path: paused_prs
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
+  # OMN-27759: the auth provision node's HTTP mount (POST /v1/auth/provision) loads its overlay with no default, so a runtime whose
+  # store holds no record of it cannot build the mount. Its values are deployment URLs (the identity provider's keys and issuer, the
+  # Keycloak admin address) and secret NAMES (the database DSN and the admin client secret, resolved by the runtime's secret resolver),
+  # never a secret. `provision` writes the whole document (required keys, no default), and the first set creates the record; the three
+  # URL keys then move one address each, validated against the whole document.
+  - overlay_id: node_auth_provision_effect
+    loader_asserted: false
+    key: provision
+    path: provision
+    document_model: "omnimarket.nodes.node_auth_provision_effect.overlay:ModelAuthProvisionOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_auth_provision_effect
+    loader_asserted: false
+    key: identity.jwks_url
+    path: identity/jwks_url
+    document_model: "omnimarket.nodes.node_auth_provision_effect.overlay:ModelAuthProvisionOverlay"
+  - overlay_id: node_auth_provision_effect
+    loader_asserted: false
+    key: identity.issuer
+    path: identity/issuer
+    document_model: "omnimarket.nodes.node_auth_provision_effect.overlay:ModelAuthProvisionOverlay"
+  - overlay_id: node_auth_provision_effect
+    loader_asserted: false
+    key: keycloak.admin_base_url
+    path: keycloak/admin_base_url
+    document_model: "omnimarket.nodes.node_auth_provision_effect.overlay:ModelAuthProvisionOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
