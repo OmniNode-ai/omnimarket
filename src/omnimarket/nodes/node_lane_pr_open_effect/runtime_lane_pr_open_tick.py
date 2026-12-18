@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """``python -m omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick [--probe]`` (OMN-27013).
 
-The host installer's tick form of the lane PR opener. One pass reads the last 48 hours of ledger rows
+The host installer's tick form of the lane PR opener. One pass reads the last 168 hours of ledger rows
 through the ledger reader node (never the ledger file) and picks the rows that name a branch with no pull
 request: TERMINAL rows with ``outcome=needs-pr-open`` or ``pr-state=unknown`` and MSG rows with
 ``needs=pr-open``, each with ``repo=`` and ``branch=`` cells, or ``unknown-repo=`` and
@@ -49,7 +49,7 @@ from omnimarket.nodes.node_lane_pr_open_effect.models import (
 )
 
 TICK_LANE = "lane-pr-open-tick"
-WINDOW_HOURS = 48
+WINDOW_HOURS = 168
 #: The ticket that owns the tick; a FRICTION row names an existing ticket and a cost.
 OWNER_TICKET = "OMN-27013"
 #: The append identity of this host; never the name the rows read is made under.
