@@ -9,8 +9,8 @@
 #
 # It is run from one place only: the production deploy workflow's sync job, dispatched from the deploy
 # branch, which builds the production kubeconfig the node's effects read and passes the committed sync
-# target file from its own checkout. It declares no command topic on purpose: a production mutation is
-# not something a bus message may request.
+# target file from its own checkout. It declares no command topic and no bus subscription on purpose: a
+# production mutation is not something a bus message may request.
 name: node_prod_runtime_argocd_sync_effect
 contract_name: node_prod_runtime_argocd_sync_effect
 node_name: node_prod_runtime_argocd_sync_effect
@@ -42,6 +42,17 @@ descriptor:
   idempotent: false
   side_effects: [http-read, kubernetes-read, kubernetes-write, registry-read]
   timeout_ms: 1200000
+
+# Started by one caller outside the bus: the production deploy workflow's sync job, dispatched by a
+# person from the deploy branch. on_demand names that command; there is no command_topic.
+runtime_dispatch:
+  on_demand:
+    command: >-
+      python -m omnimarket.nodes.node_prod_runtime_argocd_sync_effect --target-digest <sha256:...>
+      --requested-by <dispatcher> --initiated-by <attribution> --staging-green-report <report.json>
+      --repo-root <checkout> --target-file <target.yaml> --kubeconfig <job-local kubeconfig>
+      (run only by the production deploy workflow's gated sync job)
+    owner: OmniNode Platform Team
 
 secrets:
   GITHUB_TOKEN:

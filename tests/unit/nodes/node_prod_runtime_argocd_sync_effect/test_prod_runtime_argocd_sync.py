@@ -740,10 +740,13 @@ def test_no_option_lets_a_caller_assert_health_revision_grant_or_a_bypass() -> N
 
 def test_the_contract_declares_no_command_topic() -> None:
     contract = yaml.safe_load((_NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
-    for key in ("runtime_dispatch", "event_bus", "handler_routing", "terminal_event"):
+    for key in ("event_bus", "handler_routing", "terminal_event"):
         assert key not in contract, (
             f"a bus message must not be able to request a prod sync ({key})"
         )
+    assert set(contract.get("runtime_dispatch", {})) <= {"on_demand"}, (
+        "the node is started on demand by the deploy workflow, never by a topic"
+    )
 
 
 # --------------------------------------------------------------------------
