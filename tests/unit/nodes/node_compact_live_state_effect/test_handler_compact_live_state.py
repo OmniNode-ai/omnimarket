@@ -17,6 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_compact_live_state_effect import (
+    runtime_compact_live_state,
+)
 from omnimarket.nodes.node_compact_live_state_effect.handlers import (
     handler_compact_live_state,
 )
@@ -261,6 +264,13 @@ def test_command_line_prints_after_the_prefix(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _reader(monkeypatch, _ROWS)
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, _tz: object = None) -> datetime:  # type: ignore[override]
+            return _NOW
+
+    monkeypatch.setattr(runtime_compact_live_state, "datetime", _FrozenDatetime)
     buffer = io.StringIO()
     argv = ["--prefix", "[session-goal]", "--active-work-path"]
     argv += [str(_active_work(tmp_path)), "--lane", _LANE]
