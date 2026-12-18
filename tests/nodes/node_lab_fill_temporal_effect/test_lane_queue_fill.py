@@ -330,6 +330,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
         "read": 4,
         "added": 4,
         "stored": 4,
+        "stored_names": ["q-a", "q-b", "q-c", "q-d"],
+        "refused_names": [],
         "refused": [],
     }
     assert _run(["queue-read", *root], store, {}) == 0
