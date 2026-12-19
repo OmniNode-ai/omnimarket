@@ -127,4 +127,6 @@ def test_temporal_worker_default_serves_all_queues(
     # The recorded start line: only "start" and "skipped", no subset keys.
     assert list(line) == ["start", "skipped"]
     assert line["skipped"] == []
-    assert len(line["start"]) == 8  # type: ignore[arg-type]
+    start = line["start"]
+    assert isinstance(start, list)
+    assert len(start) == 8
