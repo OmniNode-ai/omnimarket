@@ -10,6 +10,7 @@ a ``continues-pr=`` the pr cell does not carry) is refused when it is loaded, so
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -52,6 +53,10 @@ STATE_DIR_FALLBACK = ".local/state/omni/landing"
 
 #: Answers why the landing controller keeps a pull request (``repo#n``) out, or "" when it admits it or says nothing.
 KeptOut = Callable[[str], str]
+#: Open pull requests (``repo#n``) of the operator account on ``(ticket, repo)``; an unreadable snapshot answers none.
+OpenChanges = Callable[[str, str], Sequence[str]]
+WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
+_NAMES_CHANGE = re.compile(r"(?:continues|supersedes|cites)-pr=([\w.-]+#\d+)")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
 #: Time of the latest dev image roll.
@@ -123,6 +128,34 @@ def controller_kept_out_reader(
     return kept_out
 
 
+def watcher_open_changes_reader(environ: Mapping[str, str]) -> OpenChanges:
+    """``open_changes(ticket, repo)`` from the PR watcher snapshot on this host; no readable snapshot names none."""
+    path = environ.get(WATCHER_STATE_ENV, "").strip()
+    try:
+        state = json.loads(Path(path).read_text()) if path else {}
+        operator = str(state.get("operator") or "")
+        prs = dict(state.get("prs") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return lambda _ticket, _repo: ()
+
+    def open_changes(ticket: str, repo: str) -> tuple[str, ...]:
+        mark = re.compile(rf"(?<![\w-]){re.escape(ticket)}(?!\d)", re.IGNORECASE)
+        found: list[str] = []
+        for ref, record in prs.items():
+            facts = (record or {}).get("facts") or {}
+            if (
+                str(facts.get("state") or "").upper() == "OPEN"
+                and operator
+                and facts.get("author") == operator
+                and facts.get("repo") == repo
+                and mark.search(f"{facts.get('title', '')} {facts.get('head_ref', '')}")
+            ):
+                found.append(str(ref))
+        return tuple(sorted(found))
+
+    return open_changes
+
+
 def intake_problems(
     ticket: str,
     pr: str,
@@ -131,6 +164,8 @@ def intake_problems(
     model: str = "",
     kept_out: KeptOut | None = None,
     environ: Mapping[str, str] | None = None,
+    repo: str = "",
+    open_changes: OpenChanges | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -163,6 +198,15 @@ def intake_problems(
         problems.append(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
             "fix: name a change the controller admits, or put `-` in the pr cell"
+        )
+    if pr == "-" and open_changes is not None and repo:
+        named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
+        problems.extend(
+            f"the pr cell is - but {ticket} has the open change {ref} of {repo} by the operator account, and the brief "
+            f"names none of continues-pr=, supersedes-pr= or cites-pr= for it, so a lane would build a branch the "
+            f"duplicate guard then refuses; fix: put {ref} in the pr cell and add continues-pr={ref}"
+            for ref in open_changes(ticket, repo)
+            if ref not in named
         )
     return tuple(problems)
 
@@ -385,13 +429,22 @@ def row_verdict(
     parked: Mapping[str, str],
     now: str,
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
     refusals = [
-        *intake_problems(ticket, pr, brief, kept_out=kept_out, environ=environ),
+        *intake_problems(
+            ticket,
+            pr,
+            brief,
+            kept_out=kept_out,
+            environ=environ,
+            repo=repo,
+            open_changes=open_changes,
+        ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
         *_fit_refusals(ticket, brief),
@@ -412,6 +465,7 @@ def batch_verdicts(
     parked: Mapping[str, str],
     now: str,
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
@@ -447,6 +501,7 @@ def batch_verdicts(
                         parked=parked,
                         now=now,
                         kept_out=kept_out,
+                        open_changes=open_changes,
                         environ=environ,
                         last_partial_at=last_partial_at,
                         latest_roll_at=latest_roll_at,
@@ -671,6 +726,7 @@ def build_producer_row(
     now: str,
     baseline: Collection[str] = (),
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
@@ -709,6 +765,7 @@ def build_producer_row(
         parked=parked,
         now=now,
         kept_out=kept_out,
+        open_changes=open_changes,
         environ=environ,
         last_partial_at=last_partial_at,
         latest_roll_at=latest_roll_at,

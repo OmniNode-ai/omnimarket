@@ -74,6 +74,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     controller_kept_out_reader,
+    watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
@@ -719,6 +720,7 @@ def _answer(
             _file_text(args.file),
             controller_kept_out_reader(env),
             require_read_at=True,
+            open_changes=watcher_open_changes_reader(env),
         )
         added = queue.enqueue_documents(lines, held=args.held)
         loaded = _stamp(now())
