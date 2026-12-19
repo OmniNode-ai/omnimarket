@@ -50,6 +50,11 @@ IMAGE_FLAGS: tuple[tuple[str, str], ...] = (
 )
 
 
+# The ConfigMap the deployment overlay applies on every roll (OMN-27589): each key is a Deployment that stays on its own
+# build and each value is why. A name with no reason is not an exception.
+EXCEPTIONS_CONFIGMAP = "rollout-exceptions"
+
+
 class LabRolloutConfigError(RuntimeError):
     """A settings-store key a port needs is unset or unreadable; ``key`` is the key name, never a value."""
 
@@ -173,7 +178,10 @@ class WorkloadReader:
     """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
 
     Finished Jobs are history, not what runs, so they are not read, and a Deployment scaled to zero runs nothing, so its
-    pin is not read either (OMN-27834). An image of any other repository is not returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
+    pin is not read either (OMN-27834). A Deployment the overlay declares, with a reason, as staying on its own build
+    (``EXCEPTIONS_CONFIGMAP``, OMN-27589) is an intended exception and is not read: a branch build under test would
+    otherwise read as a workload every roll left behind. An unreadable declaration is an error, never an empty one.
+    An image of any other repository is not returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
     read as up to date.
     """
 
@@ -184,8 +192,32 @@ class WorkloadReader:
         """The declared image reference (without tag) of each logical image."""
         return {logical: self._ctx.value(logical) for _, logical in IMAGE_FLAGS}
 
+    def declared_exceptions(self, namespace: str) -> frozenset[str]:
+        """The Deployments the overlay declares as staying on their own build, each with a reason."""
+        out = self._ctx.run_with_kubeconfig(
+            "read_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "get",
+                "configmap",
+                EXCEPTIONS_CONFIGMAP,
+                "--ignore-not-found",
+                "--output",
+                "json",
+            ),
+        )
+        if not out.strip():
+            return frozenset()
+        data = json.loads(out).get("data") or {}
+        return frozenset(
+            str(name) for name, reason in data.items() if str(reason).strip()
+        )
+
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]:
         declared = set(self.declared_images().values())
+        exceptions = self.declared_exceptions(namespace)
         out = self._ctx.run_with_kubeconfig(
             "read_kubeconfig",
             (
@@ -202,6 +234,8 @@ class WorkloadReader:
         for item in json.loads(out).get("items", []):
             spec = item.get("spec", {})
             if item.get("kind") == "Deployment" and spec.get("replicas", 1) == 0:
+                continue
+            if item.get("metadata", {}).get("name") in exceptions:
                 continue
             template = spec.get("template") or spec.get("jobTemplate", {}).get(
                 "spec", {}
