@@ -65,7 +65,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     CommandLedgerAppender,
 )
 
-DETAIL_LIMIT = 240
+DETAIL_LIMIT = 2000
 Clock = Callable[[], datetime]
 
 

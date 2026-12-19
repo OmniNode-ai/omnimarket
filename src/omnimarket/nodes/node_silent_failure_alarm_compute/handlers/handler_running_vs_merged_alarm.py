@@ -449,7 +449,10 @@ class HandlerRunningVsMergedAlarm:
         holds: dict[str, ModelRunningVsMergedHeld] = {}
         homes = {row.host: row.home for row in request.host_homes}
         warn = timedelta(minutes=request.hold_lapse_warn_minutes)
+        read_only = frozenset(request.read_only_hosts)
         for item in request.items:
+            if item.host in read_only:
+                continue
             lapse = _hold_lapse(item, request.now, warn)
             if lapse is not None:
                 findings.setdefault(lapse.loop, lapse)
@@ -703,8 +706,11 @@ def request_from_fleet(
     *,
     bound_minutes: int = 60,
     acknowledgements: tuple[ModelRunningVsMergedAcknowledgement, ...] = (),
+    read_only_hosts: tuple[str, ...] = (),
 ) -> ModelRunningVsMergedRequest:
     """The request for a host-drift fleet fold payload (fleet.json).
+
+    ``read_only_hosts`` are the hosts the overlay declares read-only; their open items raise nothing.
 
     A malformed fold is unreadable."""
     try:
@@ -738,6 +744,7 @@ def request_from_fleet(
                 "items": tuple(items),
                 "bound_minutes": bound_minutes,
                 "acknowledgements": acknowledgements,
+                "read_only_hosts": read_only_hosts,
             }
         )
     except (KeyError, TypeError, ValidationError) as exc:
@@ -747,4 +754,5 @@ def request_from_fleet(
             fleet_readable=False,
             unreadable_why=f"malformed: {why}",
             acknowledgements=acknowledgements,
+            read_only_hosts=read_only_hosts,
         )

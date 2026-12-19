@@ -14,7 +14,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.work_ledger_query import (
@@ -27,6 +26,9 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerStateEntity,
     ModelWorkLedgerStatePage,
     ModelWorkLedgerStateQuery,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 
 # psycopg2 ships no type stubs; bind its sql module as Any.
@@ -56,7 +58,7 @@ class ModelWorkLedgerQuerySource(BaseModel):
 
 def load_work_ledger_query_source(contract_path: Path) -> ModelWorkLedgerQuerySource:
     """Load and validate the contract's declared ledger source."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = read_contract(contract_path)
     if not isinstance(raw, dict) or not isinstance(raw.get("work_ledger_query"), dict):
         raise ValueError("work_ledger_query.ledger_source must be a mapping")
     source = raw["work_ledger_query"].get("ledger_source")
@@ -84,7 +86,7 @@ def load_reader_concurrency(contract_path: Path) -> ModelReaderConcurrency:
 
     A missing, non-integer or out-of-range bound is refused, never read as serial.
     """
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+    raw = read_contract(contract_path) or {}
     declared = (raw.get("consume_concurrency") or {}).get("max_in_flight_records")
     timeout = (raw.get("work_ledger_query") or {}).get("reader_acquire_timeout_seconds")
     if (
@@ -380,6 +382,9 @@ def _filters(query: ModelWorkLedgerStateQuery) -> tuple[str, list[object]]:
         params.append(query.now)
         sql.append(" AND string_to_array(s.scope_to, ',') && %s::text[]")
         params.append([*query.lanes, "all"])
+        if query.since is not None:
+            sql.append(" AND s.opened_at >= %s")
+            params.append(query.since)
     elif point is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
         if query.lane:
             sql.append(" AND s.lane = %s")

@@ -1594,3 +1594,47 @@ def test_seam_the_real_delivery_refuses_a_request_the_handler_could_not_have_wri
             outcome=EnumDeliveryCondition.ALARM,
             alarms=(ModelLabAlarm(condition="other", subject="s", detail="d"),),
         )
+
+
+# -- the open-CLAIM read's own timeout is declared by the node (OMN-24240) -----------------------
+
+
+def test_claims_read_timeout_is_declared_by_the_node_contract() -> None:
+    contract = Path(handler_module.__file__).parents[1] / "contract.yaml"
+    timeouts = yaml.safe_load(contract.read_text())["timeouts"]
+    assert timeouts["claims_read_seconds"] >= 240
+
+
+def test_claims_read_timeout_reaches_the_reader_from_the_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[object] = []
+
+    class _Recorder:
+        def __init__(self, environ: object, **kwargs: object) -> None:
+            built.append(kwargs.get("timeout_seconds"))
+
+        def open_claims(self, **_: object) -> tuple[str, ...]:
+            return ()
+
+    monkeypatch.setattr(handler_module, "SubprocessLedgerRowsReader", _Recorder)
+    handler = HandlerCanonicalCloneDirtyConvergeEffect(tmp_path, env={})
+    assert handler._open_claims() == {}
+    assert built == [handler_module._TIMEOUTS.get("claims_read_seconds")]
+    assert "timeout_seconds=300" not in Path(handler_module.__file__).read_text()
+
+
+def test_claims_read_timeout_failure_still_blocks_the_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Failing:
+        def __init__(self, environ: object, **kwargs: object) -> None:
+            pass
+
+        def open_claims(self, **_: object) -> tuple[str, ...]:
+            raise LedgerReadError("reader clone-dirty-converge-claims timed out")
+
+    monkeypatch.setattr(handler_module, "SubprocessLedgerRowsReader", _Failing)
+    handler = HandlerCanonicalCloneDirtyConvergeEffect(tmp_path, env={})
+    with pytest.raises(LedgerReadError):
+        handler._open_claims()

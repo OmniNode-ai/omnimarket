@@ -4,7 +4,9 @@
 
 Found at ``<root>/node_dev_deploy_reading_effect/overlay.yaml`` under a root named in
 ``ONEX_SKILL_OVERLAY_ROOTS``. The package ships ``overlay.example.yaml`` with synthetic values.
-Nothing here has a default: an absent key refuses the load and names it.
+The dev namespace reader (``deploy_agent``) carries contract defaults for every key but the reader command and the
+namespace, deployment values read from the settings store at run time (the public boundary gate refuses them as literals here); a
+reader with no command reads UNKNOWN with the cause. Every other block has no default: an absent key refuses the load.
 """
 
 from __future__ import annotations
@@ -87,19 +89,31 @@ class ModelDeployAgentSettings(BaseModel):
     #: The namespace the dev runtime runs in.
     namespace: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$")
     #: The deployment whose image tag names the running build.
-    deployment: str = Field(default="", pattern=r"^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$")
+    deployment: str = Field(
+        default="omninode-runtime", pattern=r"^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$"
+    )
     #: Transition only: the retired Docker deploy agent's URLs, still present in an overlay that has not been updated; never read.
     health_url: str | None = Field(default=None, exclude=True)
     queue_url: str | None = Field(default=None, exclude=True)
-    timeout_seconds: int = Field(gt=0)
+    timeout_seconds: int = Field(default=10, gt=0)
     #: How long a settled namespace may leave a runtime-affecting merge out of the running build before it reads NOT WORKING.
-    idle_grace_seconds: int = Field(gt=0)
+    idle_grace_seconds: int = Field(default=7200, gt=0)
     #: Which section of the runtime's build record names the merge repository.
-    provenance_section: Literal["siblings", "build_context"]
+    provenance_section: Literal["siblings", "build_context"] = "build_context"
     #: The merge repository whose commit the image tag names.
-    source_repo: str = Field(min_length=1)
+    source_repo: str = Field(default="omnibase_infra", min_length=1)
     #: Every repository the probe-merge verb may read a merge of; the hourly reading uses ``source_repo``.
-    merge_repos: tuple[ModelDeployMergeRepo, ...] = Field(min_length=1)
+    merge_repos: tuple[ModelDeployMergeRepo, ...] = Field(
+        default=(
+            ModelDeployMergeRepo(
+                source_repo="omnibase_infra",
+                clone_path_env="ONEX_DEV_DEPLOY_SOURCE_CLONE",
+                ref="origin/dev",
+                provenance_section="build_context",
+            ),
+        ),
+        min_length=1,
+    )
 
 
 class ModelProbeSettings(BaseModel):
@@ -159,7 +173,9 @@ class ModelDevDeployReadingOverlay(BaseModel):
     #: The deploy source of the reading: the lane's lab pass receipts, or the dev namespace's running image.
     source_rule: Literal["lab_pass_receipt", "deploy_agent"]
     #: The dev settings; the source of the reading when ``source_rule`` is deploy_agent.
-    deploy_agent: ModelDeployAgentSettings
+    deploy_agent: ModelDeployAgentSettings = Field(
+        default_factory=ModelDeployAgentSettings
+    )
     probe: ModelProbeSettings
     #: Applied only by the drill verb, whose rows are tagged so no operational read counts them.
     drill_fault: ModelDrillFault
