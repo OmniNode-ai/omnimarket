@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27926
+title: The merged-change full read takes the dev runtime log and start from the dev Kubernetes deployment and records the log window it read
+summary: The merged-change full read takes the runtime log and the build start from the dev Kubernetes deployment (kubectl get and logs only) and records the first and last timestamp of the log it
+  read; a log that cannot be read is unread with its cause. The manifest and checkout-ancestry reads still go over ssh.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27926-ac1:
+    - label: AC1
+      criterion_hash: c562b4847e6659ae71d475dc4509e8eb525a02bd9246eccdf968c7952cca3fea
+      proposed_by: lane=q-5wrunlogk8s-0130c
+      accepted_by: lane=q-5wrunlogk8s-0130c
+    dod-omn27926-ac2:
+    - label: AC2
+      criterion_hash: 52ec514fac6a6c9358a2b874365080b020cf39ef22d332043bd76c8163820791
+      proposed_by: lane=q-5wrunlogk8s-0130c
+      accepted_by: lane=q-5wrunlogk8s-0130c
+    dod-omn27926-ac3:
+    - label: AC3
+      criterion_hash: 1bef5a2d3fa4b2460e2171f2afc087cfaa41db2cefc6bda5d430b725c5605f1a
+      proposed_by: lane=q-5wrunlogk8s-0130c
+      accepted_by: lane=q-5wrunlogk8s-0130c
+    dod-omn27926-ac4:
+    - label: AC4
+      criterion_hash: cccd87b20c2581ff39dc22696cee325723b8a57d869239d16c93ede318c805e9
+      proposed_by: lane=q-5wrunlogk8s-0130c
+      accepted_by: lane=q-5wrunlogk8s-0130c
+requirements:
+- id: req-omn27926-kubernetes-log
+  statement: The full read takes the dev runtime log and start from the dev Kubernetes deployment and records the log window.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: with a recorded `kubectl get pods -n <dev namespace> -o json` answer and a recorded `kubectl logs` answer of the omninode-runtime deployment, `SourceRuntimeFacts.read` returns the loaded nodes,
+      subscriptions and published lines from that log and the newest pod''s start time as the build start, and runs no ssh and no docker command -- falsifier: uv run pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py
+      -q -k kubernetes_log_source, failing at the merge base'
+  - id: AC2
+    statement: 'AC2: the facts carry the first and last timestamp of the log that was read, and a line with no run line in it reads NOT RUNNING with a reading text that names that window -- falsifier: uv
+      run pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q -k log_window_in_reading, failing at the merge base'
+  - id: AC3
+    statement: 'AC3: a kubectl answer that cannot be read (forbidden, timeout, no pod, a log with no timestamp) puts the groups in `unread` with the cause and never reads a line as NOT RUNNING -- falsifier:
+      uv run pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q -k kubernetes_unreadable_unread, failing at the merge base'
+  - id: AC4
+    statement: 'AC4: every kubectl command the source runs has the verb `get` or `logs`, never `exec` or `port-forward` -- falsifier: uv run pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py
+      -q -k kubernetes_reads_get_and_logs_only, which fails when a recorded argv holds `exec`'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27926-ac1
+  description: With a recorded kubectl get pods answer and a kubectl logs answer of the runtime deployment, the source returns the loaded nodes, subscriptions and published lines and the newest pod's start
+    as the build start, with no ssh or docker command.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -p no:randomly -k kubernetes_log_source
+    cwd: .
+  - check_type: command
+    check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_merged_change_reading_effect/sources/source_runtime_kubernetes.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q read_kubernetes_log'
+    cwd: .
+- id: dod-omn27926-ac2
+  description: The facts carry the first and last timestamp of the log read, and a NOT RUNNING reading names that window.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -p no:randomly -k log_window_in_reading
+    cwd: .
+- id: dod-omn27926-ac3
+  description: A kubectl answer that cannot be read puts the groups in unread with the cause and never reads NOT RUNNING.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -p no:randomly -k kubernetes_unreadable_unread
+    cwd: .
+- id: dod-omn27926-ac4
+  description: Every kubectl command the source runs has the verb get or logs.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -p no:randomly -k kubernetes_reads_get_and_logs_only
+    cwd: .
+- id: dod-omn27926-integration-proof-lab
+  description: The new source tests run on a lab host at the pushed head. The integrated full read of AC5 after install is read separately and is not claimed here.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27926 --kind test --timeout 600 -- uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -n 0
+    cwd: .
