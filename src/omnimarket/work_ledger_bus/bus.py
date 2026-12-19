@@ -33,6 +33,7 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
     event_type_for,
 )
+from omnimarket.handlers.work_ledger_append_thread import run_on_append_thread
 from omnimarket.handlers.work_ledger_consume.writer_topics import (
     subscriber,
     take_together,
@@ -73,7 +74,6 @@ from omnimarket.nodes.node_work_ledger_landing_mirror.models.model_work_ledger_l
     ModelWorkLedgerLandingMirrorRequest,
 )
 from omnimarket.projection.envelope import unwrap_envelope
-from omnimarket.work_ledger_bus.append_thread import run_on_append_thread
 
 logger = logging.getLogger(__name__)
 WORK_LEDGER_APPEND_NODE = "node_work_ledger_append_effect"

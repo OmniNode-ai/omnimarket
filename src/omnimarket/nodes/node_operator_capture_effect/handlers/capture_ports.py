@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
 
+from omnimarket.handlers.work_ledger_append_thread import run_on_append_thread_blocking
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -40,7 +41,6 @@ from omnimarket.models.work_ledger_append import (
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ProtocolLedgerAppendRunner,
 )
-from omnimarket.work_ledger_bus.append_thread import run_on_append_thread_blocking
 
 ONEX_BIN_ENV = "ONEX_OPERATOR_CAPTURE_ONEX_BIN"
 LEDGER_BIN_ENV = "ONEX_OPERATOR_CAPTURE_LEDGER_BIN"

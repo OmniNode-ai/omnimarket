@@ -23,6 +23,11 @@ from uuid import UUID, uuid4
 import pytest
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.handlers.work_ledger_append_thread import (
+    APPEND_THREAD_PREFIX,
+    on_append_thread,
+    run_on_append_thread_blocking,
+)
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -31,11 +36,6 @@ from omnimarket.models.work_ledger_append import (
 from omnimarket.nodes.node_operator_capture_effect.handlers.capture_ports import (
     accepted_ledger_appender,
     stamp_request_cells,
-)
-from omnimarket.work_ledger_bus.append_thread import (
-    APPEND_THREAD_PREFIX,
-    on_append_thread,
-    run_on_append_thread_blocking,
 )
 from omnimarket.work_ledger_bus.bus import (
     WorkLedgerAppendCaller,
