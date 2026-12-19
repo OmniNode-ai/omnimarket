@@ -8,7 +8,7 @@ import base64
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -16,6 +16,7 @@ import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
     ModelCommandResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
@@ -436,3 +437,95 @@ def test_a_running_deployment_on_an_old_tag_still_takes_part() -> None:
     handler, runner = _build(runner=runner)
     handler.handle(tick(T0))
     assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+# ---------------------------------------------------------------------------
+# OMN-26097: the rollback target and the held failed roll
+# ---------------------------------------------------------------------------
+
+MIDDLE_TAG = "20261216T0900Z-cccccccc"
+
+
+def _stray_runtime_on(tag: str) -> dict[str, Any]:
+    """A Deployment the overlay does not carry: it runs the runtime image and keeps its tag through every apply."""
+    return {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {"containers": [{"image": f"{IMAGES['image_runtime']}:{tag}"}]}
+            },
+        },
+    }
+
+
+def _failing_roll_with_stray_runtime() -> tuple[Any, FakeRunner]:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, MIDDLE_TAG, OLDER_TAG),
+        running=MIDDLE_TAG,
+        check_json=json.dumps({"signin_ok": False, "answer_ok": False}),
+    )
+    runner.extra_items = (_stray_runtime_on(OLDER_TAG),)
+    return _build(runner=runner)
+
+
+def test_rollback_does_not_take_the_tag_a_workload_outside_the_overlay_kept() -> None:
+    """The overlay's own workloads ran MIDDLE; the stray one's OLDER tag must not become the runtime's rollback."""
+    handler, runner = _failing_roll_with_stray_runtime()
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    rollback = _find_apply_calls(runner, EXE_APPLY)[1][0]
+    assert _flag_value(rollback, "--runtime-image").endswith(f":{MIDDLE_TAG}")
+    assert _flag_value(rollback, "--api-image").endswith(f":{MIDDLE_TAG}")
+
+
+def test_a_roll_whose_check_failed_is_not_applied_again_on_the_next_tick() -> None:
+    """A failed roll restarted every workload each tick; it waits for a newer build instead."""
+    handler, runner = _failing_roll_with_stray_runtime()
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 2
+    again = handler.handle(tick(T0 + timedelta(hours=1)))
+    assert again is not None
+    assert again.outcome == "failed"
+    assert "held" in again.detail
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 2
+
+
+def test_a_held_failed_roll_is_applied_again_when_a_newer_build_lands() -> None:
+    handler, runner = _failing_roll_with_stray_runtime()
+    handler.handle(tick(T0))
+    newest = "20261218T0900Z-dddddddd"
+    runner.tags = (newest, SECONDS_TAG, MIDDLE_TAG, OLDER_TAG)
+    handler.handle(tick(T0 + timedelta(hours=1)))
+    applies = _find_apply_calls(runner, EXE_APPLY)
+    assert len(applies) == 4
+    assert _flag_value(applies[2][0], "--runtime-image").endswith(f":{newest}")
+
+
+def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row() -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        check_json=json.dumps(
+            {
+                "signin_ok": False,
+                "answer_ok": False,
+                "detail": "smoke exited 1: FATAL: no correlation id",
+            }
+        ),
+    )
+    handler, runner = _build(runner=runner)
+    rows: list[str] = []
+    ports = handler._ports
+    ports.status.write = lambda row: rows.append(row.detail)  # type: ignore[method-assign]
+    original = ports.applier.roll_back
+
+    def failing_roll_back(roll: Any) -> None:
+        original(roll)
+        raise LabRolloutCommandError("python exited 1")
+
+    ports.applier.roll_back = failing_roll_back  # type: ignore[method-assign]
+    handler.handle(tick(T0))
+    assert len(rows) == 1
+    assert "smoke exited 1: FATAL: no correlation id" in rows[0]
+    assert "the rollback failed: LabRolloutCommandError (python exited 1)" in rows[0]
