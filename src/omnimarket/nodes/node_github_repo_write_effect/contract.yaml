@@ -11,7 +11,7 @@
 # (metadata side_effect_class read_only, descriptor idempotent true); a write
 # needs a mode, a quota floor and guards a read never does.
 name: node_github_repo_write_effect
-contract_version: {major: 1, minor: 12, patch: 0}
+contract_version: {major: 1, minor: 13, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 11, patch: 0}
 
@@ -249,7 +249,7 @@ quota_floor:
 # Any runtime that loads this node may answer it (OMN-21423): every such
 # runtime joins the one consumer group the runtime derives for the node, so
 # stopping one leaves the others answering. The block names a mode, never a
-# group; the group stays runtime-owned. Each runtime resolves credential_choice through the same secret store,
+# group; the group stays runtime-owned. Each runtime resolves github_identity through the same secret store,
 # regardless of its event-bus binding.
 placement:
   mode: any
@@ -262,26 +262,50 @@ descriptor:
   runtime_profiles:
     - effects
 
-# Ordered choice: a resolved token wins; only an absent token selects the App.
-# Resolution errors refuse rather than switching identities. GITHUB_TOKEN stays
-# the required primary credential (OMN-21423); the App refs are optional, and the
-# handler requires either the token or the App id and private key.
-credential_choice:
-  token_secret: GITHUB_TOKEN
-  fallback_app:
+# OMN-27927: which identity a write is sent as. GitHub limits the calling
+# identity: a person's token gets 5,000 calls an hour, an installation token of
+# an App the Enterprise Cloud organization owns gets 15,000. Every write is sent
+# as the writer App (onexbot-occ-writer), minted for the one repository with
+# exactly these permissions and cached until refresh_margin_seconds of its hour
+# remain. An operation under personal_operations needs the permission named
+# beside it, which the App does not hold (read from GET /app on 2026-12-19), so
+# it stays on GITHUB_TOKEN until an organization owner grants it. When the App's
+# id or key does not resolve, a write uses GITHUB_TOKEN and says so; a mint that
+# fails, or a grant wider than asked, is refused and never switches identity.
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-occ-writer
     app_id_secret: ONEXBOT_OCC_APP_ID
     private_key_secret: ONEXBOT_OCC_PRIVATE_KEY
     installation_id_secret: ONEXBOT_OCC_INSTALLATION_ID
+    narrow_to_repository: true
+    permissions:
+      metadata: read
+      contents: read
+      pull_requests: write
+      checks: write
+  personal_operations:
+    repo_variable_set: "Variables: Read and write (repository)"
+    repo_variable_get: "Variables: Read-only (repository)"
+    runner_list: "Self-hosted runners: Read-only (organization)"
+    runner_remove: "Self-hosted runners: Read and write (organization)"
+    runner_group_get: "Self-hosted runners: Read-only (organization)"
+    org_secret_set: "Secrets: Read and write (organization)"
+    commit_status_create: "Commit statuses: Read and write (repository)"
+    required_context_apply: "Administration: Read and write (repository)"
+    workflow_dispatch: "Actions: Read and write (repository)"
 
 secrets:
   GITHUB_TOKEN:
-    description: "Preferred GitHub token for API calls (REST + GraphQL)."
+    description: "A person's GitHub token: the writes under github_identity.personal_operations, and every write when the writer App's refs are absent."
     required: true
   ONEXBOT_OCC_APP_ID:
-    description: "Fallback writer GitHub App id, resolved only when GITHUB_TOKEN is absent."
+    description: "Writer GitHub App (onexbot-occ-writer) id."
     required: false
   ONEXBOT_OCC_PRIVATE_KEY:
-    description: "Fallback writer App signing key; never logged."
+    description: "Writer App signing key; never logged."
     required: false
   ONEXBOT_OCC_INSTALLATION_ID:
     description: "Optional writer installation id; absent means discover the App installation on the request's owner."
@@ -329,11 +353,18 @@ terminal_event: onex.evt.omnimarket.github-repo-write-completed.v1
 runtime_dispatch:
   # The CLI/skill dispatcher (slice 2, onex scm) is this node's producer.
   command_topic: onex.cmd.omnimarket.github-repo-write-requested.v1
+  # Every `onex scm` write (pr-create, pr-comment, ...) is sent from the scm CLI.
+  callers:
+    - path: src/omnimarket/handlers/scm/scm_cli.py
   # ModelRepoWriteFailed carries terminal_failure_cause, so the runtime's
   # failure-terminal guard (OMN-15468) publishes it on the failure topic.
   terminal_events:
     success: onex.evt.omnimarket.github-repo-write-completed.v1
     failure: onex.evt.omnimarket.github-repo-write-failed.v1
+  # A write runs when a lane or an operator asks for one through onex scm (OMN-26490): one verb per operation, no timer.
+  on_demand:
+    command: onex scm variable-set <owner>/<repo> --lane <lane> --variable <name>
+    owner: OmniNode Platform Team
 
 # Both results leave the ONEX node graph here: the caller reads them.
 externally_consumed_topics:

@@ -46,7 +46,7 @@ def docker_less_host(monkeypatch: pytest.MonkeyPatch) -> None:
     real_which: Callable[..., str | None] = shutil.which
 
     def which(cmd: str, mode: int = 1, path: str | None = None) -> str | None:
-        if Path(cmd).name == "docker":
+        if Path(cmd).name in {"onex", "docker"}:
             return None
         return real_which(cmd, mode=mode, path=path)
 
@@ -117,6 +117,34 @@ def test_no_dev_contract_is_refused_for_docker_on_a_docker_less_host() -> None:
 def test_omn20910_contract_passes_the_prerequisite_on_a_docker_less_host() -> None:
     text = (_CONTRACTS / f"{_TICKET}.yaml").read_text()
     assert contract_prerequisite(_TICKET, text) is None
+
+
+def test_onex_is_a_declared_verifier_host_tool() -> None:
+    assert "onex" in VERIFIER_HOST_TOOLS
+
+
+@pytest.mark.usefixtures("docker_less_host")
+def test_onex_scm_pr_view_check_passes_the_prerequisite_without_onex_on_path() -> None:
+    assert shutil.which("onex") is None
+    text = _contract("onex scm pr-view OmniNode-ai/omnimarket#1 | grep -q OPEN")
+    assert contract_prerequisite(_TICKET, text) is None
+
+
+@pytest.mark.usefixtures("docker_less_host")
+def test_verifier_still_resolves_onex_on_its_own_path() -> None:
+    reason = _invalid_check_value_reason("onex scm pr-view x | grep -q OPEN")
+    assert reason is not None
+    assert "'onex'" in reason
+
+
+@pytest.mark.usefixtures("docker_less_host")
+def test_no_contract_is_refused_for_onex_without_onex_on_path() -> None:
+    refused = []
+    for path in sorted(_CONTRACTS.glob("OMN-*.yaml")):
+        failure = contract_prerequisite(path.stem, path.read_text())
+        if failure is not None and "'onex'" in failure:
+            refused.append(failure)
+    assert refused == []
 
 
 def test_ratchet_is_wired_as_ci_step_and_pre_commit_hook() -> None:

@@ -15,6 +15,10 @@ description: >-
   report), call node_factory_floor_compute with them and write its JSON to the path this contract declares.
   The only reads and the only write of the factory floor live here; the compute node is pure.
 dependencies:
+  - name: omnimarket.nodes.node_merged_running_count_effect
+    dependency_type: internal
+    description: Optional merged-and-running count and evidence over the same snapshot.
+    required: false
   - name: omnimarket.nodes.node_cloud_session_placement_effect
     dependency_type: internal
     description: Read-only typed cloud account snapshot through the canonical runtime.
@@ -107,6 +111,10 @@ runtime:
   ledger_cut_chars: 1200
   # The reader returns 14 days (57 MB) in 8 s in the foreground and 69 s as the Background-class module tick runs it on a Mac at load 56.
   ledger_timeout_seconds: 480
+  # The optional count reads a separate ledger projection. A single slow page
+  # must not exhaust the record step's 45s limit. Leave 25s for other sources,
+  # compute and serialization even when the projection is unavailable.
+  running_snapshot_seconds: 20
   # The archive block's tuning values when the deployment overlay names none (an overlay value wins). The window read keeps each split
   # archive's parsed rows by its size and modification time, but a launchd cycle starts a process with an empty cache, and a Valkey entry
   # ends at its time-to-live, so a cold cycle reads every archive in the window, one reader subprocess each. Measured on lab host h051

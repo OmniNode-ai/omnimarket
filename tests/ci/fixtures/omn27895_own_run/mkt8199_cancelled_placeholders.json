@@ -1,0 +1,172 @@
+{
+ "repo": "OmniNode-ai/omnimarket",
+ "pull_request": 8199,
+ "at": "2026-12-18T14:40:00Z",
+ "own_run_id": 49000000002,
+ "check_runs": [
+  {
+   "id": 155100000001,
+   "name": "Tests (Split ${{ matrix.split }}/${{ needs.detect-changes.outputs.split_count }})",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "started_at": "2026-12-18T13:09:41Z",
+   "completed_at": "2026-12-18T13:09:41Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000001/job/155100000001"
+  },
+  {
+   "id": 155100000002,
+   "name": "TUI Pilot (OMN-27617) (Split ${{ matrix.group }}/${{ strategy.job-total }})",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "started_at": "2026-12-18T13:09:41Z",
+   "completed_at": "2026-12-18T13:09:41Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000001/job/155100000002"
+  },
+  {
+   "id": 155200000011,
+   "name": "Tests (Split 1/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:38:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000011"
+  },
+  {
+   "id": 155200000012,
+   "name": "Tests (Split 2/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:38:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000012"
+  },
+  {
+   "id": 155200000013,
+   "name": "Tests (Split 3/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:38:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000013"
+  },
+  {
+   "id": 155200000014,
+   "name": "Tests (Split 4/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:38:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000014"
+  },
+  {
+   "id": 155200000031,
+   "name": "TUI Pilot (OMN-27617) (Split 1/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000031"
+  },
+  {
+   "id": 155200000032,
+   "name": "TUI Pilot (OMN-27617) (Split 2/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000032"
+  },
+  {
+   "id": 155200000033,
+   "name": "TUI Pilot (OMN-27617) (Split 3/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000033"
+  },
+  {
+   "id": 155200000034,
+   "name": "TUI Pilot (OMN-27617) (Split 4/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000034"
+  },
+  {
+   "id": 155200000035,
+   "name": "TUI Pilot (OMN-27617) (Split 5/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000035"
+  },
+  {
+   "id": 155200000036,
+   "name": "TUI Pilot (OMN-27617) (Split 6/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000036"
+  },
+  {
+   "id": 155200000037,
+   "name": "TUI Pilot (OMN-27617) (Split 7/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000037"
+  },
+  {
+   "id": 155200000038,
+   "name": "TUI Pilot (OMN-27617) (Split 8/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000038"
+  },
+  {
+   "id": 155200000039,
+   "name": "TUI Pilot (OMN-27617) (Split 9/9)",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-18T14:23:10Z",
+   "completed_at": "2026-12-18T14:36:00Z",
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200000039"
+  },
+  {
+   "id": 155200975307,
+   "name": "CI Summary",
+   "status": "in_progress",
+   "conclusion": null,
+   "started_at": "2026-12-18T14:22:50Z",
+   "completed_at": null,
+   "html_url": "https://github.com/OmniNode-ai/omnimarket/actions/runs/49000000002/job/155200975307"
+  }
+ ],
+ "workflow_runs": [
+  {
+   "id": 49000000001,
+   "workflow_id": 291522039,
+   "event": "pull_request",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "run_attempt": 1,
+   "run_started_at": "2026-12-18T13:09:30Z"
+  },
+  {
+   "id": 49000000002,
+   "workflow_id": 291522039,
+   "event": "pull_request",
+   "status": "in_progress",
+   "conclusion": null,
+   "run_attempt": 1,
+   "run_started_at": "2026-12-18T14:22:40Z"
+  }
+ ]
+}

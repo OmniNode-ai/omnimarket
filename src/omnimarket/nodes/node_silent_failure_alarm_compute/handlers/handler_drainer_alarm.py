@@ -37,11 +37,11 @@ TICKET = "OMN-23976"
 INSTALLER = "omniclaude/scripts/install-hook-emit-drainer.sh"
 PRESERVE_BACKLOG = "ONEX_HOOK_EMIT_PRESERVE_BACKLOG=1"
 FIX = (
-    f"{PRESERVE_BACKLOG} bash {INSTALLER} on the named host, then bash {INSTALLER} --status; "
+    f"{PRESERVE_BACKLOG} bash {INSTALLER} on {{host}}, then bash {INSTALLER} --status; "
     f"reinstall without {PRESERVE_BACKLOG} once the backlog has drained"
 )
 BROKER_FIX = (
-    f"the drainer cycles and cannot publish: check the broker route from the named host, then "
+    f"the drainer cycles and cannot publish: check the broker route from {{host}}, then "
     f"bash {INSTALLER} --status"
 )
 
@@ -109,7 +109,7 @@ class HandlerDrainerAlarm:
         cycling = not _cycle_stalled(before, now, limit) and before.status_readable
         broker_only = reasons == (PUBLISH_STALE,) and cycling
         repair_safe = not broker_only
-        fix = BROKER_FIX if broker_only else FIX
+        fix = (BROKER_FIX if broker_only else FIX).format(host=request.host)
         outcome = self._outcome(request, repair_safe)
         findings = self._findings(request, reasons)
         repair_note = self._repair_note(request, outcome)

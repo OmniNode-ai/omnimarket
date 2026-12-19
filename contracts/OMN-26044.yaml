@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26044
 title: The published customer install line gives a CLI that has onex delegate, onex info and onex local, or the C17 customer-surface probe is corrected to match what the line ships
 summary: 'The guide install line gives a CLI with onex delegate, onex info and onex local, each help exiting 0 (read on a clean uv tool install of omnimarket 0.4.324). The C17 probe still fails its parameter_audit clause: onex setup --workspace binds and names OMNI_HOME, and onex repo-state unit install and render name $OMNI_HOME in --omni-root help. The customer option surface drops the registry-root variable; the probe is unchanged.'
-delivers: [AC1]
+delivers: [AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,11 @@ requirements:
         statement: "AC5: the probe's own grading functions read parameter_audit true and the other three clauses true against a clean install of this branch -- falsifier: any of the four clauses reads false against the branch install"
       - id: AC8
         statement: "AC8: an OmniNode API key is a complete sign-in when the sign-in contract's require_browser_login flag is false (its default): onex login signs in headless from stdin or the key variable and never opens a browser, and the launcher and the TUI gate are met by a key; with the flag true the browser path is unchanged -- falsifier: with the flag false, onex login with a valid key opens a browser or exits 1 with \"Sign in first: run onex login.\", or with the flag true a key alone passes the launcher"
+  - id: req-omn26044-golden-commands-declare-tenant
+    statement: Each golden delegation command the nightly delegation check publishes declares the house tenant itself, so the delegation terminal writer, which refuses a terminal with no declared and resolved tenant, no longer depends on how the stability runtime is configured.
+    acceptance:
+      - id: AC9
+        statement: "AC9: every integration case of the golden delegation corpus builds a command whose tenant_id is the house tenant slug -- falsifier: tests/delegation_golden/test_runner_command_declares_tenant_omn26044.py fails at the merge base and passes at the change head"
 evidence_requirements:
   - kind: tests
     description: The customer-surface test fails at origin/dev and passes at the pushed head.
@@ -228,4 +233,22 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: bash -c '! grep -q "waited < " tests/nodes/node_work_state_projection_compute/test_work_state_source_budgets.py && uv run --frozen pytest tests/nodes/node_work_state_projection_compute/test_work_state_source_budgets.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn26044-golden-commands-declare-tenant
+    description: "AC9: every integration case of the golden delegation corpus builds a command that declares the house tenant. The test fails at the merge base, where the command carried no tenant_id, and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/delegation_golden/test_runner_command_declares_tenant_omn26044.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-pin-carries-local-routing-fix
+    description: "AC1: the customer package omninode-onex is 0.0.8 and pins omnimarket 0.4.357 or later, the first release carrying omnimarket#8209 (the C14 local routing fix), so the published install line gives a CLI whose local routing check reads true. The test fails at the merge base, which pins 0.4.356, and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_008_local_routing -q --no-cov -n 0 -p no:randomly
         cwd: .

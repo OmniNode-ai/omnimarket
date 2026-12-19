@@ -71,6 +71,8 @@ from pydantic import ValidationError
 from omnimarket.events.topics import (
     DELEGATE_SKILL_COMPLETED_TOPIC_V1,
     DELEGATE_SKILL_FAILED_TOPIC_V1,
+    DELEGATION_COMPLETED_TOPIC_V1,
+    DELEGATION_FAILED_TOPIC_V1,
 )
 from omnimarket.handlers.delivery_cache import load_contract
 from omnimarket.handlers.routing.byok_provider_backends import (
@@ -165,13 +167,18 @@ def _terminal_secret_refs(data: dict[str, Any]) -> list[str]:
 
     The top-level ``secret_ref`` first, as before, then each attempt's
     ``secret_ref`` that has the minted tenant-key shape, in order, never twice.
+    A canonical delegation terminal (OMN-27474) names its attempts in
+    ``escalation_history``, a delegate-skill terminal in ``attempts``; both
+    are read the same way.
     """
     refs: list[str] = []
     top = data.get("secret_ref")
     if isinstance(top, str) and top:
         refs.append(top)
-    attempts = data.get("attempts")
-    if isinstance(attempts, list):
+    for field_name in ("attempts", "escalation_history"):
+        attempts = data.get(field_name)
+        if not isinstance(attempts, list):
+            continue
         for row in attempts:
             ref = row.get("secret_ref") if isinstance(row, dict) else None
             if (
@@ -311,8 +318,15 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             for entry in self._contract.get("handler_routing", {}).get("handlers", [])
             if isinstance(entry, dict)
         }
+        # OMN-27474: a cloud run's terminal reaches the bus on the canonical
+        # delegation topics, so those count as terminals too.
         self._terminal_topics: frozenset[str] = frozenset(
-            {DELEGATE_SKILL_COMPLETED_TOPIC_V1, DELEGATE_SKILL_FAILED_TOPIC_V1}
+            {
+                DELEGATE_SKILL_COMPLETED_TOPIC_V1,
+                DELEGATE_SKILL_FAILED_TOPIC_V1,
+                DELEGATION_COMPLETED_TOPIC_V1,
+                DELEGATION_FAILED_TOPIC_V1,
+            }
             & _subscribed
             & _routed
         )
