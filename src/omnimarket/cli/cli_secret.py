@@ -82,6 +82,7 @@ from omnimarket.handlers.routing.customer_key_revoke import (
 from omnimarket.handlers.routing.customer_key_revoke import (
     revoke_tenant_key as revoke_tenant_key_handler,
 )
+from omnimarket.handlers.routing.gateway_key_values import gateway_key_values
 from omnimarket.handlers.routing.gateway_tenant_key_client import (
     parse_expires,
     refusals_as_click_messages,
@@ -1243,7 +1244,7 @@ def review_gateway(
     store = _tenant_key_store()
     handler = HandlerClaudeReviewGateway(
         catalog=SqliteDatabaseAdapter(store.db_path),
-        key_values=store,
+        key_values=gateway_key_values(store),
         # The one sanctioned model caller (OMN-20295); it resolves the key's
         # value through the secret store at its own boundary.
         call=HandlerLlmDelegationCall(),
