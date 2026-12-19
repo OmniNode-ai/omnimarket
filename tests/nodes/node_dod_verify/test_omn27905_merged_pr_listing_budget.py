@@ -21,16 +21,19 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    HandlerGatewayReadClient,
+)
 from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelMergedPrResult,
 )
-from omnimarket.nodes.node_dod_verify.handlers import (
-    handler_dod_evidence_github_effect as effect_module,
+from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
+    DodEvidenceLocalSource,
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
@@ -40,6 +43,7 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_evidence_github_lookup im
     ModelDodEvidenceGithubLookupCommand,
 )
 from omnimarket.nodes.node_dod_verify.services import dispatch_budget as budget_module
+from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
     DispatchBudget,
@@ -124,16 +128,16 @@ class _Gateway:
 
 @pytest.fixture(autouse=True)
 def _empty_merged_pr_fact_cache() -> Iterator[None]:
-    effect_module._MERGED_PR_FACTS.clear()
+    merged_pr_facts._KEPT.clear()
     yield
-    effect_module._MERGED_PR_FACTS.clear()
+    merged_pr_facts._KEPT.clear()
 
 
 def _list_under_budget(clock: _Clock, gateway: _Gateway) -> Any:
     """One dispatch: a fresh 540 s budget on the fake clock, then the listing."""
     handler = HandlerDodEvidenceGithubEffect(
-        local_source=_LocalSource(),  # type: ignore[arg-type]
-        gateway=gateway,  # type: ignore[arg-type]
+        local_source=cast("DodEvidenceLocalSource", _LocalSource()),
+        gateway=cast("HandlerGatewayReadClient", gateway),
     )
     token = budget_module._ACTIVE.set(DispatchBudget(_BUDGET_S, clock=clock))
     try:
