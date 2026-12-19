@@ -501,15 +501,22 @@ def login_command(
                     )
                     return
         if not chose_oauth and not browser_login_required():
-            # OMN-26044: a stored API key is a valid sign-in; with none and nobody at a terminal, say what to run.
+            # OMN-26044: a stored API key works for onex with no new sign-in; with none and nobody at a
+            # terminal, say what to run. OMN-27629 Amendment 10: a stored key is not the sign-in cloud
+            # work asks for (E17), so login never claims one; at a terminal it signs the person in.
             tenant = stored_api_key_tenant(_onex_home())
-            if tenant is not None:
+            if tenant is not None and not _stdin_is_terminal():
                 click.echo(
-                    f"Already signed in to {environment.display_name} with an API key for tenant "
-                    f"'{tenant}'. Run onex login --create-token for a sign-in that renews itself."
+                    f"Your saved API key for tenant '{tenant}' works for onex here. Cloud work from "
+                    f"this computer needs {sign_in_command(environment.name)} at a terminal, or "
+                    "--api-key-file."
                 )
                 return
-            if not _stdin_is_terminal():
+            if tenant is not None:
+                click.echo(
+                    "Your saved cloud key stays. Signing you in so cloud work can run."
+                )
+            elif not _stdin_is_terminal():
                 raise click.ClickException(_NO_CREDENTIAL)
         try:
             session = None
