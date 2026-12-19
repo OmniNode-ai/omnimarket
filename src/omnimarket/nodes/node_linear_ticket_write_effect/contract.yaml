@@ -26,6 +26,10 @@ operations:
     description: Guard the final body, create in Backlog without project, and certify draft readbacks.
   - name: read
     description: Read the ticket through the Linear adapter; no local stub.
+  - name: read_batch
+    description: >
+      Read up to 200 tickets in one request through one Linear client; one result per ticket in
+      request order, a ticket that cannot be read is marked unread and the others are unaffected.
   - name: comment
     description: Post a comment through the Linear adapter.
   - name: transition
