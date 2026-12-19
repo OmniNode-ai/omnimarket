@@ -167,8 +167,8 @@ class ImageTagReader:
 class WorkloadReader:
     """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
 
-    Finished Jobs are history, not what runs, so they are not read. An image of any other repository is not
-    returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
+    Finished Jobs are history, not what runs, so they are not read, and a Deployment scaled to zero runs nothing, so its
+    pin is not read either (OMN-27834). An image of any other repository is not returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
     read as up to date.
     """
 
@@ -196,6 +196,8 @@ class WorkloadReader:
         images: list[ModelWorkloadImage] = []
         for item in json.loads(out).get("items", []):
             spec = item.get("spec", {})
+            if item.get("kind") == "Deployment" and spec.get("replicas", 1) == 0:
+                continue
             template = spec.get("template") or spec.get("jobTemplate", {}).get(
                 "spec", {}
             ).get("template", {})
@@ -222,7 +224,7 @@ class DeclaredApplier:
         self._ctx = ctx
         self._tags = tags
         self._workloads = workloads
-        self._before: dict[str, str] = {}
+        self._before: dict[str, set[str]] = {}
         self._applied: dict[str, str] = {}
 
     def _resolve(self, logical: str, tag: str) -> str:
@@ -238,15 +240,15 @@ class DeclaredApplier:
             )
         return max(stamped)[1]
 
-    def _running(self, namespace: str) -> dict[str, str]:
-        """The tag each declared image runs in the namespace now; the oldest where several run."""
+    def _running(self, namespace: str) -> dict[str, set[str]]:
+        """Every tag each declared image runs in the namespace now."""
         declared = self._workloads.declared_images()
         running: dict[str, set[str]] = {}
         for image in self._workloads.read_images(namespace):
             for logical, reference in declared.items():
                 if image.image == reference:
                     running.setdefault(logical, set()).add(image.tag)
-        return {logical: sorted(tags)[0] for logical, tags in running.items()}
+        return running
 
     def _run(self, tags: dict[str, str]) -> None:
         command = tuple(shlex.split(self._ctx.value("apply_command")))
@@ -256,21 +258,63 @@ class DeclaredApplier:
         self._ctx.run_with_kubeconfig("deploy_kubeconfig", tuple(argv))
 
     def apply(self, roll: ModelRoll) -> None:
-        running = self._running(roll.namespace)
+        self._before = self._running(roll.namespace)
         self._applied = {
             logical: self._resolve(logical, roll.to_tag) for _, logical in IMAGE_FLAGS
         }
-        self._before = {
-            logical: running.get(logical) or self._applied[logical]
-            for _, logical in IMAGE_FLAGS
-        }
         self._run(self._applied)
 
+    def _rollback_tags(self, roll: ModelRoll) -> dict[str, str]:
+        """The tag each image goes back to: the one the apply replaced, never one a workload outside the overlay kept.
+
+        A workload the overlay does not carry keeps its old tag through the apply, so the oldest tag the namespace ran
+        before the roll can belong to it (the dev-bus delegation Deployment held the runtime at an older build than
+        onex-api, and rolling back to it left the pair in the version skew the apply script refuses). The tags that
+        stopped running because of the apply belong to the overlay's own workloads; the oldest of those is the target.
+        When the apply replaced nothing, the newest tag the image ran before is the overlay's.
+        """
+        if not self._before:
+            return {
+                logical: self._resolve(logical, roll.from_tag)
+                for _, logical in IMAGE_FLAGS
+            }
+        now = self._running(roll.namespace)
+        targets: dict[str, str] = {}
+        for _, logical in IMAGE_FLAGS:
+            before = self._before.get(logical, set())
+            replaced = before - now.get(logical, set())
+            if replaced:
+                targets[logical] = sorted(replaced)[0]
+            elif before:
+                targets[logical] = sorted(before)[-1]
+            else:
+                targets[logical] = self._applied[logical]
+        return targets
+
     def roll_back(self, roll: ModelRoll) -> None:
-        before = self._before or {
-            logical: self._resolve(logical, roll.from_tag) for _, logical in IMAGE_FLAGS
-        }
-        self._run(before)
+        self._run(self._rollback_tags(roll))
+
+
+class FileRollHold:
+    """The held roll as one JSON file; a missing, unreadable or malformed file holds nothing."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelRoll | None:
+        try:
+            return ModelRoll.model_validate_json(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def write(self, roll: ModelRoll | None) -> None:
+        if roll is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(roll.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
 
 
 class DeclaredCheck:
@@ -297,6 +341,7 @@ __all__: list[str] = [
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "FileRollHold",
     "ImageTagReader",
     "LabRolloutCommandError",
     "LabRolloutConfigError",

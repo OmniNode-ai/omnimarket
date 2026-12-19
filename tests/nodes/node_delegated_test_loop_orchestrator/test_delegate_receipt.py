@@ -86,17 +86,23 @@ def _write_run(
         "run_id": run_id,
         "correlation_id": _CORRELATION,
         "model": "qwen-test",
+        "receipt_id": _CORRELATION,
+        "status": "success",
         # The dispatched shape the CLI records: the terminal rides in an event
         # envelope under ``payload`` (omnibase_infra ``delegate_terminal_resolver``).
         "receipt": {
+            **json.loads(_envelope(run_id)),
             "result": {
                 "terminal_payload": {
                     "envelope_id": str(uuid.uuid4()),
                     "payload": {
-                        "metrics": {"input_tokens": 3000, "output_tokens": 426}
+                        "status": "completed",
+                        "correlation_id": _CORRELATION,
+                        "task_type": "test",
+                        "metrics": {"input_tokens": 3000, "output_tokens": 426},
                     },
                 }
-            }
+            },
         },
     }
     body.update(receipt or {})
@@ -560,3 +566,256 @@ def test_envelope_with_another_skill_name_is_not_the_envelope(tmp_path: Path) ->
     assert not reply.ok
     assert reply.run_id == ""
     assert "no verifiable run id" in reply.invalid_reason
+
+
+@pytest.mark.parametrize(
+    ("level", "key", "value"),
+    [
+        ("header", "status", "failed"),
+        ("header", "status", None),
+        ("header", "status", "omit"),
+        ("header", "exit_code", False),
+        ("header", "exit_code", 1),
+        ("header", "exit_code", 0.0),
+        ("header", "terminal_recorded", False),
+        ("header", "route_attributed", 0),
+        ("header", "backend_pin_honoured", False),
+        ("header", "model_choice_honoured", False),
+        ("header", "route_attributed", False),
+        ("envelope", "status", "failed"),
+        ("envelope", "status", "omit"),
+        ("envelope", "run_id", "omit"),
+        ("envelope", "correlation_id", "omit"),
+        ("envelope", "exit_code", "omit"),
+        ("envelope", "exit_code", 1),
+        ("envelope", "exit_code", False),
+        ("envelope", "exit_code", 0.0),
+        ("summary", "exit_code", 1),
+        ("summary", "workflow_result", "failed"),
+        ("terminal", "status", "failed"),
+        ("terminal", "status", "omit"),
+        ("terminal", "truncated", True),
+    ],
+)
+def test_saved_failure_prevents_answer_with_usage(
+    tmp_path: Path, level: str, key: str, value: object
+) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    runner = _recorded_runner(tmp_path, envelope, returncode=0)
+
+    def contradict(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        result = runner(argv)
+        path = tmp_path / "runs" / str(envelope["run_id"]) / "receipt.json"
+        data = json.loads(path.read_text())
+        summary = data["receipt"]["result"]
+        block = {
+            "header": data,
+            "envelope": data["receipt"],
+            "summary": summary,
+            "terminal": summary["terminal_payload"]["payload"],
+        }[level]
+        if value == "omit":
+            del block[key]
+        else:
+            block[key] = value
+        path.write_text(json.dumps(data))
+        return result
+
+    reply = _ports(tmp_path, contradict).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.test_source == ""
+    assert (reply.tokens_in, reply.tokens_out) == (51, 788)
+
+
+@pytest.mark.parametrize("receipt", [None, [], "missing", {}, 0])
+def test_incomplete_receipt_cannot_authorize_result_txt(
+    tmp_path: Path, receipt: object
+) -> None:
+    runner = _fake_delegate(tmp_path, [], receipt={"receipt": receipt})
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.test_source == ""
+
+
+@pytest.mark.parametrize(
+    ("level", "key"),
+    [
+        ("header", "receipt_id"),
+        ("envelope", "run_id"),
+        ("envelope", "correlation_id"),
+        ("event", "correlation_id"),
+        ("terminal", "correlation_id"),
+    ],
+)
+def test_inner_identity_mismatch_does_not_charge_this_run(
+    tmp_path: Path, level: str, key: str
+) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    runner = _recorded_runner(tmp_path, envelope, returncode=0)
+
+    def mismatch(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        result = runner(argv)
+        path = tmp_path / "runs" / str(envelope["run_id"]) / "receipt.json"
+        data = json.loads(path.read_text())
+        event = data["receipt"]["result"]["terminal_payload"]
+        block = {
+            "header": data,
+            "envelope": data["receipt"],
+            "event": event,
+            "terminal": event["payload"],
+        }[level]
+        block[key] = str(uuid.uuid4())
+        path.write_text(json.dumps(data))
+        return result
+
+    reply = _ports(tmp_path, mismatch).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.test_source == ""
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+def test_float_exit_code_is_not_an_integer_success(tmp_path: Path) -> None:
+    def malformed(run_id: str) -> str:
+        return json.dumps({**json.loads(_envelope(run_id)), "exit_code": 0.0})
+
+    runner = _fake_delegate(tmp_path, [], json_stdout=malformed)
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.test_source == ""
+    assert (reply.tokens_in, reply.tokens_out) == (3000, 426)
+
+
+@pytest.mark.parametrize("carrier", ["direct", "terminal_payload", "handler_result"])
+def test_success_variants_with_matching_proof(tmp_path: Path, carrier: str) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    summary = envelope["result"]
+    assert isinstance(summary, dict)
+    payload = summary["terminal_payload"]["payload"]
+    if carrier == "direct":
+        envelope["result"] = payload
+    else:
+        summary.pop("terminal_payload")
+        summary[carrier] = payload
+    reply = _ports(
+        tmp_path, _recorded_runner(tmp_path, envelope, returncode=0)
+    ).delegate(_PROMPT, 1)
+    assert reply.ok
+    assert (reply.tokens_in, reply.tokens_out) == (51, 788)
+
+
+def test_recorded_failure_with_legacy_metering_retains_usage(tmp_path: Path) -> None:
+    envelope = _recorded("omn18306_in_process_failed_receipt.json")
+    summary = envelope["result"]
+    assert isinstance(summary, dict)
+    summary["terminal_payload"]["metrics"].update(input_tokens=101, output_tokens=36)
+    runner = _recorded_runner(tmp_path, envelope, returncode=1)
+
+    def partial(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        result = runner(argv)
+        path = tmp_path / "runs" / str(envelope["run_id"]) / "receipt.json"
+        body = json.loads(path.read_text())
+        del body["receipt_id"]
+        body["receipt"] = {"result": summary}
+        path.write_text(json.dumps(body))
+        return result
+
+    reply = _ports(tmp_path, partial).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert (reply.tokens_in, reply.tokens_out) == (101, 36)
+
+
+@pytest.mark.parametrize("foreign_payload", [False, True])
+def test_both_carriers_must_name_this_run(
+    tmp_path: Path, *, foreign_payload: bool
+) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    runner = _recorded_runner(tmp_path, envelope, returncode=0)
+
+    def dual(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        result = runner(argv)
+        path = tmp_path / "runs" / str(envelope["run_id"]) / "receipt.json"
+        data = json.loads(path.read_text())
+        summary = data["receipt"]["result"]
+        event = summary["terminal_payload"]
+        payload = dict(event["payload"])
+        if foreign_payload:
+            payload["correlation_id"] = str(uuid.uuid4())
+        summary["handler_result"] = {**event, "payload": payload}
+        path.write_text(json.dumps(data))
+        return result
+
+    reply = _ports(tmp_path, dual).delegate(_PROMPT, 1)
+    assert reply.ok is not foreign_payload
+    assert bool(reply.test_source) is not foreign_payload
+    assert (reply.tokens_in, reply.tokens_out) == (
+        (0, 0) if foreign_payload else (51, 788)
+    )
+
+
+def test_invalid_counts_cannot_subtract_usage_on_failure(tmp_path: Path) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    summary = envelope["result"]
+    assert isinstance(summary, dict)
+    summary["terminal_payload"]["payload"]["metrics"]["input_tokens"] = -1
+    runner = _recorded_runner(tmp_path, envelope, returncode=1)
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert (reply.tokens_in, reply.tokens_out) == (0, 788)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "usable"),
+    [
+        ("same", True),
+        ("empty_flag", True),
+        ("failed", False),
+        ("named_veto", False),
+        ("exit", False),
+        ("invalid_exit", False),
+        ("foreign_failure", False),
+    ],
+)
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_saved_secondary_verdict(
+    tmp_path: Path, mutation: str, *, usable: bool, wrapped: bool
+) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    runner = _recorded_runner(tmp_path, envelope, returncode=0)
+
+    def dual(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        result = runner(argv)
+        path = tmp_path / "runs" / str(envelope["run_id"]) / "receipt.json"
+        data = json.loads(path.read_text())
+        summary = data["receipt"]["result"]
+        event = summary["terminal_payload"]
+        payload = dict(event["payload"])
+        if mutation in {"failed", "foreign_failure"}:
+            payload["status"] = "failed"
+        if mutation == "foreign_failure":
+            payload["correlation_id"] = str(uuid.uuid4())
+        if mutation == "exit":
+            payload["exit_code"] = 1
+        if mutation in {"named_veto", "empty_flag"}:
+            payload.update(
+                quality_gate_passed=False,
+                attempts=[],
+                attempts_count=1,
+                required_quality_bar=None,
+                score_vs_required_bar=None,
+                quality_score=None,
+            )
+        if mutation == "named_veto":
+            payload["quality_gates_failed"] = ["required"]
+        secondary = {**event, "payload": payload} if wrapped else payload
+        if mutation == "invalid_exit":
+            secondary["exit_code"] = False
+        summary["handler_result"] = secondary
+        path.write_text(json.dumps(data))
+        return result
+
+    reply = _ports(tmp_path, dual).delegate(_PROMPT, 1)
+    assert reply.ok is usable
+    assert bool(reply.test_source) is usable
+    assert (reply.tokens_in, reply.tokens_out) == (
+        (0, 0) if mutation == "foreign_failure" else (51, 788)
+    )

@@ -384,6 +384,22 @@ _CLOUD_REFUSED = {
 }
 
 
+def _key_sign_in_present() -> bool:
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+        api_key_sign_in_present,
+    )
+
+    return api_key_sign_in_present()
+
+
+def _key_not_cloud_words() -> str:
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+        KEY_NOT_CLOUD,
+    )
+
+    return KEY_NOT_CLOUD
+
+
 @delegation_group.command("cloud")
 @click.argument("state", required=False, type=click.Choice(["on", "off"]))
 def cloud_command(state: str | None) -> None:
@@ -402,6 +418,9 @@ def cloud_command(state: str | None) -> None:
             line = _CLOUD_REFUSED.get(
                 why, "Cloud cannot run for {where} now. Run: onex{flag} doctor"
             )
+            if why == "cloud_sign_in_first" and _key_sign_in_present():
+                # OMN-27813: the key signed in, but cloud mode needs the account sign-in too.
+                line = _CLOUD_REFUSED[why] + " " + _key_not_cloud_words()
             raise click.ClickException(line.format(where=where, flag=flag))
         save_cloud(True)
     elif state == "off":

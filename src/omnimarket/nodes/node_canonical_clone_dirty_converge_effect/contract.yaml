@@ -78,6 +78,10 @@ timeouts:
   # until a lane converged it by hand, so the bound is one tick as above. The engine is handed the smaller of
   # the two values; ONEX_CLONE_DETACHED_REATTACH_AFTER_S in the tick's environment replaces it.
   detached_reattach_after_seconds: 150
+  # Bounds each of the two calls of the open-CLAIM read (open_claims, then the rows for the open lanes). The
+  # reader's time scales with host load: rows for 352 lanes took 81 s at load 50 to 80 (19 s at load 41),
+  # past the adapter's 120 s default with a slower tick, so the tick skipped and a bare clone stayed bare.
+  claims_read_seconds: 300
   dirty_converge_engine_seconds: 900  # Bounds one engine pass over every clone.
   dirty_converge_rescue_push_seconds: 120  # Bounds the push of one rescue branch.
   dirty_converge_script_seconds: 300  # Bounds one converge-canonical-clone.sh run.

@@ -242,3 +242,25 @@ def test_the_default_reader_is_built_from_the_callers_environment(
     )
     assert why is not None
     assert seen == [env]
+
+
+def test_an_unread_state_does_not_wait_on_the_ledger_reader(tmp_path: Path) -> None:
+    """OMN-27655: a refusal already decided by the unread watcher state never pays the ledger read.
+
+    The default reader waits up to 120 s on a slow query; a brief check read 120.23 s per run for it.
+    """
+    env = host(tmp_path, prs=0)
+    Path(
+        yaml.safe_load((tmp_path / "overlay/wip_admission/overlay.yaml").read_text())[
+            "watcher_state_path"
+        ]
+    ).unlink()
+    reader = FakeLedgerRows()
+    why = ask(env, reader=reader)
+    assert why is not None
+    assert "watcher state unread" in why
+    assert reader.calls == []
+    # Positive control: a readable state still reads the ledger.
+    ok = FakeLedgerRows()
+    ask(host(tmp_path / "ok", prs=0), reader=ok)
+    assert len(ok.calls) == 1
