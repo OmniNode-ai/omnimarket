@@ -35,6 +35,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.github_usage_log import graphql_label, record_github_call
 from omnimarket.handlers.github_landing_log_window import (
     JobLogWindow,
     step_second,
@@ -86,6 +87,14 @@ def _headers(message: Message | None) -> dict[str, str]:
     return {str(k): str(v) for k, v in message.items()}
 
 
+def _graphql_label_of(request: ModelGithubHttpRequest) -> str | None:
+    """The usage-log label of a GraphQL request, None for a REST one."""
+    if request.path != "/graphql":
+        return None
+    query = (request.body or {}).get("query")
+    return graphql_label(query) if isinstance(query, str) else "query"
+
+
 class UrllibGithubLandingTransport:
     """Send :class:`ModelGithubHttpRequest` objects to GitHub with urllib."""
 
@@ -128,6 +137,14 @@ class UrllibGithubLandingTransport:
             with urllib.request.urlopen(
                 self._urllib_request(request), timeout=self._timeout
             ) as resp:
+                record_github_call(
+                    method=request.method,
+                    path=request.path,
+                    status=resp.status,
+                    headers=resp.headers,
+                    transport="landing",
+                    graphql_label=_graphql_label_of(request),
+                )
                 return ModelGithubHttpResponse(
                     status=resp.status,
                     headers=_headers(resp.headers),
@@ -135,12 +152,27 @@ class UrllibGithubLandingTransport:
                 )
         except urllib.error.HTTPError as exc:
             # 304 lands here too: urllib treats every non-2xx as an error.
+            record_github_call(
+                method=request.method,
+                path=request.path,
+                status=exc.code,
+                headers=exc.headers,
+                transport="landing",
+                graphql_label=_graphql_label_of(request),
+            )
             return ModelGithubHttpResponse(
                 status=exc.code,
                 headers=_headers(exc.headers),
                 body=parse_response_body(exc.read()),
             )
         except (urllib.error.URLError, OSError) as exc:
+            record_github_call(
+                method=request.method,
+                path=request.path,
+                status=0,
+                headers=None,
+                transport="landing",
+            )
             reason = str(getattr(exc, "reason", exc)).replace(
                 self._token.get_secret_value(), "[redacted]"
             )
@@ -176,6 +208,13 @@ class UrllibGithubLandingTransport:
             with opener.open(
                 self._urllib_request(request), timeout=self._timeout
             ) as resp:
+                record_github_call(
+                    method=request.method,
+                    path=request.path,
+                    status=resp.status,
+                    headers=resp.headers,
+                    transport="bytes",
+                )
                 content, total, over = _read_capped(resp, limit=limit, keep=keep)
                 return ModelGithubBytesResponse(
                     status=resp.status,
@@ -186,6 +225,13 @@ class UrllibGithubLandingTransport:
                     keep=keep,
                 )
         except urllib.error.HTTPError as exc:
+            record_github_call(
+                method=request.method,
+                path=request.path,
+                status=exc.code,
+                headers=exc.headers,
+                transport="bytes",
+            )
             body = exc.read(_MAX_TEXT_BODY)
             return ModelGithubBytesResponse(
                 status=exc.code,
@@ -196,6 +242,13 @@ class UrllibGithubLandingTransport:
                 keep=keep,
             )
         except (urllib.error.URLError, OSError) as exc:
+            record_github_call(
+                method=request.method,
+                path=request.path,
+                status=0,
+                headers=None,
+                transport="landing",
+            )
             reason = str(getattr(exc, "reason", exc)).replace(
                 self._token.get_secret_value(), "[redacted]"
             )
@@ -221,6 +274,13 @@ class UrllibGithubLandingTransport:
             with opener.open(
                 self._urllib_request(request), timeout=self._timeout
             ) as resp:
+                record_github_call(
+                    method=request.method,
+                    path=request.path,
+                    status=resp.status,
+                    headers=resp.headers,
+                    transport="bytes",
+                )
                 total, ceiling_hit = _read_window(resp, window)
                 return ModelGithubBytesResponse(
                     status=resp.status,
@@ -231,6 +291,13 @@ class UrllibGithubLandingTransport:
                     keep="window",
                 )
         except urllib.error.HTTPError as exc:
+            record_github_call(
+                method=request.method,
+                path=request.path,
+                status=exc.code,
+                headers=exc.headers,
+                transport="bytes",
+            )
             body = exc.read(_MAX_TEXT_BODY)
             return ModelGithubBytesResponse(
                 status=exc.code,
@@ -241,6 +308,13 @@ class UrllibGithubLandingTransport:
                 keep="window",
             )
         except (urllib.error.URLError, OSError) as exc:
+            record_github_call(
+                method=request.method,
+                path=request.path,
+                status=0,
+                headers=None,
+                transport="landing",
+            )
             reason = str(getattr(exc, "reason", exc)).replace(
                 self._token.get_secret_value(), "[redacted]"
             )
