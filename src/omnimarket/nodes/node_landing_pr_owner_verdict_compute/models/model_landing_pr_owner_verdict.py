@@ -42,7 +42,7 @@ class ModelLandingPrOwnerVerdictRequest(BaseModel):
     controller_tick_at: str | None = Field(
         default=None,
         pattern=_TS,
-        description="ISO-Z time of the newest line of the controller host's ticks.jsonl; a copy older than it is refused.",
+        description="ISO-Z time of the newest tick on the controller host; a copy older than it is refused.",
     )
 
 

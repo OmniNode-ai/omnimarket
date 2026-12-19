@@ -54,6 +54,8 @@ from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_frictio
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_process_health_payload import (
     HandlerProcessHealthPayload,
+    load_payload_policy,
+    process_health_path,
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_delegation_report import (
     ModelDelegationReportRequest,
@@ -78,6 +80,7 @@ from omnimarket.nodes.node_factory_floor_publish_effect.models.model_fleet_obser
 )
 from omnimarket.nodes.node_factory_floor_publish_effect.models.model_process_health_payload import (
     ModelProcessHealthPayloadRequest,
+    ModelProcessHealthPayloadResult,
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.tally_receipt_lines import (
     read_tally_lines,
@@ -405,6 +408,9 @@ class HandlerFactoryFloorPublish:
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         unreachable: set[str] | None = None,
+        health_reader_factory: Callable[
+            [], HandlerProcessHealthPayload
+        ] = HandlerProcessHealthPayload,
     ) -> None:
         self._run = runner
         self._clock = clock
@@ -413,6 +419,8 @@ class HandlerFactoryFloorPublish:
         self._unreachable: set[str] = unreachable if unreachable is not None else set()
         self._tally = DeliveryTally(())
         self._local_root: Path | None = None
+        self._health_reader = health_reader_factory()
+        self._fresh_health: ModelProcessHealthPayloadResult | None = None
         self._served: (
             tuple[
                 ModelFactoryFloorPublishRuntime,
@@ -447,6 +455,7 @@ class HandlerFactoryFloorPublish:
         home = Path(home_value)
         now = request.now or datetime.now(UTC)
         self._local_root = local_copy_root(overlay, home)
+        self._fresh_health = None
         self._tally = DeliveryTally([t.ssh_target for t in overlay.targets])
 
         cycle_start = self._clock()
@@ -500,9 +509,9 @@ class HandlerFactoryFloorPublish:
             (name, (NODE_DIR / rt.icons_relpath / name).read_bytes())
             for name in rt.names.icons
         ]
-        health_payload = HandlerProcessHealthPayload().handle(
+        health_payload = self._fresh_health or self._health_reader.handle(
             ModelProcessHealthPayloadRequest(
-                source_path=str(home / rt.process_health_relpath)
+                source_path=str(process_health_path(home, env))
             )
         )
         health = health_payload.summary
@@ -872,6 +881,38 @@ class HandlerFactoryFloorPublish:
         result = self._run_step(step, home, overlay, plugin_root_env, env)
         return result.model_copy(update={"seconds": round(self._clock() - started, 3)})
 
+    def _fresh_output(
+        self, step: ModelPublishStep, home: Path, env: Mapping[str, str]
+    ) -> bool:
+        if step.fresh_relpath is None or step.fresh_seconds is None:
+            return False
+        health = step.fresh_relpath == load_payload_policy().registry_relpath
+        path = process_health_path(home, env) if health else home / step.fresh_relpath
+        now = self._wall_clock()
+        try:
+            age = now.timestamp() - path.stat().st_mtime
+        except OSError:
+            return False
+        if not 0 <= age < step.fresh_seconds:
+            return False
+        if health:
+            # Validate the series before skipping its writer. Reuse the resulting
+            # summary and gzip detail within this cycle instead of encoding twice.
+            payload = self._health_reader.handle(
+                ModelProcessHealthPayloadRequest(source_path=str(path))
+            )
+            if payload.summary is None or payload.generated_at is None:
+                return False
+            # A recent copy can still describe an old or future observation.
+            if (
+                not 0
+                <= (now - payload.generated_at).total_seconds()
+                < step.fresh_seconds
+            ):
+                return False
+            self._fresh_health = payload
+        return True
+
     def _run_step(
         self,
         step: ModelPublishStep,
@@ -898,13 +939,8 @@ class HandlerFactoryFloorPublish:
                 name=step.name, status="failed", detail=detail, diagnostic=diagnostic
             )
 
-        if step.fresh_relpath is not None and step.fresh_seconds is not None:
-            try:
-                age = time.time() - (home / step.fresh_relpath).stat().st_mtime
-            except OSError:
-                age = step.fresh_seconds
-            if 0 <= age < step.fresh_seconds:
-                return ModelPublishStepResult(name=step.name, status="ok")
+        if self._fresh_output(step, home, env):
+            return ModelPublishStepResult(name=step.name, status="ok")
         try:
             if step.kind == "runner_fleet":
                 if step.output_relpath is None:

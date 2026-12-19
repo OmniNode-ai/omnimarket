@@ -33,20 +33,27 @@ def _at(stamp: str) -> datetime:
     return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
 
 
-def _cells(reason: str | None, gate: str | None = None) -> tuple[str, str]:
+def _word(word: str | None, gate: str | None) -> str | None:
+    """The bare reason inside the controller's tick word (``gated:worker_gate:head_cap``, ``worker_running:queue_rejected``)."""
+    if word and word.startswith("worker_running"):
+        return "worker_running"
+    if gate:
+        return gate
+    if not word:
+        return word
+    if word.startswith("gated:goal_paused"):
+        return "goal_paused"
+    if word.startswith("gated:worker_gate:"):
+        return word[len("gated:worker_gate:") :]
+    return word
+
+
+def _cells(reason: str | None) -> tuple[str, str]:
     if reason is None:
         return NO_OWNER, "unread: the tick holds no reason"
-    word = reason.split(":", 1)[0]
-    if word in CONTROLLER_REASONS:
-        return CONTROLLER, word
-    if (
-        reason in PUSH_REASONS
-        or gate in PUSH_REASONS
-        or (
-            word == "gated"
-            and any(g in PUSH_REASONS for g in reason.replace(",", ":").split(":"))
-        )
-    ):
+    if reason in CONTROLLER_REASONS:
+        return CONTROLLER, reason
+    if reason in PUSH_REASONS:
         return NO_OWNER, NEEDS_PUSH
     if reason.startswith(EXTERNAL_PREFIX):
         return "external", f"wait for {reason[len(EXTERNAL_PREFIX) :]}"
@@ -62,15 +69,6 @@ class HandlerLandingPrOwnerVerdict:
         self, request: ModelLandingPrOwnerVerdictRequest
     ) -> ModelLandingPrOwnerVerdictResult:
         age = int((_at(request.now) - _at(request.tick_at)).total_seconds())
-        if request.controller_tick_at and request.tick_at < request.controller_tick_at:
-            return ModelLandingPrOwnerVerdictResult(
-                status="stale",
-                age_seconds=age,
-                refusal=(
-                    f"tick {request.tick_at} is older than the controller host's newest "
-                    f"tick {request.controller_tick_at}; this copy of ticks.jsonl is behind"
-                ),
-            )
         if age > request.max_age_seconds or age < 0:
             return ModelLandingPrOwnerVerdictResult(
                 status="stale",
@@ -80,13 +78,23 @@ class HandlerLandingPrOwnerVerdict:
                     f"a verdict reads a tick at most {request.max_age_seconds} seconds old"
                 ),
             )
+        newest = request.controller_tick_at
+        if newest is not None and _at(request.tick_at) < _at(newest):
+            return ModelLandingPrOwnerVerdictResult(
+                status="stale",
+                age_seconds=age,
+                refusal=(
+                    f"tick {request.tick_at} is older than the controller host's newest tick {newest}; "
+                    "this copy of ticks.jsonl is behind"
+                ),
+            )
         deferred = set(request.deferred)
         prs = request.prs or sorted(request.pr_reasons)
         rows: list[ModelLandingPrOwnerVerdictRow] = []
         for pr in prs:
-            reason = request.pr_reasons.get(pr)
-            gate = request.worker_gated.get(pr)
-            owner, action = _cells(reason, gate)
+            word = request.pr_reasons.get(pr)
+            reason = _word(word, request.worker_gated.get(pr))
+            owner, action = _cells(reason)
             detail = ""
             if pr in deferred:
                 owner, action = CONTROLLER, DEFERRED
@@ -95,12 +103,13 @@ class HandlerLandingPrOwnerVerdict:
                 detail = (
                     f"lease {lease}" if lease else "no lease in the tick's lease table"
                 )
+            gate = request.worker_gated.get(pr)
             if gate:
                 detail = f"{detail}; gate {gate}".lstrip("; ")
             rows.append(
                 ModelLandingPrOwnerVerdictRow(
                     pr=pr,
-                    reason=reason or "",
+                    reason=word or "",
                     owner=owner,
                     action=action,
                     detail=detail,

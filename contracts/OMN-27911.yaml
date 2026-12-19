@@ -1,0 +1,62 @@
+schema_version: 1.0.0
+ticket_id: OMN-27911
+title: A REFUSED-RESEND placement refusal is repaired with addresses-block and the blocker text, and every refusal that names a cell to add has a recorded-sample test
+summary: placement_verdict.repaired answers a REFUSED-RESEND refusal with addresses-block=<lane> and a first-step line carrying the blocker, reads a covering pull request title with two levels of nested parentheses through one shared title pattern, and a recorded-sample test checks every refusal that names a cell to add. AC5 is read after the merge and install.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27911-resend-repair
+  statement: A resend refusal and a covering-title refusal with nested parentheses are repaired by the placement verdict, and the recorded refusals are pinned by a sample test.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a REFUSED-RESEND refusal for a blocked newest TERMINAL that is not a repo bar makes repaired() append addresses-block=<lane> and one first-step line carrying the blocker text, and judge() returns release -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k resend_is_repaired fails at the merge base'
+  - id: AC2
+    statement: 'AC2: a REFUSED-RESEND that names a repository bar, and the same refusal for a brief that already carries addresses-block=<that lane>, both end refuse -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k resend_bar_and_second_refusal_refuse fails when either verdict is release'
+  - id: AC3
+    statement: 'AC3: an already-covers-by-ticket refusal whose pull request title holds nested parentheses gets continues-pr=<that pull request> and the pr cell -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k covered_title_with_nested_parentheses fails at the merge base'
+  - id: AC4
+    statement: 'AC4: a test reads the recorded refusal texts (ten declared-site overlaps, ten resends, two nested titles) and asserts the repaired brief carries a cell each text says to add -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k every_named_cell_is_supplied fails when a sample text names a cell repaired() does not supply'
+evidence_requirements:
+- kind: tests
+  description: The fill node tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27911-resend-repair
+  description: The four resend and recorded-sample tests pass at the pushed head; three of them fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k "resend_is_repaired or resend_bar_and_second_refusal_refuse or covered_title_with_nested_parentheses or every_named_cell_is_supplied"
+    cwd: .
+- id: dod-omn27911-deploy-probe
+  description: 'Deploy probe: the pushed head carries the resend pattern that the merge base does not.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k resend_is_repaired
+    cwd: .
+- id: dod-omn27911-integration-proof
+  description: The pushed head, run on a lab host, passes the resend and recorded-sample tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27911 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k "resend_is_repaired or resend_bar_and_second_refusal_refuse or covered_title_with_nested_parentheses or every_named_cell_is_supplied"
+    cwd: .

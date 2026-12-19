@@ -700,3 +700,12 @@ dod_evidence:
     reason: "The live ticket's AC7 is the C29 install pin; the bus probe item stays and still runs under its own tests."
     retired_by: "q-auto6756-1325x"
     retired_at: "2026-12-17T14:30:00Z"
+- id: dod-omn26043-c14-attempt-posts
+  description: "The C14 customer-local routing check read one recorded rung and 2 to 7 inference POSTs; the extra POSTs are the read-only file-tool loop (OMN-19998). A delegated call now counts its POSTs and names each file tool call on the attempt, so the receipt accounts for every POST. At the merge base the test file does not import (the count does not exist)."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn26043_inference_posts_on_attempt.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
