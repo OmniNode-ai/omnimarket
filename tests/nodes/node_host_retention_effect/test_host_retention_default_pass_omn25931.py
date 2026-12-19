@@ -79,12 +79,14 @@ def _default_pass(
     """The tick's pass: each default class in order, with its own budget, restricted to the lane run roots."""
     return [
         handler.handle(
-            ModelHostRetentionRequest(
-                host_name="pool-a",
-                overlay_file=overlay,
-                classes=(name,),  # type: ignore[arg-type]
-                lane_run_roots_only=True,
-                class_budget_seconds=_CLASS_BUDGET_SECONDS[name],
+            ModelHostRetentionRequest.model_validate(
+                {
+                    "host_name": "pool-a",
+                    "overlay_file": overlay,
+                    "classes": (name,),
+                    "lane_run_roots_only": True,
+                    "class_budget_seconds": _CLASS_BUDGET_SECONDS[name],
+                }
             )
         )
         for name in _DEFAULT_CLASSES
