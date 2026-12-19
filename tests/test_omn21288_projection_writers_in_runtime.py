@@ -73,6 +73,9 @@ EXPECTED_SUBSCRIPTIONS = {
         # so the key's row records when it was last used in a run.
         "onex.evt.omnimarket.delegate-skill-completed.v1",
         "onex.evt.omnimarket.delegate-skill-failed.v1",
+        # OMN-27474: the canonical delegation terminals, where a cloud run's terminal lands.
+        "onex.evt.omnibase-infra.delegation-completed.v1",
+        "onex.evt.omnibase-infra.delegation-failed.v1",
     ),
     "tenant_registry": ("onex.tenant.events",),
 }
