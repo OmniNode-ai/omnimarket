@@ -149,7 +149,9 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # Amended 2026-12-18 (OMN-27629 AC44, operator): 0.0.6 is on PyPI
     # (2026-12-18T03:33:02Z), so the ten providers, the long-lived sign-in and the
     # cloud task type picked automatically ship as 0.0.7.
-    assert _project()["version"] == "0.0.7"
+    # Amended 2026-12-19 (OMN-26044, operator): 0.0.7 is on PyPI pinning omnimarket
+    # 0.4.356, which lacks the C14 local routing fix, so that fix ships as 0.0.8.
+    assert _project()["version"] == "0.0.8"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -700,4 +702,23 @@ def test_the_omnimarket_pin_carries_the_onex_007_code() -> None:
     assert Version(spec[0].version) >= ONEX_007_CODE_RELEASE, (
         f"omnimarket=={spec[0].version} predates the onex 0.0.7 code, "
         f"first released in {ONEX_007_CODE_RELEASE}"
+    )
+
+
+# Added 2026-12-19 (OMN-26044, onex 0.0.8): omnimarket#8209 (the C14 local routing fix, a delegated
+# call counts its inference POSTs and names its file tool calls) is first released in 0.4.357, and
+# onex 0.0.7 pins 0.4.356, so a customer install of 0.0.7 lacks it. The release is a constant, as
+# for the fixes above, because a hosted checkout holds no release tags to derive it from.
+ONEX_008_LOCAL_ROUTING_RELEASE = Version("0.4.357")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_008_local_routing_fix() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_008_LOCAL_ROUTING_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.8 local routing fix, "
+        f"first released in {ONEX_008_LOCAL_ROUTING_RELEASE}"
     )

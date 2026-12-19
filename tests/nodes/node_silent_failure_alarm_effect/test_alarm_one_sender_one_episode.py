@@ -323,3 +323,21 @@ def test_one_sender_host_id_defaults_to_this_hosts_name_when_the_config_has_none
     assert ModelSilentFailureAlarmOptions.from_environment().host_id == "studio-mac"
     config.write_text(json.dumps({"registry_root": str(tmp_path), "host_id": "x051"}))
     assert ModelSilentFailureAlarmOptions.from_environment().host_id == "x051"
+
+
+def test_one_sender_machine_names_resolve_through_table_aliases(tmp_path: Path) -> None:
+    """Units with no host_id carry a short machine name the table holds only as an alias; one still sends."""
+    channel = tmp_path / "channel.txt"
+    (tmp_path / "table").mkdir()
+    rows = sorted(world(tmp_path / "table").host_aliases)[:3]
+    assert len(rows) == 3
+    aliases = {row: f"machine-{index}" for index, row in enumerate(rows)}
+    summaries = []
+    for index, machine in enumerate(aliases.values()):
+        options = _host(
+            tmp_path, f"unit{index}", channel, host_id=machine, host_aliases=aliases
+        )
+        summaries.append(_fire(options, HOST_NOW + timedelta(minutes=index)).summary)
+    quiet = [p for p in _posts(channel) if "QUIET HOST" in p.upper()]
+    assert len(quiet) == 1, quiet
+    assert sum("quiet_host=not-sender" in s for s in summaries) == 2, summaries
