@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lane Verdict Close Effect (OMN-27913)
+#
+# Reads lane TERMINAL rows with outcome=superseded, a superseded-by cell and a head cell, for a lane whose CLAIM
+# names the pull request in pr=, reads the pull request live and closes it under the landing controller's
+# close_superseded rule, after a PR claim and a comment that names the verdict. Once per pull request per head.
+name: node_lane_verdict_close_effect
+contract_name: node_lane_verdict_close_effect
+node_name: node_lane_verdict_close_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Closes a draft pull request its lane judged superseded, only when the pull request is open at the head the lane
+  judged and either its net diff is empty or the superseder the lane named is merged. A refusal writes one STATUS
+  row naming the reason; a pull request is judged once per head.
+
+handler:
+  module: omnimarket.nodes.node_lane_verdict_close_effect.handlers.handler_lane_verdict_close
+  class: HandlerLaneVerdictClose
+  input_model: omnimarket.nodes.node_lane_verdict_close_effect.models.ModelLaneVerdictCloseCommand
+
+# HandlerLaneVerdictClose takes the ledger row source, the appender, the live PR reader, the PR writes and the clock
+# as constructor parameters, so the node runs through its own CLI, not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [ledger-read, ledger-append, pr-claim, pr-comment, pr-close]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelLaneVerdictCloseCommand
+  module: omnimarket.nodes.node_lane_verdict_close_effect.models
+  description: The window start and whether to write.
+output_model:
+  name: ModelLaneVerdictCloseResult
+  module: omnimarket.nodes.node_lane_verdict_close_effect.models
+  description: One verdict record per superseded TERMINAL, the STATUS rows written and any failure.
+
+terminal_event: onex.evt.omnimarket.lane-verdict-close-completed.v1
+
+runtime_dispatch:
+  external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lane_verdict_close_effect
+    owner: OmniNode Platform Team
+
+topics:
+  lane_verdict_close_requested: onex.cmd.omnimarket.lane-verdict-close-requested.v1
+  lane_verdict_close_completed: onex.evt.omnimarket.lane-verdict-close-completed.v1
+  lane_verdict_close_failed: onex.evt.omnimarket.lane-verdict-close-failed.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.lane-verdict-close-completed.v1
+  - onex.evt.omnimarket.lane-verdict-close-failed.v1
+
+metadata:
+  ticket: OMN-27913
+  transport_type: inmemory
