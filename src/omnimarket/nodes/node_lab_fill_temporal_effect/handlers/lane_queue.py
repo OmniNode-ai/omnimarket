@@ -29,6 +29,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    END_MARK,
     STATE_DONE,
     STATE_LEASED,
     HandlerFloorFillWorkQueue,
@@ -401,7 +402,6 @@ def _told(
     on_refused(lane, ticket, reason)
 
 
-END_MARK = "Previous end of this lane"
 _ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
 

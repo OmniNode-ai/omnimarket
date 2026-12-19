@@ -264,3 +264,70 @@ def test_automation_liveness_installer_scan_reads_the_host_drift_manifest_roles(
 
     missing = sorted(finding.detail.split("'")[1] for finding in result.findings)
     assert missing == ["ai.omninode.mac-unit", "onex-gone"]
+
+
+_MISSED_INSTALLER_SHAPES = {
+    "attribute-target": (
+        "a/adapter_schedule.py",
+        'class Adapter:\n    def __init__(self, home):\n        self.unit_dir = home / ".config/systemd/user"\n\n'
+        "    def install(self, name, text):\n        target = self.unit_dir / name\n"
+        "        target.write_text(text, encoding='utf-8')\n",
+    ),
+    "path-home-components": (
+        "a/handler.py",
+        "def install(body, label):\n"
+        '    path = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"\n'
+        "    path.write_bytes(body)\n",
+    ),
+    "systemctl-argument-list": (
+        "a/adapter_schedule.py",
+        'UNITS = Path.home() / ".config/systemd/user"\n'
+        "def reload(run, *args):\n"
+        '    return run(["systemctl", "--user", *args])\n',
+    ),
+    "path-table-python": (
+        "a/clone_sync.py",
+        "INSTALLS = (\n"
+        '    ("a.env", "Library/LaunchAgents/ai.omninode.host-drift.plist"),\n'
+        '    ("b.env", ".config/systemd/user/onex-host-drift-sync-hub.service"),\n'
+        ")\n"
+        "def stage(tmp, data):\n    tmp.write_text(data)\n",
+    ),
+    "path-table-shell": (
+        "deploy/maintenance/sync.sh",
+        "MANIFEST=(\n"
+        '  "deploy/x.service|/etc/systemd/system/omninode-x.service|0644"\n'
+        '  "deploy/x.timer|/etc/systemd/system/omninode-x.timer|0644"\n'
+        ")\n"
+        'install_blob() {\n  install -m "$3" "$tmp" "$staged"\n}\n',
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    list(_MISSED_INSTALLER_SHAPES.values()),
+    ids=list(_MISSED_INSTALLER_SHAPES),
+)
+def test_automation_liveness_installer_scan_keeps_the_declared_installer_shapes(
+    path: str, text: str
+) -> None:
+    found = classify_source(REPOSITORY, path, text)
+    assert found is not None
+    assert found.source_class is _Class.INSTALLER_CODE
+
+
+def test_automation_liveness_installer_scan_ignores_a_reader_that_writes_a_brief() -> (
+    None
+):
+    """The host drift run reads unit directories and plists and writes a brief file (OMN-27155)."""
+    text = (
+        'INSTALLED_DIRS = (\n    ".config/systemd/user",\n    "/etc/systemd/system",\n'
+        '    "Library/LaunchAgents",\n)\n'
+        "def read_plist(label):\n"
+        '    return (Path.home() / "Library/LaunchAgents" / f"{label}.plist").read_bytes()\n'
+        "def listing(label):\n"
+        '    return subprocess.run(["launchctl", "list", label], capture_output=True)\n'
+        "def report(brief, text):\n    brief.write_text(text)\n"
+    )
+    assert classify_source(REPOSITORY, "a/handler_host_drift_run.py", text) is None

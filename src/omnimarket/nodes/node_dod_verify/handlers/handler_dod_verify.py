@@ -59,6 +59,12 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     EnumDurableEvidenceCheck,
     ModelDurableEvidenceGateRun,
 )
+from omnimarket.nodes.node_dod_verify.services.covered_verdicts import (
+    covering_verdict,
+)
+from omnimarket.nodes.node_dod_verify.services.covered_verdicts import (
+    keep as keep_verdict,
+)
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     ProtocolDodTicketCriteriaReader,
     invalidate_drifted_results,
@@ -218,6 +224,22 @@ class HandlerDodVerify:
         rather than starting after the slowest part of it.
         """
         started_at = datetime.now(tz=UTC)
+        # OMN-27919: a duplicate record of a ticket verified to a decided verdict inside
+        # the overlay-declared window is answered from that verdict, under its own ids.
+        caller_supplied_evidence = evidence_results is not None
+        if evidence_results is None:
+            covering = covering_verdict(command)
+            if covering is not None:
+                covered, first_correlation_id = covering
+                logger.info(
+                    "dod_verify_covered_duplicate ticket=%s correlation_id=%s "
+                    "covered_by=%s status=%s",
+                    command.ticket_id,
+                    command.correlation_id,
+                    first_correlation_id,
+                    covered.status.value,
+                )
+                return covered
         contract_subject: ModelDodContractSubject | None = None
         contract_groups: list[
             tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
@@ -981,6 +1003,7 @@ class HandlerDodVerify:
             local_done_gate_receipts=tuple(per_contract),
         )
 
+        keep_verdict(command, state, caller_supplied_evidence=caller_supplied_evidence)
         return state
 
     def run_verification(
