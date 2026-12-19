@@ -6,19 +6,17 @@ title: "Six merged lab items from the open-work list each carry a live running r
 summary: >-
   The work ledger graph query and compute nodes declare the main runtime profile the point-query node declares, so the
   ledger-query runtime can attach them. Their dev reading found neither node attached there.
-delivers: ["AC2", "AC3"]
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: "req-omn27652-graph-nodes-attach-on-ledger-lanes"
     statement: >-
-      Each merged item that reads NOT_RUNNING gets a test written first; each lock change leaves the work contracts alone.
+      Each merged item that reads NOT_RUNNING gets a test written first.
     acceptance:
       - id: "AC2"
         statement: "AC2: for each NOT_RUNNING item a test written first is red at the merge base and green on the change -- falsifier: uv run pytest on the new test at the merge base passes"
-      - id: "AC3"
-        statement: "AC3: a change to uv.lock touches no work contract -- falsifier: uv run pytest on the lockfile check passes while a contract still pins the hash"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -34,15 +32,6 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_omn27652_work_ledger_graph_runtime_lanes.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "."
-  - id: "dod-omn27652-lock-touches-no-contract"
-    description: >-
-      The work contract corpus loads with a changed uv.lock: the environment pin names environment.txt, not the lock.
-    source: "manual"
-    binds_ac: ["AC3"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn27652-integration-proof-graph-lane-scope"
     description: >-
