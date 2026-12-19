@@ -56,7 +56,9 @@ def test_a_lane_the_pass_has_no_time_for_is_deferred_not_refused_or_recorded() -
     assert third.cause_key not in r.record.load()
 
 
-def test_a_started_lane_is_recorded_before_the_pass_ends() -> None:
+def test_a_started_lane_is_recorded_before_the_pass_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     saves: list[dict[str, str]] = []
     r = rig(_three_items())
     original = r.record.save
@@ -65,7 +67,7 @@ def test_a_started_lane_is_recorded_before_the_pass_ends() -> None:
         saves.append(dict(record))
         original(record)
 
-    r.record.save = spy  # type: ignore[method-assign]
+    monkeypatch.setattr(r.record, "save", spy)
     r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
 
     assert [len(s) for s in saves[:3]] == [1, 2, 3]
