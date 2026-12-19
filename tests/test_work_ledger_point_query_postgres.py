@@ -417,8 +417,9 @@ def test_point_query_postgres_inbox_since_lists_only_entries_opened_in_the_windo
     ids = [
         line.split("id=")[1].split()[0] for line in windowed.lines if "MSG id=" in line
     ]
-    # the message to everyone is an FYI, counted open and not listed
-    assert ids == ["w-new-1", "w-new-2"]
+    # the message to everyone is an FYI: counted open and listed after the action lines, marked FYI
+    assert ids == ["w-new-1", "w-new-2", "w-new-3"]
+    assert any(line.startswith("  FYI MSG id=w-new-3") for line in windowed.lines)
     assert windowed.lines[0].startswith("inbox lane-w: 3 open, 2 need action")
 
 
