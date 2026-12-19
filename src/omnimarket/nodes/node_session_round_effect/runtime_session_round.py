@@ -19,6 +19,8 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 from pydantic import ValidationError
 
 from omnimarket.handlers.process_environment import process_environment
@@ -66,7 +68,13 @@ def main(
             f"ROUND {request.round_name} PROBE ok state_dir={request.state_dir}\n"
         )
         return 0
-    result = HandlerSessionRound().handle(request)
+    container = ModelONEXContainer()
+    run_coro_sync(
+        container.service_registry.register_instance(
+            HandlerSessionRound, HandlerSessionRound()
+        )
+    )
+    result = container.get_service(HandlerSessionRound).handle(request)
     line = f"ROUND {result.round_name} {result.outcome.upper()} exit={result.exit_code}"
     if result.detail:
         line += f": {result.detail}"

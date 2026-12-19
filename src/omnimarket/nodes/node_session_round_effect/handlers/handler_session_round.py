@@ -30,7 +30,6 @@ import json
 import os
 import signal
 import subprocess
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,6 +42,10 @@ from ..models.model_session_round import (
 EXIT_BUSY = 75
 # The process group gets SIGKILL this long after SIGTERM.
 KILL_GRACE_SECONDS = 30
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _stamp(moment: datetime) -> str:
@@ -66,9 +69,6 @@ def _holder(lock_fd: int) -> str:
 class HandlerSessionRound:
     """Effect: one start of one round, guarded by that round's lock."""
 
-    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
-        self._clock = clock or (lambda: datetime.now(UTC))
-
     def handle(self, request: ModelSessionRoundRequest) -> ModelSessionRoundResult:
         state = request.state_dir
         state.mkdir(parents=True, exist_ok=True)
@@ -84,7 +84,7 @@ class HandlerSessionRound:
                     state / f"{name}.skip.json",
                     {
                         "round": name,
-                        "refused_at": _stamp(self._clock()),
+                        "refused_at": _stamp(_now()),
                         "holder_pid": holder,
                     },
                 )
@@ -102,7 +102,7 @@ class HandlerSessionRound:
             os.ftruncate(lock_fd, 0)
             os.lseek(lock_fd, 0, os.SEEK_SET)
             os.write(lock_fd, f"{os.getpid()}\n".encode())
-            started = _stamp(self._clock())
+            started = _stamp(_now())
             _write_json(
                 heartbeat,
                 {
@@ -118,7 +118,7 @@ class HandlerSessionRound:
                 "state": outcome,
                 "pid": os.getpid(),
                 "started_at": started,
-                "finished_at": _stamp(self._clock()),
+                "finished_at": _stamp(_now()),
                 "exit_code": code,
             }
             if detail:
