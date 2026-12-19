@@ -15,7 +15,6 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -25,6 +24,9 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 
 NODE_NAME = "node_work_ledger_query_effect"
@@ -48,8 +50,7 @@ class ModelRowsWindowOverlay(BaseModel):
 
 def _contract_window_days(contract_path: Path) -> int:
     """The contract's ``work_ledger_query.rows_default_window_days`` (positive int)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") or {}
     days = section.get("rows_default_window_days")
     if not isinstance(days, int) or isinstance(days, bool) or days < 1:
@@ -77,8 +78,7 @@ def load_rows_window(
 
 def _contract_rows_limit(contract_path: Path) -> int:
     """The contract's ``work_ledger_query.rows_default_limit`` (positive int)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") or {}
     limit = section.get("rows_default_limit")
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
@@ -102,8 +102,7 @@ def load_rows_limit(
 
 
 def _contract_setting(contract_path: Path, key: str) -> object:
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     return (contract.get("work_ledger_query") or {}).get(key)
 
 
@@ -139,8 +138,7 @@ def full_read_of_table(request: ModelWorkLedgerQueryRequest) -> bool:
 
 def load_rows_read_bound(contract_path: Path) -> int:
     """The contract's ``work_ledger_query.rows_read_bound``: most rows one rows read may take from the store."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") or {}
     bound = section.get("rows_read_bound")
     if not isinstance(bound, int) or isinstance(bound, bool) or bound < 1:
