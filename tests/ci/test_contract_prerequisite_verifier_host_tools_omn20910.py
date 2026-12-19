@@ -46,7 +46,7 @@ def docker_less_host(monkeypatch: pytest.MonkeyPatch) -> None:
     real_which: Callable[..., str | None] = shutil.which
 
     def which(cmd: str, mode: int = 1, path: str | None = None) -> str | None:
-        if Path(cmd).name in {"docker", "onex"}:
+        if Path(cmd).name in {"onex", "docker"}:
             return None
         return real_which(cmd, mode=mode, path=path)
 
