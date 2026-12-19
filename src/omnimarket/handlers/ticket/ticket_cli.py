@@ -112,8 +112,9 @@ def _command(operation: str) -> click.Command:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
                 fields[name] = Path(str(path)).read_bytes().decode("utf-8")
-        if "ticket_ids" in fields:
-            fields["ticket_ids"] = list(fields["ticket_ids"])  # type: ignore[call-overload]
+        raw_ticket_ids = fields.get("ticket_ids")
+        if isinstance(raw_ticket_ids, tuple):
+            fields["ticket_ids"] = [str(item) for item in raw_ticket_ids]
         if "line" in fields:
             fields["criterion_line"] = fields.pop("line")
         if "label" in fields:
