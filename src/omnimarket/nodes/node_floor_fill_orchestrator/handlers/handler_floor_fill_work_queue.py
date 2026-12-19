@@ -42,6 +42,9 @@ _CLOSED = frozenset({STATE_DONE, STATE_REFUSED, STATE_HELD})
 # What a line's history keeps across leases: how often it was tried and reopened, and whether a send was attempted.
 _CARRIED = ("attempts", "restarts", "started_at")
 _MAX_ATTEMPTS = 50
+# The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
+END_MARK = "Previous end of this lane"
+_ENDED_PREFIX = "ended-"
 
 
 class NotBeforeError(ValueError):
@@ -192,7 +195,8 @@ class HandlerFloorFillWorkQueue:
     def activate(self, items: Iterable[str] | None = None) -> int:
         """Make held keys placeable, all of them when ``items`` is None; a key named here is also taken back from refused.
 
-        A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh. Answers how many changed."""
+        A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh.
+        A key refused as ``ended-*`` with its base text unchanged stays refused. Answers how many changed."""
         wanted = None if items is None else set(items)
         closed = {STATE_HELD} if wanted is None else {STATE_HELD, STATE_REFUSED}
         changed = 0
@@ -201,6 +205,12 @@ class HandlerFloorFillWorkQueue:
             row = row or {}
             if row.get("state") in closed:
                 same = row.get("document") == self._digest(item)
+                if (
+                    same
+                    and row.get("state") == STATE_REFUSED
+                    and str(row.get("reason", "")).startswith(_ENDED_PREFIX)
+                ):
+                    continue
                 kept = _carried(row) if same and "document" in row else {}
                 changed += self._write(item, version, {**kept, "state": STATE_RELEASED})
         return changed
@@ -338,7 +348,8 @@ class HandlerFloorFillWorkQueue:
         )
 
     def _digest(self, item: str) -> str:
-        return hashlib.sha256((self.document(item) or "").encode()).hexdigest()
+        base = (self.document(item) or "").partition("\n\n" + END_MARK)[0]
+        return hashlib.sha256(base.encode()).hexdigest()
 
     def _mine(self, item: str, placer: str) -> tuple[dict[str, Any] | None, int]:
         """The row and its version while ``placer`` holds it, else None."""

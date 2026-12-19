@@ -123,7 +123,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _named_by_gateway,
     _needs_a_key,
     _same_gateway,
-    _sign_in_command,
+    _sign_in_first,
     _where,
     _write_receipt_files,
     _write_run_files,
@@ -333,10 +333,7 @@ def _resolve_credential(
         # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
         # OmniNode environment for a signed-in person only, as in the onex TUI.
         # Explicit flags, machine credentials and self-hosted gateways are unchanged.
-        raise _fail(
-            f"Cloud work needs you to sign in to {_where(environment)} first: "
-            f"run {_sign_in_command(environment)}."
-        )
+        raise _fail(_sign_in_first(environment, _onex_root(onex_home)))
     # An explicit --base-url still wins over the stored one, so a customer can
     # point a stored key at a second environment without re-running login.
     return base_url or credential.base_url, credential.api_key

@@ -16,9 +16,12 @@ and touches no network.
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 import subprocess
 import sys
+import textwrap
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -230,3 +233,194 @@ def test_a_tui_pilot_group_is_short_enough_not_to_outlast_a_starved_runner() -> 
         f"{splits} groups put the longest read group at about {expected_seconds:.0f} s, "
         f"over the {_MOST_PILOT_SECONDS_PER_GROUP} s a pilot process may run"
     )
+
+
+# OMN-27617: a lost wall-clock race fails one test in a split and passes on the next run.
+# The step runs the group once; when pytest exits 1 with at most three failed tests it runs
+# only those tests once more, and passes only if that run passes.
+_PILOT_STEP_NAME = "Run tui_pilot-marked tests"
+
+
+def test_step_retries_only_cached_failures_once() -> None:
+    """The step run text contains --lf, --lfnf=none, and two distinct --junitxml values."""
+    job = _load_ci_yml()["jobs"]["tui-pilot"]
+    step = next(s for s in job["steps"] if s.get("name") == _PILOT_STEP_NAME)
+    run_text: str = step["run"]
+    assert "--lf" in run_text
+    assert "--lfnf=none" in run_text
+    junit_values = re.findall(
+        r"--junitxml=(\S+)", run_text.replace("${{ matrix.group }}", "N")
+    )
+    assert len(junit_values) >= 2
+    assert len(set(junit_values)) >= 2
+
+
+def _run_step(tmp_path: Path, tests_source: str) -> tuple[int, str, Path]:
+    """Find the step by name, patch paths, write test sources, and execute via bash."""
+    job = _load_ci_yml()["jobs"]["tui-pilot"]
+    step = next(s for s in job["steps"] if s.get("name") == _PILOT_STEP_NAME)
+    run_text: str = step["run"]
+
+    run_text = run_text.replace("${{ matrix.group }}", "1")
+    run_text = run_text.replace("--splits 9", "--splits 1")
+    run_text = run_text.replace(
+        "tests/unit/nodes/node_onex_setup_effect",
+        str(tmp_path / "planted"),
+    )
+
+    planted_dir = tmp_path / "planted"
+    planted_dir.mkdir(parents=True, exist_ok=True)
+
+    (planted_dir / "conftest.py").write_text(
+        textwrap.dedent("""\
+            def pytest_configure(config):
+                config.addinivalue_line("markers", "tui_pilot: tui pilot marker")
+        """)
+    )
+
+    (planted_dir / "test_planted.py").write_text(tests_source)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    uv_script = bin_dir / "uv"
+    uv_script.write_text(
+        f'#!/bin/bash\nshift 2\nexec {sys.executable} -m pytest "$@"\n'
+    )
+    uv_script.chmod(
+        uv_script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+    )
+
+    script_path = tmp_path / "script.sh"
+    script_path.write_text(run_text)
+
+    summary_path = tmp_path / "summary.md"
+    summary_path.write_text("")
+
+    env = os.environ.copy()
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+    env["GITHUB_STEP_SUMMARY"] = str(summary_path)
+
+    result = subprocess.run(
+        ["bash", "-e", str(script_path)],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    summary_text = summary_path.read_text()
+    return result.returncode, summary_text, tmp_path
+
+
+def test_flaky_test_retries_and_passes(tmp_path: Path) -> None:
+    """A flaky test that fails once then passes triggers a retry; rc is 0 and summary names the test."""
+    counter_path = tmp_path / "counter"
+    source = textwrap.dedent(f"""\
+        import pytest
+        from pathlib import Path
+
+        pytestmark = pytest.mark.tui_pilot
+
+        COUNTER = Path({str(counter_path)!r})
+
+        def test_flaky():
+            count = 0
+            if COUNTER.exists():
+                count = int(COUNTER.read_text())
+            COUNTER.write_text(str(count + 1))
+            assert count >= 1, "fail on first invocation"
+    """)
+    rc, summary, _ = _run_step(tmp_path, source)
+    assert rc == 0
+    assert "test_flaky" in summary
+    assert "retried 1 failed test(s)" in summary
+
+
+def test_always_failing_test_stays_red(tmp_path: Path) -> None:
+    """A test that always fails results in a non-zero return code after retry."""
+    source = textwrap.dedent("""\
+        import pytest
+
+        pytestmark = pytest.mark.tui_pilot
+
+        def test_always_fails():
+            assert False, "always fails"
+    """)
+    rc, summary, _ = _run_step(tmp_path, source)
+    assert rc != 0
+    assert "test_always_fails" in summary
+
+
+def test_four_flaky_tests_no_retry(tmp_path: Path) -> None:
+    """Four failing tests exceed the retry threshold; no retry occurs and each test ran once."""
+    counter_path = tmp_path / "counter"
+    source = textwrap.dedent(f"""\
+        import pytest
+        from pathlib import Path
+
+        pytestmark = pytest.mark.tui_pilot
+
+        COUNTER = Path({str(counter_path)!r})
+
+        def _bump():
+            count = 0
+            if COUNTER.exists():
+                count = int(COUNTER.read_text())
+            COUNTER.write_text(str(count + 1))
+
+        def test_flaky_a():
+            _bump()
+            assert False, "fail"
+
+        def test_flaky_b():
+            _bump()
+            assert False, "fail"
+
+        def test_flaky_c():
+            _bump()
+            assert False, "fail"
+
+        def test_flaky_d():
+            _bump()
+            assert False, "fail"
+    """)
+    rc, summary, _ = _run_step(tmp_path, source)
+    assert rc != 0
+    assert summary == ""
+    counter_value = int((tmp_path / "counter").read_text())
+    assert counter_value == 4
+
+
+def test_collection_error_no_retry(tmp_path: Path) -> None:
+    """A module with a syntax error causes a collection error (exit 2); no retry is attempted."""
+    source = textwrap.dedent("""\
+        import pytest
+
+        pytestmark = pytest.mark.tui_pilot
+
+        def test_valid():
+            assert True
+
+        this is not valid python !!!
+    """)
+    rc, summary, _ = _run_step(tmp_path, source)
+    assert rc != 0
+    assert summary == ""
+
+
+def test_all_passing_does_not_retry(tmp_path: Path) -> None:
+    """When all tests pass, rc is 0 and no retry is needed."""
+    source = textwrap.dedent("""\
+        import pytest
+
+        pytestmark = pytest.mark.tui_pilot
+
+        def test_pass_one():
+            assert True
+
+        def test_pass_two():
+            assert True
+    """)
+    rc, summary, _ = _run_step(tmp_path, source)
+    assert rc == 0
+    assert summary == ""

@@ -101,7 +101,7 @@ def test_page_cap_partial_incremental_at_its_limit_falls_back_to_a_full_read(
                 "viewer": {"id": VIEWER},
                 "issues": {
                     "pageInfo": {"hasNextPage": True, "endCursor": "c"},
-                    "nodes": [node(9, assignee={"id": "other"})],
+                    "nodes": [node(9, assignee={"id": "other"}, archivedAt=None)],
                 },
             }
         return {
