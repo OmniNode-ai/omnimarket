@@ -67,3 +67,28 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator -q -k inflight_duplicate_distinct_and_tied_clock -p no:randomly"
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn27775-inflight-duplicate:
+    - label: AC1
+      criterion_hash: dd9aee6ffb811f11eb39d861b6bbaed8cbcf8d6b0a1245ec61441d424f1f7c4c
+      proposed_by: lane=dod-closeout-bind-2026-12-19T0545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-19T0545Z-c0
+      accepted_at: '2026-12-19T06:33:07Z'
+    - label: AC2
+      criterion_hash: c1cce0a32dc0d844f2f065b58f9fbb40b40e40054a28659dcdde548cbb20e449
+      proposed_by: lane=dod-closeout-bind-2026-12-19T0545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-19T0545Z-c0
+      accepted_at: '2026-12-19T06:33:07Z'
+    dod-omn27775-distinct-and-tied-clock:
+    - label: AC2
+      criterion_hash: c1cce0a32dc0d844f2f065b58f9fbb40b40e40054a28659dcdde548cbb20e449
+      proposed_by: lane=dod-closeout-bind-2026-12-19T0545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-19T0545Z-c0
+      accepted_at: '2026-12-19T06:33:07Z'
+    dod-omn27775-losing-claim:
+    - label: AC3
+      criterion_hash: 0cdfb4cc29e9d310110eff4f99e5c324a17222a030ba67d41340c067e0590cac
+      proposed_by: lane=dod-closeout-bind-2026-12-19T0545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-19T0545Z-c0
+      accepted_at: '2026-12-19T06:33:07Z'
