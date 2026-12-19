@@ -243,13 +243,16 @@ class HandlerOverlayStoreRead:
         return tuple(readings)
 
     async def _refresh_keep_list(self) -> ModelOverlayStoreReading | None:
-        """The store's keep-list into the snapshot, or ``None`` when the store holds none and this host has none."""
-        main = self._source_head() if self._source_head is not None else None
-        reading = await self._refresh(KEEP_LIST_OVERLAY_ID, main)
-        absent = reading.state is EnumOverlayReadState.UNREADABLE and (
-            reading.store_error or ""
-        ).startswith("the store holds no overlay")
-        if absent:
+        """The store's keep-list into the snapshot, or ``None`` when there is nothing of it to report.
+
+        No revision of the overlay home's main applies to a record only a set writes, so the read asks for the newest and no more. A
+        host that holds no snapshot of it reports nothing unless the store's record was refused as invalid: no keep-list yet, or a
+        store that did not answer (every kept overlay's own reading says so), leaves the file's list as it stands."""
+        reading = await self._refresh(KEEP_LIST_OVERLAY_ID, None)
+        refused = (reading.store_error or "").startswith(
+            "the store's overlay is invalid"
+        )
+        if reading.state is EnumOverlayReadState.UNREADABLE and not refused:
             return None
         await self._report(reading)
         return reading
