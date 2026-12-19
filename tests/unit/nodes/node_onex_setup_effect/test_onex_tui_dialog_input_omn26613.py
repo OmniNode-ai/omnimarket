@@ -31,6 +31,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ProvidersScreen,
     SetupScreen,
 )
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import until
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _app,
     _open_config,
@@ -59,8 +60,9 @@ async def _focus_field(app: OnexTui, pilot: Pilot[Any], field: str) -> Input:
         await pilot.pause(0.05)
     assert widget.display
     widget.focus()
-    await pilot.pause()
-    assert app.focused is widget
+    # The focus lands on its own message, later when loaded, as the provider
+    # change does: one pause can read the screen before it.
+    assert await until(pilot, lambda: app.focused is widget), app.focused
     return widget
 
 
@@ -98,6 +100,27 @@ async def test_focus_field_waits_for_a_late_provider_change(
         self.set_timer(0.3, lambda: real(self))
 
     monkeypatch.setattr(SetupScreen, "_show_fields", late)
+    app = _app(_Runner([]))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await _open_config(pilot, app)
+        widget = await _focus_field(app, pilot, field)
+        assert widget.display
+        assert app.focused is widget
+
+
+@pytest.mark.parametrize("field", _FIELDS)
+async def test_focus_field_waits_for_a_late_focus(
+    field: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The focus message reached late (CI flake: Input(id='url') wanted, None
+    focused): the helper must still return the focused field."""
+    real = Input.focus
+
+    def late(self: Input, scroll_visible: bool = True) -> Input:
+        self.set_timer(0.3, lambda: real(self, scroll_visible))
+        return self
+
+    monkeypatch.setattr(Input, "focus", late)
     app = _app(_Runner([]))
     async with app.run_test(size=(140, 44)) as pilot:
         await _open_config(pilot, app)

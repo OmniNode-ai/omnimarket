@@ -15,7 +15,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from itertools import takewhile
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
@@ -527,7 +527,7 @@ def declare_or_park(
     ticket: str,
     pr: str,
     brief: str,
-    decision: SiteDecision,
+    decision: SiteDecision | ProvesDecision,
     *,
     parked: Mapping[str, str],
     now: str,
@@ -539,3 +539,180 @@ def declare_or_park(
     if _parked_within_window(parked, key, now):
         return None, None
     return None, key
+
+
+PARK_REASON_TICKET_CLOSED = "ticket-closed"
+PARK_REASON_NO_LABELLED_CRITERIA = "no-labelled-criteria"
+PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
+_CLOSED_STATES = frozenset({"done", "duplicate"})
+_INTEGRATED = re.compile(r"^(?:AC\d+)[ \t]*:[ \t]*integrated:", re.IGNORECASE)
+_TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
+
+
+class ProvesDecision(NamedTuple):
+    """How a producer declares the criteria of a continuing-pull-request row: a ``proves:`` line, or the park."""
+
+    kind: str
+    line: str
+    reason: str
+    proves: tuple[str, ...] = ()
+    draft: str = ""
+
+
+def _labelled(criteria: Collection[str]) -> list[tuple[str, bool]]:
+    """``(label, integrated)`` per labelled, unticked criterion of the live ticket, in order."""
+    out: list[tuple[str, bool]] = []
+    for raw in criteria:
+        text = raw.strip()
+        match = _QUOTE_LABEL.match(_norm(text))
+        if match and not _TICKED.match(text):
+            out.append((match[1], _INTEGRATED.match(_norm(text)) is not None))
+    return out
+
+
+def _park_draft(pr: str, ticket: str, reason: str, contract: Mapping[str, Any]) -> str:
+    """The park row: the draft of the ticket a minter writes, from the contract's own title and requirements."""
+    reqs = contract.get("requirements") or []
+    statements = [
+        str(r["statement"]).strip()
+        for r in reqs
+        if isinstance(r, Mapping) and r.get("statement")
+    ]
+    title = str(contract.get("title") or "").strip()
+    parts = [f"park: {reason}", f"pr={pr}", f"ticket={ticket}"]
+    if title:
+        parts.append(f"title: {title}")
+    parts.extend(f"requirement: {s}" for s in statements)
+    return " | ".join(parts)
+
+
+def declare_row_proves(
+    pr: str,
+    ticket: str,
+    ticket_title: str,
+    ticket_state: str,
+    live_criteria: Collection[str],
+    pr_title: str,
+    contract: Mapping[str, Any] | None,
+) -> ProvesDecision:
+    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park."""
+    del ticket_title
+    data: Mapping[str, Any] = contract or {}
+    labelled = _labelled(live_criteria)
+    live = [label for label, _ in labelled]
+    delivers = data.get("delivers") if contract is not None else None
+    reason = ""
+    if ticket_state.strip().lower() in _CLOSED_STATES:
+        reason = PARK_REASON_TICKET_CLOSED
+    elif not labelled:
+        reason = PARK_REASON_NO_LABELLED_CRITERIA
+    elif isinstance(delivers, list) and not delivers:
+        reason = PARK_REASON_DELIVERS_NONE
+    if reason:
+        return ProvesDecision(
+            "park", "", reason, (), _park_draft(pr, ticket, reason, data)
+        )
+    delivered = [
+        label for label in live if isinstance(delivers, list) and label in delivers
+    ]
+    named = [label for label in live if label in _LABEL.findall(pr_title)]
+    chosen = list(dict.fromkeys(delivered or named))
+    if chosen:
+        return ProvesDecision(
+            "proves", f"proves: {' '.join(chosen)}", "", tuple(chosen)
+        )
+    open_labels = [label for label, integrated in labelled if not integrated]
+    bind = tuple(dict.fromkeys(open_labels or live))
+    step = (
+        f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
+        f"end blocked naming {ticket} if it proves none."
+    )
+    return ProvesDecision("bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind)
+
+
+ROW_WRITE = "write"
+ROW_PARK = "park"
+ROW_PARKED = "parked"
+ROW_REFUSED = "refused"
+
+
+class ProducerRow(NamedTuple):
+    """What a producer does with one row: write ``brief``, record a park once, skip a parked row, or drop a refused one."""
+
+    status: str
+    brief: str
+    refusals: tuple[str, ...] = ()
+    park_key: str | None = None
+    reason: str = ""
+
+
+def _quote_block(ticket: str, live_criteria: Collection[str]) -> str:
+    return "\n".join(
+        [f"ticket-criteria: {ticket}", *(f"> {_norm(c)}" for c in live_criteria)]
+    )
+
+
+def build_producer_row(
+    ticket: str,
+    repo: str,
+    pr: str,
+    body: str,
+    *,
+    ticket_title: str,
+    ticket_text: str,
+    ticket_state: str,
+    live_criteria: Collection[str],
+    pr_files: Sequence[PrFile] | None,
+    pr_title: str,
+    contract: Mapping[str, Any] | None,
+    tree_for: TreeFor,
+    public_repos: Collection[str],
+    parked: Mapping[str, str],
+    now: str,
+    baseline: Collection[str] = (),
+    kept_out: KeptOut | None = None,
+    environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
+) -> ProducerRow:
+    """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
+
+    A row whose site or criteria cannot be declared is parked once (``park``, then ``parked`` for 24 hours) and a row the
+    door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
+    """
+    site = declare_row_site(
+        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+    )
+    line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
+    if line is None:
+        status = ROW_PARK if key else ROW_PARKED
+        return ProducerRow(status, "", (), key, site.reason)
+    parts = [line]
+    if site.kind != "analysis":
+        proves = declare_row_proves(
+            pr, ticket, ticket_title, ticket_state, live_criteria, pr_title, contract
+        )
+        pline, pkey = declare_or_park(ticket, pr, body, proves, parked=parked, now=now)
+        if pline is None:
+            status = ROW_PARK if pkey else ROW_PARKED
+            return ProducerRow(status, "", (), pkey, proves.reason)
+        parts += [_quote_block(ticket, live_criteria), pline]
+    brief = "\n".join([*parts, body])
+    refusals = row_verdict(
+        ticket,
+        repo,
+        pr,
+        brief,
+        live_criteria=live_criteria,
+        base_tree=tree_for,
+        public_repos=public_repos,
+        parked=parked,
+        now=now,
+        kept_out=kept_out,
+        environ=environ,
+        last_partial_at=last_partial_at,
+        latest_roll_at=latest_roll_at,
+    )
+    if refusals:
+        return ProducerRow(ROW_REFUSED, "", refusals)
+    return ProducerRow(ROW_WRITE, brief)

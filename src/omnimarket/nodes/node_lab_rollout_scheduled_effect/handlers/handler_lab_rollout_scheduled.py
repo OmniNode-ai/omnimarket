@@ -30,6 +30,7 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
     LabRolloutConfigError,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
@@ -147,8 +148,8 @@ class HandlerLabRolloutScheduled:
             return self._event(
                 request,
                 "failed",
-                f"no roll; {roll.from_tag} -> {roll.to_tag} was applied and left workloads on {roll.from_tag}"
-                " outside the overlay",
+                f"no roll; {roll.from_tag} -> {roll.to_tag} was applied and is held until a newer build lands:"
+                f" its check failed, or workloads on {roll.from_tag} sit outside the overlay",
             )
         if roll is None:
             if decision.alarms:
@@ -181,12 +182,16 @@ class HandlerLabRolloutScheduled:
                 f"the check could not run: {type(exc).__name__}",
             )
         if not (check.signin_ok and check.answer_ok):
+            reason = (
+                f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok}"
+            )
             return self._rolled_back(
                 request,
                 overlay,
                 roll,
                 EnumRolloutVerdict.ROLLED_BACK,
-                f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok}",
+                f"{reason} ({check.detail})" if check.detail else reason,
+                hold=True,
             )
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
         if self._left_behind(overlay, roll, tags, now):
@@ -279,8 +284,9 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _named(exc: Exception) -> str:
-        """The settings-store key a config error names; its message carries a key name, never a value."""
-        return f" ({exc})" if isinstance(exc, LabRolloutConfigError) else ""
+        """The key a config error names or the command a command error ran and how it exited; never a value."""
+        named = isinstance(exc, LabRolloutConfigError | LabRolloutCommandError)
+        return f" ({exc})" if named else ""
 
     def _failed_read(
         self,
@@ -320,14 +326,25 @@ class HandlerLabRolloutScheduled:
         roll: ModelRoll,
         verdict: EnumRolloutVerdict,
         cause: str,
+        *,
+        hold: bool = False,
     ) -> ModelScheduleRunEvent:
+        """Roll back, write the one row and, when the roll's own check failed, hold the roll.
+
+        A roll whose check failed would fail the same check on the next tick, so it is not applied again until a newer
+        build changes the roll: re-applying it every tick restarted every workload in the namespace each time.
+        """
         assert self._ports is not None
+        if hold:
+            self._write_hold(self._ports, roll)
         try:
             self._ports.applier.roll_back(roll)
             detail = f"{cause}; rolled back to {roll.from_tag}"
         except Exception as exc:
             verdict = EnumRolloutVerdict.FAILED
-            detail = f"{cause}; the rollback failed: {type(exc).__name__}"
+            detail = (
+                f"{cause}; the rollback failed: {type(exc).__name__}{self._named(exc)}"
+            )
         try:
             self._ports.status.write(self._row(overlay, roll, verdict, detail))
         except Exception as exc:
