@@ -164,6 +164,7 @@ def intake_problems(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
+    problems.extend(_criteria_fit_refusals(ticket, brief))
     return tuple(problems)
 
 
@@ -203,7 +204,10 @@ _MAC_PATH = re.compile(
 )
 #: The fit lines of the placement door: a quoted label (``AC1:`` after an optional checkbox), ``proves:``, ``appends-criterion:``.
 _QUOTE_LABEL = re.compile(r"(?:[-*][ \t]*(?:\[.\][ \t]*)?)?(AC\d+)[ \t]*:")
-_PROVES = re.compile(r"^[ \t]*proves:(.*)$", re.MULTILINE)
+_PROVES_LINE = re.compile(
+    r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t,]+AC\d+)*)[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
 APPEND_VERB = "onex ticket append-criteria"
@@ -282,23 +286,30 @@ def _criteria_refusals(
     return []
 
 
-def _fit_refusals(ticket: str, brief: str) -> list[str]:
+def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
     """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
-    labels = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
-    if is_read_only(brief) or not labels:
+    if is_read_only(brief):
         return []
-    text = _unfenced(brief)
-    appended = _APPENDS.findall(text) if APPEND_VERB in text else []
-    proved = [lab for m in _PROVES.finditer(text) for lab in _LABEL.findall(m[1])]
-    stray = [lab for lab in dict.fromkeys(proved) if lab not in labels + appended]
-    whys = [f"`proves: {lab}` is not a label of the {ticket} quote" for lab in stray]
-    if not proved and not appended:
-        whys = [f"the brief names no criterion of {ticket} its change proves"]
-    fix = (
-        "fix: add a `proves: AC<n>` line naming a quoted label, or an `appends-criterion: AC<n>` line whose first step "
-        f"is `{APPEND_VERB} {ticket} --label AC<n> --line-file <f>`"
-    )
-    return [f"CRITERIA-FIT: {why} (quoted: {', '.join(labels)}); {fix}" for why in whys]
+    if APPEND_VERB in brief and _APPENDS.search(brief):
+        return []
+    quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
+    named = [
+        label.upper()
+        for found in _PROVES_LINE.finditer(brief)
+        for label in _LABEL.findall(found[1])
+    ]
+    if not named:
+        why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
+    elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
+        why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
+    else:
+        return []
+    return [
+        f"CRITERIA-FIT {ticket} lists no criterion this change is shown to prove: {why}; fix: add `proves: AC<n>` "
+        f"with a quoted label this change proves, or order the first step `{APPEND_VERB} {ticket} --label ACn "
+        "--line-file <f>` for the criterion this change proves and declare `appends-criterion: ACn`, or choose a "
+        "ticket that lists one"
+    ]
 
 
 def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list[str]:
@@ -394,7 +405,6 @@ def row_verdict(
         *intake_problems(ticket, pr, brief, kept_out=kept_out, environ=environ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
-        *_fit_refusals(ticket, brief),
         *_text_refusals(brief, repo, public_repos),
         *reading_repeat_refusals(ticket, brief, last_partial_at, latest_roll_at),
     ]
@@ -716,3 +726,49 @@ def build_producer_row(
     if refusals:
         return ProducerRow(ROW_REFUSED, "", refusals)
     return ProducerRow(ROW_WRITE, brief)
+
+
+HOLD_REASON_DRAFT = "draft-held"
+HOLD_REASON_UMBRELLA = "umbrella-title"
+_TITLE_TICKET = re.compile(r"\bOMN-\d+\b")
+
+
+class RowHold(NamedTuple):
+    """The hold a producer declares before any criterion work: ``hold`` with its typed reason, and the park key to record once."""
+
+    hold: bool
+    reason: str
+    pr: str
+    ticket: str
+    title: str
+    park: str | None
+
+
+def declare_row_hold(
+    pr: str,
+    ticket: str,
+    title: str,
+    draft: bool,
+    umbrella_tickets: Collection[str],
+    *,
+    parked: Mapping[str, str],
+    now: str,
+) -> RowHold:
+    """A hold for an open draft (``draft-held``, checked first) or a title naming an umbrella ticket (``umbrella-title``).
+
+    ``park`` is recorded once per 24 hours through ``declare_or_park``; a non-draft, non-umbrella change holds nothing.
+    """
+    reason = ""
+    if draft:
+        reason = HOLD_REASON_DRAFT
+    elif umbrella_tickets and (
+        ticket in umbrella_tickets
+        or any(t in umbrella_tickets for t in _TITLE_TICKET.findall(title))
+    ):
+        reason = HOLD_REASON_UMBRELLA
+    if not reason:
+        return RowHold(False, "", pr, ticket, title, None)
+    _, key = declare_or_park(
+        ticket, pr, reason, SiteDecision("park", "", reason), parked=parked, now=now
+    )
+    return RowHold(True, reason, pr, ticket, title, key)

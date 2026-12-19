@@ -42,6 +42,10 @@ requirements:
         statement: "AC44: the onex package is 0.0.7 in pyproject.toml, onex_docs.json and tui_design.yaml, with a 0.0.7 changelog entry and the 0.0.6 and 0.0.5 entries as released -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC45"
         statement: "AC45: the onex 0.0.7 package pins omnimarket==0.4.356, the first omnimarket release carrying omnimarket#8163's onex 0.0.7 code, so a customer install of 0.0.7 gets that code -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_007_code -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC53"
+        statement: "AC53: at a terminal with only a saved cloud key, onex login starts the sign-in and never says Already signed in, and onex cloud delegate then sends the task -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_login_saved_key_signs_in_omn27629.py -k \"at_a_terminal or cloud_delegate_sends\" -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC54"
+        statement: "AC54: with no terminal, the saved-key login exits 0, never claims a sign-in and names only next steps that work, and the OMN-26044 login tests pass unchanged -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_login_saved_key_signs_in_omn27629.py tests/nodes/node_onex_sign_in_effect/test_login_any_credential_token_omn26044.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC56"
         statement: "AC56: with Cloud on, a Claude Code prompt reaches the cloud with no task type of the hook's own, and the real onex cloud delegate accepts the exact arguments the hook passes, for prompts with and without a task class -- falsifier: uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k \"test_p1 or test_p2\" -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC57"
@@ -207,6 +211,22 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_007_code -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac53"
+    description: "Binds AC53: a saved key at a terminal leads to a real sign-in, then a cloud task is sent."
+    source: "manual"
+    binds_ac: ["AC53"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_login_saved_key_signs_in_omn27629.py -k \"at_a_terminal or cloud_delegate_sends\" -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac54"
+    description: "Binds AC54: the no-terminal saved-key login, and the OMN-26044 login tests unchanged."
+    source: "manual"
+    binds_ac: ["AC54"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_login_saved_key_signs_in_omn27629.py tests/nodes/node_onex_sign_in_effect/test_login_any_credential_token_omn26044.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27629-ac56"
     description: "Binds AC56: a cloud prompt from Claude Code carries the task type onex cloud delegate picks."

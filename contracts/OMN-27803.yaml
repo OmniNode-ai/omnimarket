@@ -59,6 +59,33 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation -q -k routing_decision_published_once -p no:randomly"
         cwd: "."
+  - id: "dod-omn27803-ac1-accepted-20261219t0945z"
+    description: >-
+      AC1 accepted binding: a routing decision for a model a tenant machine serves is published with that machine as destination, and a model served by none is unaddressed; the test selection collects nothing at the merge base of the fix.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation -q -k user_runtime_models_wired --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27803-ac2-accepted-20261219t0945z"
+    description: >-
+      AC2 accepted binding: runtime_for answers None for another tenant's machine, a machine not held, a model the machine does not serve and an absent tenant; the test selection collects nothing at the merge base of the fix.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation -q -k user_runtime_models_scope --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27803-ac3-accepted-20261219t0945z"
+    description: >-
+      AC3 accepted binding: one inference request is published per routing decision; the test selection collects nothing at the merge base of the fix.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation -q -k routing_decision_published_once --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27803-integration-proof"
     description: >-
       Hosted CI is not the lab, so only the local Done gate runs this unbound check: the wired, scope and
@@ -69,3 +96,23 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-gpuserrt-2025c -- uv run --frozen pytest tests/unit/delegation -q -k "user_runtime_models_wired or user_runtime_models_scope or routing_decision_published_once"'
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn27803-ac1-accepted-20261219t0945z:
+      - label: AC1
+        criterion_hash: e9209b6023b198f4542c1fc5e70bb4ad475ba9ec1aaa3b6c8dc646f84a53c12c
+        proposed_by: lane=dod-closeout-bind-2026-12-19T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-19T0945Z-c0
+        accepted_at: "2026-12-19T10:21:19Z"
+    dod-omn27803-ac2-accepted-20261219t0945z:
+      - label: AC2
+        criterion_hash: d64d886e7aa13c793d01910a803952fae47218ce4ed5ab7054f615a68e0d3579
+        proposed_by: lane=dod-closeout-bind-2026-12-19T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-19T0945Z-c0
+        accepted_at: "2026-12-19T10:21:19Z"
+    dod-omn27803-ac3-accepted-20261219t0945z:
+      - label: AC3
+        criterion_hash: ffe5282499f18bef797b9afafc781d8c844820d50cdea698f299ecef7fc7f274
+        proposed_by: lane=dod-closeout-bind-2026-12-19T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-19T0945Z-c0
+        accepted_at: "2026-12-19T10:21:19Z"
