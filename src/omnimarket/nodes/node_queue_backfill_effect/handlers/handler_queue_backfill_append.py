@@ -48,5 +48,5 @@ class HandlerQueueBackfillAppend:
         if result.queue_empty_line:
             printed.append(result.queue_empty_line)
         return ModelQueueBackfillAppendResult(
-            appended=len(result.lines), printed=printed
+            appended=len(result.lines), printed=printed, skipped=result.skipped
         )
