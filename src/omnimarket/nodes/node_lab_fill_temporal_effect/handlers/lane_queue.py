@@ -404,23 +404,31 @@ _ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
 
 
-def _carry_end(
-    queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]
-) -> None:
-    """Re-send brief: the line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
+def end_brief(brief: str, note: Mapping[str, str]) -> str:
+    """The line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
 
-    The pull request the row names becomes the line's continued one. An earlier paragraph is replaced, not stacked.
+    An earlier paragraph is replaced, not stacked. The stored re-send and the unowned re-send both write it.
     """
-    line = _line_of(queue, lane)
     paragraph = "; ".join(f"{key}: {value}" for key, value in note.items())
-    base = line.brief.partition("\n\n" + END_MARK)[0]
-    brief = (
+    base = brief.partition("\n\n" + END_MARK)[0]
+    return (
         f"{base}\n\n{END_MARK}: {paragraph}\n"
         "Continue, do not redo: read the pull request head and its open refusal first, then continue that pull request."
     )
+
+
+def end_line(line: ModelLaneQueueLine, note: Mapping[str, str]) -> ModelLaneQueueLine:
+    """The line with its end paragraph; the pull request the row names becomes the line's continued one."""
     named = note.get("pr", "")
     pr = named if _PR_CELL.match(named) else line.pr
-    queue.put_document(lane, line.model_copy(update={"brief": brief, "pr": pr}).raw)
+    return line.model_copy(update={"brief": end_brief(line.brief, note), "pr": pr})
+
+
+def _carry_end(
+    queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]
+) -> None:
+    """Re-send brief: ``end_line`` on the stored line."""
+    queue.put_document(lane, end_line(_line_of(queue, lane), note).raw)
 
 
 def plan_tick(

@@ -29,7 +29,7 @@ import shlex
 import socket
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
@@ -62,8 +62,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     ModelLineRefusal,
+    end_line,
     ended_status_row,
     launch_tick,
+    parse_line,
     place_argv,
     plan_tick,
     refusal_status_row,
@@ -94,6 +96,7 @@ VERBS = (
     "queue-settings",
     "queue-read",
     "queue-retire-gone-prs",
+    "queue-resend-unowned",
 )
 EXIT_INPUT_UNAVAILABLE = 69
 #: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
@@ -224,6 +227,8 @@ class ModelLaneRows(NamedTuple):
     #: TERMINAL row gives the re-sent brief.
     why: Mapping[str, str] = {}
     notes: Mapping[str, Mapping[str, str]] = {}
+    #: How many CLAIM rows each lane wrote in the lookback.
+    claim_count: Mapping[str, int] = {}
     #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
     no_host: Mapping[str, str] = {}
 
@@ -458,7 +463,57 @@ def lane_rows(
             lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
         no_host=no_host,
+        claim_count=dict(Counter(str(row["row_lane"]) for row in claims)),
     )
+
+
+class _ReadOnlyWindows:
+    """The fill's kept hours, read and never written: the verb that prints lines leaves the store as it found it."""
+
+    def __init__(self, queue: HandlerFloorFillWorkQueue) -> None:
+        self._queue = queue
+
+    def document(self, item: str) -> str | None:
+        return self._queue.document(item)
+
+    def put_document(self, item: str, text: str) -> None:
+        return None
+
+
+def resend_unowned(
+    text: str,
+    lanes: ModelLaneRows,
+    queue: HandlerFloorFillWorkQueue,
+    now: datetime,
+    lookback_seconds: int,
+) -> list[str]:
+    """The placed lines of ``text`` whose lane ended unfinished, once, and which the store does not hold.
+
+    A lane qualifies when its newest TERMINAL is the last word (``crashed_after_claim``), reads as ``ended-partial`` or
+    ``ended-needs-pr-open``, wrote one CLAIM in the lookback and has no stored document. The line is printed with the brief
+    the stored path writes (``end_line``), so the store's own rule governs every later end.
+    """
+    ended = lanes.crashed_after_claim(now, lookback_seconds)
+    wanted = {f"ended-{outcome}" for outcome in _UNFINISHED_OUTCOMES}
+    out: dict[str, str] = {}
+    for raw in text.splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        try:
+            line = parse_line(raw)
+        except LaneQueueError:
+            continue
+        lane = line.lane
+        if (
+            lane in out
+            or lane not in ended
+            or lanes.why.get(lane) not in wanted
+            or lanes.claim_count.get(lane) != 1
+            or queue.document(lane) is not None
+        ):
+            continue
+        out[lane] = end_line(line, lanes.notes.get(lane, {})).raw
+    return list(out.values())
 
 
 def _row_time(row: Mapping[str, Any]) -> datetime:
@@ -637,7 +692,7 @@ def runner_placer(
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
-    if verb in ("queue-load", "queue-settings"):
+    if verb in ("queue-load", "queue-settings", "queue-resend-unowned"):
         parser.add_argument("--file", required=True)
     if verb == "queue-load":
         parser.add_argument("--held", action="store_true")
@@ -770,6 +825,21 @@ def _answer(
                 "dry_run": bool(args.dry_run),
             }
         )
+    if args.verb == "queue-resend-unowned":
+        until = now() + timedelta(minutes=1)
+        since = until - timedelta(seconds=bounds.claim_lookback_seconds)
+        lanes = lane_rows(
+            config["lane_rows"], since, until, env, cache=_ReadOnlyWindows(queue)
+        )
+        return "\n".join(
+            resend_unowned(
+                _file_text(args.file),
+                lanes,
+                queue,
+                now(),
+                bounds.claim_lookback_seconds,
+            )
+        )
     answer: dict[str, object] = {"counts": queue.counts()}
     if args.reasons:
         answer["reasons"] = {
@@ -819,7 +889,8 @@ def run_verb(
     except LaneQueueError as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_LINE_REFUSED
-    sys.stdout.write(answer + "\n")
+    if answer or args.verb != "queue-resend-unowned":
+        sys.stdout.write(answer + "\n")
     return 0
 
 
