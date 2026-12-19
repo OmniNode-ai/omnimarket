@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
+    ModelSkipped,
 )
 
 
@@ -23,3 +24,4 @@ class ModelQueueBackfillAppendResult(BaseModel):
 
     appended: int
     printed: list[str]
+    skipped: list[ModelSkipped] = Field(default_factory=list)

@@ -132,7 +132,16 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 #
 # OMN-22474 declared ``secret_ref`` below (step 2 of OMN-19996's two-PR
 # delivery), so it is no longer listed here.
-_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset({"backend_pinned", "duration_ms"})
+#
+# OMN-26043 adds ``inference_posts`` and ``file_tool_calls``: the chat-completion
+# POSTs a rung sent and each read-only file tool call it made (OMN-19998). The
+# C14 routing check counts POSTs against rungs and could not tell a tool round
+# from a call nothing recorded. This consumer accepts and drops them first (step
+# 1 of 2, OMN-18868 consumer-first); a later change declares the fields once
+# omniclaude's pin carries this consumer.
+_FORTHCOMING_ATTEMPT_KEYS: frozenset[str] = frozenset(
+    {"backend_pinned", "duration_ms", "inference_posts", "file_tool_calls"}
+)
 # OMN-20274: the savings baseline keys omnimarket#3172 (OMN-19969) declares.
 _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"baseline_source", "baseline_state"}
