@@ -16,6 +16,12 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 )
 
 
+class ProtocolSettingsReader(Protocol):
+    """Reads one settings-store value by its key name; None when the store holds none."""
+
+    def read(self, key_name: str) -> str | None: ...
+
+
 class ChannelSendError(RuntimeError):
     """The channel refused or could not be reached; the message names why. Never read as a sent instruction."""
 
@@ -35,4 +41,9 @@ class ForwardPorts:
     channel: ProtocolCollaboratorChannel
 
 
-__all__: list[str] = ["ChannelSendError", "ForwardPorts", "ProtocolCollaboratorChannel"]
+__all__: list[str] = [
+    "ChannelSendError",
+    "ForwardPorts",
+    "ProtocolCollaboratorChannel",
+    "ProtocolSettingsReader",
+]

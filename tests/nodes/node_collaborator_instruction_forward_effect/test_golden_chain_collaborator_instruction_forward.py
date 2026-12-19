@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -15,8 +16,12 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
+from omnimarket.nodes.node_collaborator_instruction_forward_effect.adapters.command_channel import (
+    CommandCollaboratorChannel,
+)
 from omnimarket.nodes.node_collaborator_instruction_forward_effect.container.container_collaborator_instruction_forward import (
     create_handler,
+    load_forward_keys,
 )
 from omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward import (
     HandlerCollaboratorInstructionForward,
@@ -40,7 +45,30 @@ pytestmark = pytest.mark.unit
 REPO = Path(__file__).resolve().parents[3]
 NODE = "node_collaborator_instruction_forward_effect"
 NODE_DIR = REPO / f"src/omnimarket/nodes/{NODE}"
-EXAMPLE = NODE_DIR / "overlay.example.yaml"
+FULL = {
+    "instruction_kind": "collaborator-instruction",
+    "window_seconds": "3600",
+    "lookback_seconds": "172800",
+    "collaborator": "example-collaborator",
+    "channel": "example-channel",
+    "channel_command": "cat",
+    "ledger_read_command": "true",
+    "ledger_append_command": "true",
+    "ledger_host": "example-host",
+}
+
+
+class StoreReader:
+    """A settings store holding the named logical values under the contract's key names."""
+
+    def __init__(self, values: dict[str, str]) -> None:
+        keys = load_forward_keys()
+        self._held = {keys[name]: value for name, value in values.items()}
+
+    def read(self, key_name: str) -> str | None:
+        return self._held.get(key_name)
+
+
 T0 = datetime(2026, 12, 19, 6, 0, tzinfo=UTC)
 SEP = " | "
 
@@ -55,15 +83,6 @@ def tick(at: datetime) -> ModelRuntimeTick:
         scheduler_id="runtime-fixture",
         tick_interval_ms=1000,
     )
-
-
-def environ(tmp_path: Path, overlay_text: str | None = None) -> dict[str, str]:
-    (tmp_path / NODE).mkdir(exist_ok=True)
-    (tmp_path / NODE / "overlay.yaml").write_text(
-        overlay_text if overlay_text is not None else EXAMPLE.read_text("utf-8"),
-        encoding="utf-8",
-    )
-    return {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}
 
 
 class RecordingChannel:
@@ -102,9 +121,10 @@ def answer_row(row_id: str, at: datetime, sender: str = "operator") -> str:
 
 
 def settings() -> ModelCollaboratorForwardOverlay:
-    return ModelCollaboratorForwardOverlay.model_validate(
-        yaml.safe_load(EXAMPLE.read_text("utf-8"))
-    )
+    handler = create_handler(reader=StoreReader(FULL), clock=lambda: T0)
+    bound = handler._settings
+    assert bound is not None
+    return bound
 
 
 def handler_over(
@@ -197,14 +217,12 @@ def test_unreadable_ledger_is_a_failed_run_not_an_empty_one(tmp_path: Path) -> N
     assert channel.sent == []
 
 
-def test_overlay_required_without_overlay_nothing_is_sent(tmp_path: Path) -> None:
-    handler = create_handler(
-        environ={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}, clock=lambda: T0
-    )
+def test_overlay_required_without_settings_nothing_is_sent() -> None:
+    handler = create_handler(reader=StoreReader({}), clock=lambda: T0)
     assert handler.handle(tick(T0)) is None
 
 
-def test_overlay_required_unbound_settings_send_nothing(tmp_path: Path) -> None:
+def test_overlay_required_unbound_settings_send_nothing() -> None:
     ledger = InMemoryLedger([instruction_row("a-1", T0 - timedelta(hours=3))])
     channel = RecordingChannel()
     handler = HandlerCollaboratorInstructionForward(
@@ -220,27 +238,62 @@ def test_overlay_required_unbound_settings_send_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "key",
-    ["window_seconds", "collaborator", "channel", "channel_route", "lookback_seconds"],
+    [
+        "instruction_kind",
+        "window_seconds",
+        "lookback_seconds",
+        "collaborator",
+        "channel",
+    ],
 )
-def test_overlay_required_each_key_has_no_default(tmp_path: Path, key: str) -> None:
-    declared = yaml.safe_load(EXAMPLE.read_text("utf-8"))
-    del declared[key]
-    handler = create_handler(
-        environ=environ(tmp_path, yaml.safe_dump(declared)), clock=lambda: T0
-    )
+def test_overlay_required_each_setting_has_no_default(key: str) -> None:
+    held = {name: value for name, value in FULL.items() if name != key}
+    handler = create_handler(reader=StoreReader(held), clock=lambda: T0)
     assert handler.handle(tick(T0)) is None
-    with pytest.raises(ValueError, match=key):
-        ModelCollaboratorForwardOverlay.model_validate(declared)
+    assert (
+        create_handler(reader=StoreReader(FULL), clock=lambda: T0).handle(tick(T0))
+        is not None
+    )
 
 
-def test_overlay_required_unset_channel_command_is_a_failed_run(
-    tmp_path: Path,
-) -> None:
-    handler = create_handler(environ=environ(tmp_path), clock=lambda: T0)
-    event = handler.handle(tick(T0))
+@pytest.mark.parametrize(
+    "key",
+    ["channel_command", "ledger_read_command", "ledger_append_command", "ledger_host"],
+)
+def test_overlay_required_unset_route_is_a_failed_run(key: str) -> None:
+    held = {name: value for name, value in FULL.items() if name != key}
+    event = create_handler(reader=StoreReader(held), clock=lambda: T0).handle(tick(T0))
     assert event is not None
     assert event.outcome == "failed"
-    assert "ONEX_LEDGER_BUS_READ_COMMAND" in event.detail
+    assert load_forward_keys()[key] in event.detail
+
+
+def test_command_channel_pipes_the_instruction_to_the_command(tmp_path: Path) -> None:
+    out = tmp_path / "sent.json"
+    script = tmp_path / "channel.sh"
+    script.write_text(f"#!/bin/sh\ncat > {out}\n", encoding="utf-8")
+    script.chmod(0o755)
+    route = settings().channel_route
+    channel = CommandCollaboratorChannel(route, {route.command_env: str(script)})
+    channel.send(
+        ModelCollaboratorInstruction(
+            instruction_id="a-1", collaborator="c", channel="ch", text="go"
+        )
+    )
+    assert json.loads(out.read_text("utf-8"))["instruction_id"] == "a-1"
+
+
+def test_command_channel_nonzero_exit_and_unset_command_are_not_a_send() -> None:
+    route = settings().channel_route
+    failing = CommandCollaboratorChannel(route, {route.command_env: "false"})
+    with pytest.raises(ChannelSendError, match="exit 1"):
+        failing.send(
+            ModelCollaboratorInstruction(
+                instruction_id="a-1", collaborator="c", channel="ch", text="go"
+            )
+        )
+    with pytest.raises(ChannelSendError, match=route.command_env):
+        CommandCollaboratorChannel(route, {})
 
 
 def test_contract_is_scheduled_on_the_runtime_tick() -> None:
@@ -249,4 +302,5 @@ def test_contract_is_scheduled_on_the_runtime_tick() -> None:
         contract["input_subscriptions"][0]["topic"]
         == "onex.intent.platform.runtime-tick.v1"
     )
-    assert contract["runtime"]["schedule_overlay"]["overlay_id"] == NODE
+    assert contract["config"]["collaborator_forward"]["run_interval_seconds"] > 0
+    assert set(contract["settings_store"]) >= set(FULL)
