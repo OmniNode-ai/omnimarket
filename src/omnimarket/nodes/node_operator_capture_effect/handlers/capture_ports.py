@@ -40,6 +40,7 @@ from omnimarket.models.work_ledger_append import (
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ProtocolLedgerAppendRunner,
 )
+from omnimarket.work_ledger_bus.append_thread import run_on_append_thread_blocking
 
 ONEX_BIN_ENV = "ONEX_OPERATOR_CAPTURE_ONEX_BIN"
 LEDGER_BIN_ENV = "ONEX_OPERATOR_CAPTURE_LEDGER_BIN"
@@ -275,7 +276,9 @@ def accepted_ledger_appender(
             requesting_host=host_name,
             requested_at=datetime.now(UTC),
         )
-        receipt = handler.handle(request, writer_principal=principal)
+        receipt = run_on_append_thread_blocking(
+            handler.handle, request, writer_principal=principal
+        )
         if receipt.status in (
             EnumWorkLedgerAppendStatus.ACCEPTED,
             EnumWorkLedgerAppendStatus.DUPLICATE,

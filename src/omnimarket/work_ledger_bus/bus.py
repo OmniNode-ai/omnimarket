@@ -73,6 +73,7 @@ from omnimarket.nodes.node_work_ledger_landing_mirror.models.model_work_ledger_l
     ModelWorkLedgerLandingMirrorRequest,
 )
 from omnimarket.projection.envelope import unwrap_envelope
+from omnimarket.work_ledger_bus.append_thread import run_on_append_thread
 
 logger = logging.getLogger(__name__)
 WORK_LEDGER_APPEND_NODE = "node_work_ledger_append_effect"
@@ -573,7 +574,7 @@ class WorkLedgerAppendHost:
         writer_principal: str | None,
     ) -> None:
         try:
-            receipt = await asyncio.to_thread(
+            receipt = await run_on_append_thread(
                 handle_waiting_out_retry,
                 self._handler.handle,
                 request,
