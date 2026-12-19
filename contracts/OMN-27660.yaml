@@ -46,6 +46,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_registry_units_systemd.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27660-held-flag"
+    description: >-
+      The installer command line takes --held, so a drift run can declare a hold; a bare command declares none. The test
+      fails at the merge base, where the command line refuses --held as an unrecognized argument.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_cli.py -q --no-cov -p no:randomly -k held"
+        cwd: "."
   - id: "dod-omn27660-integration-proof"
     description: >-
       On a lab host, at the pushed sha, both changed test files run through the lab work unit (hosted CI holds no lab bus,

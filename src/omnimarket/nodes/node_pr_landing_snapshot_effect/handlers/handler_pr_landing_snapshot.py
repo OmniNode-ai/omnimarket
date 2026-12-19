@@ -39,6 +39,9 @@ from omnimarket.models.landing_decision import (
     ModelLandingLivenessFacts,
     ModelLandingPrFacts,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.adapters.merged_tree_check import (
+    MergedTreeReader,
+)
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_errors import (
     ControllerStateStaleError,
     ControllerTickOpenError,
@@ -238,7 +241,9 @@ class HandlerPrLandingSnapshot:
         controller_source: ProtocolLandingControllerSource | None = None,
         liveness_read: Callable[[UUID, str, str], ModelLandingLivenessFacts]
         | None = None,
+        merged_tree_read: MergedTreeReader | None = None,
     ) -> None:
+        self._merged_tree_read = merged_tree_read
         self._overlay = default_overlay() if overlay is None else overlay
         self._facts_source = (
             InMemoryLandingFactsSource({}) if facts_source is None else facts_source
@@ -273,6 +278,31 @@ class HandlerPrLandingSnapshot:
                 pr = pr.model_copy(update={"liveness": fact})
             prs.append(pr)
         return facts.model_copy(update={"prs": tuple(prs)})
+
+    def _fill_merged_tree(self, facts: ModelLandingFacts) -> ModelLandingFacts:
+        """Read each open PR's merged-tree fact and expect it of every PR (OMN-27385).
+
+        A check the PR already carries is kept while it still names the base head just read.
+        """
+        read = self._merged_tree_read
+        if read is None:
+            return facts
+        prs: list[ModelLandingPrFacts] = []
+        for pr in facts.prs:
+            if pr.state is EnumLandingPrState.OPEN:
+                fact = read(pr.pr, pr.head_sha)
+                old = pr.merged_tree
+                if (
+                    fact is not None
+                    and old is not None
+                    and old.check is not None
+                    and old.base_head == fact.base_head
+                ):
+                    fact = fact.model_copy(update={"check": old.check})
+                pr = pr.model_copy(update={"merged_tree": fact})
+            prs.append(pr)
+        policy = facts.policy.model_copy(update={"merged_tree_read_expected": True})
+        return facts.model_copy(update={"prs": tuple(prs), "policy": policy})
 
     def handle(
         self, request: ModelLandingSnapshotRequest
@@ -333,6 +363,7 @@ class HandlerPrLandingSnapshot:
                 EnumSnapshotFailureReason.PUBLISH_FAILED,
                 f"liveness read: {type(exc).__name__}: {str(exc)[:200]}",
             )
+        filled = self._fill_merged_tree(filled)
         provenance = f"{self._facts_source.name}+{self._write_source.name}"
         if carry is not None and self._controller_source is not None:
             provenance += f"+{self._controller_source.name}"

@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-27139: a filler pass refuses a PR watcher state whose writer has stopped.
+"""OMN-27139: ModelJobLogFillerOverlay.max_state_age_seconds defaults to 3600 and explicit None disables.
 
-The pass read a state whose ``last_tick`` was 12 h old with no age check and reported coverage 0.99 over a
-frozen world. ``max_state_age_seconds`` bounds the state's age; past it the pass ends failed, names the file
-and the age, the tick exits 1 and appends one ``alarms.jsonl`` row.
+The overlay must default max_state_age_seconds to 3600 when the field is absent. An explicit None disables the
+age check entirely. A 12h-old state with the default bound makes fill() end FAILED and the tick exit 1 with one
+alarm row.
 """
 
 from __future__ import annotations
@@ -41,7 +41,9 @@ pytestmark = pytest.mark.unit
 NOW = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
 
 
-def _state_file(tmp_path: Path, monkeypatch, age: timedelta) -> Path:
+def _state_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: timedelta
+) -> Path:
     state: dict[str, Any] = {
         **watcher_state(),
         "last_tick": (NOW - age).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -74,13 +76,23 @@ def _tick(tmp_path: Path, handler: HandlerJobLogFiller) -> int:
     )
 
 
+def test_overlay_default_max_state_age_seconds_is_3600() -> None:
+    """An overlay created without max_state_age_seconds must default to 3600."""
+    ov = overlay()
+    assert ov.max_state_age_seconds == 3600
+
+
+def test_overlay_explicit_none_disables_age_check() -> None:
+    """An overlay with max_state_age_seconds=None reads the old state without failing."""
+    ov = overlay(max_state_age_seconds=None)
+    assert ov.max_state_age_seconds is None
+
+
 def test_a_pass_over_a_state_older_than_the_bound_fails_naming_file_and_age(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = _state_file(tmp_path, monkeypatch, timedelta(hours=12))
-    result = _handler(tmp_path, max_state_age_seconds=3600).fill(
-        ModelJobLogFillRequest()
-    )
+    result = _handler(tmp_path).fill(ModelJobLogFillRequest())
     assert result.status is EnumJobLogFillStatus.FAILED
     assert result.considered == 0
     assert result.error is not None
@@ -92,7 +104,7 @@ def test_the_tick_exits_1_and_writes_one_alarm_row_for_a_stale_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = _state_file(tmp_path, monkeypatch, timedelta(hours=12))
-    code = _tick(tmp_path, _handler(tmp_path, max_state_age_seconds=3600))
+    code = _tick(tmp_path, _handler(tmp_path))
     assert code == tick.EXIT_FAILED
     evidence = json.loads((tmp_path / "evidence" / tick.EVIDENCE_FILE).read_text())
     assert evidence["status"] == "failed"
@@ -105,19 +117,21 @@ def test_the_tick_exits_1_and_writes_one_alarm_row_for_a_stale_state(
     assert row["max_state_age_seconds"] == 3600
 
 
-def test_control_a_fresh_state_is_filled_and_writes_no_alarm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _state_file(tmp_path, monkeypatch, timedelta(seconds=60))
-    code = _tick(tmp_path, _handler(tmp_path, max_state_age_seconds=3600))
-    assert code == 0
-    assert not (tmp_path / "evidence" / tick.ALARM_FILE).exists()
-
-
 def test_control_without_the_bound_an_old_state_is_read_as_before(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _state_file(tmp_path, monkeypatch, timedelta(hours=12))
-    result = _handler(tmp_path).fill(ModelJobLogFillRequest())
+    result = _handler(tmp_path, max_state_age_seconds=None).fill(
+        ModelJobLogFillRequest()
+    )
     assert result.status is not EnumJobLogFillStatus.FAILED
     assert result.considered > 0
+
+
+def test_control_a_fresh_state_is_filled_and_writes_no_alarm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _state_file(tmp_path, monkeypatch, timedelta(seconds=60))
+    code = _tick(tmp_path, _handler(tmp_path))
+    assert code == 0
+    assert not (tmp_path / "evidence" / tick.ALARM_FILE).exists()

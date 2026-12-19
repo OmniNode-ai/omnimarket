@@ -63,6 +63,7 @@ _WIRE_FIELDS = (
     "text",
     "sent_at",
     "platform",
+    "target_message_id",
     "message_id",
     "message_schema_version",
     "sender_proof",

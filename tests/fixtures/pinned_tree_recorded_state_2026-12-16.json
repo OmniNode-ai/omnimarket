@@ -1,0 +1,14 @@
+{
+  "recorded_on": "2026-12-16",
+  "tree": "lab queue worker tree (scrubbed: host and path names removed)",
+  "branch": "lab-rollback-staged",
+  "head": "b0390f0916",
+  "cut_from_dev_at": "089a810c2b",
+  "missing_ancestor": "df57a51d2f",
+  "missing_ancestor_change": "omnimarket#8008",
+  "install_record": {
+    "unit": "lab-queue-worker",
+    "project_is_canonical": false,
+    "revision": "b0390f0916"
+  }
+}

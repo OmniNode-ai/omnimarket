@@ -119,3 +119,55 @@ def test_deeply_nested_metadata_is_retained_not_raised():
     parsed = split_ledger_rows(ROWS[0] + "\n" + block)
     nonblank = "\n".join(line for line in header.splitlines() if line.strip())
     assert parsed == [ROWS[0] + "\n" + nonblank, ROWS[1]]
+
+
+# The ledger file's name as the generated block above prints it (no second literal of the path).
+_SOURCE_NAME = _block(ROWS[:1]).splitlines()[1].split()[3]
+
+
+def _export_block(rows, **updates):
+    """The header the ledger export's roll writes (ledger_export.py ``_rolled``): four fields."""
+    metadata = {
+        "source": _SOURCE_NAME,
+        "rolled_at": STAMP,
+        "entries": len(rows),
+        "writer": "work-ledger export",
+    }
+    metadata.update(updates)
+    header = (
+        "<!-- ledger-roll-archive " + json.dumps(metadata, sort_keys=True) + " -->\n"
+        f"## Rolled from {_SOURCE_NAME} at {STAMP} -- {len(rows)} rows\n\n"
+    )
+    return header + "\n".join(rows) + "\n"
+
+
+def test_export_writer_headers_never_become_part_of_the_previous_row():
+    """OMN-27756: 17 rolls on 2026-12-16 glued their header to the last row of the batch before
+    it, so 17 file row ids differed from the database's and the daily receipt read 17 missing and
+    17 extra."""
+    text = _export_block(ROWS[:2]) + _export_block(ROWS[2:3]) + _export_block(ROWS[3:])
+    assert split_ledger_rows(text) == ROWS
+
+
+def test_export_and_generated_headers_mix_in_one_split():
+    text = _block(ROWS[:2]) + _export_block(ROWS[2:])
+    assert split_ledger_rows(text) == ROWS
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"entries": 2},
+        {"entries": 0},
+        {"entries": True},
+        {"writer": "someone else"},
+        {"source": "../" + _SOURCE_NAME},
+        {"rolled_at": "not-a-stamp"},
+        {"unexpected": "field"},
+    ],
+)
+def test_inconsistent_export_headers_are_retained_as_continuation(metadata):
+    block = _export_block([ROWS[1]], **metadata)
+    parsed = split_ledger_rows(ROWS[0] + "\n" + block)
+    header = "\n".join(line for line in block.splitlines()[:2] if line)
+    assert parsed == [ROWS[0] + "\n" + header, ROWS[1]]

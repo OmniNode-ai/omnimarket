@@ -35,24 +35,15 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
 from omnimarket.nodes.node_hook_delegate_effect.models.model_delegation_switches import (
     ModelDelegationSwitches,
 )
+from omnimarket.nodes.node_hook_delegate_effect.models.task_class_by_intent import (
+    TASK_CLASS_BY_INTENT,
+)
 from omnimarket.nodes.node_hook_delegate_effect.protocols.protocol_delegate_cli import (
     ProtocolDelegateCli,
 )
 
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
-
-#: The classifier's intent as an `onex delegate` task class. Without one,
-#: onex delegate guesses, and a prose question judged as code_generation was
-#: vetoed for not compiling. An intent with no matching public class (debug,
-#: database, unknown) is left for onex delegate to resolve.
-TASK_CLASS_BY_INTENT = {
-    "implement": "code_generation",
-    "refactor": "refactor",
-    "research": "research",
-    "test": "test",
-    "document": "document",
-}
 
 CLI_PROTOCOL: type[Any] = ProtocolDelegateCli
 

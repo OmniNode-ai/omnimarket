@@ -82,8 +82,9 @@ class ModelJobLogFillerOverlay(BaseModel):
     #: their red jobs are filled before every other red job. Absent: no ownership ordering.
     owned_prs_file_env: str | None = Field(default=None, min_length=1)
     #: Oldest ``last_tick`` (seconds before now) of the PR watcher state a pass will read; an older state's writer
-    #: has stopped, so the pass ends failed instead of reporting coverage over a frozen world. Absent: no bound.
-    max_state_age_seconds: int | None = Field(default=None, ge=1)
+    #: has stopped, so the pass ends failed instead of reporting coverage over a frozen world. An overlay that omits
+    #: the key gets 3600; only an explicit null turns the bound off.
+    max_state_age_seconds: int | None = Field(default=3600, ge=1)
     #: Share of merge-relevant runs whose log must be cached after a pass; below it the tick writes an alarm row.
     coverage_floor: float | None = Field(default=None, ge=0, le=1)
     profiles: dict[str, ModelJobLogFillerBusProfile] = Field(min_length=1)

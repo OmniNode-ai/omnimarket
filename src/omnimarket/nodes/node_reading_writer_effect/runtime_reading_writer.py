@@ -141,7 +141,9 @@ def _run_window(arguments: argparse.Namespace, write: bool) -> int:
     ]
     sys.stdout.write(
         f"WINDOW start={stamp_text(result.window_start or start)} pieces={len(result.pieces)} "
-        f"failed={len(broken)} write={'yes' if write else 'no'}\n"
+        f"failed={len(broken)} write={'yes' if write else 'no'}"
+        + (f" escalation={result.escalation}" if result.escalation else "")
+        + "\n"
     )
     return 1 if broken else 0
 

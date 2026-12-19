@@ -26,6 +26,7 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.handlers.overlay_store.keep_list import stored_keep_ids
 from omnimarket.handlers.overlay_store.ring_receipts_bus import BusRingReceipts
 from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
@@ -157,6 +158,10 @@ def _bus_snapshot_store(
     # fresh group instead, which replays from the earliest offset and so fills it, whatever the stable group's position.
     snapshot = _snapshot(overlay)
     resume = all(_readable(snapshot, overlay_id) for overlay_id in overlay.overlays)
+    # A store-kept overlay with no snapshot yet fills from a replay, which a stable group's position has already passed.
+    resume = resume and all(
+        _readable(snapshot, overlay_id) for overlay_id in stored_keep_ids(snapshot)
+    )
     return (
         BusSnapshotOverlayStore(
             open_bus=open_snapshot_bus,

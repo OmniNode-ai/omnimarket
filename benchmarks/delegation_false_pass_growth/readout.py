@@ -1,4 +1,4 @@
-# ruff: noqa: SIM115, E741, T201, C408, B007, E731
+# ruff: noqa: SIM115, T201, C408, E731
 """OMN-20032: the eval readout, computed in memory with the EV.4 run handler (omnimarket#3127) and no database write.
 usage: PYTHONPATH=<omnimarket src> python readout.py <dir> <rater_tag> <manifest.json> <gate_version>
 reads <dir>/content.jsonl (lab content, read-only extract), <dir>/labels_<rater_tag>.jsonl (content-free labels);
@@ -9,17 +9,16 @@ import sys
 from collections import Counter, defaultdict
 from uuid import UUID
 
-from omnimarket.nodes.node_delegation_gate_eval_compute.models.enum_gate_eval_label import (
+from omnimarket.events.delegation_eval import ModelDelegationEvalRunRequest
+from omnimarket.events.delegation_gate_eval.enum_gate_eval_label import (
     EnumGateEvalLabel,
 )
-from omnimarket.nodes.node_delegation_gate_eval_compute.models.enum_gate_verdict import (
+from omnimarket.events.delegation_gate_eval.enum_gate_verdict import (
     EnumGateVerdict,
 )
-from omnimarket.nodes.node_delegation_gate_eval_compute.models.model_gate_eval_item import (
+from omnimarket.events.delegation_gate_eval.model_gate_eval_item import (
     ModelGateEvalItem,
 )
-
-from omnimarket.events.delegation_eval import ModelDelegationEvalRunRequest
 from omnimarket.nodes.node_delegation_eval_orchestrator.scrubber import scrub_snapshot
 from omnimarket.nodes.node_delegation_eval_run_orchestrator.handlers.handler_delegation_eval_run import (
     HandlerDelegationEvalRun,
@@ -39,14 +38,15 @@ strata = {
     )
     for i in m["items"]
 }
-content = {}
-for l in open(f"{D}/content.jsonl"):
-    d = json.loads(l)
-    content[d["correlation_id"]] = d
-labels = {}
-for l in open(f"{D}/labels_{tag}.jsonl"):
-    d = json.loads(l)
-    labels[d["correlation_id"]] = d
+
+
+def indexed_rows(path):
+    with open(path) as lines:
+        return {row["correlation_id"]: row for row in map(json.loads, lines)}
+
+
+content = indexed_rows(f"{D}/content.jsonl")
+labels = indexed_rows(f"{D}/labels_{tag}.jsonl")
 generated = set(json.load(open(f"{D}/generated_ids.json")))
 
 
@@ -104,12 +104,11 @@ req = ModelDelegationEvalRunRequest(
     rubric_version="ev4-blind-v1",
     gate_version=gate_version,
 )
-payload = HandlerDelegationEvalRun(Port()).handle(req).payload.model_dump(mode="json")
 
 
 def cut(keyfn, only_accepted=True):
     g = defaultdict(lambda: [0, 0])
-    for k, v in meta.items():
+    for v in meta.values():
         if v["label"] == "unlabelable" or (only_accepted and not v["accepted"]):
             continue
         a = g[keyfn(v)]
@@ -142,21 +141,27 @@ extras = {
     ),
     "labelled_items": len(rows),
 }
-json.dump(
-    {"rater": tag, "gate_version": gate_version, "payload": payload, "extras": extras},
-    open(f"{D}/readout_{tag}.json", "w"),
-    indent=1,
-    default=str,
-)
+
+
+def write_readout(
+    handler: HandlerDelegationEvalRun, request: ModelDelegationEvalRunRequest
+):
+    payload = handler.handle(request).payload.model_dump(mode="json")
+    report = {
+        "rater": tag,
+        "gate_version": request.gate_version,
+        "payload": payload,
+        "extras": extras,
+    }
+    with open(f"{D}/readout_{tag}.json", "w") as output:
+        json.dump(report, output, indent=1, default=str)
+    return payload
+
+
+payload = write_readout(HandlerDelegationEvalRun(items_source=Port()), req)
 print(
-    tag,
-    "items",
-    len(rows),
-    "status",
-    payload["status"],
-    payload["failure_reasons"],
-    "run",
-    payload["eval_run_id"],
+    f"{tag} items {len(rows)} status {payload['status']} "
+    f"{payload['failure_reasons']} run {payload['eval_run_id']}"
 )
 for r in payload["results"]:
     if r["arm"] == "recorded" and r["stratum"] == "all":

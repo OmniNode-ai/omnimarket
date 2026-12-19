@@ -4,6 +4,7 @@
 
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,18 @@ from .model_closer_liveness_options import ModelCloserLivenessOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
 
+# The open ticket that owns the thing each alarm class watches (OMN-27751). A class with no entry
+# names no ticket and its rows say so; none falls back to an umbrella. Throughput-results,
+# quiet-host, tick-liveness and placement-share are not decided here.
+ALARM_CLASS_TICKETS: dict[str, str] = {
+    "controller-merges": "OMN-26950",  # sibling on the same count: OMN-27710
+    "drainer-dead": "OMN-23976",
+}
+# The open ticket that owns each launchd job, by label: the rows loader and answerer timeout.
+JOB_TICKETS: dict[str, str] = {
+    "ai.omninode.landing-tick-orchestrator": "OMN-26609",
+}
+
 
 def _state_home() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
@@ -29,6 +42,11 @@ CALENDAR_JOB_INTERVALS: dict[str, int] = {
     "ai.omninode.morning-ground-state": 86400,
     "ai.omninode.morning-friction-sweep": 86400,
 }
+
+
+# Where the marketplace install keeps the omni plugin, relative to the home directory (OMN-23280).
+PLUGIN_UNDER_HOME = Path(".claude/plugins/marketplaces/omninode-internal/plugins/omni")
+_RUNNER_UNDER_PLUGIN = Path("skills/remote-lane/scripts/onex_remote_lane.py")
 
 
 class ModelSilentFailureAlarmOptions(BaseModel):
@@ -134,6 +152,10 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         )
     )
     job_lanes: dict[str, str] = Field(default_factory=dict)
+    alarm_class_tickets: dict[str, str] = Field(
+        default_factory=lambda: dict(ALARM_CLASS_TICKETS)
+    )
+    job_tickets: dict[str, str] = Field(default_factory=lambda: dict(JOB_TICKETS))
     # One failed exit opens an episode (OMN-19998): a daily job at three runs in a row stayed
     # unseen for three days. The cooldown and the per-tick cap keep that from flooding the lab.
     job_exit_threshold: int = Field(default=1, gt=0)
@@ -195,6 +217,29 @@ class ModelSilentFailureAlarmOptions(BaseModel):
 
     @classmethod
     def from_environment(cls) -> "ModelSilentFailureAlarmOptions":
+        """Load the options, then fill the dispatch command an older install left unset (OMN-23280).
+
+        A host unit rendered before the runner became the installer's default has no ``dispatch_command``;
+        nothing re-renders it, but the alarm runs this code. The default applies only when the runner file
+        exists, so an absent runner stays unset and the daily dispatch-unconfigured row still fires. A
+        value the configuration names is never replaced.
+        """
+        options = cls._load_environment()
+        if options.host_id is None:
+            # A configuration with no host id (the Mac's) names this machine by its own short name, so it is
+            # never an anonymous sender of lab-wide alarms (OMN-27751).
+            options = options.model_copy(
+                update={"host_id": socket.gethostname().split(".", 1)[0].lower()}
+            )
+        runner = Path.home() / PLUGIN_UNDER_HOME / _RUNNER_UNDER_PLUGIN
+        if options.dispatch_command is None and runner.is_file():
+            return options.model_copy(
+                update={"dispatch_command": (options.python, str(runner), "run")}
+            )
+        return options
+
+    @classmethod
+    def _load_environment(cls) -> "ModelSilentFailureAlarmOptions":
         config = os.environ.get("ONEX_SILENT_FAILURE_ALARM_CONFIG")
         if config:
             path = Path(config)

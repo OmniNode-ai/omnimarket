@@ -133,6 +133,28 @@ def test_send_then_read_round_trips_with_the_event_id_as_the_message_id(
     assert read[0].sent_at == FIXED_NOW
 
 
+def test_a_retract_and_an_upvote_carry_their_target_through_the_node(
+    handler: HandlerAgentMessage,
+) -> None:
+    target = _run_send(handler, _message())
+    assert target
+    vote = _run_send(
+        handler,
+        _message(
+            message_id="vote-id",
+            kind=EnumAgentMessageKind.UPVOTE,
+            target_message_id=target,
+            text="upvote",
+            sender="lane-c",
+        ),
+    )
+    assert vote
+    read = _run_read(handler, ModelAgentMessageQuery(to="lane-b", thread="thread-1"))
+    [upvote] = [m for m in read if m.kind is EnumAgentMessageKind.UPVOTE]
+    assert upvote.target_message_id == target
+    assert upvote.message_id == vote
+
+
 def test_a_read_limit_above_the_node_maximum_is_clamped_not_refused(
     handler: HandlerAgentMessage,
 ) -> None:

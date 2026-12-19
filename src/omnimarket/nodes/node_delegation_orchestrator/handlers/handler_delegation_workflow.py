@@ -1635,6 +1635,9 @@ def _outbound_user_prompt(
         if deliverable_contract is not None
         and deliverable_contract.output_shape in _TEXT_OUTPUT_SHAPES
         and deliverable_contract.render_start_marker is not None
+        # OMN-26044: a prompt that states no task is not led by the marker
+        # sentence; its bare reply is accepted without one.
+        and decision.requested_shape is not EnumRequestedResponseShape.CONVERSATIONAL
         else None
     )
     return compose_user_prompt_with_output_directives(

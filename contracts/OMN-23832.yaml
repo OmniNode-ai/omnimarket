@@ -16,7 +16,7 @@ requirements:
   - id: AC3
     statement: 'AC3: integrated: on the host running the filler unit, a lab lane reads one real red head''s record through onex scm red-facts and the lane''s charge log shows zero charges for that read -- falsifier: the lane''s charge log shows a charge for the read, or the verb prints not_filled for a red head older than one filler pass'
 delivers:
-- AC1
+- AC3
 evidence_requirements:
 - kind: tests
   description: The focused tests of this change pass at the pushed head.
@@ -69,4 +69,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23832 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_record.py tests/unit/handlers/scm/test_onex_scm_red_facts.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23832-state-sync-unit
+  description: 'The filler reads a watcher state file that stays current on every pool host that does not run the watcher: the registry unit pr-watcher-state-sync (60 s timer, rsync -a --update from the host the one setting names) is derived into every non-serve host profile, and the host drift check fails a non-serve host that lacks it or whose first-path file is older than 180 s; these tests fail at the merge base, where the unit does not exist. The running filler pass on its host is quoted in the pull request.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_profile_compute/test_watcher_state_sync_unit.py tests/nodes/node_host_installer_registry_units/test_pr_watcher_state_sync_unit.py -q --no-cov -n 0 -p no:randomly
     cwd: .

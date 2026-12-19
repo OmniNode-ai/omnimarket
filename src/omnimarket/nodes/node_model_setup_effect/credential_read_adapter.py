@@ -47,6 +47,10 @@ def legacy_scope(conn: sqlite3.Connection) -> str:
 
 def registered_providers(*, db_path: Path | None = None) -> tuple[str, ...]:
     """Providers with a provider-global credential, in name order, read-only."""
+    # OMN-21148: a machine that declares a store keeps its keys there; the local table is not read.
+    declared = store.declared_store_refs()
+    if declared is not None:
+        return tuple(sorted(declared))
     path = db_path if db_path is not None else _default_path()
     if not path.is_file():
         return ()

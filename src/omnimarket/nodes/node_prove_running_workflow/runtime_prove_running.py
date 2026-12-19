@@ -28,6 +28,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -61,6 +62,9 @@ from omnimarket.nodes.node_prove_running_workflow.handlers import (
 )
 from omnimarket.nodes.node_prove_running_workflow.handlers.handler_prove_running_line_rows import (
     write_line_rows,
+)
+from omnimarket.nodes.node_prove_running_workflow.handlers.handler_prove_running_starter import (
+    ProtocolMergeShaResolver,
 )
 from omnimarket.nodes.node_prove_running_workflow.handlers.integration_projection_reader import (
     IntegrationBatchRefusedError,
@@ -330,6 +334,59 @@ def cmd_write_line_row(cfg: dict[str, Any]) -> int:
     return code
 
 
+class CachedMergeShaResolver:
+    """Keeps every merge sha it reads in a file, one JSON line each, so a retried or later step never reads it again.
+
+    A merged change's sha never changes. The step reads one per NOT RUNNING line (1514 lines at about 11 s a read, 8 at a
+    time, outlast the step's timeout), so without the file the retry started from zero and timed out the same way. An
+    unread sha is never kept, and a sha the file cannot be written for is read again next time.
+    """
+
+    def __init__(self, inner: ProtocolMergeShaResolver, path: Path) -> None:
+        self._inner = inner
+        self._path = path
+        self._lock = threading.Lock()
+        self._known: dict[str, str] = {}
+        if path.is_file():
+            for line in path.read_text().splitlines():
+                try:
+                    doc = json.loads(line)
+                    self._known[str(doc["change"])] = str(doc["sha"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+
+    def merge_sha(self, repository: str, number: int) -> str | None:
+        key = f"{repository}#{number}"
+        known = self._known.get(key)
+        if known:
+            return known
+        sha = self._inner.merge_sha(repository, number)
+        if sha:
+            with self._lock:
+                self._known[key] = sha
+                try:
+                    with self._path.open("a") as handle:
+                        handle.write(json.dumps({"change": key, "sha": sha}) + "\n")
+                except OSError as exc:
+                    sys.stderr.write(f"merge sha cache not written: {exc}\n")
+        return sha
+
+
+def merge_sha_cache_path(cfg: dict[str, Any], env: Mapping[str, str]) -> Path | None:
+    """The cache file the deployment's overlay names, or None when it names none (or the overlay is unreadable)."""
+    batch = cfg["batch"]
+    try:
+        overlay = load_structured_overlay(
+            batch["hosts_overlay_id"],
+            ModelProveRunningHostsOverlay,
+            env,
+            file_env=batch["hosts_file_env"],
+        )
+    except NodeOverlayError:
+        return None
+    return Path(overlay.merge_sha_cache) if overlay.merge_sha_cache else None
+
+
 def _merge_sha_resolver(cfg: dict[str, Any], owner: str) -> CliMergeShaResolver:
     raw = os.environ.get(cfg["merge_sha_argv_env"], "").strip()
     return CliMergeShaResolver(owner, tuple(json.loads(raw)) if raw else ())
@@ -411,7 +468,10 @@ def cmd_read_not_running(cfg: dict[str, Any]) -> int:
     except IntegrationBatchRefusedError as exc:
         sys.stderr.write(f"refused: {exc}\n")
         return EXIT_REFUSED
-    resolver = _merge_sha_resolver(cfg, cfg["scm_owner"])
+    resolver: ProtocolMergeShaResolver = _merge_sha_resolver(cfg, cfg["scm_owner"])
+    cache = merge_sha_cache_path(cfg, env)
+    if cache is not None:
+        resolver = CachedMergeShaResolver(resolver, cache)
     selected = HandlerProveRunningStarter(
         resolver, workers=int(cfg["batch"]["resolve_workers"])
     ).handle(ModelProveRunningStartRequest(batch=batch))

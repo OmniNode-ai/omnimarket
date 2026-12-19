@@ -156,6 +156,8 @@ handler_routing:
 # Hosts whose facts a brief may cite and that only some lab hosts reach (read by the send gate).
 send_gate:
   fact_hosts: [h200]
+  # repo -> destination for repositories ruled no-new-work; empty here, the real values come from the settings store through the overlay.
+  frozen_repos: {}
   # A lab-hosted brief naming one of these needs the operator Mac, which no lab lane can reach (case-insensitive regexes).
   mac_bound_patterns: ['\blaunchctl\b', '\blaunchd\b', '\.plist\b', '\binstalled=h200\b', '\boperator Mac\b']
 

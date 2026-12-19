@@ -213,7 +213,19 @@ def _probe_contract(check_type: str) -> dict:
 
 def test_unbound_command_item_is_a_deploy_probe_and_is_admitted() -> None:
     # deploy-gate demands a hosted probe that binds no criterion (a bound item needs pytest evidence).
-    assert chk.find_violations(_text(_probe_contract("command")), None) == []
+    # The probe is exempt per item; beside one bound item the diff is clean (OMN-19998 refuses
+    # a diff of only exempt items: tests/ci/test_dod_evidence_binds_hosted_omn19998.py).
+    doc = _probe_contract("command")
+    doc["dod_evidence"].append(
+        {
+            "id": "dod-bound",
+            "binds_ac": ["AC1"],
+            "checks": [
+                {"check_type": "test_passes", "check_value": "uv run pytest x -q"}
+            ],
+        }
+    )
+    assert chk.find_violations(_text(doc), None) == []
 
 
 def test_unbound_test_item_is_still_refused() -> None:

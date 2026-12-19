@@ -512,7 +512,7 @@ def test_a_stored_session_from_another_issuer_is_not_used(
     session = store.load("dev")
     assert session is not None
     store.save(session.model_copy(update={"issuer": OTHER_ISSUER}))
-    with pytest.raises(Exception, match="Run onex login"):
+    with pytest.raises(Exception, match="Run onex --dev login"):
         signed_in_session(store=store, http=realm.client())
 
 
@@ -664,7 +664,7 @@ def test_a_revoked_refresh_token_says_run_onex_login_and_exits_1(
 
     result = CliRunner().invoke(needs_sign_in, [])
     assert result.exit_code == 1
-    assert "Run onex login" in result.output
+    assert "Run onex --dev login" in result.output
     assert "Traceback" not in result.output
     assert store.load("dev") is None
 
@@ -691,18 +691,68 @@ def test_settings_prints_account_environment_and_dashboard(
     assert '"environments": ["dev", "staging"]' in signed_in.output
 
 
-def test_switching_environment_signs_out_of_the_old_one_first(
+def test_switching_environment_does_not_sign_out_of_the_old_one(
     home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _signed_in(monkeypatch, realm, home)
     result = _run(settings_command, "--environment", "staging")
     assert result.exit_code == 0, result.output
-    assert f"Signed out of dev ({EMAIL}) first." in result.output
+    assert "Signed out" not in result.output
     assert "Environment:  staging" in result.output
     assert "Account:      Not signed in" in result.output
-    assert realm.calls.get("revoke") == 1
-    assert _store(home).load("dev") is None
+    assert realm.calls.get("revoke") is None
+    assert _store(home).load("dev") is not None
     assert _store(home).chosen_environment() == "staging"
+
+
+# -- OMN-27629 AC1, AC2: each environment keeps its own sign-in ---------------
+
+
+def test_onex_login_env_staging_signs_in_to_staging(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC1: ``onex --staging login`` (the flag puts staging in ONEX_ENV) signs in at
+    staging's own issuer and saves the sign-in under staging, never under dev."""
+    staging = FakeRealm(issuer=OTHER_ISSUER, token_issuer=OTHER_ISSUER)
+    monkeypatch.setattr(cli_sign_in, "_http", staging.client)
+    monkeypatch.setenv("ONEX_ENV", "staging")
+    _browser(monkeypatch, staging)
+    result = _run(login_command, "--timeout", "10")
+    assert result.exit_code == 0, result.output
+    saved = _store(home).load("staging")
+    assert saved is not None
+    assert saved.issuer == OTHER_ISSUER
+    assert _store(home).load("dev") is None
+
+
+def test_environment_switch_keeps_sign_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC2: dev -> staging -> dev finds the dev sign-in still valid: nothing is
+    revoked, nothing is asked again, and staging's own sign-in is kept too."""
+    _signed_in(monkeypatch, realm, home)  # signed in to dev
+    to_staging = _run(settings_command, "--environment", "staging")
+    assert to_staging.exit_code == 0, to_staging.output
+    assert "Signed out" not in to_staging.output
+    assert "Environment:  staging" in to_staging.output
+    assert realm.calls.get("revoke") is None
+
+    staging = FakeRealm(issuer=OTHER_ISSUER, token_issuer=OTHER_ISSUER)
+    monkeypatch.setattr(cli_sign_in, "_http", staging.client)
+    _browser(monkeypatch, staging)
+    assert (
+        _run(login_command, "--timeout", "10").exit_code == 0
+    )  # staging's own sign-in
+
+    monkeypatch.setattr(cli_sign_in, "_http", realm.client)
+    back = _run(settings_command, "--environment", "dev")
+    assert back.exit_code == 0, back.output
+    assert "Signed out" not in back.output
+    assert f"Account:      {EMAIL}" in back.output
+    assert realm.calls.get("revoke") is None
+    assert staging.calls.get("revoke") is None
+    assert _store(home).load("dev") is not None
+    assert _store(home).load("staging") is not None
 
 
 def test_an_environment_the_file_does_not_ship_is_refused(
@@ -713,15 +763,17 @@ def test_an_environment_the_file_does_not_ship_is_refused(
     assert "prod is not available yet" in result.output
 
 
-def test_the_shipped_file_declares_dev_only_with_its_three_addresses() -> None:
+def test_the_shipped_file_declares_dev_staging_and_prod_with_prod_the_default() -> None:
+    # OMN-27629 AC1/AC12 (operator ruling 2026-12-15): plain onex is prod.
     default, environments = load_sign_in_environments(SHIPPED_ENVIRONMENTS_FILE)
-    assert default == "dev"
-    assert set(environments) == {"dev"}
-    dev = environments["dev"]
-    assert dev.issuer == "https://dev.auth.omninode.ai/realms/omninode"
-    assert dev.dashboard == "https://dev.dash.omninode.ai"
-    assert dev.gateway == "https://dev.api.omninode.ai"
-    assert dev.client_id == "onex-cli"
+    assert default == "prod"
+    assert set(environments) == {"dev", "staging", "prod"}
+    for name, host in (("dev", "dev."), ("staging", "staging."), ("prod", "")):
+        environment = environments[name]
+        assert environment.issuer == f"https://{host}auth.omninode.ai/realms/omninode"
+        assert environment.dashboard == f"https://{host}dash.omninode.ai"
+        assert environment.gateway == f"https://{host}api.omninode.ai"
+        assert environment.client_id == "onex-cli"
 
 
 _COMMAND_CODE = (
@@ -813,7 +865,7 @@ def test_onex_settings_environment_switches_like_the_account_view(
     _signed_in(monkeypatch, realm, home)
     result = _run(_onex_settings(), "--environment", "staging")
     assert result.exit_code == 0, result.output
-    assert f"Signed out of dev ({EMAIL}) first." in result.output
+    assert "Signed out" not in result.output
     assert "Environment:  staging" in result.output
 
 

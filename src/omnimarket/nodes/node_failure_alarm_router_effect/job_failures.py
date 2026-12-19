@@ -45,6 +45,11 @@ _SCHEDULED_ID = re.compile(
 )
 
 
+# The Temporal CLI list of recent runs, used when an installed overlay names no ``job_runs_command``. The CLI reads its
+# own server address and namespace from the environment it runs in, so the command names neither.
+DEFAULT_JOB_RUNS_COMMAND = "temporal workflow list --output jsonl --limit 50"
+
+
 @dataclass(frozen=True)
 class JobRun:
     job: str
@@ -242,6 +247,7 @@ def job_resolution(
 
 
 __all__ = [
+    "DEFAULT_JOB_RUNS_COMMAND",
     "JOB_CLASSES",
     "JOB_FAILURE",
     "UNIT_RESTART_LOOP",

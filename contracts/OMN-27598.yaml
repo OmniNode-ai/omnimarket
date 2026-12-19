@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27598"
+title: "The runtime reads its contract files and settings store once, not on every call"
+summary: >-
+  The task class authority, a node contract's secrets block and the settings store's backend registry are each read once
+  per process; an edited contract file is read again because its revision (path, mtime, size) is the cache key.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27598-read-once"
+    statement: >-
+      Each of the three reads happens once per process and a changed file is still picked up.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the task class file, the GitHub token contract and the settings store binding are each read once per process, and a changed setting is still picked up -- falsifier: uv run pytest tests -q -k runtime_reads_contract_files_once fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27598-runtime-reads-once"
+    description: >-
+      Counting probes show one YAML parse of the task class authority, one parse of a contract's secrets block and one
+      entry-point scan for repeated calls, and a second parse after the file is edited.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_runtime_reads_contract_files_once.py -q --no-cov -p no:randomly -k runtime_reads_contract_files_once"
+        cwd: "."
+  - id: "dod-omn27598-integration-proof"
+    description: >-
+      The read-once tests run on a lab host at the pushed head. The 25 second lock-share sample of the lab Kubernetes
+      runtime (AC2) is read in the pull request comment and is not claimed by this local check.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27598 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_runtime_reads_contract_files_once.py -q --no-cov -p no:randomly'
+        cwd: "."

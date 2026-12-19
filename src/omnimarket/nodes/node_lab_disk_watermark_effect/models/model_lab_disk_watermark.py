@@ -214,6 +214,13 @@ class ModelClassScanSkip(_Frozen):
     skipped_entries: int = Field(ge=1)
 
 
+class ModelDeadCleanupUnit(_Frozen):
+    """A cleanup unit that is dead and every way it is (OMN-26097)."""
+
+    unit: NonEmptyStr
+    reasons: tuple[NonEmptyStr, ...] = Field(min_length=1)
+
+
 class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     """A reading with the growth of each volume against the admission floor (OMN-21663).
 
@@ -230,6 +237,9 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     inodes_unread: tuple[str, ...] = ()
     #: Entries a class scan listed and then found gone, per class (OMN-26097). Result only: the event keeps its shape.
     scan_skipped: tuple[ModelClassScanSkip, ...] = ()
+    #: Every cleanup unit that is dead (OMN-26097) and the status line that names them. Result only, like the growth.
+    dead_cleanup_units: tuple[ModelDeadCleanupUnit, ...] = ()
+    cleanup_units_status: str = ""
 
 
 class ModelLabDiskWatermarkScheduleResult(_Frozen):

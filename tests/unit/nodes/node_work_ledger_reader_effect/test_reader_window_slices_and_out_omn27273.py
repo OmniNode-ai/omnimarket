@@ -72,6 +72,8 @@ class TimeBoundedNode:
         self.requests.append(query)
         since = query.since or T0
         until = query.until or (T0 + timedelta(hours=100))
+        if query.limit == 1:  # the live-tail freshness probe (OMN-23280)
+            return ModelPointAnswer(lines=(), matched=0, watermark=SEAM_NOW)
         in_window = [
             (i, r)
             for i, r in enumerate(self._rows)

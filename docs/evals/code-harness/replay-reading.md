@@ -1,0 +1,28 @@
+# Known-good replay reading for the six rebuilt code tasks (OMN-26661, AC4, first half only)
+
+AC4 asks for two readings before any local model is scored: a strong control model that solves at least five of the six tasks through the same harness and tools, and a replay of each known good fix that scores as passed. This file records the replay half only. The control model reading is NOT recorded, so `docs/evals/code-harness/control-proof.md` is deliberately absent and the local Done gate item `dod-omn26661-ac4-control-proof` keeps failing, as it must.
+
+Source: the run report `codererun3-1620-2026-11-24T1654Z.md`, section 1, written by lane codererun3-1620 on 2026-11-24 from 16:09Z to 16:11Z, before that run's first model request at 16:14Z. Each task's grader was run twice on the known good answer (the real fix commit's tree) and twice on the known wrong answer (the base tree) in a sandbox with no network. Result: the good answer exits 0 twice and the wrong answer exits non-zero twice on all six tasks, so each grader passes the known good fix and refuses the base. A second replay through the committed code eval trial nodes (omnimarket PR 6782) is recorded on the ledger by lane inkrerun on 2026-11-25T00:09:48Z as "known good fix passes 6 of 6, known bad answer refused (fail_check) on every task"; its report is on a lab host and was not read for this change, so only the direct grader reading below is reproduced here.
+
+## Known-good replay, six tasks
+
+Command (reused the earlier taskset-1540 lane's `grade.sh` with only the work-directory path changed): `grade.sh <task> <repo> <base> <fix> <venv repo> <check files> -- <the row's bound check command(s)>`. It exports the base tree (the fix commit's first parent, with the fix's check files written in) and the fix tree with `git archive`, and runs the grader in a bubblewrap sandbox with no network, twice on each. Good answer = the real fix commit tree. Wrong answer = the base tree. Run 16:09Z to 16:11Z, before the first model request (16:14Z). Every task: good exit 0 twice, wrong non-zero twice. No task dropped for its grader.
+
+| task | repo | grader command (row's bound check) | good answer (fix commit) exit, output tail | wrong answer (base tree) exit, output tail |
+| --- | --- | --- | --- | --- |
+| r0-code-1 | omnibase_infra, fix a679b44e2 | `pytest tests/ci/test_dev_lane_ledger_source_binding.py scripts/deploy-agent/tests/unit/test_llm_endpoint_env_compose_omn24025.py -q -p no:cacheprovider` | 0, 0: `71 passed in 13.72s` / `71 passed in 13.79s` | 2, 2: `1 error in 0.77s` / `1 error in 0.78s` (collection error) |
+| r1-code-0 | omnibase_infra, fix eb8fdbf7e | `env PYTHONDONTWRITEBYTECODE=1 pytest tests/scripts/test_workspace_reconcile_no_root_bytecode_omn24899.py -q -n 0 -p no:cacheprovider` | 0, 0: `1 passed in 0.23s` x2 | 1, 1: `1 failed in 0.28s` / `1 failed in 0.26s` |
+| r2-code-0 | omnibase_infra, fix 711f1ebd2 | `pytest tests/unit/handlers/test_handler_k3s_lab_preflight.py -q -k "k3s and node_ip" --no-cov -n 0 -p no:cacheprovider` | 0, 0: `10 passed in 2.28s` / `10 passed in 2.19s` | 2, 2: `1 error in 0.14s` / `1 error in 0.15s` |
+| r3-code-0 | omnimarket, fix 2b0f4e88f | `pytest -q --no-cov -n 0 -p no:randomly tests/unit/nodes/node_github_repo_write_effect/test_handler_runner_group_get.py` | 0, 0: `12 passed in 2.25s` / `12 passed in 2.21s` | 1, 1: `3 failed, 9 passed in 2.34s` / `... 2.61s` |
+| r3-code-1 | omnimarket, fix ae69d5697 | three commands joined by `&&`: `test_live_profile.py -k live_golden`; `... -k "dsn_unset or unreachable or declared_variable"`; `test_live_profile_real_postgres.py` | 0, 0: last command `1 skipped in 1.60s` / `1.62s` (first two commands `1 passed` and `3 passed`) | 1, 1: `1 failed, 6 deselected in 1.65s` / `1.63s` (chain stops at the first command) |
+| r4-code-0 | omnimarket, fix 69d026f1c | two commands joined by `&&`: `test_byok_actual_cost.py -k declared_price_is_booked_as_cost`; `... -k "no_declared_price or no_byok_backend"` (the row's third check repeats the first) | 0, 0: `2 passed, 1 deselected in 2.02s` / `2.22s` | 1, 1: `1 failed, 2 deselected in 2.01s` / `2.09s` (chain stops at the first command) |
+
+Full logs: `...-raw/grader-pair-logs/<task>/{base,fix}.run{1,2}.log`; the printed GRADER lines: `...-raw/pairs/*.out` (24 lines). Caveats: (a) r3-code-1's third command is skipped without a database, so its good-answer pass rests on its first two commands (the grader still refuses the base). (b) the grader's check files are rewritten from the fix commit into the model's tree before grading, so a run cannot pass by editing a test.
+
+Dropped tasks (not run, with the reason): r1-code-1 and r4-code-1 (no merged fix commit, so no grader that can pass; the suite records them as exclusion `omnimarket:taskset_1540_no_merged_fix_commit`, count 2); r2-code-1 (a kept task whose repository name the public-repo gate refuses, so it is only a count in the suite file, `private_repository:path_fails_the_public_repo_hygiene_gate`, count 1; no row, so no grader pair was recorded in this lane). Six tasks ran.
+
+## What this does not show
+
+- It is a grader reading, not a harness run: it shows that the six graders can tell the fix from the base. It does not show that a model can reach the fix through the trial nodes and their tools.
+- The control model reading (a strong model, at least five of six tasks, through the same harness and tools) has not been taken. It needs a lab runtime running the trial nodes and a backend that answers for a strong model (a Claude login or a GLM route through Claude Code). Neither was available from the Mac that holds the 11-24 reports.
+- Until that reading is recorded, no local model may be scored (the AC4 falsifier).

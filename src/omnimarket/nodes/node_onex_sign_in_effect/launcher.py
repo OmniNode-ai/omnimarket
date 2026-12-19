@@ -26,6 +26,15 @@ from typing import Final
 
 import click
 
+from omnimarket.handlers.adapter_run_environment import (
+    run_environment,
+    set_run_environment,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    EnvironmentFlagError,
+    badge_for,
+    take_environment_flags,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
 )
@@ -180,6 +189,36 @@ def _signed_in() -> bool:
     return True
 
 
+def _take_environment(args: list[str]) -> list[str]:
+    """Take ``--dev``/``--staging`` off the line into ``ONEX_ENV``; label a CLI run off prod.
+
+    The label goes to stderr, so ``--json`` output stays one object. Bare ``onex``
+    (the onex TUI) shows the environment in its own header instead.
+    """
+    rest, flagged = take_environment_flags(args)
+    if flagged is not None:
+        set_run_environment(flagged)
+    current = run_environment()
+    if (
+        current
+        and badge_for(current)
+        and rest
+        and rest[0] not in ("tui",)
+        and _person_reads_stderr()
+    ):
+        click.echo(f"[{badge_for(current)}] onex is using {current}.", err=True)
+    return rest
+
+
+def _person_reads_stderr() -> bool:
+    """Whether stderr is a terminal. The onex TUI and scripts read a child's stderr
+    with its stdout, so a label there would break the JSON they parse."""
+    try:
+        return sys.stderr.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
 def hand_over(args: list[str]) -> None:
     """Run omnibase_core's cli with ``args`` as the command line."""
     _core_cli().main(args=args, prog_name="onex")
@@ -188,6 +227,11 @@ def hand_over(args: list[str]) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     """The ``onex`` command: refuse unless signed in or on the allow list."""
     args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        args = _take_environment(args)
+    except EnvironmentFlagError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(2)
     group = _core_cli()
     if _gate_applies() and not _runs_signed_out(args, group) and not _signed_in():
         path, _ = resolve(args, group)

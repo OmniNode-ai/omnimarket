@@ -144,6 +144,12 @@ def _run(args: argparse.Namespace) -> int:
                 f"rows written={alarm.written}{': ' + alarm.note if alarm.note else ''}\n"
             )
         return EXIT_PAGE
+    if reading.dead_cleanup_units:
+        for dead in reading.dead_cleanup_units:
+            sys.stderr.write(
+                f"PAGE-CLEANUP-UNITS {reading.host_name}: {dead.unit} ({', '.join(dead.reasons)})\n"
+            )
+        return EXIT_PAGE
     if isinstance(reading.host_disk, ModelHostDiskReadFailed):
         failed = reading.host_disk
         sys.stderr.write(

@@ -665,6 +665,7 @@ def quota_consumers(
         "logged": 0,
         "unlogged": max(0, limit - remaining) if remaining is not None else None,
         "top": [],
+        "shares": [],
         "top_consumer": "unread",
     }
     counts: Counter[str] = Counter()
@@ -710,8 +711,43 @@ def quota_consumers(
         result["top_consumer"] = f"unlogged n={unlogged}"
     elif top:
         result["top_consumer"] = f"{top[0][0]} n={top[0][1]}"
-    result.update(logged=logged, unlogged=unlogged, top=top)
+    result.update(
+        logged=logged,
+        unlogged=unlogged,
+        top=top,
+        shares=quota_shares(counts, unlogged, remaining, limit),
+    )
     return result
+
+
+def quota_shares(
+    counts: Mapping[str, int],
+    unlogged: int | None,
+    remaining: int | None,
+    limit: int,
+    *,
+    top: int = 5,
+) -> list[dict[str, Any]]:
+    """The top callers by count with each one's percent of the drain (OMN-26674).
+
+    The drain is ``limit - remaining``; the unlogged part is its own entry named
+    ``unlogged``, ranked among the callers by count. Empty when the quota is unread.
+    """
+    if remaining is None:
+        return []
+    drain = max(0, limit - remaining)
+    rows = dict(counts)
+    if unlogged:
+        rows["unlogged"] = unlogged
+    ranked = sorted(rows.items(), key=lambda row: (-row[1], row[0]))[:top]
+    return [
+        {
+            "caller": caller,
+            "count": count,
+            "percent": round(100 * count / drain, 1) if drain else 0.0,
+        }
+        for caller, count in ranked
+    ]
 
 
 def bounded_lines(path: Path) -> list[str]:

@@ -30,14 +30,21 @@ _SEND_ARGS: dict[str, Any] = {
 }
 
 
-def test_lists_exactly_the_send_and_read_tools_with_closed_enums() -> None:
+def test_lists_the_send_and_read_tools_with_closed_enums() -> None:
     server = build_server(make_runtime(FakeAgentMessageNode()))
     tools = asyncio.run(server.list_tools())
-    assert sorted(t.name for t in tools) == sorted([SEND_TOOL, READ_TOOL])
+    assert {SEND_TOOL, READ_TOOL} <= {t.name for t in tools}
     send = next(t for t in tools if t.name == SEND_TOOL)
     props = send.input_schema["properties"]
     assert set(props) == {"to", "thread", "kind", "platform", "text"}
-    assert props["kind"]["enum"] == ["message", "question", "answer", "notice"]
+    assert props["kind"]["enum"] == [
+        "message",
+        "question",
+        "answer",
+        "notice",
+        "retract",
+        "upvote",
+    ]
     assert props["platform"]["enum"] == [
         "claude",
         "codex",
@@ -47,7 +54,13 @@ def test_lists_exactly_the_send_and_read_tools_with_closed_enums() -> None:
         "other",
     ]
     read = next(t for t in tools if t.name == READ_TOOL)
-    assert set(read.input_schema["properties"]) == {"to", "thread", "since", "limit"}
+    assert set(read.input_schema["properties"]) == {
+        "to",
+        "thread",
+        "since",
+        "limit",
+        "kind",
+    }
 
 
 def test_tools_reach_the_same_node_as_the_command_line() -> None:

@@ -85,8 +85,14 @@ def test_save_preserves_other_blocks_in_config(tmp_path: Path) -> None:
     assert "gateway" in document
 
 
-def test_the_customer_path_round_trips_the_saved_credential(tmp_path: Path) -> None:
+def test_the_customer_path_round_trips_the_saved_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _store(tmp_path).save_api_key(tenant_slug=_TENANT, api_key=_KEY, base_url=_BASE_URL)
+    monkeypatch.setenv("ONEX_ENV", "dev")  # a DEV key: `onex --dev` (OMN-27629)
+    from tests.unit.cli.test_cli_cloud import _signed_in_on_dev
+
+    _signed_in_on_dev(tmp_path)  # E17: the saved DEV key needs the DEV sign-in
 
     base_url, api_key = _resolve_credential(
         onex_home=tmp_path, base_url=None, api_key_file=None

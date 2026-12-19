@@ -112,12 +112,14 @@ def test_a_refusal_with_a_blank_reason_is_refused_not_stored() -> None:
         ModelClaudeHookEventWire.model_validate(event)
 
 
-def test_a_refusal_carrying_a_content_key_is_refused() -> None:
+def test_a_refusal_carrying_a_detail_key_is_kept_whole() -> None:
+    # OMN-27212: the projection keeps what the producer sent; no undeclared key is refused.
     event = _event("GuardRefusal")
     event["payload"]["detail"] = "BLOCKED: git worktree add /tmp/x"
 
-    with pytest.raises(ValidationError):
-        ModelClaudeHookEventWire.model_validate(event)
+    wire = ModelClaudeHookEventWire.model_validate(event)
+
+    assert wire.payload["detail"] == "BLOCKED: git worktree add /tmp/x"
 
 
 # --------------------------------------------------------------------------
