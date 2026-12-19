@@ -194,7 +194,7 @@ def test_a_collection_of_the_timing_module_selects_it_as_tui_pilot() -> None:
         )
         return [line for line in result.stdout.splitlines() if "::" in line]
 
-    assert len(collected("tui_pilot")) == 9
+    assert len(collected("tui_pilot")) == 10
     assert collected("not tui_pilot") == []
 
 
