@@ -54,7 +54,7 @@ config:
   # Where a refused record goes, with its reason, so it is readable and never blocks a partition.
   refused_topic: "onex.evt.omnimarket.delegation-tenant-fold-refused.v1"
   # The one consumer group of the fold's Deployment; a second replica shares partitions, never re-reads them.
-  consumer_group: "omnimarket-delegation-tenant-fold"
+  consumer_group: "onex.omnimarket.delegation-tenant-fold.consume.v1"
 dependencies:
   packages:
     - "omnibase_core>=0.39.0"
