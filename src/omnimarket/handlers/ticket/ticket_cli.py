@@ -77,6 +77,7 @@ def _bus_unavailable_answer(
 _DEFAULT_WAIT_S = {
     "create": 60.0,
     "read": 60.0,
+    "read_batch": 120.0,
     "comment": 60.0,
     "transition": 570.0,
     "append_criteria": 60.0,
@@ -111,6 +112,9 @@ def _command(operation: str) -> click.Command:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
                 fields[name] = Path(str(path)).read_bytes().decode("utf-8")
+        raw_ticket_ids = fields.get("ticket_ids")
+        if isinstance(raw_ticket_ids, tuple):
+            fields["ticket_ids"] = [str(item) for item in raw_ticket_ids]
         if "line" in fields:
             fields["criterion_line"] = fields.pop("line")
         if "label" in fields:
@@ -220,6 +224,8 @@ def _command(operation: str) -> click.Command:
             click.option("--pillar", default=None),
         ):
             decorated = option(decorated)
+    elif operation == "read_batch":
+        decorated = click.argument("ticket_ids", nargs=-1, required=True)(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
     if operation == "comment":
@@ -246,12 +252,20 @@ def _command(operation: str) -> click.Command:
 _HELP: dict[str, str] = {
     "create": "Create a ticket.",
     "read": "Read one ticket.",
+    "read_batch": "Read several tickets in one request; an unreadable ticket is marked unread.",
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
     "append_criteria": "Append one acceptance criterion line to a ticket.",
 }
 
-for _operation in ("create", "read", "comment", "transition", "append_criteria"):
+for _operation in (
+    "create",
+    "read",
+    "read_batch",
+    "comment",
+    "transition",
+    "append_criteria",
+):
     ticket_group.add_command(_command(_operation))
 
 
