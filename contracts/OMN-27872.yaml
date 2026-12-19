@@ -36,6 +36,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov --tb=line -k pr_opened_line
     cwd: .
+  - check_type: command
+    check_value: |-
+      bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/scm/scm_cli.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "PR-OPENED " > /dev/null'
+    cwd: .
 - id: dod-omn27872-ac2
   description: AC2 the PR-OPENED line is the last line of the combined output after tail -5 and cut -c1-300, and stdout is one JSON line that parses.
   source: manual
@@ -53,14 +57,4 @@ dod_evidence:
   - check_type: command
     check_value: |-
       uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane pr-opened-line-omn27872 -- uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_command.py -q --no-cov -k pr_opened
-    cwd: .
-- id: dod-omn27872-deploy-probe
-  description: 'Deploy probe: the checked-out commit carries the PR-OPENED line in scm_cli.py, which the merge base does not.'
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: command
-    check_value: |-
-      bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/scm/scm_cli.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "PR-OPENED " > /dev/null'
     cwd: .
