@@ -146,7 +146,7 @@ def _a_declared_priced_route() -> tuple[str, str]:
                 price.input_per_1m_usd > 0 or price.output_per_1m_usd > 0
             ):
                 return backend.endpoint_url, price.model_name
-    pytest.fail("the BYOK catalogue declares no priced model")
+    raise AssertionError("the BYOK catalogue declares no priced model")
 
 
 @pytest.mark.unit
