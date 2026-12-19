@@ -82,6 +82,22 @@ handler_routing:
         name: TenantCredentialsProjectionWriter
         module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+    # OMN-27474: a cloud run's terminal is published on the canonical
+    # delegation topics, naming its keys on escalation_history.
+    - topic: onex.evt.omnibase-infra.delegation-completed.v1
+      message_category: event
+      operation: tenant_credentials_projection_writer
+      handler:
+        name: TenantCredentialsProjectionWriter
+        module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+    - topic: onex.evt.omnibase-infra.delegation-failed.v1
+      message_category: event
+      operation: tenant_credentials_projection_writer
+      handler:
+        name: TenantCredentialsProjectionWriter
+        module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
+      handler_module: omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_runtime_writer
 
 # OMN-21217: the credential write paths this node owns beside its runtime
 # writer. Descriptive bindings only; handler_routing above is what routes.
@@ -190,6 +206,10 @@ event_bus:
     # node_delegate_skill_orchestrator.
     - onex.evt.omnimarket.delegate-skill-completed.v1
     - onex.evt.omnimarket.delegate-skill-failed.v1
+    # OMN-27474: the canonical delegation terminals, where a cloud run's
+    # terminal lands (node_delegation_orchestrator publish_topics).
+    - onex.evt.omnibase-infra.delegation-completed.v1
+    - onex.evt.omnibase-infra.delegation-failed.v1
   publish_topics:
     - onex.evt.omnimarket.tenant-credential-projection-applied.v1
     # OMN-21217: this node publishes its committed rows to its own two state
