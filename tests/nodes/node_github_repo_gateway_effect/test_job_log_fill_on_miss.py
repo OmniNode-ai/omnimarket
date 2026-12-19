@@ -17,7 +17,7 @@ import pytest
 from click.testing import CliRunner
 from pydantic import SecretStr, ValidationError
 
-from omnimarket.github_app_installation_token import (
+from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     GithubCredential,
 )

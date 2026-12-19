@@ -25,13 +25,13 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from omnimarket.github_app_installation_token import (
-    EnumGithubIdentity,
-    GithubCredential,
-)
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubBytesResponse,
     ModelGithubHttpRequest,
+)
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_github_gateway_io import (

@@ -16,7 +16,7 @@ from uuid import UUID
 import pytest
 from pydantic import SecretStr
 
-from omnimarket import github_app_installation_token as identity_module
+from omnimarket.handlers import github_app_installation_token as identity_module
 from omnimarket.handlers.handler_lane_write_identity import (
     ENV_AUTOMATION_ACTOR_ID,
     LaneWriteIdentityRefusedError,

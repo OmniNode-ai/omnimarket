@@ -20,9 +20,9 @@ import pytest
 import yaml
 from pydantic import SecretStr
 
-from omnimarket import github_app_installation_token as identity_module
 from omnimarket.github_api import GitHubApiError
-from omnimarket.github_app_installation_token import (
+from omnimarket.handlers import github_app_installation_token as identity_module
+from omnimarket.handlers.github_app_installation_token import (
     TOKEN_CACHE,
     EnumGithubIdentity,
     ModelGithubIdentityChoice,

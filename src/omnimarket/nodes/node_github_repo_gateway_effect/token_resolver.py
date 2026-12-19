@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from omnimarket.github_app_installation_token import (
+from omnimarket.handlers.github_app_installation_token import (
     GithubCredential,
     github_credential,
     github_credential_async,
@@ -65,7 +65,7 @@ def resolve_read_credential(operation: str, repo: str) -> GithubCredential:
 
     The reader App's installation token unless the contract's
     ``github_identity.personal_operations`` names ``operation`` or the App's refs
-    are absent; see :mod:`omnimarket.github_app_installation_token`.
+    are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
     """
     return github_credential(_CONTRACT_PATH, operation, repo=repo)
 

@@ -30,7 +30,7 @@ from omnibase_infra.errors import InfraConnectionError
 from pydantic import BaseModel, ConfigDict, SecretStr, create_model
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
-from omnimarket.github_app_installation_token import (
+from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     GithubCredential,
 )

@@ -117,11 +117,6 @@ from omnimarket.github_app_auth import (
     GitHubAppCredentialMissingError,
     GitHubAppIdentityError,
 )
-from omnimarket.github_app_installation_token import (
-    EnumGithubIdentity,
-    GithubCredential,
-    github_credential_async,
-)
 from omnimarket.github_landing.github_landing_requests import (
     LIST_PAGE_SIZE,
     convert_to_draft_request,
@@ -147,6 +142,11 @@ from omnimarket.github_landing.model_github_http_exchange import (
     GITHUB_GRAPHQL_PATH,
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
+)
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+    github_credential_async,
 )
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
 from omnimarket.handlers.handler_lane_write_identity import (
@@ -1143,7 +1143,7 @@ class HandlerGithubRepoWriteEffect:
 
         The writer App's installation token for ``repo``, unless the contract's
         ``github_identity.personal_operations`` names ``operation`` or the App's
-        refs are absent; see :mod:`omnimarket.github_app_installation_token`.
+        refs are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
         """
         credential = await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
         secret = credential.token

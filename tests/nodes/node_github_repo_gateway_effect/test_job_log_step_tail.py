@@ -16,15 +16,15 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from omnimarket.github_app_installation_token import (
-    EnumGithubIdentity,
-    GithubCredential,
-)
 from omnimarket.github_landing.github_landing_transport import JobLogWindow
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubBytesResponse,
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
+)
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_github_gateway_io import (

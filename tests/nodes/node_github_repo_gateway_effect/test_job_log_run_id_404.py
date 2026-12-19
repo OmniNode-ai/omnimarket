@@ -15,7 +15,7 @@ import asyncio
 import pytest
 from pydantic import SecretStr
 
-from omnimarket.github_app_installation_token import (
+from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     GithubCredential,
 )

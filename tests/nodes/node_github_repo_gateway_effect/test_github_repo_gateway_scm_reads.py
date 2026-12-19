@@ -19,10 +19,6 @@ import urllib.request
 import pytest
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from omnimarket.github_app_installation_token import (
-    EnumGithubIdentity,
-    GithubCredential,
-)
 from omnimarket.github_landing import github_landing_transport
 from omnimarket.github_landing.github_landing_requests import (
     GithubLandingRequestError,
@@ -34,6 +30,10 @@ from omnimarket.github_landing.github_landing_transport import (
     _read_capped,
     _read_window,
     step_second,
+)
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.nodes.node_github_repo_gateway_effect import __main__ as gateway_cli

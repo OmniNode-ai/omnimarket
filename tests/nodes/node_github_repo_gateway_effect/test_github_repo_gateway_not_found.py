@@ -15,13 +15,13 @@ from typing import cast
 import pytest
 from pydantic import SecretStr
 
-from omnimarket.github_app_installation_token import (
-    EnumGithubIdentity,
-    GithubCredential,
-)
 from omnimarket.github_landing.github_landing_requests import (
     run_jobs_request,
     workflow_runs_request,
+)
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_github_gateway_io import (

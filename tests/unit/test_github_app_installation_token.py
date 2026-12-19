@@ -25,7 +25,6 @@ import pytest
 import yaml
 from pydantic import SecretStr
 
-from omnimarket import github_app_installation_token as module
 from omnimarket.events.pr_landing_github.model_github_quota_reading import (
     ModelGithubQuotaReading,
 )
@@ -34,7 +33,8 @@ from omnimarket.github_app_auth import (
     GitHubAppCredentialMissingError,
     GitHubAppIdentityError,
 )
-from omnimarket.github_app_installation_token import (
+from omnimarket.handlers import github_app_installation_token as module
+from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     InstallationTokenCache,
     MintedToken,
