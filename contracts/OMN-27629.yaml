@@ -42,6 +42,10 @@ requirements:
         statement: "AC44: the onex package is 0.0.7 in pyproject.toml, onex_docs.json and tui_design.yaml, with a 0.0.7 changelog entry and the 0.0.6 and 0.0.5 entries as released -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
       - id: "AC45"
         statement: "AC45: the onex 0.0.7 package pins omnimarket==0.4.356, the first omnimarket release carrying omnimarket#8163's onex 0.0.7 code, so a customer install of 0.0.7 gets that code -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_007_code -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC56"
+        statement: "AC56: with Cloud on, a Claude Code prompt reaches the cloud with no task type of the hook's own, and the real onex cloud delegate accepts the exact arguments the hook passes, for prompts with and without a task class -- falsifier: uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k \"test_p1 or test_p2\" -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC57"
+        statement: "AC57: with Cloud on, the hook waits the delegation's whole limit (240 s by default) for a cloud run and stops the onex process inside its own grace, so a cloud run of up to that limit is answered (OMN-21261 AC9) -- falsifier: uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k test_p4 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
 evidence_requirements:
   - kind: "tests"
     description: "The onex environment, sign-in and cloud tests pass."
@@ -203,4 +207,20 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_007_code -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac56"
+    description: "Binds AC56: a cloud prompt from Claude Code carries the task type onex cloud delegate picks."
+    source: "manual"
+    binds_ac: ["AC56"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k \"test_p1 or test_p2\" -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac57"
+    description: "Binds AC57: a cloud run of up to the delegation limit is waited for and answered."
+    source: "manual"
+    binds_ac: ["AC57"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k test_p4 -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."

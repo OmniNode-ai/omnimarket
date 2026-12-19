@@ -44,6 +44,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
     api_key_sign_in_present,
     key_from_environment,
     key_from_stdin,
+    key_needs_account_words,
     sign_in_with_api_key,
     stored_api_key_tenant,
 )
@@ -704,7 +705,19 @@ def _key_sign_in(environment: ModelSignInEnvironment, *, api_key_stdin: bool) ->
     click.echo(
         f"Signed in to {environment.display_name} with an API key for tenant '{tenant}'."
     )
+    if not _account_signed_in(
+        environment
+    ):  # OMN-27813: say what the key does not cover
+        click.echo(key_needs_account_words(sign_in_command(environment.name)))
     return True
+
+
+def _account_signed_in(environment: ModelSignInEnvironment) -> bool:
+    """Whether an account sign-in is stored for ``environment``; disk only, trouble reads as no."""
+    try:
+        return _store().load(environment.name) is not None
+    except (click.ClickException, ModelOnexError):
+        return False
 
 
 def _say_kept(kept: Path | None) -> None:
@@ -810,7 +823,7 @@ def logout_command() -> None:
 def _settings_lines(
     environment: ModelSignInEnvironment, session: ModelSignInSession | None
 ) -> dict[str, object]:
-    return {
+    lines: dict[str, object] = {
         "signed_in": session is not None,
         "account": session.email if session is not None else None,
         "environment": environment.name,
@@ -820,6 +833,13 @@ def _settings_lines(
         # What --environment can switch to: the environments the file ships.
         "environments": sorted(load_sign_in_environments()[1]),
     }
+    if session is None and api_key_sign_in_present(_onex_home()):
+        # OMN-27813: a key-only machine; an account sign-in machine reads exactly as before.
+        lines["api_key_tenant"] = stored_api_key_tenant(_onex_home())
+        lines["cloud_needs"] = key_needs_account_words(
+            sign_in_command(environment.name)
+        )
+    return lines
 
 
 def settings_view(
@@ -900,5 +920,9 @@ def settings_command(new_environment: str | None, as_json: bool) -> None:
     meaning = f" ({label})" if label else ""
     click.echo(f"Environment:  {lines['environment']}{meaning}")
     click.echo(f"Dashboard:    {lines['dashboard']}")
-    if not lines["signed_in"]:
+    if "cloud_needs" in lines:
+        tenant = lines.get("api_key_tenant")
+        has = f"Signed in for tenant '{tenant}'" if tenant else "Signed in"
+        click.echo(f"API key:      {has}. {lines['cloud_needs']}")
+    elif not lines["signed_in"]:
         click.echo(_next_sign_in(str(lines["environment"])))
