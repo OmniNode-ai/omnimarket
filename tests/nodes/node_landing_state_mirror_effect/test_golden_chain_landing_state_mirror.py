@@ -275,7 +275,11 @@ def test_a_refused_run_records_why(tmp_path: Path) -> None:
 def test_the_node_entry_point_runs_the_pull_through_its_contract(
     tmp_path: Path,
 ) -> None:
-    assert NodeLandingStateMirrorEffect.contract_path.is_file()
+    contract = (
+        Path(__file__).parents[3]
+        / "src/omnimarket/nodes/node_landing_state_mirror_effect/contract.yaml"
+    )
+    assert contract.is_file()
     lab = _lab(tmp_path, 4)
     result = NodeLandingStateMirrorEffect(_container(LabRunner(lab))).handle(
         _request(tmp_path)
