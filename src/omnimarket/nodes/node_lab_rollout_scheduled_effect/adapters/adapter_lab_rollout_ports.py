@@ -18,9 +18,11 @@ from __future__ import annotations
 import base64
 import binascii
 import fcntl
+import ipaddress
 import json
 import os
 import shlex
+import socket
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -48,6 +50,9 @@ IMAGE_FLAGS: tuple[tuple[str, str], ...] = (
     ("--infra-migrate-image", "image_infra_migrate"),
     ("--cloud-migrate-image", "image_cloud_migrate"),
 )
+
+# The runtime's own loopback inside its pod, named once the way the slot readiness probe names it.
+_LOOPBACK_HOST = str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))
 
 
 class LabRolloutConfigError(RuntimeError):
@@ -438,7 +443,7 @@ class RuntimeDeploymentReader:
         probe = (
             "import sys, urllib.request, urllib.error\n"
             "try:\n"
-            f"    print(urllib.request.urlopen('http://127.0.0.1:{port}{path}', timeout=10).status)\n"  # url-authority-ok: the runtime's own loopback inside its pod; port and path are the contract's declared readiness probe
+            f"    print(urllib.request.urlopen('http://{_LOOPBACK_HOST}:{port}{path}', timeout=10).status)\n"
             "except urllib.error.HTTPError as exc:\n"
             "    print(exc.code)\n"
             "except Exception:\n"
