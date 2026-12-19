@@ -32,7 +32,11 @@ def test_contract_golden_chain(tmp_path: Path) -> None:
     # request carries the host's clock, sleep and liveness callables, so node.py
     # calls it in process and the contract routes nothing. It lives in the file the
     # contract binds, so the file-shape ratchet finds it bound.
-    assert "handler_routing" not in contract
+    # The pure open-pull-request check (OMN-27766) is the one routed operation.
+    assert [
+        (route["operation"], route["handler"]["name"])
+        for route in contract["handler_routing"]["handlers"]
+    ] == [("open_pr_overlap", "HandlerOpenPrOverlap")]
     wait_module = importlib.import_module(
         "omnimarket.nodes.node_lane_placement_recovery_effect.handlers.handler_claude_account_limit"
     )
