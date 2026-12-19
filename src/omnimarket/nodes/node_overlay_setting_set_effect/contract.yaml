@@ -735,6 +735,16 @@ settable_settings:
     path: exposure/optional_surfaces
     document_model: "omnimarket.nodes.node_secret_reading_effect.overlay:ModelSecretReadingOverlay"
     first_document: {exposure: {}}
+  # OMN-20804: the overlay documents a host's store reader keeps a snapshot of, beyond the few its overlay file names. The reader's overlay
+  # file only bootstraps (RULING 2026-12-10T12:18:31Z), so a new kept document is a store write, never an edit of that file. The value is the
+  # whole mapping of overlay id to policy (stale_after_s, on_stale) the store holds; a refresh keeps those beside the file's and a
+  # name in both takes the store's policy. A set replaces the whole mapping, so read the record first and send every entry it holds.
+  - overlay_id: overlay_store_keep_list
+    loader_asserted: false
+    key: kept
+    path: kept
+    document_model: "omnimarket.models.overlay_store:ModelOverlayStoreKeepList"
+    first_document: {kept: {}}
   # OMN-20804: the automation liveness overlay's declared entries. The overlay file only bootstraps
   # (RULING 2026-12-10T12:18:31Z), so an entry for a new unit is a store write, never an edit of that file. The overlay completeness
   # check (node_automation_liveness_overlay_check_effect) reads the store's entries beside the file's. The value is the whole list
