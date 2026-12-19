@@ -27,11 +27,21 @@ dod_evidence:
     description: >-
       A roll whose cloud-migrate repository lists only older bundles ends failed with a detail that names the repository, the tag and
       "nothing was changed", and the apply command is never run; a roll whose four repositories all list the tag applies it to all four.
-      At the merge base the applier takes the newest older bundle and applies.
+      At the merge base the applier takes the newest older bundle and applies the roll.
     source: "manual"
     binds_ac: ["AC2"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27930-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the rollout node's tests run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27930 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
         cwd: "."
