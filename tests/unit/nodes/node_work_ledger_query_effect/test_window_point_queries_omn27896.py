@@ -166,6 +166,9 @@ def _ask(reader: StoreReader, **fields: object) -> list[str]:
     assert result.error is None, result.error
     assert result.next_cursor is None
     assert result.freshness is not None
+    # the point lane's facts, which the dev-lane client requires of a point answer
+    assert result.watermark == NOW
+    assert result.page_size == fields.get("page_size", 500)
     return list(result.lines)
 
 
