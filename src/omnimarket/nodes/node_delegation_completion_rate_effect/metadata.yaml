@@ -15,6 +15,7 @@ capabilities:
   side_effect_class: external
 dependencies:
   - "omnibase_core>=0.39.0"
+  - "omnibase-spi>=0.20.0"
   - "omnibase_infra"
 authors: ["OmniNode Platform Team"]
 license: "MIT"

@@ -6,7 +6,7 @@ The ticket carries AC1 to AC5 and AC8 (AC8, the browser-free sign-in, was added 
 sign-in change; AC6 and AC7 stay retired, so the new criterion takes a label no retirement names).
 The contract once bound AC1, AC2, AC4, AC5, AC6 and AC7,
 so the criteria-drift check read AC6 and AC7 as deleted from the ticket and AC3 as added.
-The contract now declares AC1 to AC5 and AC8, binds AC3 by its own item, and withdraws the claims
+The contract now declares AC1 to AC5, AC8 and AC9 (AC9 appended to the ticket for the golden tenant change), binds AC3 by its own item, and withdraws the claims
 of the two criteria the ticket never carried (their items still run their own tests).
 """
 
@@ -25,7 +25,7 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26044.yaml"
-TICKET_LABELS = ("AC1", "AC2", "AC3", "AC4", "AC5", "AC8")
+TICKET_LABELS = ("AC1", "AC2", "AC3", "AC4", "AC5", "AC8", "AC9")
 TICKET_BODY = "## Acceptance criteria\n\n" + "".join(
     f"- [ ] {label}: criterion text -- falsifier: recorded\n" for label in TICKET_LABELS
 )
@@ -65,5 +65,5 @@ def test_every_ticket_label_has_a_bound_item() -> None:
 
 def test_seeded_control_a_stray_label_is_read_as_drift() -> None:
     contract = yaml.safe_load(CONTRACT.read_text())
-    contract["dod_evidence"][0]["binds_ac"] = ["AC1", "AC9"]
-    assert any("AC9" in line for line in _drift(contract))
+    contract["dod_evidence"][0]["binds_ac"] = ["AC1", "AC10"]
+    assert any("AC10" in line for line in _drift(contract))
