@@ -135,3 +135,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_omn26651_planted_model_choice_turns_pr_red.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26651-consumer-check-trigger
+  description: The public consumer check node declares, under runtime_dispatch, who publishes its request (on_demand with a command and an owner), and the node trigger declaration check finds it. The new test pins that declaration so the hook push rehearsal, which samples a test file of that node, is not refused again.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/contracts/test_public_consumer_check_declares_on_demand_trigger_omn26651.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
