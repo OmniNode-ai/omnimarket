@@ -33,7 +33,7 @@ dod_evidence:
     binds_ac: ["AC1", "AC2", "AC3", "AC4"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_key_login_agrees_omn27813.py -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_key_login_agrees_omn27813.py -q -n 0 --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27813-key-login-words-on-branch"
     description: "The handler that carries the key-login sentence naming the account sign-in is read through the GitHub contents API from the pull request branch; the sentence is absent at the merge base."
