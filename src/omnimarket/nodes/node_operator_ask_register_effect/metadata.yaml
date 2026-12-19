@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_operator_ask_register_effect
+version: "0.1.0"
+description: "Effect: append one dated operator ask row per ASK and RE_ASK and answer each person-held row's owner-cell text"
+pack: routing
+node_role: effect
+display_name: "Operator Ask Register Effect"
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_operator_ask_register_effect: "omnimarket.nodes.node_operator_ask_register_effect"
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+  - pydantic>=2.11.0
+  - "omnibase-infra>=0.34.0"
+authors: ["OmniNode Platform Team"]
+license: MIT
+tags: [effect, operator, ask, register, work-ledger]
