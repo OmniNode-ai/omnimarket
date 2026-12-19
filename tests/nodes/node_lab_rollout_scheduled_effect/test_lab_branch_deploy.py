@@ -17,6 +17,14 @@ import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.lab_rollout_decision import build_time
+from omnimarket.models.docker_engine import (
+    EnumDockerEngineOperation,
+    ModelDockerEngineRequest,
+    ModelDockerEngineResult,
+)
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    command_for,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
     LabRolloutContext,
@@ -100,6 +108,19 @@ class FakeLab:
     build_rc: int = 0
     calls: list[tuple[str, ...]] = field(default_factory=list)
 
+    def docker(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
+        """The docker engine node's answer; the call is recorded as the argv it would run."""
+        argv = command_for(request)
+        self.calls.append(argv)
+        if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
+            return ModelDockerEngineResult(
+                operation=request.operation, code=self.build_rc
+            )
+        assert request.reference is not None
+        path, _, tag = request.reference.rpartition(":")
+        self.tags[path.split("/", 1)[1]].append(tag)
+        return ModelDockerEngineResult(operation=request.operation, code=0)
+
     def run(
         self, argv: tuple[str, ...], *, env: Mapping[str, str], stdin: str | None = None
     ) -> ModelCommandResult:
@@ -110,13 +131,6 @@ class FakeLab:
             return ModelCommandResult(
                 returncode=0, stdout=json.dumps({"tags": self.tags.get(repository, [])})
             )
-        if exe == "docker" and argv[1] == "build":
-            return ModelCommandResult(returncode=self.build_rc)
-        if exe == "docker" and argv[1] == "push":
-            reference = argv[2]
-            path, _, tag = reference.rpartition(":")
-            self.tags[path.split("/", 1)[1]].append(tag)
-            return ModelCommandResult(returncode=0)
         if exe == "kubectl" and "exec" in argv:
             return ModelCommandResult(returncode=0, stdout=self.ready + "\n")
         if exe == "kubectl" and "get" in argv:
@@ -186,6 +200,7 @@ def _deploy(lab: FakeLab, state: Path) -> BranchDeploy:
         registry_root=Path("/registry"),
         state_dir=state,
         clock=lambda: T0,
+        docker=lab.docker,
     )
 
 
@@ -318,6 +333,7 @@ def test_run_refuses_a_hold_beyond_the_bound(tmp_path: Path) -> None:
 
 
 def test_run_holds_the_roll_lock(tmp_path: Path) -> None:
+    lab = FakeLab()
     code, result = run(
         "deploy",
         environ=_store(),
@@ -325,7 +341,8 @@ def test_run_holds_the_roll_lock(tmp_path: Path) -> None:
         state_dir=tmp_path,
         sha=SHA,
         hold_hours=2,
-        runner=FakeLab(),
+        runner=lab,
+        docker=lab.docker,
     )
     assert code == EXIT_OK, result
     lock = tmp_path / ROLL_LOCK_FILE
@@ -383,3 +400,35 @@ def test_a_lapsed_pin_is_removed_and_the_scheduled_roll_returns_to_the_merge_bui
     assert event is not None
     assert FileBranchPin(tmp_path / BRANCH_PIN_FILE).read() is None
     assert lab.applies()[0]["--runtime-image"] == NEWEST
+
+
+def test_docker_engine_node_builds_the_argv_of_a_build_and_a_push() -> None:
+    build = ModelDockerEngineRequest(
+        operation=EnumDockerEngineOperation.BUILD_IMAGE,
+        reference="r.example.invalid/t/x:tag",
+        dockerfile="/ctx/Dockerfile.runtime",
+        context="/ctx",
+        build_args=("A=1", "B=2"),
+    )
+    assert command_for(build) == (
+        "docker",
+        "build",
+        "--file",
+        "/ctx/Dockerfile.runtime",
+        "--build-arg",
+        "A=1",
+        "--build-arg",
+        "B=2",
+        "--tag",
+        "r.example.invalid/t/x:tag",
+        "/ctx",
+    )
+    push = ModelDockerEngineRequest(
+        operation=EnumDockerEngineOperation.PUSH_IMAGE,
+        reference="r.example.invalid/t/x:tag",
+    )
+    assert command_for(push) == ("docker", "push", "r.example.invalid/t/x:tag")
+    with pytest.raises(ValueError, match="push_image needs reference"):
+        command_for(
+            ModelDockerEngineRequest(operation=EnumDockerEngineOperation.PUSH_IMAGE)
+        )

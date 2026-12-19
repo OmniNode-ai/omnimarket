@@ -40,6 +40,14 @@ from urllib.parse import urlparse
 
 from omnimarket.handlers.host_store_environment import host_store_environment
 from omnimarket.handlers.lab_rollout_decision import build_time
+from omnimarket.models.docker_engine import (
+    EnumDockerEngineOperation,
+    ModelDockerEngineRequest,
+    ModelDockerEngineResult,
+)
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     IMAGE_FLAGS,
     DeclaredApplier,
@@ -103,7 +111,10 @@ class BranchDeploy:
         state_dir: Path,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         scratch_root: Path | None = None,
+        docker: Callable[[ModelDockerEngineRequest], ModelDockerEngineResult]
+        | None = None,
     ) -> None:
+        self._docker_call = docker or HandlerDockerEngine().handle
         self._ctx = ctx
         self._runner = runner
         self._settings = settings
@@ -121,6 +132,13 @@ class BranchDeploy:
 
     # -- the steps -------------------------------------------------------------------------------------------------
 
+    def _docker(self, request: ModelDockerEngineRequest) -> None:
+        result = self._docker_call(request)
+        if result.code != 0:
+            raise RuntimeError(
+                f"docker {request.operation.value} failed with exit {result.code}: {result.detail}"
+            )
+
     def _namespace(self) -> str:
         return self._ctx.value("namespace")
 
@@ -136,19 +154,19 @@ class BranchDeploy:
         repository = repository_of(self._ctx.value("image_runtime"))
         return f"{host}/{repository}:{tag}"
 
-    def _ensure_commit(self, source: Path, sha: str) -> None:
+    def _require_commit(self, source: Path, sha: str) -> None:
         present = self._runner.run(
             ("git", "-C", str(source), "cat-file", "-e", f"{sha}^{{commit}}"), env={}
         )
         if present.returncode != 0:
-            self._ctx.run(
-                ("git", "-C", str(source), "fetch", "--no-tags", "origin", sha)
+            raise RuntimeError(
+                f"the registry clone at {source} does not hold {sha}; refresh it before deploying the branch"
             )
 
     def build_and_push(self, sha: str, base_tag: str, tag: str) -> None:
         """Build the head's runtime image on the merge build's and push it under the branch tag; raise on failure."""
         source = self._registry_root / "omnimarket"
-        self._ensure_commit(source, sha)
+        self._require_commit(source, sha)
         root = Path(
             tempfile.mkdtemp(prefix="lab-branch-build-", dir=self._scratch_root)
         )
@@ -169,22 +187,26 @@ class BranchDeploy:
             )
             self._ctx.run(("tar", "-x", "-f", str(tarball), "-C", str(tree)))
             target = self._push_reference(tag)
-            self._ctx.run(
-                (
-                    "docker",
-                    "build",
-                    "--file",
-                    str(tree / str(self._settings["dockerfile"])),
-                    "--build-arg",
-                    f"{self._settings['base_image_build_arg']}={self._push_reference(base_tag)}",
-                    "--build-arg",
-                    f"{self._settings['revision_build_arg']}={sha}",
-                    "--tag",
-                    target,
-                    str(tree),
+            self._docker(
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.BUILD_IMAGE,
+                    reference=target,
+                    dockerfile=str(tree / str(self._settings["dockerfile"])),
+                    context=str(tree),
+                    build_args=(
+                        f"{self._settings['base_image_build_arg']}={self._push_reference(base_tag)}",
+                        f"{self._settings['revision_build_arg']}={sha}",
+                    ),
+                    timeout_s=3600,
                 )
             )
-            self._ctx.run(("docker", "push", target))
+            self._docker(
+                ModelDockerEngineRequest(
+                    operation=EnumDockerEngineOperation.PUSH_IMAGE,
+                    reference=target,
+                    timeout_s=3600,
+                )
+            )
         finally:
             shutil.rmtree(root, ignore_errors=True)
         listed = self._tags.read_repository_tags(
@@ -406,6 +428,7 @@ def run(
     hold_hours: int | None,
     runner: ProtocolCommandRunner | None = None,
     scratch_root: Path | None = None,
+    docker: Callable[[ModelDockerEngineRequest], ModelDockerEngineResult] | None = None,
 ) -> tuple[int, ModelLabBranchDeployResult | str]:
     """One verb under the roll lock: the exit code and the result (or the refusal's reason)."""
     settings = load_lab_branch_deploy_settings()
@@ -423,6 +446,7 @@ def run(
         registry_root=registry_root,
         state_dir=state_dir,
         scratch_root=scratch_root,
+        docker=docker,
     )
     hours = hold_hours if hold_hours is not None else int(settings["hold_hours"])
     if not 1 <= hours <= int(settings["max_hold_hours"]):

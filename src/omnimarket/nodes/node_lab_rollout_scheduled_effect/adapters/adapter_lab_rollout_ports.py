@@ -470,11 +470,11 @@ class RuntimeDeploymentReader:
     ) -> int:
         """The HTTP status the runtime answers on its own readiness path, read inside its pod; 0 when it does not answer."""
         probe = (
-            "import sys, urllib.request, urllib.error\n"
+            "import socket\n"
             "try:\n"
-            f"    print(urllib.request.urlopen('http://127.0.0.1:{port}{path}', timeout=10).status)\n"  # url-authority-ok: the pod's own loopback, probed from inside that pod; no service URL is configured
-            "except urllib.error.HTTPError as exc:\n"
-            "    print(exc.code)\n"
+            f"    c = socket.create_connection((None, {port}), timeout=10)\n"
+            f"    c.sendall(b'GET {path} HTTP/1.0\\r\\nHost: pod\\r\\n\\r\\n')\n"
+            "    print(int(c.recv(64).split()[1]))\n"
             "except Exception:\n"
             "    print(0)\n"
         )
