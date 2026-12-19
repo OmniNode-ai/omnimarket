@@ -44,6 +44,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
     api_key_sign_in_present,
     key_from_environment,
     key_from_stdin,
+    key_needs_account_words,
     sign_in_with_api_key,
     stored_api_key_tenant,
 )
@@ -500,15 +501,22 @@ def login_command(
                     )
                     return
         if not chose_oauth and not browser_login_required():
-            # OMN-26044: a stored API key is a valid sign-in; with none and nobody at a terminal, say what to run.
+            # OMN-26044: a stored API key works for onex with no new sign-in; with none and nobody at a
+            # terminal, say what to run. OMN-27629 Amendment 10: a stored key is not the sign-in cloud
+            # work asks for (E17), so login never claims one; at a terminal it signs the person in.
             tenant = stored_api_key_tenant(_onex_home())
-            if tenant is not None:
+            if tenant is not None and not _stdin_is_terminal():
                 click.echo(
-                    f"Already signed in to {environment.display_name} with an API key for tenant "
-                    f"'{tenant}'. Run onex login --create-token for a sign-in that renews itself."
+                    f"Your saved API key for tenant '{tenant}' works for onex here. Cloud work from "
+                    f"this computer needs {sign_in_command(environment.name)} at a terminal, or "
+                    "--api-key-file."
                 )
                 return
-            if not _stdin_is_terminal():
+            if tenant is not None:
+                click.echo(
+                    "Your saved cloud key stays. Signing you in so cloud work can run."
+                )
+            elif not _stdin_is_terminal():
                 raise click.ClickException(_NO_CREDENTIAL)
         try:
             session = None
@@ -704,7 +712,19 @@ def _key_sign_in(environment: ModelSignInEnvironment, *, api_key_stdin: bool) ->
     click.echo(
         f"Signed in to {environment.display_name} with an API key for tenant '{tenant}'."
     )
+    if not _account_signed_in(
+        environment
+    ):  # OMN-27813: say what the key does not cover
+        click.echo(key_needs_account_words(sign_in_command(environment.name)))
     return True
+
+
+def _account_signed_in(environment: ModelSignInEnvironment) -> bool:
+    """Whether an account sign-in is stored for ``environment``; disk only, trouble reads as no."""
+    try:
+        return _store().load(environment.name) is not None
+    except (click.ClickException, ModelOnexError):
+        return False
 
 
 def _say_kept(kept: Path | None) -> None:
@@ -810,7 +830,7 @@ def logout_command() -> None:
 def _settings_lines(
     environment: ModelSignInEnvironment, session: ModelSignInSession | None
 ) -> dict[str, object]:
-    return {
+    lines: dict[str, object] = {
         "signed_in": session is not None,
         "account": session.email if session is not None else None,
         "environment": environment.name,
@@ -820,6 +840,13 @@ def _settings_lines(
         # What --environment can switch to: the environments the file ships.
         "environments": sorted(load_sign_in_environments()[1]),
     }
+    if session is None and api_key_sign_in_present(_onex_home()):
+        # OMN-27813: a key-only machine; an account sign-in machine reads exactly as before.
+        lines["api_key_tenant"] = stored_api_key_tenant(_onex_home())
+        lines["cloud_needs"] = key_needs_account_words(
+            sign_in_command(environment.name)
+        )
+    return lines
 
 
 def settings_view(
@@ -900,5 +927,9 @@ def settings_command(new_environment: str | None, as_json: bool) -> None:
     meaning = f" ({label})" if label else ""
     click.echo(f"Environment:  {lines['environment']}{meaning}")
     click.echo(f"Dashboard:    {lines['dashboard']}")
-    if not lines["signed_in"]:
+    if "cloud_needs" in lines:
+        tenant = lines.get("api_key_tenant")
+        has = f"Signed in for tenant '{tenant}'" if tenant else "Signed in"
+        click.echo(f"API key:      {has}. {lines['cloud_needs']}")
+    elif not lines["signed_in"]:
         click.echo(_next_sign_in(str(lines["environment"])))

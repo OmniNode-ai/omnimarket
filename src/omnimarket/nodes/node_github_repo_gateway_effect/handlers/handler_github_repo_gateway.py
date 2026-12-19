@@ -80,7 +80,7 @@ from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_job_log_tail,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
-    resolve_github_token_async,
+    resolve_read_credential_async,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
     GitHubReadTransportProtocol,
@@ -524,10 +524,18 @@ class HandlerGithubRepoGatewayEffect:
             and policy.lane_miss_fill_max == 0
         ):
             cache_only = True
+        # OMN-27927: the reader App's cached installation token, unless this
+        # operation needs a permission the App lacks (contract github_identity).
         transport = (
             None
             if cache_only
-            else RealGitHubReadTransport(await resolve_github_token_async())
+            else RealGitHubReadTransport(
+                (
+                    await resolve_read_credential_async(
+                        request.operation.value, request.repo
+                    )
+                ).token.get_secret_value()
+            )
         )
         result: GithubGatewayResult
         if request.operation in _JOB_LOG_OPERATIONS:

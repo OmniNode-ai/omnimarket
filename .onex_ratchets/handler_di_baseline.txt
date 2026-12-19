@@ -64,6 +64,7 @@ src/omnimarket/handlers/landing_canary_scheduled_tick.py 2
 src/omnimarket/handlers/lane_result_sweep_scheduled_tick.py 1
 src/omnimarket/handlers/lazy_kafka_bus_provider.py 1
 src/omnimarket/handlers/ledger_append_via_node.py 2
+src/omnimarket/handlers/ledger_outbox_drain_scheduled_tick.py 1
 src/omnimarket/handlers/ledger_rows_via_node.py 1
 src/omnimarket/handlers/model_catalog.py 1
 src/omnimarket/handlers/model_default_listing.py 1
@@ -1267,6 +1268,7 @@ src/omnimarket/nodes/node_ledger_hold_verdict_effect/handlers/handler_hold_verdi
 src/omnimarket/nodes/node_ledger_outbox_drain_effect/__main__.py 1
 src/omnimarket/nodes/node_ledger_outbox_drain_effect/handlers/handler_outbox_drain.py 1
 src/omnimarket/nodes/node_ledger_outbox_drain_effect/node.py 1
+src/omnimarket/nodes/node_ledger_outbox_drain_scheduled_effect/handlers/handler_ledger_outbox_drain_scheduled.py 1
 src/omnimarket/nodes/node_ledger_outbox_settle_effect/__main__.py 1
 src/omnimarket/nodes/node_ledger_outbox_settle_effect/handlers/handler_outbox_settle.py 1
 src/omnimarket/nodes/node_ledger_outbox_settle_effect/node.py 1
