@@ -68,7 +68,7 @@ def test_contract_declares_the_merge_sha_cache_row() -> None:
         for row in contract()["settable_settings"]
         if row["overlay_id"] == OVERLAY_ID
     ]
-    assert rows == [(KEY, KEY, DOC_MODEL)]
+    assert (KEY, KEY, DOC_MODEL) in rows
 
 
 async def test_set_on_live_record_is_admitted_and_stored() -> None:

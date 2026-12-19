@@ -438,7 +438,9 @@ class HandlerCanonicalCloneDirtyConvergeEffect:
     def _open_claims(self) -> dict[str, str]:
         """Each open lane's CLAIM row, read once per tick: the open-claims point query names the lanes, one read takes theirs."""
         if self._claims is None:
-            reader = self._ledger_reader or SubprocessLedgerRowsReader(self._env)
+            reader = self._ledger_reader or SubprocessLedgerRowsReader(
+                self._env, timeout_seconds=_TIMEOUTS.get("claims_read_seconds")
+            )
             hours = CLAIMS_WINDOW_HOURS
             opened = reader.open_claims(reader=CLAIMS_READER, window_hours=hours)
             lanes = re.findall(r"^OPEN-CLAIM lane=(\S+)", "\n".join(opened), re.M)

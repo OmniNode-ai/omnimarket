@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -32,9 +33,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
+    repaired,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from tests.nodes.node_lab_fill_temporal_effect.recorded_door_refusals import (
+    DECLARED_SITE_OVERLAPS,
+    NESTED_TITLES,
+    RESENDS,
 )
 
 pytestmark = pytest.mark.unit
@@ -1459,3 +1466,54 @@ def test_site_and_ticket_continues() -> None:
     assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
     assert "cites-pr=omnimarket#8" not in verdict.brief
     assert verdict.pr == "omnimarket#8"
+
+
+_RESEND_OUTPUT = (
+    "REFUSED-RESEND OMN-27900: newest TERMINAL of q-5wgatereads-0130c is blocked "
+    "(not a repo bar) 87m ago: pr-handoff replays the hosted gate; answer that blocker "
+    "and add addresses-block=q-5wgatereads-0130c to the brief"
+)
+
+
+def test_resend_is_repaired() -> None:
+    verdict = judge("fix a", "-", 3, _RESEND_OUTPUT, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert "\naddresses-block=q-5wgatereads-0130c" in verdict.brief
+    assert (
+        "\nFirst step: the newest TERMINAL of q-5wgatereads-0130c ended blocked: "
+        "pr-handoff replays the hosted gate. Remove that blocker before anything else."
+    ) in verdict.brief
+
+
+def test_resend_bar_and_second_refusal_refuse() -> None:
+    bar = (
+        "REFUSED-RESEND OMN-27900: newest TERMINAL of q-5wgatereads-0130c is blocked on host "
+        "host-x: no disk; change repo or host before sending again"
+    )
+    assert judge("fix a", "-", 3, bar, attempts=0, max_attempts=3).action == "refuse"
+    brief = "fix a\naddresses-block=q-5wgatereads-0130c"
+    again = judge(brief, "-", 3, _RESEND_OUTPUT, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+    assert again.brief == brief
+
+
+def test_covered_title_with_nested_parentheses() -> None:
+    output = (
+        "REFUSED an open pull request omnibase_infra#6786 (OMN-27896: lane resolve no longer "
+        "imports the node framework (store read 2.9-4.6 s to 0.5-1.8 s)) already covers this "
+        "change by ticket OMN-27896: extend that pull request"
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncontinues-pr=omnibase_infra#6786"
+    assert verdict.pr == "omnibase_infra#6786"
+
+
+def test_every_named_cell_is_supplied() -> None:
+    sample = (*DECLARED_SITE_OVERLAPS, *RESENDS, *NESTED_TITLES)
+    assert len(sample) == 22
+    for line in sample:
+        cells = re.findall(r"\b(?:add|or) ([a-z]+(?:-[a-z]+)*)=", line)
+        assert cells, line
+        brief, _pr = repaired("fix a", "-", line)
+        assert any(f"\n{cell}=" in brief for cell in cells), line

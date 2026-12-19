@@ -116,6 +116,7 @@ command_line:
     ledger_path: ONEX_LEDGER_PATH
     source_root: ONEX_PLUGIN_ROOT
     watcher_serve_host: ONEX_PR_WATCHER_SERVE_HOST
+    snapshot_store_folder: ONEX_LINEAR_SNAPSHOT_STORE_FOLDER
   defaults: {}
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
@@ -3970,6 +3971,44 @@ units:
     required_environment_inputs: [ONEX_HOST_NAME]
     evidence_file: .local/state/omni/host-thermal-guard/last-run.json
     state_directory: .onex_state/host-thermal-guard
+  # The private hosted minutes watch (OMN-27659): every hour and at load one pass reads the organization's billed hosted minutes for the UTC day
+  # before and alerts once when the private repositories' month passes the alert fraction of the included minutes. The threshold and the alert
+  # target are the node's settings in the store (settable_settings); the unit's last-run.json is the run line of the job.
+  private-hosted-minutes-watch-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-private-hosted-minutes-watch
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 300
+      run_at_load: true
+      description: every hour and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_private_hosted_minutes_watch_effect.runtime_private_hosted_minutes_watch_tick
+    entry_file: src/omnimarket/nodes/node_private_hosted_minutes_watch_effect/runtime_private_hosted_minutes_watch_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The declared ledger publisher: the dispatch venv.
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    evidence_file: .local/state/omni/private-hosted-minutes-watch/last-run.json
+    state_directory: .onex_state/private-hosted-minutes-watch
   # The topic provision apply (OMN-19998, node_topic_provision_dry_run_effect's runtime_topic_provision_apply_tick): every 900 s and at
   # load one pass runs the node's --apply, which creates each declared topic the lane's broker does not hold (an existing topic is accepted),
   # so a new contract topic appears with no hand run. The lane, contract roots and broker identity are the node overlay's and the host's
@@ -4270,9 +4309,8 @@ units:
         # Leave out of the quiet-host reading each host the lab host table declares unavailable (OMN-22778); the
         # alarm reads that table through the unit's ONEX_WORKSPACE_CONFIG_ROOT, the way every other consumer does.
         skip_unavailable_hosts: true
-        # The drainer this host watches and reinstalls (the launching Mac is h200).
+        # The drainer this host watches and reinstalls; the alarm labels it by this host's own id (OMN-27826).
         drainer:
-          host: h200
           state_dir: "{registry_root}/.onex_state"
           installer: "{registry_root}/omniclaude/scripts/install-hook-emit-drainer.sh"
           home: "{home}"
@@ -4500,3 +4538,41 @@ units:
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/merged-change-runner-read/last-run.json
     state_directory: .onex_state/merged-change-runner-read
+  # OMN-22361: the daily Linear snapshot (node_linear_snapshot_effect) as a host timer on a Linux pool host, in place of the operator Mac's
+  # job. The unit starts through the host store reader, which signs in with the host's bootstrap identity and reads LINEAR_API_KEY from the
+  # store folder the request names (snapshot_store_folder, from the installing shell's ONEX_LINEAR_SNAPSHOT_STORE_FOLDER: a folder is a
+  # setting, never spelled here); the tick starts only when the key answers and exits non-zero unless today's linear-<date>.json holds
+  # issues, so a receipt that reads exit 0 means the file was written. It writes into the plans-today directory of the registry root, where
+  # the lab fill reads it.
+  linear-snapshot-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-linear-snapshot
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 1500
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_linear_snapshot_effect.runtime_linear_snapshot_tick
+    entry_file: src/omnimarket/nodes/node_linear_snapshot_effect/runtime_linear_snapshot_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: "{snapshot_store_folder}"
+      timeout_s: 10
+      names:
+        LINEAR_API_KEY: LINEAR_API_KEY
+    evidence_file: .local/state/omni/linear-snapshot/last-run.json
+    state_directory: .onex_state/linear-snapshot

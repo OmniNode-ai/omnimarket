@@ -237,7 +237,13 @@ class HandlerAlarmDigest:
             self._digest.save(state)
         except (OSError, ValueError) as exc:
             failures.append(f"digest-state: {str(exc)[:_FAILURE_LIMIT]}")
-        request_id = str(uuid5(self._namespace, f"alarm-fix-cause-status|{today}"))
+        queued = self._capture_depth.queued()
+        # The row's bytes carry this host's queue depth, so the id carries it too: a second writer on the same day
+        # with another depth writes its own row, and one with the same depth sends the same bytes (answered duplicate).
+        depth_key = "unread" if queued is None else str(queued)
+        request_id = str(
+            uuid5(self._namespace, f"alarm-fix-cause-status|{today}|{depth_key}")
+        )
         row = render_fix_cause_status_row(
             table=self._table,
             lane=self._lane,
@@ -246,7 +252,7 @@ class HandlerAlarmDigest:
             # must send the same bytes (the ledger answers a duplicate) and never different rows under one id.
             stamp=now.replace(hour=0, minute=0, second=0, microsecond=0),
             request_id=request_id,
-            queued=self._capture_depth.queued(),
+            queued=queued,
         )
         try:
             status_row = self._ledger.append(request_id=request_id, row=row)

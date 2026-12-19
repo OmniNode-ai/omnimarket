@@ -10,7 +10,9 @@ the hook never asked. Failure modes, one test or more each:
       environment: the prompt is sent to the cloud anyway, or runs locally
       without a line saying why.
   C2  the environment is ignored: a choice saved for STAGING sends DEV work.
-  C3  a prompt whose task type the cloud does not take is sent anyway.
+  C3  a prompt whose task type the cloud does not take is sent anyway. Since
+      2026-12-19 the hook sends no task type and `onex cloud delegate` picks
+      one the cloud takes (P1-P3 below).
   C4  a cloud run that does not finish in time also runs locally (paid twice),
       or says nothing.
   C5  a rejected key (provider or gateway) leaves Cloud on, or says nothing.
@@ -79,12 +81,14 @@ class _Onex:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
+        self.limits: list[float] = []
         self.cloud = ModelDelegateCliRun(
             state=EnumDelegateCliState.EXITED, exit_code=0, stdout=_cloud_doc()
         )
 
     def run(self, args: list[str], timeout_seconds: float) -> ModelDelegateCliRun:
         self.calls.append(args)
+        self.limits.append(timeout_seconds)
         if args[:2] == ["cloud", "delegate"]:
             return self.cloud
         document = {
@@ -169,10 +173,6 @@ def _ask(prompt: str = _PROMPT) -> str:
     return " ".join(str(document["hookSpecificOutput"]["additionalContext"]).split())
 
 
-def _task_type(call: list[str]) -> str:
-    return call[call.index("--task-type") + 1]
-
-
 # C9 -------------------------------------------------------------------------
 
 
@@ -193,8 +193,6 @@ def test_c9_cloud_off_by_default_runs_on_this_computer_as_before(
 def test_c8_cloud_on_sends_the_prompt_to_the_cloud_and_says_so(
     onex: _Onex, home: Path
 ) -> None:
-    from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import task_types
-
     _ready(home)
     _cloud_saved(True)
     said = _ask()
@@ -202,7 +200,7 @@ def test_c8_cloud_on_sends_the_prompt_to_the_cloud_and_says_so(
     (call,) = onex.cloud_calls()
     assert _PROMPT in call
     assert "--json" in call
-    assert _task_type(call) in task_types()
+    assert "--task-type" not in call
     assert _CLOUD_ANSWER in said
     assert "Answered by onex in the cloud (DEV) with cloud-model-q." in said
     assert _RUN in said
@@ -262,37 +260,6 @@ def test_c2_a_choice_saved_for_staging_does_not_send_dev_work(
     assert not _is_saved_on("dev")
 
 
-# C3 -------------------------------------------------------------------------
-
-
-def test_c3_a_task_type_the_cloud_does_not_take_runs_here_and_says_so(
-    onex: _Onex, home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from omnimarket.nodes.node_hook_delegate_effect.handlers import cloud_route
-
-    _ready(home)
-    _cloud_saved(True)
-    monkeypatch.setattr(cloud_route, "task_types", lambda: ["review"])
-    monkeypatch.setattr(cloud_route, "_intent_task_type", lambda _intent: "research")
-    said = _ask()
-    assert onex.cloud_calls() == []
-    assert "The cloud does not take research tasks" in said
-    assert _LOCAL_ANSWER in said
-
-
-def test_c3_an_intent_maps_to_its_cloud_task_type_else_the_default() -> None:
-    from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
-        cloud_task_type,
-    )
-
-    assert cloud_task_type("implement", ["summarization", "code_generation"]) == (
-        "code_generation"
-    )
-    assert cloud_task_type("", ["summarization", "code_generation"]) == "summarization"
-    assert cloud_task_type("chit-chat", ["summarization"]) == "summarization"
-    assert cloud_task_type("implement", ["summarization"]) is None
-
-
 # C4 -------------------------------------------------------------------------
 
 
@@ -327,14 +294,37 @@ def test_c4_a_cloud_run_that_failed_says_its_run_and_does_not_run_here(
     assert _is_saved_on()
 
 
-def test_c4_the_cloud_wait_ends_inside_the_hooks_own_limit(
-    onex: _Onex, home: Path
+@pytest.mark.parametrize("limit", [None, "120"])
+def test_p4_a_cloud_run_of_up_to_the_delegation_limit_is_waited_for(
+    onex: _Onex, home: Path, monkeypatch: pytest.MonkeyPatch, limit: str | None
 ) -> None:
+    """OMN-21261 AC9: a delegated run lasting up to the limit (240 s) is answered.
+
+    Seen 2026-12-19: the cloud route waited 20 s less than the delegation's limit
+    (220 s of 240), so a cloud run of 221-240 s was cut off. The wait is now the
+    limit itself; the onex process is stopped inside the hook's own grace, so the
+    hook still answers before its alarm (limit + GRACE_SECONDS) and Claude Code's.
+    """
+    from omnimarket.nodes.node_hook_delegate_effect.cli_claude_hook import (
+        _DEFAULT_TIMEOUT_S,
+        GRACE_SECONDS,
+    )
+
+    if limit is not None:
+        monkeypatch.setenv("ONEX_HOOK_DELEGATE_TIMEOUT_S", limit)
+    expected = float(limit) if limit is not None else _DEFAULT_TIMEOUT_S
     _ready(home)
     _cloud_saved(True)
     _ask()
     (call,) = onex.cloud_calls()
-    assert int(call[call.index("--timeout") + 1]) < 240
+    (cap,) = [lim for c, lim in zip(onex.calls, onex.limits, strict=True) if c is call]
+    wait = int(call[call.index("--timeout") + 1])
+    assert wait == int(expected), f"the cloud waits {wait} s of a {expected} s limit"
+    assert cap > wait, "the onex process is stopped before its own wait ends"
+    assert cap <= expected + GRACE_SECONDS - 10, (
+        f"the onex process may run {cap} s, leaving the hook under 10 s to answer"
+        f" before its alarm at {expected + GRACE_SECONDS} s"
+    )
 
 
 def test_c4_a_cloud_task_that_could_not_start_runs_here_with_a_line(
@@ -497,3 +487,77 @@ def test_s2_delegation_cloud_on_refuses_when_it_cannot_run(home: Path) -> None:
     assert "Cloud needs you to sign in to DEV first" in refused.output
     assert "onex --dev login" in refused.output
     assert not _is_saved_on()
+
+
+# P1-P3 (2026-12-19) --------------------------------------------------------
+# A Claude Code prompt sent to onex cloud gets the task type `onex cloud delegate`
+# picks, the same one a person typing that command gets (OMN-27629, OMN-21261 AC9).
+#
+# Seen 2026-12-19 on dev 427f54d1: the hook chose the cloud task type itself, from
+# the prompt classifier's intent. For an intent with no task class (unknown, debug,
+# database) it sent the first entry of the onex TUI's task type list, the label
+# "Auto", and `onex cloud delegate` refused it ("'Auto' is not one of ..."), so the
+# prompt never reached the cloud and ran on this computer. Where the intent did map,
+# the two disagreed on half the prompts tried ("Summarize this changelog" went as
+# refactor, not summarization).
+#
+# Failure modes, one test or more each:
+#   P1  the hook sends a task type of its own, so the cloud runs a prompt as a
+#       different type than `onex cloud delegate` would for the same text;
+#   P2  the arguments the hook passes are refused by the real `onex cloud delegate`
+#       before any request is made (the "Auto" refusal);
+#   P3  a prompt whose intent has no task class does not reach the cloud.
+
+# The prompts of the 2026-12-19 probe: the first two have no task class, the next
+# two were sent as a different type than the cloud command picks.
+_PROMPTS = [
+    "Reply with the single word ok",
+    "Why does my Python script raise KeyError: 'name'?",
+    "Summarize this changelog for the team: fixed login, added ten providers, faster startup.",
+    "Write the README section that explains how to install onex.",
+    "Write a Python function that returns the n-th Fibonacci number.",
+]
+
+
+@pytest.mark.parametrize("prompt", _PROMPTS)
+def test_p1_p3_the_prompt_reaches_the_cloud_with_no_task_type_of_the_hooks_own(
+    onex: _Onex,
+    home: Path,
+    prompt: str,
+) -> None:
+    _ready(home)
+    _cloud_saved(True)
+    _ask(prompt)
+    (call,) = onex.cloud_calls()
+    assert prompt in call
+    assert onex.local_calls() == [], "the cloud and this computer both ran it"
+    assert "--task-type" not in call, (
+        "the hook chose the task type; the cloud command must pick it, as it "
+        f"does for a person (sent {call[call.index('--task-type') + 1]!r})"
+    )
+
+
+@pytest.mark.parametrize("prompt", _PROMPTS)
+def test_p2_the_real_cloud_command_accepts_the_arguments_the_hook_passes(
+    onex: _Onex,
+    home: Path,
+    tmp_path: Path,
+    prompt: str,
+) -> None:
+    from omnimarket.cli.cli_cloud import cloud_group
+
+    _ready(home)
+    _cloud_saved(True)
+    _ask(prompt)
+    (call,) = onex.cloud_calls()
+    key = tmp_path / "test-customer.key"
+    key.write_text("onxk" + "_" + "0" * 24)
+    # Nothing listens on port 9, so the run stops at the first request: what this
+    # reads is whether the command took the hook's arguments at all.
+    result = CliRunner().invoke(
+        cloud_group,
+        [*call[1:], "--api-key-file", str(key), "--base-url", "http://127.0.0.1:9"],
+    )
+    assert "Invalid value" not in result.output, result.output
+    assert "No such option" not in result.output, result.output
+    assert result.exit_code != 2, result.output

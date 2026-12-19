@@ -21,7 +21,6 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import yaml
 from pydantic import ValidationError
 
 from omnimarket.models.work_ledger_query import (
@@ -36,6 +35,9 @@ from omnimarket.models.work_ledger_query import (
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
     work_ledger_query_replay as replay,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     WorkLedgerReadError,
@@ -101,7 +103,7 @@ def _parsed(entities: Sequence[ModelWorkLedgerStateEntity]) -> list[replay.Ledge
 def load_hold_stale_after(contract_path: Path) -> timedelta:
     """The age past which an ``until=open`` HOLD with no RELEASE is stale, not in force
     (cutover plan section 13, answer 2: "A hold order, then 14 days counts as stale")."""
-    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") if isinstance(contract, dict) else None
     days = section.get("hold_stale_after_days") if isinstance(section, dict) else None
     if not isinstance(days, int) or isinstance(days, bool) or days < 1:
@@ -218,6 +220,18 @@ def stale_hold_row(
     )
 
 
+def _inbox_line(row: replay.LedgerRow, mark: str) -> str:
+    """One open inbox entry: the cells the ledger-msg inbox reader prints (OMN-17427), its stamp, its
+    sender, its id and the ``receipt`` cell when the row has one, then the free text."""
+    receipt = row.token("receipt")
+    return (
+        f"  {mark}{row.row_type} id={row.token('id')} "
+        f"from={row.token('from') or row.token('lane')} at={row.stamp}"
+        f"{f' receipt={receipt}' if receipt else ''} db:{row.record.row_id}: "
+        f"{_free_text(row)[:_FREE_TEXT_WIDTH]}"
+    )
+
+
 def inbox_answer(
     every: Sequence[replay.LedgerRow],
     lanes: Sequence[str],
@@ -240,12 +254,9 @@ def inbox_answer(
             f"(HOLD:{holds} ask:{len(action) - holds}), "
             f"{len(opened) - len(action)} FYI, newest={newest}"
         )
-        lines += [
-            f"  {r.row_type} id={r.token('id')} "
-            f"from={r.token('from') or r.token('lane')} db:{r.record.row_id}: "
-            f"{_free_text(r)[:_FREE_TEXT_WIDTH]}"
-            for r in action
-        ]
+        fyi = [by_id[e.row.row_id] for e in box.entries if not e.needs_action]
+        lines += [_inbox_line(r, "") for r in action]
+        lines += [_inbox_line(r, "FYI ") for r in fyi]
         if stale_count:
             lines.append("  " + _stale_heading(stale_count, stale_after))
     return {
@@ -354,21 +365,35 @@ def _ruling_lines(
     }
 
 
+#: The answer sections that repeat what the verb lines print, left out of a ``lines_only`` point answer.
+_TYPED_SECTIONS = ("holds", "open_claims", "inbox")
+
+
 def state_answer(
     request: ModelWorkLedgerQueryRequest,
     page: ModelWorkLedgerStatePage,
     now: datetime,
     stale_after: timedelta,
 ) -> dict[str, object]:
-    """The answer sections and verb lines of one state page."""
+    """The answer sections and verb lines of one state page.
+
+    A ``lines_only`` request gets the verb lines and the counts without the typed sections (``holds``,
+    ``open_claims``, ``inbox``), which repeat every entity the lines already print: the page weighs about
+    half, so the answer bound holds about twice the entities (OMN-27756).
+    """
     kind = request.query
     if kind is EnumWorkLedgerQueryKind.HOLDS:
-        return _hold_lines(request, page.entities, page, now, stale_after)
-    if kind is EnumWorkLedgerQueryKind.INBOX:
-        return _inbox_lines(request, page.entities, now, stale_after)
-    if kind is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
-        return _claim_lines(request, page.entities, page, now)
-    return _ruling_lines(request, page.entities)
+        answer = _hold_lines(request, page.entities, page, now, stale_after)
+    elif kind is EnumWorkLedgerQueryKind.INBOX:
+        answer = _inbox_lines(request, page.entities, now, stale_after)
+    elif kind is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
+        answer = _claim_lines(request, page.entities, page, now)
+    else:
+        answer = _ruling_lines(request, page.entities)
+    if request.lines_only:
+        for typed in _TYPED_SECTIONS:
+            answer.pop(typed, None)
+    return answer
 
 
 __all__ = [
