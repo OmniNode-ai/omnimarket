@@ -169,7 +169,7 @@ class HandlerLabRolloutScheduled:
                 overlay,
                 roll,
                 EnumRolloutVerdict.FAILED,
-                f"the roll was refused: {type(exc).__name__}{self._named(exc)}",
+                f"the roll was refused at step apply: {type(exc).__name__}{self._named(exc)}",
             )
         try:
             check = ports.check.check(overlay.namespace)
@@ -179,18 +179,32 @@ class HandlerLabRolloutScheduled:
                 overlay,
                 roll,
                 EnumRolloutVerdict.ROLLED_BACK,
-                f"the check could not run: {type(exc).__name__}",
+                f"the check could not run at step check: {type(exc).__name__}{self._named(exc)}",
             )
         if not (check.signin_ok and check.answer_ok):
+            failing = ", ".join(
+                name
+                for name, ok in (
+                    ("sign-in", check.signin_ok),
+                    ("answer", check.answer_ok),
+                )
+                if not ok
+            )
             reason = (
-                f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok}"
+                f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok};"
+                f" failing step: {failing}; "
+                + (
+                    f"detail: {check.detail}"
+                    if check.detail
+                    else "the check gave no detail"
+                )
             )
             return self._rolled_back(
                 request,
                 overlay,
                 roll,
                 EnumRolloutVerdict.ROLLED_BACK,
-                f"{reason} ({check.detail})" if check.detail else reason,
+                reason,
                 hold=True,
             )
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
@@ -284,9 +298,11 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _named(exc: Exception) -> str:
-        """The key a config error names or the command a command error ran and how it exited; never a value."""
-        named = isinstance(exc, LabRolloutConfigError | LabRolloutCommandError)
-        return f" ({exc})" if named else ""
+        """The key a config error names or the command a command error ran and how it exited, first line only; never a value."""
+        if not isinstance(exc, LabRolloutConfigError | LabRolloutCommandError):
+            return ""
+        first = next((ln.strip() for ln in str(exc).splitlines() if ln.strip()), "")
+        return f" ({first})" if first else ""
 
     def _failed_read(
         self,
