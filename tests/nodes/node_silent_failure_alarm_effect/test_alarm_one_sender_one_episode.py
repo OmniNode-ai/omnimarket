@@ -188,10 +188,11 @@ def test_state_before_dispatch_keeps_the_opened_episode(
             "launchctl": str(_launchctl(tmp_path, label)),
             "brief_dir": tmp_path / "briefs",
             "dispatch_command": ("true",),
+            "job_tickets": {label: "OMN-26609"},
         }
     )
 
-    def _raise(self, _episode):
+    def _raise(self, _episode, _ticket):
         raise RuntimeError("dispatch failed")
 
     monkeypatch.setattr(HandlerSilentFailureAlarm, "_dispatch_job", _raise)
@@ -204,7 +205,9 @@ def test_state_before_dispatch_keeps_the_opened_episode(
     assert label in episodes, state
 
     monkeypatch.setattr(
-        HandlerSilentFailureAlarm, "_dispatch_job", lambda _self, _episode: (True, "")
+        HandlerSilentFailureAlarm,
+        "_dispatch_job",
+        lambda _self, _episode, _ticket: (True, ""),
     )
     result = HandlerSilentFailureAlarm(options).handle(
         ModelSilentFailureAlarmRequest(now=HOST_NOW + timedelta(minutes=5), apply=True)

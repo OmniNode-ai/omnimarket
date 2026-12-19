@@ -1,0 +1,64 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27880"
+title: "The silent-failure alarm opens one child ticket for each job-exit episode no job_tickets entry owns, so its fix lane has a ticket to claim and a refusal takes no lane slot"
+summary: "Binds AC1 to AC5: an unmapped job-exit episode gets one child ticket through lane intake's create before its lane starts, a later attempt reuses it, a refused create starts no lane and names the failure kind in the STATUS row, a refusal takes no dispatch_max_per_run slot, and no umbrella ticket reaches the lane runner. AC6 (installed on the Mac) is integrated and is read after the merge, not claimed here."
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27880-episode-ticket"
+    statement: "A job-exit episode with no table entry gets its own child ticket before its lane starts; a refusal names its kind and takes no slot."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: for an episode whose label has no job_tickets entry, the alarm creates one child ticket of OMN-27751 through HandlerLaneIntakeCreate, keyed by the episode id, before it starts the lane, and the lane's ticket is that child -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q -k unmapped_job_gets_episode_ticket, failing at the merge base"
+      - id: "AC2"
+        statement: "AC2: a later attempt on the same episode reuses the first attempt's ticket and creates none -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q -k second_attempt_reuses_ticket"
+      - id: "AC3"
+        statement: "AC3: a refused create starts no lane, passes no other ticket, and the STATUS row's reason carries the node's failure kind -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q -k refused_create_names_failure_kind"
+      - id: "AC4"
+        statement: "AC4: an episode refused for a missing or refused ticket does not use one of the dispatch_max_per_run slots, so with three refused episodes ahead of a mapped one the mapped one still starts in the same run -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q -k refusal_takes_no_slot, failing at the merge base"
+      - id: "AC5"
+        statement: "AC5: no ticket passed to the lane runner is OMN-17427, OMN-19998 or OMN-20655, and the handler DI ratchet count stays at or below 23 with the handler losing at least as many lines as it gains -- falsifier: uv run pytest tests -q -k \"handler_di_baseline or no_umbrella_ticket\" plus git diff --stat against the merge base"
+evidence_requirements:
+  - kind: "tests"
+    description: "The episode-ticket tests pass."
+    command: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27880-episode-ticket"
+    description: "Binds AC1 to AC4: the episode-ticket tests pass at the head; AC1 and AC4 fail at the merge base."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27880-no-umbrella-and-ratchet"
+    description: "Binds AC5: no umbrella ticket reaches the lane runner, and the handler is shorter than at the merge base inside the DI ratchet ceiling."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py tests/test_silent_failure_alarm_handler_di_ratchet_omn27751.py -q -n 0 --no-cov -p no:cacheprovider -k \"handler_di_baseline or no_umbrella_ticket\""
+        cwd: "."
+  - id: "dod-omn27880-integration-proof"
+    description: "The pushed head, run on a lab host, passes the episode-ticket tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-bl27880jobtickets-1235cy -- uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_mints_episode_ticket.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn27880-deploy-probe"
+    description: "Deploy probe: the alarm's episode-ticket helper at the checked-out commit carries the create, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_silent_failure_alarm_effect/handlers/job_exit_ticket.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def create_episode_ticket" > /dev/null'
+        cwd: "."
