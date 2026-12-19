@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lane_verdict_close_effect
+version: 1.0.0
+description: Closes a pull request a lane found superseded when the landing controller's close rule holds (open at the judged head, and an empty net diff or a merged superseder), after a PR claim and a verdict comment, once per pull request per head, with one STATUS row for each close or refusal.
+pack: operator_tooling
+node_role: effect
+display_name: Lane Verdict Close Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_lane_verdict_close_effect: omnimarket.nodes.node_lane_verdict_close_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+- pydantic>=2.0
+- pyyaml>=6.0
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- lane-results
+- pull-requests
