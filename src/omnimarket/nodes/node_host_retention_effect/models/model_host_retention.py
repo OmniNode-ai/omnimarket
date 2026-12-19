@@ -81,6 +81,11 @@ class ModelTerminalGuard(_Frozen):
 
     loader: ModelLedgerLoader
     terminal_keep_days: float = Field(gt=0)
+    # A longer window for an entry whose name ends in a listed suffix (a run folder's context folder holds its logs).
+    terminal_keep_days_by_suffix: dict[NonEmptyStr, float] = Field(default_factory=dict)
+    # True: an entry whose lane is finished by the ledger or its receipts goes without the age class's keep_days check, so a run folder
+    # may go within hours of its TERMINAL. Not with archive (the archive name carries the entry's newest change time).
+    finished_ignores_age: bool = False
     lane_pattern: NonEmptyStr
     receipt: ModelReceiptEvidence
 
@@ -150,6 +155,12 @@ class ModelAgeClass(_Frozen):
             raise ValueError("terminal is only for lane_results")
         if self.archive and self.kind != "lane_results":
             raise ValueError("archive is only for lane_results")
+        if (
+            self.archive
+            and self.terminal is not None
+            and self.terminal.finished_ignores_age
+        ):
+            raise ValueError("finished_ignores_age is not for an archive class")
         if self.plain_delete_consent is not None:
             if self.kind != "lane_results":
                 raise ValueError("plain_delete_consent is only for lane_results")
@@ -467,6 +478,9 @@ class ModelRetentionBounds(_Frozen):
     """What an overlay may not exceed, owned by the contract."""
 
     min_keep_days: float = Field(gt=0)
+    # The youngest a terminal guard may declare its window: an ended lane's run folder may go within hours of its TERMINAL,
+    # while the age classes keep min_keep_days. Unset: the terminal window is bound by min_keep_days too.
+    min_terminal_keep_days: float | None = Field(default=None, gt=0)
     root_leaf_names: Annotated[
         dict[
             Literal[
