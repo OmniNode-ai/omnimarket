@@ -201,7 +201,7 @@ repos:
   # The CI gate reads this pin and selects release context for a release ref or PR.
   # pass_filenames hands the hook staged paths. The args replace the defaults, so --root stays.
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261128144606-8aae578540c3
+    rev: dev-20261213081718-8dc4baccc994
     hooks:
       - id: check-release-identity
         args: [--root, ., --context, branch]

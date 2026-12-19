@@ -628,3 +628,137 @@ def declare_row_proves(
         f"end blocked naming {ticket} if it proves none."
     )
     return ProvesDecision("bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind)
+
+
+ROW_WRITE = "write"
+ROW_PARK = "park"
+ROW_PARKED = "parked"
+ROW_REFUSED = "refused"
+
+
+class ProducerRow(NamedTuple):
+    """What a producer does with one row: write ``brief``, record a park once, skip a parked row, or drop a refused one."""
+
+    status: str
+    brief: str
+    refusals: tuple[str, ...] = ()
+    park_key: str | None = None
+    reason: str = ""
+
+
+def _quote_block(ticket: str, live_criteria: Collection[str]) -> str:
+    return "\n".join(
+        [f"ticket-criteria: {ticket}", *(f"> {_norm(c)}" for c in live_criteria)]
+    )
+
+
+def build_producer_row(
+    ticket: str,
+    repo: str,
+    pr: str,
+    body: str,
+    *,
+    ticket_title: str,
+    ticket_text: str,
+    ticket_state: str,
+    live_criteria: Collection[str],
+    pr_files: Sequence[PrFile] | None,
+    pr_title: str,
+    contract: Mapping[str, Any] | None,
+    tree_for: TreeFor,
+    public_repos: Collection[str],
+    parked: Mapping[str, str],
+    now: str,
+    baseline: Collection[str] = (),
+    kept_out: KeptOut | None = None,
+    environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
+) -> ProducerRow:
+    """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
+
+    A row whose site or criteria cannot be declared is parked once (``park``, then ``parked`` for 24 hours) and a row the
+    door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
+    """
+    site = declare_row_site(
+        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+    )
+    line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
+    if line is None:
+        status = ROW_PARK if key else ROW_PARKED
+        return ProducerRow(status, "", (), key, site.reason)
+    parts = [line]
+    if site.kind != "analysis":
+        proves = declare_row_proves(
+            pr, ticket, ticket_title, ticket_state, live_criteria, pr_title, contract
+        )
+        pline, pkey = declare_or_park(ticket, pr, body, proves, parked=parked, now=now)
+        if pline is None:
+            status = ROW_PARK if pkey else ROW_PARKED
+            return ProducerRow(status, "", (), pkey, proves.reason)
+        parts += [_quote_block(ticket, live_criteria), pline]
+    brief = "\n".join([*parts, body])
+    refusals = row_verdict(
+        ticket,
+        repo,
+        pr,
+        brief,
+        live_criteria=live_criteria,
+        base_tree=tree_for,
+        public_repos=public_repos,
+        parked=parked,
+        now=now,
+        kept_out=kept_out,
+        environ=environ,
+        last_partial_at=last_partial_at,
+        latest_roll_at=latest_roll_at,
+    )
+    if refusals:
+        return ProducerRow(ROW_REFUSED, "", refusals)
+    return ProducerRow(ROW_WRITE, brief)
+
+
+HOLD_REASON_DRAFT = "draft-held"
+HOLD_REASON_UMBRELLA = "umbrella-title"
+_TITLE_TICKET = re.compile(r"\bOMN-\d+\b")
+
+
+class RowHold(NamedTuple):
+    """The hold a producer declares before any criterion work: ``hold`` with its typed reason, and the park key to record once."""
+
+    hold: bool
+    reason: str
+    pr: str
+    ticket: str
+    title: str
+    park: str | None
+
+
+def declare_row_hold(
+    pr: str,
+    ticket: str,
+    title: str,
+    draft: bool,
+    umbrella_tickets: Collection[str],
+    *,
+    parked: Mapping[str, str],
+    now: str,
+) -> RowHold:
+    """A hold for an open draft (``draft-held``, checked first) or a title naming an umbrella ticket (``umbrella-title``).
+
+    ``park`` is recorded once per 24 hours through ``declare_or_park``; a non-draft, non-umbrella change holds nothing.
+    """
+    reason = ""
+    if draft:
+        reason = HOLD_REASON_DRAFT
+    elif umbrella_tickets and (
+        ticket in umbrella_tickets
+        or any(t in umbrella_tickets for t in _TITLE_TICKET.findall(title))
+    ):
+        reason = HOLD_REASON_UMBRELLA
+    if not reason:
+        return RowHold(False, "", pr, ticket, title, None)
+    _, key = declare_or_park(
+        ticket, pr, reason, SiteDecision("park", "", reason), parked=parked, now=now
+    )
+    return RowHold(True, reason, pr, ticket, title, key)

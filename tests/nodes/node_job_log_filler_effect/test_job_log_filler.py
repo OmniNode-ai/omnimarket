@@ -193,10 +193,10 @@ def _lane_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: int):
     (overlay_dir / "overlay.yaml").write_text(f"root: {root}\n")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
 
-    async def forbidden():
+    async def forbidden(*_args: object) -> None:
         pytest.fail("a lane job-log read resolved a GitHub credential")
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", forbidden)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", forbidden)
     return CliRunner().invoke(
         scm_group,
         [

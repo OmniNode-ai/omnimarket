@@ -111,9 +111,6 @@ def _fake_delegate(
         }
         (run_dir / "result.txt").write_text("```json\n" + json.dumps(reply) + "\n```")
         correlation_id = str(uuid.uuid4())
-        (run_dir / "receipt.json").write_text(
-            json.dumps({"run_id": run_id, "correlation_id": correlation_id})
-        )
         # ``onex delegate --json`` prints one typed receipt envelope on stdout.
         assert "--json" in argv
         envelope = {
@@ -122,7 +119,23 @@ def _fake_delegate(
             "run_id": run_id,
             "correlation_id": correlation_id,
             "exit_code": 0,
+            "result": {
+                "correlation_id": correlation_id,
+                "status": "completed",
+                "task_type": "test",
+            },
         }
+        (run_dir / "receipt.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "correlation_id": correlation_id,
+                    "receipt_id": correlation_id,
+                    "status": "success",
+                    "receipt": envelope,
+                }
+            )
+        )
         return subprocess.CompletedProcess(
             argv, 0, stdout=json.dumps(envelope) + "\n", stderr=""
         )
