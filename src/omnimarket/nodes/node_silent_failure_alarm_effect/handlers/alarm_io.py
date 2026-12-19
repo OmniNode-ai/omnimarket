@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -155,15 +155,15 @@ def count_healthy_tick(entry: dict[str, object], healthy: bool) -> int:
     return seen
 
 
-def _table_row(name: str, hosts: Mapping[str, object]) -> str | None:
+def _table_row(name: str, hosts: Mapping[str, str | Sequence[str]]) -> str | None:
     """The table row id a unit's own name stands for: a row id as is, else the row listing it as an alias."""
-    return name if name in hosts else host_id(name, hosts)  # type: ignore[arg-type]
+    return name if name in hosts else host_id(name, hosts)
 
 
 def lab_wide_sends(
     host: str | None,
     declared: str | None,
-    hosts: Mapping[str, object],
+    hosts: Mapping[str, str | Sequence[str]],
     unavailable: frozenset[str],
 ) -> bool:
     """Whether this host records and sends a lab-wide alarm.
