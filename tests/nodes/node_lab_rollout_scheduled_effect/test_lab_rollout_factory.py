@@ -466,8 +466,6 @@ def _stray_runtime_on(tag: str) -> dict[str, Any]:
     }
 
 
-
-
 def _failing_roll_with_stray_runtime() -> tuple[Any, FakeRunner]:
     runner = FakeRunner(
         tags=(SECONDS_TAG, MIDDLE_TAG, OLDER_TAG),
@@ -553,8 +551,6 @@ def _deployment(name: str, *, tag: str, replicas: int = 1) -> dict[str, Any]:
             },
         },
     }
-
-
 
 
 BRANCH_TAG = "20261215T0524Z-aaaaaaaa-mkt-0123456789"
