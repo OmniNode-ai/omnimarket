@@ -160,3 +160,114 @@ def test_recorded_thirteen_person_held_rows() -> None:
     assert got["A79"].action == "ROUTE_OTHER"
     assert got["A8"].action == "WORKER"
     assert got["A154"].action == "WORKER"
+
+
+def _writer_ask(ts: str, ticket: str, ask_id: str = "ask-w") -> dict[str, object]:
+    """An ask as the ask writer builds it: MSG, id, to, ticket and question; no row cell."""
+    return {
+        "ts": ts,
+        "type": "MSG",
+        "id": ask_id,
+        "to": "operator",
+        "ticket": ticket,
+        "question": "q?",
+    }
+
+
+def test_operator_ask_matches_ticket_bound_ask() -> None:
+    ledger = [_writer_ask("2026-12-16T21:54:00Z", "T-A1")]
+    result = _run([_row("A1")], ledger)
+    assert result.actions[0].action == "WAITING"
+    assert result.actions[0].asked_at == "2026-12-16T21:54:00Z"
+    # an ask that names another row is not matched by ticket
+    named = [{**_writer_ask("2026-12-16T21:54:00Z", "T-A1"), "row_id": "A2"}]
+    assert _run([_row("A1")], named).actions[0].action == "ASK"
+    # two rows on one ticket: the ticket does not pick one
+    shared = _run(
+        [_row("A1", ticket="T-X"), _row("A2", ticket="T-X")],
+        [_writer_ask("2026-12-16T21:54:00Z", "T-X")],
+    )
+    assert [a.action for a in shared.actions] == ["ASK", "ASK"]
+    # a row with no ticket never matches a ticket-only ask
+    assert (
+        _run([_row("A3", ticket="")], [_writer_ask("2026-12-16T21:54:00Z", "")])
+        .actions[0]
+        .action
+        == "ASK"
+    )
+
+
+def test_operator_ask_answer_names_the_row() -> None:
+    answer = {
+        "ts": "2026-12-16T11:00:00Z",
+        "type": "RULING",
+        "ticket": "T-other",
+        "rows": ["A116"],
+    }
+    ask = _ask_row("2026-12-16T10:00:00Z", row_id="A116")
+    asked = _run([_row("A116", ticket="")], [ask, answer])
+    assert asked.actions[0].action == "CLOSE"
+    assert asked.actions[0].cites == "2026-12-16T11:00:00Z"
+    unasked = _run([_row("A116", ticket="")], [answer])
+    assert unasked.actions[0].action == "CLOSE"
+    consent = {**answer, "type": "OPERATOR-CONSENT"}
+    assert _run([_row("A116")], [ask, consent]).actions[0].action == "CLOSE"
+    # an answer before the ask does not close the asked row; a row it does not name stays open
+    early = {**answer, "ts": "2026-12-16T09:00:00Z"}
+    assert (
+        _run([_row("A116", ticket="")], [ask, early], "2026-12-16T10:30:00Z")
+        .actions[0]
+        .action
+        == "WAITING"
+    )
+    assert _run([_row("A117", ticket="")], [answer]).actions[0].action == "ASK"
+
+
+def test_recorded_answered_and_asked_rows() -> None:
+    """Rows as recorded 2026-12-12 to 2026-12-18: the ask writer's row and the 2026-12-15T18:09:31Z RULING."""
+    ledger = [
+        _writer_ask("2026-12-18T09:00:00Z", "OMN-26887", "2026-12-18T09:00:00Z-ask"),
+        {
+            "ts": "2026-12-15T18:09:31Z",
+            "type": "RULING",
+            "ticket": "OMN-27016",
+            "rows": ["A116"],
+            "text": "customer workflow-file answer",
+        },
+    ]
+    rows = [
+        _row("A116", ticket=""),
+        _row("A200", ticket="OMN-26887"),
+        _row("A201", ticket="OMN-26999"),
+    ]
+    got = {a.row_id: a for a in _run(rows, ledger, "2026-12-18T10:00:00Z").actions}
+    assert got["A116"].action == "CLOSE"
+    assert got["A116"].cites == "2026-12-15T18:09:31Z"
+    assert got["A200"].action == "WAITING"
+    assert got["A201"].action == "ASK"
+
+
+def test_operator_ask_action_carries_ledger_cells() -> None:
+    first = _run([_row("A1")]).actions[0]
+    again = _run(
+        [_row("A1", last_ask_id="ask-1")],
+        [_ask_row("2026-12-15T10:00:00Z")],
+    ).actions[0]
+    assert (first.action, again.action) == ("ASK", "RE_ASK")
+    for action in (first, again):
+        assert action.row_id == "A1"
+        assert action.asked_at
+        assert action.due_at
+        assert action.ask_id
+    # the cells a writer appends let the next read match the ask by row
+    ledger = [
+        {
+            "ts": first.asked_at,
+            "type": "MSG",
+            "id": first.ask_id,
+            "to": "operator",
+            "row_id": first.row_id,
+            "question": first.question,
+        }
+    ]
+    assert _run([_row("A1")], ledger).actions[0].action == "WAITING"
