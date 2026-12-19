@@ -111,10 +111,23 @@ def covering_verdict(
     return covered, first.correlation_id
 
 
-def keep(command: ModelDodVerifyStartCommand, state: ModelDodVerifyState) -> None:
-    """Keep a decided verdict of a coverable command for the window; keep nothing else."""
+def keep(
+    command: ModelDodVerifyStartCommand,
+    state: ModelDodVerifyState,
+    *,
+    caller_supplied_evidence: bool = False,
+) -> None:
+    """Keep a decided verdict of a coverable command for the window; keep nothing else.
+
+    A run whose evidence the caller supplied is never kept.
+    """
     window = covered_window_s()
-    if window is None or not is_coverable(command) or not _is_decided(state):
+    if (
+        caller_supplied_evidence
+        or window is None
+        or not is_coverable(command)
+        or not _is_decided(state)
+    ):
         return
     now = _now()
     with _LOCK:

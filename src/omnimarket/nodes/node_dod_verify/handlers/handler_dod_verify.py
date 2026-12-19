@@ -1003,8 +1003,7 @@ class HandlerDodVerify:
             local_done_gate_receipts=tuple(per_contract),
         )
 
-        if not caller_supplied_evidence:
-            keep_verdict(command, state)
+        keep_verdict(command, state, caller_supplied_evidence=caller_supplied_evidence)
         return state
 
     def run_verification(
