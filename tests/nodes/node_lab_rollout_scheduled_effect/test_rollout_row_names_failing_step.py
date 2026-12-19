@@ -9,7 +9,7 @@ check whose detail was empty. Also: the sign-in check waits for the seed Job of 
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -26,9 +26,13 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelRolloutCheck,
+)
 from tests.nodes.node_lab_rollout_scheduled_effect.test_golden_chain_lab_rollout_scheduled import (
     SETTINGS,
     T0,
+    Rig,
     make_ports,
     tick,
 )
@@ -40,11 +44,20 @@ OLDER = "20261214T1906Z-0f0f0f0f"
 NEWER2 = "20261219T123004Z-8abed81e"
 
 
-def _rig(**kw: object):  # type: ignore[no-untyped-def]
+def _rig(
+    *,
+    apply_raises: Exception | None = None,
+    signin_ok: bool = True,
+    answer_ok: bool = True,
+    check_detail: str = "",
+) -> Rig:
     return make_ports(
         tags=(NEWER, OLDER),
         images=(ModelWorkloadImage(image="runtime", tag=OLDER),),
-        **kw,  # type: ignore[arg-type]
+        apply_raises=apply_raises,
+        signin_ok=signin_ok,
+        answer_ok=answer_ok,
+        check_detail=check_detail,
     )
 
 
@@ -95,14 +108,14 @@ def test_check_that_could_not_run_carries_the_message_first_line() -> None:
     rig = _rig()
 
     class Boom:
-        def check(self, namespace: str) -> object:
+        def check(self, namespace: str) -> ModelRolloutCheck:
             raise LabRolloutCommandError("kubectl exited 7: no route\nmore")
 
     ports = rig.ports.__class__(
         registry=rig.ports.registry,
         workloads=rig.ports.workloads,
         applier=rig.ports.applier,
-        check=Boom(),  # type: ignore[arg-type]
+        check=Boom(),
         status=rig.ports.status,
     )
     HandlerLabRolloutScheduled(ports=ports, settings=SETTINGS).handle(tick(T0))
@@ -118,7 +131,7 @@ def test_command_error_message_carries_stderr_first_line() -> None:
             self,
             argv: tuple[str, ...],
             *,
-            env: object,
+            env: Mapping[str, str],
             stdin: str | None = None,
         ) -> ModelCommandResult:
             return ModelCommandResult(
@@ -129,7 +142,7 @@ def test_command_error_message_carries_stderr_first_line() -> None:
         def read(self, key_name: str) -> str | None:
             return "x"
 
-    ctx = LabRolloutContext(Reader(), {}, Runner())  # type: ignore[arg-type]
+    ctx = LabRolloutContext(Reader(), {}, Runner())
     with pytest.raises(LabRolloutCommandError) as err:
         ctx.run(("/usr/bin/kubectl", "get"))
     assert str(err.value) == "kubectl exited 2: Error from server: forbidden"
