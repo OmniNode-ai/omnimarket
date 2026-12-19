@@ -716,3 +716,49 @@ def build_producer_row(
     if refusals:
         return ProducerRow(ROW_REFUSED, "", refusals)
     return ProducerRow(ROW_WRITE, brief)
+
+
+HOLD_REASON_DRAFT = "draft-held"
+HOLD_REASON_UMBRELLA = "umbrella-title"
+_TITLE_TICKET = re.compile(r"\bOMN-\d+\b")
+
+
+class RowHold(NamedTuple):
+    """The hold a producer declares before any criterion work: ``hold`` with its typed reason, and the park key to record once."""
+
+    hold: bool
+    reason: str
+    pr: str
+    ticket: str
+    title: str
+    park: str | None
+
+
+def declare_row_hold(
+    pr: str,
+    ticket: str,
+    title: str,
+    draft: bool,
+    umbrella_tickets: Collection[str],
+    *,
+    parked: Mapping[str, str],
+    now: str,
+) -> RowHold:
+    """A hold for an open draft (``draft-held``, checked first) or a title naming an umbrella ticket (``umbrella-title``).
+
+    ``park`` is recorded once per 24 hours through ``declare_or_park``; a non-draft, non-umbrella change holds nothing.
+    """
+    reason = ""
+    if draft:
+        reason = HOLD_REASON_DRAFT
+    elif umbrella_tickets and (
+        ticket in umbrella_tickets
+        or any(t in umbrella_tickets for t in _TITLE_TICKET.findall(title))
+    ):
+        reason = HOLD_REASON_UMBRELLA
+    if not reason:
+        return RowHold(False, "", pr, ticket, title, None)
+    _, key = declare_or_park(
+        ticket, pr, reason, SiteDecision("park", "", reason), parked=parked, now=now
+    )
+    return RowHold(True, reason, pr, ticket, title, key)

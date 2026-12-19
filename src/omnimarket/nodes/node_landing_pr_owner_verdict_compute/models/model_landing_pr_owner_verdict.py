@@ -39,6 +39,11 @@ class ModelLandingPrOwnerVerdictRequest(BaseModel):
         description="The open PRs of the active-work rows; empty reads every PR the tick names.",
     )
     max_age_seconds: int = Field(default=600, ge=1)
+    controller_tick_at: str | None = Field(
+        default=None,
+        pattern=_TS,
+        description="ISO-Z time of the newest tick on the controller host; a copy older than it is refused.",
+    )
 
 
 class ModelLandingPrOwnerVerdictRow(BaseModel):
