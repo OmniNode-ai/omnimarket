@@ -1047,6 +1047,10 @@ class HandlerWorkLedgerQuery:
                 "matched": len(lines),
                 "lines": lines,
                 "next_cursor": None,
+                # The point lane's own facts (the dev-lane client checks them on a point answer): the store's
+                # watermark and the page size, with the window's freshness as for a rows read.
+                "watermark": newest_projected or newest_ts,
+                "page_size": request.page_size or DEFAULT_POINT_PAGE_SIZE,
                 "freshness": ModelWorkLedgerFreshness(
                     newest_row_ts=newest_ts,
                     newest_projected_at=newest_projected,
