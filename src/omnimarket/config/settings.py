@@ -397,19 +397,6 @@ class Settings(BaseSettings):
     )
 
     # =========================================================================
-    # DOD VERIFY
-    # =========================================================================
-    dod_verify_covered_window_s: str = Field(
-        default="",
-        description=(
-            "Seconds a verified ticket's verdict answers its repeat dod-verify-start "
-            "records (OMN-27919). Empty or unusable means no window: every record "
-            "verifies. Held as text so a malformed value is no window rather than a "
-            "refusal to build the Settings."
-        ),
-    )
-
-    # =========================================================================
     # API KEYS / WEBHOOKS — informational misc
     # =========================================================================
     slack_bot_token: SecretStr = Field(  # noqa: secrets — pydantic field

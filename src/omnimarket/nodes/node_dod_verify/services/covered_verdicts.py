@@ -25,11 +25,13 @@ import time
 from datetime import UTC, datetime
 from uuid import UUID
 
-from omnimarket.config.settings import Settings
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_covered_settings import (
+    ModelDodVerifyCoveredSettings,
+)
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
 )
@@ -47,9 +49,9 @@ _Key = tuple[str, str | None, str | None]
 
 
 def covered_window_s() -> float | None:
-    """The declared window, from the typed Settings, or None for an absent, malformed or non-positive value."""
+    """The declared window, from its typed settings, or None for an absent, malformed or non-positive value."""
     try:
-        value = float(Settings().dod_verify_covered_window_s.strip())
+        value = float(ModelDodVerifyCoveredSettings().covered_window_s.strip())
     except ValueError:
         return None
     return value if value > 0 else None
