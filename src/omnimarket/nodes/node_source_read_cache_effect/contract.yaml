@@ -46,6 +46,9 @@ output_model:
 
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: python -m omnimarket.nodes.node_beta_board_effect build, which reads its sources through this node
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
