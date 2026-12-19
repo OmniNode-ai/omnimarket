@@ -48,6 +48,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     READ_AT_FIX,
     KeptOut,
+    OpenChanges,
     intake_problems,
     read_at,
 )
@@ -226,7 +227,11 @@ def refusal_status_row(lane: str, ticket: str, reason: str, at: datetime) -> str
     )
 
 
-def parse_line(text: str, kept_out: KeptOut | None = None) -> ModelLaneQueueLine:
+def parse_line(
+    text: str,
+    kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
+) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
         raise LaneQueueError(
@@ -240,7 +245,13 @@ def parse_line(text: str, kept_out: KeptOut | None = None) -> ModelLaneQueueLine
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
     if problems := intake_problems(
-        line.ticket, line.pr, line.brief, model=line.model, kept_out=kept_out
+        line.ticket,
+        line.pr,
+        line.brief,
+        model=line.model,
+        kept_out=kept_out,
+        repo=line.repo,
+        open_changes=open_changes,
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -264,7 +275,11 @@ def _cells_named(raw: str) -> tuple[str, str]:
 
 
 def split_lines(
-    text: str, kept_out: KeptOut | None = None, *, require_read_at: bool = False
+    text: str,
+    kept_out: KeptOut | None = None,
+    *,
+    require_read_at: bool = False,
+    open_changes: OpenChanges | None = None,
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -275,7 +290,7 @@ def split_lines(
             continue
         lane, ticket = _cells_named(raw)
         try:
-            line = parse_line(raw, kept_out)
+            line = parse_line(raw, kept_out, open_changes)
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
             continue
