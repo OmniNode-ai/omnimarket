@@ -16,3 +16,5 @@ class ModelActiveWorkRow(BaseModel):
     state: str
     tickets: str
     next_step: str
+    # The pull request cell, as written.
+    pr: str = ""
