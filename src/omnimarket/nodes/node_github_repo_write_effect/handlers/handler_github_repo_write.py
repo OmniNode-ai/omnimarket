@@ -979,7 +979,7 @@ class HandlerGithubRepoWriteEffect:
         else:
             try:
                 credential = await self._credential(
-                    request.repo, request.operation.value
+                    request.repo, _credential_key(request)
                 )
             except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
                 return self._preflight_refusal(
@@ -1203,6 +1203,21 @@ class HandlerGithubRepoWriteEffect:
         if op is EnumRepoWriteOperation.REQUIRED_CONTEXT_APPLY:
             return await _required_context_apply(run)
         return await _workflow_dispatch(run)
+
+
+def _credential_key(request: ModelRepoWriteRequest) -> str:
+    """The ``github_identity.personal_operations`` key one request is judged by.
+
+    A pr_edit that toggles draft sends GraphQL ``markPullRequestReadyForReview``
+    or ``convertPullRequestToDraft``, which the writer App was refused on
+    2026-12-19, so it is named apart from a pr_edit of title, body or base.
+    """
+    if (
+        request.operation is EnumRepoWriteOperation.PR_EDIT
+        and request.draft is not None
+    ):
+        return "pr_edit_draft"
+    return request.operation.value
 
 
 # --- operations ----------------------------------------------------------------

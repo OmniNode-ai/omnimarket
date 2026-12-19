@@ -22,7 +22,7 @@ requirements:
       - id: "AC1"
         statement: "AC1: a gateway read sends the onexbot-pr-reader installation token, never the personal token, and branch_protection keeps the personal token -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect/test_gateway_reader_app_identity.py -q"
       - id: "AC2"
-        statement: "AC2: a PR create, edit, comment, ready, close, label, review or check-run create sends the onexbot-occ-writer installation token; a variable, runner, secret, status, required-context or dispatch write keeps the personal token -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q"
+        statement: "AC2: a PR create, edit (title, body or base), comment, close, label, review or check-run create sends the onexbot-occ-writer installation token; a ready, a draft toggle, and a variable, runner, secret, status, required-context or dispatch write keep the personal token until one live ready or draft flip under the App is read -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q"
       - id: "AC3"
         statement: "AC3: a cached installation token is reused until less than its refresh margin remains, then minted again, and quota readings are kept per identity -- falsifier: uv run pytest tests/unit/test_github_app_installation_token.py -q"
 evidence_requirements: []
@@ -41,6 +41,26 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/test_github_app_installation_token.py tests/nodes/node_github_repo_gateway_effect tests/unit/nodes/node_github_repo_write_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27927-ready-personal-token"
+    description: >-
+      A pr_ready and the draft toggle of pr_edit (named pr_edit_draft) are under github_identity.personal_operations and
+      send the personal token, because the writer App was refused markPullRequestReadyForReview on 2026-12-19; every
+      operation is either under personal_operations or in a recorded app-proven set, so none moves to the App without
+      a live proof entry. They fail at the merge base, where pr_ready is sent as the App and pr_edit has one key.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q --no-cov -p no:randomly"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn27927-identity-tests"
+        label: "AC2"
+        reason_kind: "superseded_by"
+        superseded_by: "dod-omn27927-ready-personal-token"
+        reason: "AC2 no longer lists ready or the draft toggle until one live flip under the App is read; the amended criterion is bound by dod-omn27927-ready-personal-token. This item still runs its own tests."
+        retired_by: "q-5wprready-1345ch"
+        retired_at: "2026-12-19T23:40:00Z"
   - id: "dod-omn27927-integration-proof"
     description: >-
       The identity tests run on a lab host at the pushed head. The live read-back (one onex scm read and one write whose

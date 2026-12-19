@@ -287,6 +287,8 @@ github_identity:
       pull_requests: write
       checks: write
   personal_operations:
+    pr_ready: "Pull requests: Read and write (repository)"
+    pr_edit_draft: "Pull requests: Read and write (repository)"
     repo_variable_set: "Variables: Read and write (repository)"
     repo_variable_get: "Variables: Read-only (repository)"
     runner_list: "Self-hosted runners: Read-only (organization)"
