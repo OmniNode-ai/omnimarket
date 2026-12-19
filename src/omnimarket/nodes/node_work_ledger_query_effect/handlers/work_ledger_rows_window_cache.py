@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -29,6 +28,9 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerParity,
     ModelWorkLedgerRowRecord,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound import (
     NODE_NAME,
@@ -59,8 +61,7 @@ class ModelRowsWindowCacheOverlay(BaseModel):
 
 def _contract_rows_window_cache(contract_path: Path) -> ModelRowsWindowCacheSettings:
     """The contract's ``work_ledger_query.rows_window_cache`` (positive ints)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = contract.get("work_ledger_query") or {}
     cache = section.get("rows_window_cache")
     if not isinstance(cache, dict):
