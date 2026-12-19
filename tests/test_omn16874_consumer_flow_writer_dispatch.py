@@ -457,9 +457,14 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # RequiredContextsProjectionWriter (OMN-26316) is
     # node_projection_required_contexts' only DB writer, dispatched once per
     # consumed audit event by runtime auto-wiring.
+    # AgentMessageProjectionWriter (OMN-26677) is node_projection_agent_message's
+    # only DB writer, dispatched once per consumed agent message by runtime
+    # auto-wiring through the shared RuntimeProjectionWriter base; its pure fold,
+    # HandlerProjectionAgentMessage, does NOT declare the capability.
     assert declared == {
         "RequiredContextsProjectionWriter",
         "AgentActionsProjectionWriter",
+        "AgentMessageProjectionWriter",
         "AlertChannelLivenessProjectionWriter",
         "AutomationLivenessProjectionWriter",
         "BoardProbeResultsProjectionWriter",

@@ -1,0 +1,13 @@
+{
+  "source": "dod-verify-start consumer group on the dev broker, committed offset 132469 to log end 133221, read 2026-12-18T20:18Z by lane dodverify-hang-2115 (report five-whys-dodverify-hang-2026-12-18)",
+  "pending_records": 752,
+  "pending_records_per_ticket": {
+    "OMN-17427": 151,
+    "OMN-24239": 101,
+    "OMN-21288": 90,
+    "OMN-17009": 70,
+    "OMN-27884": 58,
+    "OMN-27694": 46
+  },
+  "pending_records_other_tickets_each_under": 10
+}

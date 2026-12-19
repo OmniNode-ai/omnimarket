@@ -110,6 +110,15 @@ dod_evidence:
   - check_type: command
     check_value: test -s docs/evals/code-harness/stopped-run-table.md
     cwd: .
+- id: dod-omn26661-ac1-table-rows-and-causes
+  description: 'AC1 table content: the committed stopped-run table has 32 data rows (18 Inkling, 14 Qwen), each run id once per model, each row naming a cause, the two per-model rate rows, and a section stating that repeating and tool error can be neither shown nor excluded per run. It fails at the merge base, whose table has no such section.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac1_stopped_run_table -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26661-ac4-bound-to-local-gate-item
   description: 'AC4 is not delivered by this change. This hosted check pins the reducer reading AC4 relies on: no unit is placed before the control reading is answered, and a replayed good fix that ran into a limit still scores as passed. It fails at the merge base. The control proof itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
   source: manual

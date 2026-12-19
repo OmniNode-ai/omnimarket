@@ -446,6 +446,9 @@ def test_seam_real_uv_layout_names_its_buckets_and_the_overlay_example_loads() -
         "archive-v0": (1, True),
         "git-v0/checkouts": (2, False),
         "git-v1/checkouts": (2, False),
+        "sdists-v9": (2, False),
+        "sdists-v10": (2, False),
+        "sdists-v11": (2, False),
     }
     overlay = yaml.safe_load(
         (CONTRACT_PATH.parent / "overlay.example.yaml").read_text(encoding="utf-8")

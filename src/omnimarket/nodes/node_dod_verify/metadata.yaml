@@ -29,6 +29,7 @@ capabilities:
 dependencies:
   - "omnibase_core>=0.39.0"
   - "omnibase-infra>=0.38.65"
+  - "pydantic-settings>=2.0.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["dod", "evidence", "verification", "contracts", "quality", "occ-difference", "occ-replay"]

@@ -10,15 +10,17 @@ default kind, address, port or prefix here: every value arrives in ``bootstrap``
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
-
-from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     ProtocolStoreBackend,
     StoreWiringRefusedError,
     load_registered_backends,
 )
+
+if TYPE_CHECKING:
+    # Annotation only here; ``wire_overlay_store`` imports it where it registers the store (OMN-27756).
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 KIND_INPUT = "ONEX_SETTINGS_STORE_KIND"
 
@@ -64,11 +66,13 @@ async def wire_overlay_store(
     fetch_secrets: SecretFetcher | None = None,
 ) -> ProtocolOverlayStore:
     """Build the store and register it in the container under the protocol, for ``get_service``."""
+    from omnibase_spi.protocols import storage as spi_storage
+
     store = build_overlay_store(
         bootstrap, backends=backends, fetch_secrets=fetch_secrets
     )
     await container.service_registry.register_instance(
-        interface=ProtocolOverlayStore,
+        interface=spi_storage.ProtocolOverlayStore,
         instance=store,
     )
     return store

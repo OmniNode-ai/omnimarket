@@ -8,7 +8,7 @@ import base64
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -16,6 +16,7 @@ import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
     ModelCommandResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
@@ -92,6 +93,7 @@ class FakeRunner:
     running_by_image: dict[str, str] = field(default_factory=dict)
     tags_by_repository: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra_images: tuple[str, ...] = ("postgres:16.4-alpine",)
+    extra_items: tuple[dict[str, Any], ...] = ()
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
     calls: list[tuple[tuple[str, ...], dict[str, str], str | None]] = field(
         default_factory=list
@@ -118,9 +120,14 @@ class FakeRunner:
                 for image in IMAGES.values()
             ] + [{"image": image} for image in self.extra_images]
             item = {"spec": {"template": {"spec": {"containers": containers}}}}
-            return ModelCommandResult(
-                returncode=0, stdout=json.dumps({"items": [item]})
-            )
+            items = [item, *self.extra_items]
+            return ModelCommandResult(returncode=0, stdout=json.dumps({"items": items}))
+        if exe == EXE_APPLY:
+            for image, tag in (
+                value.rsplit(":", 1) for value in argv[1:] if ":" in value
+            ):
+                self.running_by_image[image] = tag
+            return ModelCommandResult(returncode=0, stdout="")
         if exe == EXE_CHECK:
             return ModelCommandResult(returncode=0, stdout=self.check_json)
         return ModelCommandResult(returncode=0, stdout="")
@@ -388,3 +395,139 @@ def test_check_runs_with_the_deploy_kubeconfig() -> None:
     assert checks
     assert "KUBECONFIG" in checks[0][1]
     assert checks[0][0][-1] == "lab-dev"
+
+
+def test_a_deployment_scaled_to_zero_takes_no_part_in_the_decision() -> None:
+    """A member parked at zero replicas on an old tag runs nothing: it must not make the namespace read as behind."""
+    parked = {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 0,
+            "template": {
+                "spec": {
+                    "containers": [{"image": f"{IMAGES['image_runtime']}:{OLDER_TAG}"}]
+                }
+            },
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (parked,)
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert "no roll" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_a_running_deployment_on_an_old_tag_still_takes_part() -> None:
+    running = {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {
+                    "containers": [{"image": f"{IMAGES['image_runtime']}:{OLDER_TAG}"}]
+                }
+            },
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (running,)
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+# ---------------------------------------------------------------------------
+# OMN-26097: the rollback target and the held failed roll
+# ---------------------------------------------------------------------------
+
+MIDDLE_TAG = "20261216T0900Z-cccccccc"
+
+
+def _stray_runtime_on(tag: str) -> dict[str, Any]:
+    """A Deployment the overlay does not carry: it runs the runtime image and keeps its tag through every apply."""
+    return {
+        "kind": "Deployment",
+        "spec": {
+            "replicas": 1,
+            "template": {
+                "spec": {"containers": [{"image": f"{IMAGES['image_runtime']}:{tag}"}]}
+            },
+        },
+    }
+
+
+def _failing_roll_with_stray_runtime() -> tuple[Any, FakeRunner]:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, MIDDLE_TAG, OLDER_TAG),
+        running=MIDDLE_TAG,
+        check_json=json.dumps({"signin_ok": False, "answer_ok": False}),
+    )
+    runner.extra_items = (_stray_runtime_on(OLDER_TAG),)
+    return _build(runner=runner)
+
+
+def test_rollback_does_not_take_the_tag_a_workload_outside_the_overlay_kept() -> None:
+    """The overlay's own workloads ran MIDDLE; the stray one's OLDER tag must not become the runtime's rollback."""
+    handler, runner = _failing_roll_with_stray_runtime()
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    rollback = _find_apply_calls(runner, EXE_APPLY)[1][0]
+    assert _flag_value(rollback, "--runtime-image").endswith(f":{MIDDLE_TAG}")
+    assert _flag_value(rollback, "--api-image").endswith(f":{MIDDLE_TAG}")
+
+
+def test_a_roll_whose_check_failed_is_not_applied_again_on_the_next_tick() -> None:
+    """A failed roll restarted every workload each tick; it waits for a newer build instead."""
+    handler, runner = _failing_roll_with_stray_runtime()
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 2
+    again = handler.handle(tick(T0 + timedelta(hours=1)))
+    assert again is not None
+    assert again.outcome == "failed"
+    assert "held" in again.detail
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 2
+
+
+def test_a_held_failed_roll_is_applied_again_when_a_newer_build_lands() -> None:
+    handler, runner = _failing_roll_with_stray_runtime()
+    handler.handle(tick(T0))
+    newest = "20261218T0900Z-dddddddd"
+    runner.tags = (newest, SECONDS_TAG, MIDDLE_TAG, OLDER_TAG)
+    handler.handle(tick(T0 + timedelta(hours=1)))
+    applies = _find_apply_calls(runner, EXE_APPLY)
+    assert len(applies) == 4
+    assert _flag_value(applies[2][0], "--runtime-image").endswith(f":{newest}")
+
+
+def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        check_json=json.dumps(
+            {
+                "signin_ok": False,
+                "answer_ok": False,
+                "detail": "smoke exited 1: FATAL: no correlation id",
+            }
+        ),
+    )
+    handler, runner = _build(runner=runner)
+    rows: list[str] = []
+    ports = handler._ports
+    monkeypatch.setattr(ports.status, "write", lambda row: rows.append(row.detail))
+    original = ports.applier.roll_back
+
+    def failing_roll_back(roll: Any) -> None:
+        original(roll)
+        raise LabRolloutCommandError("python exited 1")
+
+    monkeypatch.setattr(ports.applier, "roll_back", failing_roll_back)
+    handler.handle(tick(T0))
+    assert len(rows) == 1
+    assert "smoke exited 1: FATAL: no correlation id" in rows[0]
+    assert "the rollback failed: LabRolloutCommandError (python exited 1)" in rows[0]

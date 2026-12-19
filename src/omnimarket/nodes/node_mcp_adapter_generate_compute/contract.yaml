@@ -69,3 +69,6 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.mcp-adapter-generate-requested.v1
+  # OMN-27843: `onex mcp-adapter generate` is the sender; it reads this command topic and terminal_event from this contract.
+  callers:
+    - path: src/omnimarket/handlers/mcp_adapter/mcp_adapter_cli.py

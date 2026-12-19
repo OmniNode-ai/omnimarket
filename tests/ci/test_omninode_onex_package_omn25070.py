@@ -146,7 +146,10 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
     # Amended 2026-12-17 (OMN-26044): 0.0.6 carries the OpenTelemetry caps, so an
     # unpinned pip or pipx install lands on it and not on the release before.
-    assert _project()["version"] == "0.0.6"
+    # Amended 2026-12-18 (OMN-27629 AC44, operator): 0.0.6 is on PyPI
+    # (2026-12-18T03:33:02Z), so the ten providers, the long-lived sign-in and the
+    # cloud task type picked automatically ship as 0.0.7.
+    assert _project()["version"] == "0.0.7"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS | CAPPED_DISTRIBUTIONS
     for requirement in requirements:
@@ -677,3 +680,24 @@ def test_unpinned_pip_resolves_this_release(tmp_path: Path) -> None:
         item["metadata"]["name"]: item["metadata"]["version"] for item in installs
     }
     assert versions.get("omninode-onex") == _project()["version"], versions
+
+
+# Added 2026-12-18 (OMN-27629, onex 0.0.7): omnimarket#8163 carries the onex 0.0.7 code (the
+# ten-provider list, the long-lived sign-in offered in the onex TUI and the cloud task type picked
+# from the prompt). It merged after 0.4.355 was cut, so 0.4.356 is the first release carrying it and
+# a 0.0.7 package pinned to an older omnimarket would install the 0.0.6 code under the 0.0.7 name.
+# The release is a constant, as for the fixes above, because a hosted checkout holds no release
+# tags to derive it from.
+ONEX_007_CODE_RELEASE = Version("0.4.356")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_007_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_007_CODE_RELEASE, (
+        f"omnimarket=={spec[0].version} predates the onex 0.0.7 code, "
+        f"first released in {ONEX_007_CODE_RELEASE}"
+    )

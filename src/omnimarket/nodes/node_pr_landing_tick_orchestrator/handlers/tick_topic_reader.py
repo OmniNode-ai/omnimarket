@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,24 @@ from omnimarket.topic_namespace import apply_topic_namespace
 
 class TickJoinTimeoutError(Exception):
     """The consumer group join took longer than the overlay's join_timeout_s: the pass ends unread."""
+
+
+def _pin_member_identity(bus: Any, consumer_group: str) -> None:
+    """Join under one member identity per consumer group (OMN-27937).
+
+    The Kafka bus derives a static ``group.instance.id`` from the group and the pod hostname, and a
+    static member does not leave the group when its consumer stops. Every CronJob pass is a new pod,
+    so the next pass joined under a different identity while the previous member still held its
+    place, and the join waited past ``join_timeout_s``. A fixed identity makes the new member replace
+    the previous one. A bus with no such config (the in-memory bus) is left as it is.
+    """
+    config = getattr(bus, "config", None)
+    if config is None or not hasattr(config, "group_instance_id"):
+        return
+    identity = re.sub(r"[^A-Za-z0-9._-]", "-", consumer_group)
+    # The bus config is frozen and the bus takes the identity from it at each subscribe.
+    pinned = config.model_copy(update={"group_instance_id": identity})
+    object.__setattr__(bus, "_config", pinned)
 
 
 class BusTickTopicReader:
@@ -49,6 +68,7 @@ class BusTickTopicReader:
             kafka_bootstrap=None if selection.bus_lane else selection.bootstrap_servers,
             root=root,
         ) as bus:
+            _pin_member_identity(bus, selection.consumer_group)
             raw: list[str] = []
             done = asyncio.Event()
 

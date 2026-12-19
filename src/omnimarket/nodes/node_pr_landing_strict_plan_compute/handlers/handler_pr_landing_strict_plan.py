@@ -13,6 +13,8 @@ plans, from the decision's merge and update-branch actions:
   the decision's order, a PR that yielded the update slot last;
 * a declared fix that acts this tick, or whose head has had checks pending under an hour, holds its base:
   every other PR's merge and update there is held, and a held update waits for a later tick;
+* a strict base whose pull requests land through a merge queue (``merge_queue_of``) is ordered by the queue:
+  its merges stay as the decision named them and every update_branch there is deferred;
 * a strict base takes one update a tick, less the merges the tick performs there; the surplus updates wait;
 * a PR whose checks failed on two fresh heads in a row, each produced by our update, yields the update slot
   until its head changes (the strict-slot memory, carried in the request and returned as ``slot``);
@@ -254,7 +256,13 @@ def plan_strict_order(
             key = _base_key(live, short_key(a.subject))
             if key:
                 merges.append((i, key))
-    counts = Counter(k for _, k in merges)
+    # A strict base that lands through a merge queue is ordered by the queue, not by this plan.
+    queued = {
+        k
+        for k, v in request.merge_queue_of.items()
+        if v is True and request.strict_of.get(k) is not False
+    }
+    counts = Counter(k for _, k in merges if k not in queued)
     wanted = sorted(k for k, n in counts.items() if n > 1 or k in extra)
     ordered_idx = (
         strict_merge_plan(merges, {k: request.strict_of.get(k) for k in wanted}, extra)
@@ -302,6 +310,12 @@ def plan_strict_order(
         ]
         for i in updates[strict_update_slots(merge_count) :]:
             deferred[i] = key
+    for i, key in merges:
+        if key in queued and acts[i].kind == "update_branch":
+            deferred[i] = key
+            details[i] = (
+                f"merge-queue base {key}: the queue orders its merges, so no update_branch"
+            )
     order = m4_order(acts, order, pinned=set(base_of), m4=m4)
     return ModelLandingStrictPlanResult(
         base_of=base_of,

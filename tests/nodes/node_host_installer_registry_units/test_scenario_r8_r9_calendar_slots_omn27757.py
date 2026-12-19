@@ -42,3 +42,14 @@ def test_the_timer_is_the_persistent_calendar_slot_and_never_a_load_run(
     assert f"OnCalendar={SLOTS[name]}" in lines
     assert "Persistent=true" in lines
     assert not [line for line in lines if line.startswith("OnActiveSec=")]
+
+
+@pytest.mark.parametrize("name", sorted(SLOTS))
+def test_registry_units_scenario_timers_calendar(tmp_path: Path, name: str) -> None:
+    """The ticket's falsifier: a rendered scenario timer is the persistent calendar slot and never carries OnActiveSec=1s."""
+    unit = load_units()[name]
+    assert unit["schedule"]["run_at_load"] is False
+    timer = render_timer(tmp_path, name, unit)
+    assert "OnActiveSec=1s" not in timer
+    assert f"OnCalendar={SLOTS[name]}" in timer.splitlines()
+    assert "Persistent=true" in timer.splitlines()

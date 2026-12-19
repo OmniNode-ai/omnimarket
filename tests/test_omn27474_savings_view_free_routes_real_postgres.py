@@ -18,7 +18,10 @@ Failure modes, each a case below:
   R2  a ":free" model id on the customer's tenant_overlay route, or an unlisted model on a paid route, counts as
       priced (the rule wider than the routes the routing settings declare);
   R3  a recorded tier type is overridden by today's registry, either way;
-  R4  a positive cost on a free route is taken as a price.
+  R4  a positive cost on a free route is taken as a price;
+  R5  (spec r5 AC15) a customer-key run that records its BYOK backend, on a model the provider catalogue or
+      models.dev lists at $0, counts as priced in the refresh while the view, pricing only from the manifest,
+      counts it unpriced -- one run, two readings.
 """
 
 from __future__ import annotations
@@ -30,11 +33,10 @@ import asyncpg
 import pytest
 
 import tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres as omn26444
-from tests.test_omn26444_shared_savings_unpriced_matches_refresh_real_postgres import (
-    WHEN,
-    _refresh,
-    _view_count,
-)
+
+WHEN = omn26444.WHEN
+_refresh = omn26444._refresh
+_view_count = omn26444._view_count
 
 #: The OMN-26444 store: every savings and delegation migration, 103 included, in a disposable schema.
 store = omn26444.store
@@ -101,3 +103,62 @@ async def test_the_view_and_the_refresh_price_a_free_route_alike(
     refresh = await _refresh(tenant, store)
     expected = CASES[case][-1]
     assert (view, refresh) == (expected, expected), (case, view, refresh, expected)
+
+
+#: OMN-27474 spec r5 AC15: a neutral ":free" id on the OpenRouter BYOK backend; the test fixes its catalogue price at $0.
+BYOK_FREE_MODEL = "vendor/neutral-model:free"
+BYOK_BACKEND = "byok-openrouter"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cost", [Decimal("0"), None], ids=["zero_cost", "no_cost"])
+async def test_a_catalogue_free_price_on_the_overlay_is_unpriced_in_both(
+    cost: Decimal | None,
+    store: asyncpg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R5: the view and the refresh both leave the run unpriced; the price call is fixed so the case always bites.
+
+    The run names its BYOK backend in ``delegated_to`` as well as ``backend_id``: the metering refresh selects
+    ``delegated_to`` and not ``backend_id``, and the catalogue is reached only through a backend it can resolve.
+    """
+    from omnimarket.handlers.routing import byok_provider_backends as catalogue
+
+    asked: list[tuple[str, str]] = []
+
+    def _price(backend_id: str, endpoint: str, model: str, **_: object) -> object:
+        asked.append((backend_id, model))
+        if model == BYOK_FREE_MODEL:
+            return (
+                (Decimal("0"), Decimal("0")),
+                "models.dev",
+                "2026-12-18T00:00:00+00:00",
+            )
+        return None
+
+    monkeypatch.setattr(catalogue, "byok_model_price_with_source", _price)
+    tenant = uuid.uuid4()
+    run = str(uuid.uuid4())
+    await store.execute(
+        """
+        INSERT INTO delegation_events (
+            correlation_id, session_id, tenant_id, task_type, delegated_to,
+            model_name, quality_gate_passed, cost_usd, cost_savings_usd,
+            tokens_input, tokens_output, timestamp, created_at,
+            cost_measurement_source, data_source, cost_tier_name, cost_tier_type, backend_id
+        ) VALUES ($1, $1, $2, 'research', $6, $3, TRUE, $4::numeric, 0, 281, 202, $5, $5,
+                  'no_cost_model', 'real', 'tenant_overlay', '', $6)
+        """,
+        run,
+        str(tenant),
+        BYOK_FREE_MODEL,
+        cost,
+        WHEN,
+        BYOK_BACKEND,
+    )
+    view = await _view_count(store, tenant)
+    refresh = await _refresh(tenant, store)
+    assert (view, refresh) == (1, 1), (cost, view, refresh)
+    if cost is not None:
+        # Instrument: the refresh asked the catalogue, so its zero price is what the run was judged on.
+        assert (BYOK_BACKEND, BYOK_FREE_MODEL) in asked

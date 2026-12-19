@@ -24,7 +24,7 @@ class ModelMacStepSurfaceRequest(BaseModel):
 
     model_config = _FROZEN
 
-    operation: Literal["record_step", "surface_open"]
+    operation: Literal["record_step", "surface_open", "run_open"]
     # record_step: the step a finder found. A missing or unlisted reason is refused by the handler.
     step_id: str = ""
     reason: str = ""
@@ -32,6 +32,8 @@ class ModelMacStepSurfaceRequest(BaseModel):
     lane: str = ""
     repo: str = ""
     brief: str = ""
+    # record_step: the command a mac-launchd step asks the run pass to run, e.g. "install-branch <repository> <branch>".
+    command: str = ""
     # surface_open: the recorded ledger rows and the current time (UTC, ledger time format).
     ledger_lines: tuple[str, ...] = ()
     now: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)?$")
@@ -40,6 +42,13 @@ class ModelMacStepSurfaceRequest(BaseModel):
     surfacing_lane: str = "mac-step-surface"
     ledger_id: str = "rolling-work-ledger"
     timeout_s: float = Field(default=30.0, gt=0)
+    # run_open: the host the installer names in its rows, the installer script, the user id of the launchd domain.
+    host: str = ""
+    installer_script: str = "adopt_merged.py"
+    gui_uid: int = Field(default=501, ge=0)
+    run_timeout_s: float = Field(default=240.0, gt=0)
+    # run_open: the repositories the branch installer accepts; the host declares them, none means no install command runs.
+    install_repos: tuple[str, ...] = ()
 
 
 class ModelMacStepSurfaceResult(BaseModel):
@@ -48,8 +57,9 @@ class ModelMacStepSurfaceResult(BaseModel):
     model_config = _FROZEN
 
     outcome: Literal[
-        "appended", "duplicate", "refused", "error", "surfaced", "none-open"
+        "appended", "duplicate", "refused", "error", "surfaced", "none-open", "ran"
     ]
     surfaced_step_ids: tuple[str, ...] = ()
+    run_step_ids: tuple[str, ...] = ()
     rows: tuple[str, ...] = ()
     message: str = ""
