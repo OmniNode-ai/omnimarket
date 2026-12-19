@@ -44,6 +44,7 @@ LOADER_ASSERTED = {
     "runtime_contract_hotload",
     "node_floor_fill_orchestrator",
     "delegation_routing",
+    "node_github_repo_write_effect",
 }
 
 
