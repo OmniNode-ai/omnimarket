@@ -28,6 +28,16 @@ class ModelMacStepSurfaceTickSettings(BaseSettings):
             "ONEX_LEDGER_BUS_READ_COMMAND", "ledger_read_command"
         ),
     )
+    ledger_bus_lane: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "ONEX_LAB_FILL_LEDGER_BUS_LANE", "ledger_bus_lane"
+        ),
+    )
+    workspace_root: str = Field(
+        default="",
+        validation_alias=AliasChoices("OMNIBASE_PATH", "workspace_root"),
+    )
     window_hours: int = Field(default=24, ge=1)
     page_size: int = Field(default=200, ge=1)
     max_pages: int = Field(default=50, ge=1)

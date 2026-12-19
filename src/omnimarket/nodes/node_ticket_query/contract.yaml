@@ -85,3 +85,8 @@ metadata:
   related_tickets:
     - "OMN-8771"
     - "OMN-8772"
+
+# The caller that runs this node by name: the closeout enumerate step lists the team's tickets in the named states through it (OMN-24579).
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_linear_ticket_write_effect/runtime_closeout_linear.py

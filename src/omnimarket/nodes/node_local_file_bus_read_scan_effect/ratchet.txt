@@ -15,7 +15,6 @@ work_ledger src/omnimarket/handlers/ledger_row_grammar.py
 work_ledger src/omnimarket/nodes/node_contractor_integration_note_effect/services/note_composer.py
 work_ledger src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
 work_ledger src/omnimarket/nodes/node_host_installer_registry_units/handlers/handler_registry_units.py
-work_ledger src/omnimarket/nodes/node_lab_fill_effect/handlers/handler_lab_fill_launch.py
 work_ledger src/omnimarket/nodes/node_lab_history_archive_effect/handlers/handler_lab_history_archive.py
 work_ledger src/omnimarket/nodes/node_ledger_reconcile_compute/handlers/ledger_rows.py
 work_ledger src/omnimarket/nodes/node_morning_ground_state_orchestrator/tools/local_reads.py

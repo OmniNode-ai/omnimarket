@@ -3,8 +3,8 @@
 """A repo that needs node and pnpm places only on a host that advertises them (OMN-20266).
 
 Exemplar: tests/nodes/node_lab_work_unit_effect/test_placement_skips_parity_failed_host_clone_omn20266.py (a host
-advertisement judged by HandlerLabPoolPlace) and tests/nodes/node_lab_fill_plan_compute/test_lab_fill_routing_order.py
-(a fill dispatch plan around one host). Lab lanes for webapp and omnidash ended blocked at their first commit because the
+advertisement judged by HandlerLabPoolPlace),
+the one placement path. Lab lanes for webapp and omnidash ended blocked at their first commit because the
 hook preflight needs node and pnpm and no placement or fill step asked for them.
 """
 
@@ -24,15 +24,6 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
-from omnimarket.nodes.node_lab_fill_plan_compute.handlers.handler_lab_fill_dispatch_plan import (
-    HandlerLabFillDispatchPlan,
-)
-from omnimarket.nodes.node_lab_fill_plan_compute.models import (
-    ModelLabFillCapacityResult,
-    ModelLabFillDispatchPlanRequest,
-    ModelLabFillHostCapacity,
-    ModelLabFillPlanConfig,
-)
 from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabPoolPlace
 from omnimarket.nodes.node_lab_placement_compute.models import (
     EnumPlacementDecision,
@@ -148,55 +139,6 @@ def test_the_advertisement_probes_the_declared_repo_tools() -> None:
     )
     assert {"node", "pnpm"} <= set(probed[0])
     assert "pnpm" in ad.tools
-
-
-def _fill(repo: str, host_tools: tuple[str, ...]) -> Any:
-    host = ModelLabFillHostCapacity(
-        name="pool-a",
-        lanes=4,
-        idle_lanes=4,
-        runner_slots=4,
-        cap_bound=False,
-        codex=False,
-        claude=True,
-        running=0,
-        load_per_core=0.1,
-        reason="",
-        tools=host_tools,
-    )
-    return HandlerLabFillDispatchPlan().handle(
-        ModelLabFillDispatchPlanRequest(
-            candidates=(
-                {
-                    "kind": "ticket",
-                    "ticket": "OMN-10",
-                    "repo": repo,
-                    "title": "change",
-                    "under_parent": True,
-                },
-            ),
-            capacity=ModelLabFillCapacityResult(hosts=(host,), free=4, budget=4),
-            config=ModelLabFillPlanConfig(
-                parent_ticket="OMN-1", milestone="m", run_key="2026-12-14", max_lanes=4
-            ),
-            repo_tools={"webapp": ("node", "pnpm")},
-        )
-    )
-
-
-def test_fill_defers_an_webapp_line_when_no_host_advertises_the_toolchain() -> None:
-    result = _fill("webapp", ("git", "node"))
-    assert not result.dispatch
-    assert [d.reason for d in result.deferred] == ["no-host-with-tools:node,pnpm"]
-
-
-def test_fill_places_an_webapp_line_on_an_advertising_host() -> None:
-    result = _fill("webapp", ("git", "node", "pnpm"))
-    assert [d.host for d in result.dispatch] == ["pool-a"]
-
-
-def test_fill_leaves_a_repo_without_a_requirement_alone() -> None:
-    assert len(_fill("omnimarket", ()).dispatch) == 1
 
 
 class _Host:
