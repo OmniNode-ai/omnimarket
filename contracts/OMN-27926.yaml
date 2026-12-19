@@ -68,6 +68,9 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -p no:randomly -k kubernetes_log_source
     cwd: .
+  - check_type: command
+    check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_merged_change_reading_effect/sources/source_runtime_kubernetes.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q read_kubernetes_log'
+    cwd: .
 - id: dod-omn27926-ac2
   description: The facts carry the first and last timestamp of the log read, and a NOT RUNNING reading names that window.
   source: manual
