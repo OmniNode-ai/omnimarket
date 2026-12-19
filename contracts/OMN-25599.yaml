@@ -26,7 +26,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn25599-long-veto-reason
-  description: Runs the long veto reason test. It sends a 300-character veto reason with deciding_rules= and failures= through the r8 scheduled tick and requires it whole in the job record on stdout and in the written STATUS row. At the merge base the detail is cut at 240 characters and the test fails.
+  description: Runs the long veto reason test on the pushed head. It sends a 300-character veto reason with deciding_rules= and failures= through the r8 scheduled tick and requires it whole in the job record on stdout and in the written STATUS row. At the merge base the detail is cut at 240 characters and the test fails.
   source: manual
   binds_ac:
   - AC1
@@ -43,5 +43,5 @@ dod_evidence:
   - AC1
   checks:
   - check_type: command
-    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25599 --kind test -- sh -c 'uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect/test_long_veto_reason_kept.py -q --no-cov -p no:randomly'
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25599 --kind test -- sh -c 'uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect/test_long_veto_reason_kept.py -q --no-cov -p no:randomly'
     cwd: .
