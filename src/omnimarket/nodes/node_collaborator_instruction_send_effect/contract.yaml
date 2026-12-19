@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_collaborator_instruction_send_effect
+lifecycle: experimental
+node_type: effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  One collaborator instruction send tick (OMN-27637; operator RULING 2026-12-04T20:58:35Z): reads the ledger MSG rows of
+  the declared instruction kind over the bus, finds those with no operator answer (an ACK or MSG citing the row's id in
+  re= from an operator principal) after the declared window, sends each instruction to its declared collaborator through
+  node_slack_publish_effect and appends one STATUS row naming the send. A row already named by a STATUS sent= cell, a row
+  the operator answered, a row inside the window and a row naming an undeclared collaborator send nothing. The tick sends
+  text only; it holds no deploy, pin or prod path. Every setting is in overlay.example.yaml.
+input_model:
+  name: ModelCollaboratorInstructionSendRequest
+  module: omnimarket.nodes.node_collaborator_instruction_send_effect.models.model_collaborator_instruction_send
+output_model:
+  name: ModelCollaboratorInstructionSendResult
+  module: omnimarket.nodes.node_collaborator_instruction_send_effect.models.model_collaborator_instruction_send
+handler:
+  module: omnimarket.nodes.node_collaborator_instruction_send_effect.handlers.handler_collaborator_instruction_send
+  class: HandlerCollaboratorInstructionSend
+  input_model: omnimarket.nodes.node_collaborator_instruction_send_effect.models.model_collaborator_instruction_send.ModelCollaboratorInstructionSendRequest
+  output_model: omnimarket.nodes.node_collaborator_instruction_send_effect.models.model_collaborator_instruction_send.ModelCollaboratorInstructionSendResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_collaborator_instruction_send_effect.handlers.handler_collaborator_instruction_send:HandlerCollaboratorInstructionSend
+  handlers:
+    - operation: run_collaborator_instruction_send_tick
+      handler:
+        name: HandlerCollaboratorInstructionSend
+        module: omnimarket.nodes.node_collaborator_instruction_send_effect.handlers.handler_collaborator_instruction_send
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles: []
+inputs:
+  lines: {type: list, required: true, description: The ledger rows one tick read.}
+  now: {type: str, required: true, description: UTC stamp of the tick.}
+  settings: {type: object, required: true, description: The overlay settings of the tick.}
+outputs:
+  decisions: {type: list}
+  sends: {type: list}
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Run by the collaborator-instruction-send host timer unit; no bus topic reaches it.
+  external_trigger: collaborator-instruction-send host unit (600 s launchd tick)
+  # The tick has no bus command or event topic. It runs every 600 s from this host timer unit, which runs the
+  # node's runtime_collaborator_instruction_send_tick module (the unit is declared in the host installer contract).
+  host_unit:
+    unit: collaborator-instruction-send
+# The tick reads overlay.example.yaml when no overlay file is named, and that file's empty collaborators map sends nothing.
+overlay:
+  node: node_collaborator_instruction_send_effect
+  required: false
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+  description: Scheduled collaborator instruction send tick
+  author: OmniNode Team
+  created: "2026-12-17"
+  related_tickets: [OMN-27637]
