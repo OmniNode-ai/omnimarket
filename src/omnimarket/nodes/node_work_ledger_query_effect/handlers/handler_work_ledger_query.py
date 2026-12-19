@@ -19,6 +19,8 @@ from typing import NamedTuple, cast
 from omnimarket.models.work_ledger_query import (
     DEFAULT_POINT_PAGE_SIZE,
     POINT_QUERY_KINDS,
+    WINDOW_POINT_KINDS,
+    WINDOW_POINT_MAX_HOURS,
     EnumWorkLedgerParityStatus,
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerFreshness,
@@ -106,6 +108,13 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_a
     parse_claims_since,
     partition_stale_holds,
     state_answer,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_window_point import (
+    DEFAULT_DIGEST_CAP,
+    DIGEST_KINDS,
+    PAUSE_KINDS,
+    digest_lines,
+    repo_rows,
 )
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
@@ -260,6 +269,8 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query in WINDOW_POINT_KINDS:
+            return self._window_point(request, base, until, effective_since)
         if request.query is EnumWorkLedgerQueryKind.OPEN_RULINGS and is_ruling_lookup(
             request
         ):
@@ -964,6 +975,82 @@ class HandlerWorkLedgerQuery:
                     suggestion="missing_state: "
                     + ", ".join(missing)
                     + " not found; the direct ruling lookup answers nothing until it exists",
+                ),
+            }
+        )
+
+    def _window_point(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+        since: datetime | None,
+    ) -> ModelWorkLedgerQueryResult:
+        """window-digest and repo-rows (OMN-27896): one answer from the store's narrowed rows of a window of
+        at most WINDOW_POINT_MAX_HOURS, never the whole window loaded and paged."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerFilteredRowReader):
+            return self._fail(
+                base, f"{request.query.value} needs a reader that narrows in the store"
+            )
+        assert since is not None  # the request model requires since for both kinds
+        if until - since > timedelta(hours=WINDOW_POINT_MAX_HOURS):
+            return self._fail(
+                base,
+                f"a {request.query.value} window is at most {WINDOW_POINT_MAX_HOURS} hours; "
+                "read a longer window as paged rows",
+            )
+        try:
+            newest_ts, newest_projected = self._reader.freshness(until=until)
+            if request.query is EnumWorkLedgerQueryKind.REPO_ROWS:
+                assert request.repo is not None
+                held = reader.read_rows_matching(
+                    since=since, until=until, kinds=PAUSE_KINDS, contains=None
+                )
+                named = reader.read_rows_matching(
+                    since=since, until=until, kinds=(), contains=None, term=request.repo
+                )
+                read = len(held) + len(named)
+                lines = repo_rows(held, named, request.repo)
+            else:
+                rows = reader.read_rows_matching(
+                    since=since, until=until, kinds=DIGEST_KINDS, contains=None
+                )
+                status = (
+                    reader.count_rows_up_to(
+                        since=since,
+                        until=until,
+                        kinds=("STATUS",),
+                        contains=(),
+                        term=None,
+                        stop=10**9,
+                    )
+                    if isinstance(reader, ProtocolWorkLedgerNarrowedNewestRowReader)
+                    else None
+                )
+                read = len(rows)
+                lines = digest_lines(
+                    rows,
+                    since=since,
+                    until=until,
+                    status_rows=status,
+                    cap=request.limit or DEFAULT_DIGEST_CAP,
+                )
+        except Exception as exc:  # the reader already redacts connection details
+            with contextlib.suppress(Exception):
+                close = getattr(reader, "close", None)
+                if close is not None:
+                    close()
+            return self._fail(base, self._message(exc))
+        return base.model_copy(
+            update={
+                "matched": len(lines),
+                "lines": lines,
+                "next_cursor": None,
+                "freshness": ModelWorkLedgerFreshness(
+                    newest_row_ts=newest_ts,
+                    newest_projected_at=newest_projected,
+                    rows_read=read,
                 ),
             }
         )
