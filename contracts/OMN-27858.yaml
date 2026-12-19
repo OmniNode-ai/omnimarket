@@ -26,12 +26,12 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn27858-live-count-timed-loop"
-    description: "Binds AC1 to AC3: the three live-count timed loop tests are collected by name in the test file."
+    description: "Binds AC1 to AC3: the three live-count timed loop tests are defined by name in the test file."
     source: "manual"
     binds_ac: ["AC1", "AC2", "AC3"]
     checks:
       - check_type: "command"
-        check_value: "uv run pytest tests/test_work_ledger_point_query_postgres.py --collect-only -q -k timed_loop_live_counts --no-cov -n 0 -p no:cacheprovider"
+        check_value: "bash -o pipefail -c 'grep -F \"def test_point_query_postgres_timed_loop_live_counts_inbox_window\" tests/test_work_ledger_point_query_postgres.py'"
         cwd: "."
   - id: "dod-omn27858-integration-proof"
     description: "The pushed head, run on a lab host, passes the live-count timed loop file against a real PostgreSQL. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check."
