@@ -20,6 +20,8 @@ description: >
   ProtocolAgentMessageStore); the projection API serves the table, cached in the shared Valkey as the other dashboard
   projections are.
 
+input_model: omnimarket.nodes.node_projection_agent_message.models.model_agent_message_delivery.ModelAgentMessageDelivery
+
 handler:
   module: omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_message_writer
   class: AgentMessageProjectionWriter

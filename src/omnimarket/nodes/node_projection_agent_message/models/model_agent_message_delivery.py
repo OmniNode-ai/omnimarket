@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from typing import Any
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelAgentMessageDelivery(BaseModel):
@@ -25,6 +27,19 @@ class ModelAgentMessageDelivery(BaseModel):
     )
     payload: object | None = None
     raw: bytes | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_coordinates(cls, data: Any) -> Any:
+        """Adapter: a record's coordinates may arrive as numeric text (headers); read them as integers."""
+        if not isinstance(data, dict):
+            return data
+        coerced = dict(data)
+        for key in ("partition", "offset"):
+            value = coerced.get(key)
+            if isinstance(value, str) and value.strip().isdigit():
+                coerced[key] = int(value.strip())
+        return coerced
 
 
 class ModelAgentMessageIngestRequest(BaseModel):
