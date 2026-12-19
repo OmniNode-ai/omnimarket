@@ -1,0 +1,49 @@
+schema_version: 1.0.0
+ticket_id: OMN-27484
+title: A session recovery orchestrator node renders one bounded block of in-force holds, rulings, asks, promises and unruled captures with a reviewed trailer
+summary: Adds node_session_recovery_orchestrator to omnimarket. It folds ledger rows through the work-ledger fold, renders every in-force HOLD, RULING, OPERATOR-CONSENT, open question, due or conditional promise and unruled operator capture by stamp, cuts the discretionary kinds to counts over budget, bounds the block by a render ceiling and a hard limit with per-kind drop counts, and ends with a trailer the operator-ruling --reviewed check accepts. The capture reader and the due reader are typed ports bound to fakes in the tests because neither exists on the landing branch.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC1"]
+requirements:
+- id: req-omn27484-recovery-block
+  statement: One orchestrator node renders the bounded recovery block of in-force items with a reviewed trailer.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: on a fixture ledger the block contains every in-force HOLD, RULING, OPERATOR-CONSENT, open question, overdue pending and conditional promise and unruled capture of the window by stamp and none of the closed, released, expired or superseded; over budget the discretionary kinds are cut to counts and every mandatory stamp stays; the trailer passes the operator-ruling --reviewed validator unchanged -- falsifier: uv run pytest tests/nodes/node_session_recovery_orchestrator -q'
+evidence_requirements:
+- kind: tests
+  description: Fixture ledger with held, released, expired, superseded, amended and ACKed items; budget, ceiling and hard-limit cases; the trailer range check.
+  command: uv run pytest tests/nodes/node_session_recovery_orchestrator -q --no-cov --tb=line
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27484-ac1-recovery-block
+  description: The block on the fixture ledger holds every in-force item by stamp and none of the closed, released, expired or superseded; mandatory stamps survive a small budget with the discretionary kind cut to a count; 2,000 extra rulings stay inside the hard limit with a per-kind drop count; the trailer range is accepted and an out-of-range id or a reversed range is rejected.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_session_recovery_orchestrator -q --no-cov --tb=line
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27484-ac1-node-registered
+  description: node_session_recovery_orchestrator is registered under onex.nodes and its packaged contract names the handler and the frozen typed models.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_session_recovery_orchestrator/test_registration.py -q --no-cov --tb=line
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27484-integration-proof
+  description: The pushed head, run on a lab host, passes the recovery block tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27484 --kind test -- uv run --frozen pytest tests/nodes/node_session_recovery_orchestrator -n 0 --no-cov -q
+    cwd: .

@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_session_recovery_orchestrator
+lifecycle: experimental
+node_type: ORCHESTRATOR_GENERIC
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Render one bounded block of every in-force HOLD, RULING, OPERATOR-CONSENT, open question to the operator, due or conditional promise and unruled operator capture of a window, each by stamp, with a trailer the operator-ruling --reviewed check accepts. In force is read through the work-ledger fold, so a released, expired, superseded or ACKed item is absent and an amendment is rendered beside its base item. A soft budget cuts the discretionary kinds (open claims) to counts, a render ceiling degrades mandatory items to a stamp and a short quote, and a hard limit drops the lowest-priority kinds with a per-kind count and the reader command. The capture reader and the due reader are typed ports. Read-only; appends nothing.
+input_model:
+  name: ModelSessionRecoveryRequest
+  module: omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery
+output_model:
+  name: ModelSessionRecoveryResult
+  module: omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery
+handler:
+  module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery_orchestrator
+  class: HandlerSessionRecoveryOrchestrator
+  input_model: omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery.ModelSessionRecoveryRequest
+  output_model: omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery.ModelSessionRecoveryResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery_orchestrator:HandlerSessionRecoveryOrchestrator
+  handlers:
+  - operation: handle
+    handler:
+      name: HandlerSessionRecoveryOrchestrator
+      module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery_orchestrator
+# The recovery limits. The request carries the same three numbers; these are the defaults.
+recovery:
+  window:
+    from: session_claim
+    floor_hours: 12
+  soft_budget_tokens: 6000
+  render_ceiling_tokens: 12000
+  hard_limit_tokens: 20000
+  deadline_ms: 8000
+  priority:
+  - hold
+  - ruling
+  - consent
+  - open_question
+  - overdue_promise
+  - unruled_capture
+  - open_claim
+  - dead_lane
+  readers:
+    capture_reader: ProtocolCaptureReader
+    due_reader: ProtocolDueReader
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation by a session recovery route with the ledger rows read at the compaction.
+  # Nothing on the bus starts this node yet; the hook route that calls it is a later plan task.
+  on_demand:
+    command: uv run onex node node_session_recovery_orchestrator --input <request.json> --output result
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: orchestrator
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 8000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: Render the bounded session recovery block with its reviewed trailer. Read-only.
+  author: OmniNode Team
+  created: '2026-12-19'
+  tags:
+  - orchestrator
+  - session-recovery
+  - OMN-27484
+  related_tickets:
+  - OMN-27484
