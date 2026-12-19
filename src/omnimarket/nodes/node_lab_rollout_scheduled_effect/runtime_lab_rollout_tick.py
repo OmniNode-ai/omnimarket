@@ -25,8 +25,11 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.host_store_environment import host_store_environment
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    FileBranchPin,
     FileRollHold,
     ModelCommandResult,
+    RollLockBusyError,
+    roll_lock,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
     create_handler,
@@ -36,6 +39,10 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_
 EXIT_COMPLETED = 0
 EXIT_FAILED = 1
 EXIT_UNREADABLE = 3
+
+#: The state-directory files a scheduled run and a branch deploy share (OMN-27589).
+ROLL_LOCK_FILE = "roll.lock"
+BRANCH_PIN_FILE = "branch-pin.json"
 
 
 class StoreSettingsReader:
@@ -79,7 +86,9 @@ class SubprocessCommandPort:
             sys.stderr.write(
                 f"{Path(argv[0]).name} exited {done.returncode}: {done.stderr[-2000:]}\n"
             )
-        return ModelCommandResult(returncode=done.returncode, stdout=done.stdout)
+        return ModelCommandResult(
+            returncode=done.returncode, stdout=done.stdout, stderr=done.stderr
+        )
 
 
 def run_once(
@@ -109,18 +118,28 @@ def run_once(
         ),
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
+        pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
     )
-    event = handler.handle(
-        ModelRuntimeTick(
-            now=now,
-            tick_id=uuid.uuid4(),
-            sequence_number=1,
-            scheduled_at=now,
-            correlation_id=uuid.uuid4(),
-            scheduler_id="host:lab-rollout",
-            tick_interval_ms=1000,
-        )
+    tick = ModelRuntimeTick(
+        now=now,
+        tick_id=uuid.uuid4(),
+        sequence_number=1,
+        scheduled_at=now,
+        correlation_id=uuid.uuid4(),
+        scheduler_id="host:lab-rollout",
+        tick_interval_ms=1000,
     )
+    try:
+        with roll_lock(state_dir / ROLL_LOCK_FILE, 0):
+            event = handler.handle(tick)
+    except RollLockBusyError:
+        # A branch deploy is applying: this run rolls nothing and the next one reads the pin it leaves.
+        reading["outcome"] = "completed"
+        reading["detail"] = "no roll; a branch deploy holds the roll lock"
+        reading["exit_code"] = EXIT_COMPLETED
+        _write(state_dir, reading)
+        sys.stdout.write(json.dumps(reading) + "\n")
+        return EXIT_COMPLETED
     if event is None:
         code = EXIT_UNREADABLE
         reading["detail"] = "the rollout settings are not bound (no namespace key)"
