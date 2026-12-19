@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27652"
+title: "Six merged lab items from the open-work list each carry a live running reading, and each miss gets a test written first"
+summary: >-
+  The work ledger graph query and compute nodes declare the main runtime profile the point-query node declares, so the
+  ledger-query runtime can attach them. Their dev reading found neither node attached there.
+delivers: ["AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27652-graph-nodes-attach-on-ledger-lanes"
+    statement: >-
+      Each merged item that reads NOT_RUNNING gets a test written first; each lock change leaves the work contracts alone.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: for each NOT_RUNNING item a test written first is red at the merge base and green on the change -- falsifier: uv run pytest on the new test at the merge base passes"
+      - id: "AC3"
+        statement: "AC3: a change to uv.lock touches no work contract -- falsifier: uv run pytest on the lockfile check passes while a contract still pins the hash"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27652-graph-nodes-lane-scope"
+    description: >-
+      The graph query and graph compute contracts declare runtime_profiles [main], as node_work_ledger_query_effect does.
+      The test failed 1 of 2 at the merge base and passes on the change.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn27652_work_ledger_graph_runtime_lanes.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27652-lock-touches-no-contract"
+    description: >-
+      The work contract corpus loads with a changed uv.lock: the environment pin names environment.txt, not the lock.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27652-integration-proof-graph-lane-scope"
+    description: >-
+      The focused tests run on a lab host at the pushed head (hosted CI cannot reach the lab, so only the local Done gate
+      runs this check). It is bound to AC2 beside the hosted item above, and the Lab line of the pull request carries the reading.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27652 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn27652_work_ledger_graph_runtime_lanes.py tests/nodes/test_work_contract_pins_current.py -q --no-cov"
+        cwd: "."
