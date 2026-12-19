@@ -37,6 +37,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27751-alias-sender"
+    description: "Binds AC1 for units with no host_id: a unit's machine name resolves through the host table's aliases, so exactly one unit sends quiet-host. The test fails without the resolution."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_alarm_one_sender_one_episode.py -q -n 0 --no-cov -p no:cacheprovider -k machine_names"
+        cwd: "."
   - id: "dod-omn27751-handler-di-baseline"
     description: "Binds AC5: the alarm handler is shorter than the 1769 lines it had at the merge base and its handler DI ratchet count is at or below 23. The line test fails at the merge base."
     source: "manual"

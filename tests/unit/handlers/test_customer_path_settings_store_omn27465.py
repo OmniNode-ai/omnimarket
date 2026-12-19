@@ -117,9 +117,7 @@ def test_customer_path_reads_store_not_clone_for_the_step_order(
         "engine_programs": {"lab": None, "glm": "claude"},
     }
     store = _FakeStore({DELEGATION_STEP_ORDER_OVERLAY_ID: document})
-    loaded = load_delegation_step_order_overlay(
-        _root_with_file(tmp_path), store=store, files=False
-    )
+    loaded = load_delegation_step_order_overlay(_root_with_file(tmp_path), store=store)
     assert loaded is not None
     assert loaded.code_engine_order == ("glm",)
     assert no_root_opened == []
@@ -139,7 +137,7 @@ def test_customer_path_runs_without_overlays_clone(
         )
         is None
     )
-    assert load_delegation_step_order_overlay(env, store=empty, files=False) is None
+    assert load_delegation_step_order_overlay(env, store=empty) is None
     with pytest.raises(CallBudgetNotDeclaredError):
         require_call_budget_s("reasoning", env, store=empty, files=False)
     assert no_root_opened == []
@@ -161,7 +159,7 @@ def test_customer_path_runs_without_overlays_clone_and_without_a_store(
     )
     env = {"HOME": str(tmp_path), "OMNI_HOME": str(tmp_path / "no-registry")}
     assert read_call_budget_s("reasoning", env, files=False) is None
-    assert load_delegation_step_order_overlay(env, files=False) is None
+    assert load_delegation_step_order_overlay(env) is None
     assert no_root_opened == []
 
 

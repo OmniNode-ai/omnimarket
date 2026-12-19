@@ -11,9 +11,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -33,6 +36,10 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
 )
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# The seconds the subprocess limit runs past the command's own bus bound, so the command's typed refusal (not a kill) is what a slow read leaves.
+_SUBPROCESS_GRACE_SECONDS = 15
+_OPEN_CLAIM_LANE = re.compile(r"^OPEN-CLAIM lane=(\S+)")
+_CAUSE_CELL = re.compile(r"\| cause=([^|]+)")
 
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
 
@@ -122,6 +129,7 @@ class LaneBriefPreparer:
         ticket: str,
         environ: Mapping[str, str],
         run: Run = subprocess.run,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._directory = directory
         self._root = plugin_root
@@ -130,23 +138,38 @@ class LaneBriefPreparer:
         self._ticket = ticket
         self._environ = dict(environ)
         self._run = run
+        self._monotonic = monotonic
+        #: The monotonic moment the pass's remaining time ends for the brief being prepared; None: no bound.
+        self._ends_at: float | None = None
+        #: True once a command was refused or cut short by that end.
+        self._cut = False
 
     def _command(self, argv: list[str]) -> tuple[int, str, str]:
+        timeout = self._settings.command_timeout_seconds
+        clipped = False
+        if self._ends_at is not None:
+            left = self._ends_at - self._monotonic()
+            if left <= 0:
+                self._cut = True
+                return -2, "", "not run: the pass budget is spent"
+            if left < timeout:
+                timeout, clipped = left, True
         try:
             done = self._run(
                 argv,
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=self._settings.command_timeout_seconds,
+                timeout=timeout,
                 stdin=subprocess.DEVNULL,
                 env=self._environ,
             )
         except subprocess.TimeoutExpired:
+            self._cut = self._cut or clipped
             return (
                 -2,
                 "",
-                f"timed out after {self._settings.command_timeout_seconds:g} s",
+                f"timed out after {timeout:g} s",
             )
         except OSError as exc:
             return -1, "", f"did not start: {exc}"
@@ -190,7 +213,28 @@ class LaneBriefPreparer:
             settings.route_dims,
         ]
 
-    def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+    def prepare(
+        self, *, lane: str, name: str, text: str, budget_seconds: float | None = None
+    ) -> ModelBriefPrepared:
+        """Prepare one brief with no command running past ``budget_seconds`` (the pass's remaining time).
+
+        A brief the budget cut short is ``deferred``: the 2026-12-18 passes on two hosts spent the unit's whole
+        600 s on one brief's commands (each given 240 s, four to a lane) and were killed (exit 143), their started
+        lanes unrecorded (OMN-24239).
+        """
+        self._cut = False
+        self._ends_at = (
+            None if budget_seconds is None else self._monotonic() + budget_seconds
+        )
+        try:
+            prepared = self._prepare(lane=lane, name=name, text=text)
+        finally:
+            self._ends_at = None
+        if self._cut and not prepared.passed:
+            return prepared.model_copy(update={"deferred": True})
+        return prepared
+
+    def _prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
         settings = self._settings
         path = self._directory / name
         unwritten = ModelBriefPrepared(
@@ -309,10 +353,16 @@ def _blocker_text(terminals: list[dict[str, str]]) -> str:
 
 
 class LedgerQueryLiveLanes:
-    """Reads the lanes live for a cause from the rolling ledger over the bus (``onex ledger query``).
+    """Reads the lanes live for a cause from the rolling ledger over the bus (``onex ledger query --stdin``).
 
-    A lane covers a cause when a CLAIM row of the lookback window names the cause key and no TERMINAL row
-    of that lane follows. The host's own ledger file is not read: on a lab host it is a stale copy.
+    A lane covers a cause when an open CLAIM of the lookback window names the cause key in its ``cause=`` cell. The
+    open claims are one read on the query node's point lane (about a second on 2026-12-18), never one rows window read
+    per cause key: on that day those rows reads, up to nine to twelve seconds each when the node was quiet, stalled
+    behind each other and every host's pass ended UNREADABLE (``Work-ledger read refused (TimeoutError)``, exit 3,
+    OMN-24239). A cause no open claim names is then read for a lane that stopped (its CLAIM, then that lane's
+    TERMINAL), as before. Every request carries the deadline this caller stops waiting at, so the node drops a read
+    nobody awaits (the typed request the reader nodes send), and the command's own bus bound is the declared one, not
+    its 60 s default. The host's own ledger file is not read: on a lab host it is a stale copy.
     """
 
     def __init__(
@@ -323,29 +373,39 @@ class LedgerQueryLiveLanes:
         timeout_seconds: float,
         clock: Callable[[], datetime],
         run: Run = subprocess.run,
+        new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+        read_budget_seconds: float = 0,
     ) -> None:
+        self._budget = read_budget_seconds
         self._command = query_command
         self._lookback = timedelta(hours=lookback_hours)
         self._limit = row_limit
         self._timeout = timeout_seconds
         self._clock = clock
         self._run = run
+        self._new_id = new_id
 
-    def _rows(self, *flags: str) -> list[dict[str, str]]:
-        since = (self._clock() - self._lookback).astimezone(UTC).strftime(_STAMP)
-        argv = [
-            *self._command,
-            "--query",
-            "rows",
-            "--since",
-            since,
-            "--limit",
-            str(self._limit),
-            *flags,
-        ]
+    def _since(self) -> str:
+        return (self._clock() - self._lookback).astimezone(UTC).strftime(_STAMP)
+
+    def _ask(self, request: dict[str, object]) -> dict[str, Any]:
+        now = self._clock()
+        body = {
+            "correlation_id": self._new_id(),
+            **request,
+            "deadline": (now + timedelta(seconds=self._timeout))
+            .astimezone(UTC)
+            .strftime(_STAMP),
+        }
+        argv = [*self._command, "--timeout", f"{self._timeout:g}", "--stdin"]
         try:
             done = self._run(
-                argv, capture_output=True, text=True, timeout=self._timeout, check=False
+                argv,
+                input=json.dumps(body),
+                capture_output=True,
+                text=True,
+                timeout=self._timeout + _SUBPROCESS_GRACE_SECONDS,
+                check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LiveLanesUnreadableError(
@@ -368,10 +428,24 @@ class LedgerQueryLiveLanes:
             answer = json.loads(payload)
         except ValueError as exc:
             raise LiveLanesUnreadableError("ledger query answered no JSON") from exc
+        if not isinstance(answer, dict):
+            raise LiveLanesUnreadableError("ledger query answered no JSON object")
         if answer.get("error") or answer.get("refusal"):
             raise LiveLanesUnreadableError(
                 f"ledger query refused: {answer.get('error') or answer.get('refusal')}"
             )
+        return answer
+
+    def _rows(self, kind: str, **flags: str) -> list[dict[str, str]]:
+        answer = self._ask(
+            {
+                "query": "rows",
+                "since": self._since(),
+                "limit": self._limit,
+                "kinds": [kind],
+                **flags,
+            }
+        )
         return [
             {
                 "lane": str(row.get("row_lane") or ""),
@@ -381,28 +455,97 @@ class LedgerQueryLiveLanes:
             for row in answer.get("rows") or []
         ]
 
+    def _open_claims(self) -> list[str]:
+        """The open claims' lines (``OPEN-CLAIM lane=<lane> ... | cause=<key>``) of the lookback window, page by page."""
+        lines: list[str] = []
+        cursor: str | None = None
+        while True:
+            request: dict[str, object] = {
+                "query": "open-claims",
+                "claims_since": self._since(),
+            }
+            if cursor is not None:
+                request["cursor"] = cursor
+            answer = self._ask(request)
+            lines.extend(
+                line
+                for line in answer.get("lines") or ()
+                if isinstance(line, str) and line.startswith("OPEN-CLAIM ")
+            )
+            following = answer.get("next_cursor")
+            if not isinstance(following, str) or not following:
+                return lines
+            if following == cursor:
+                raise LiveLanesUnreadableError(
+                    "ledger query: the open claims cursor did not advance"
+                )
+            cursor = following
+
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
         causes: list[str] = []
         lanes: list[str] = []
         stopped: dict[str, str] = {}
+        began = self._clock()
+        try:
+            open_claims = self._open_claims()
+        except LiveLanesUnreadableError:
+            # The point read itself timed out or was refused (the top-of-hour slots of 2026-12-19): no cause is read,
+            # so the pass holds every cause back this tick and still ends exit 0, never dispatching blind (OMN-27916).
+            return ModelLiveLanes(
+                covered_causes=(),
+                covered_lanes=(),
+                stopped_blockers={},
+                unread_causes=tuple(cause_keys),
+            )
         for key in cause_keys:
-            for row in self._rows("--kind", "CLAIM", "--term", key):
-                if row["type"] != "CLAIM" or key not in row["text"] or not row["lane"]:
-                    continue
-                terminals = self._rows("--kind", "TERMINAL", "--lane", row["lane"])
-                if terminals:
-                    # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
-                    blocker = _blocker_text(terminals)
-                    if blocker:
-                        stopped[key] = blocker
-                    continue
-                causes.append(key)
-                lanes.append(row["lane"])
+            for line in open_claims:
+                lane = _OPEN_CLAIM_LANE.match(line)
+                cause = _CAUSE_CELL.search(line)
+                if lane and cause and key in cause.group(1):
+                    causes.append(key)
+                    lanes.append(lane.group(1))
+        unread: list[str] = []
+        for key in cause_keys:
+            if key in causes:
+                continue
+            # A cause read the pass has no time for, or one that already timed out, stays unread: the pass holds the
+            # cause back this tick and ends, instead of every later read timing out behind it (exit 3 / 143, OMN-27916).
+            if unread or self._out_of_time(began):
+                unread.append(key)
+                continue
+            try:
+                claims = self._rows("CLAIM", term=key)
+                for row in claims:
+                    if (
+                        row["type"] != "CLAIM"
+                        or key not in row["text"]
+                        or not row["lane"]
+                    ):
+                        continue
+                    terminals = self._rows("TERMINAL", lane=row["lane"])
+                    if terminals:
+                        # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
+                        blocker = _blocker_text(terminals)
+                        if blocker:
+                            stopped[key] = blocker
+                        continue
+                    causes.append(key)
+                    lanes.append(row["lane"])
+            except LiveLanesUnreadableError:
+                unread.append(key)
         return ModelLiveLanes(
             covered_causes=tuple(dict.fromkeys(causes)),
             covered_lanes=tuple(dict.fromkeys(lanes)),
             stopped_blockers=stopped,
+            unread_causes=tuple(unread),
         )
+
+    def _out_of_time(self, began: datetime) -> bool:
+        """True when the read budget (0 = none) has less than one read's bound left."""
+        if self._budget <= 0:
+            return False
+        spent = (self._clock() - began).total_seconds()
+        return spent + self._timeout > self._budget
 
 
 class CommandParkNotice:

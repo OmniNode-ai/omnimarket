@@ -90,12 +90,11 @@ def test_a_caller_with_no_store_argument_gets_the_declared_store_record(
     assert store.reads == [DELEGATION_STEP_ORDER_OVERLAY_ID]
 
 
-def test_a_caller_with_no_store_argument_keeps_its_file_when_the_store_holds_no_record(
+def test_a_caller_with_no_store_argument_answers_none_and_reads_no_file_when_the_store_holds_no_record(
     tmp_path: Path, store: _FakeStore
 ) -> None:
-    loaded = load_delegation_step_order_overlay(_env(tmp_path))
-    assert loaded is not None
-    assert loaded.code_engine_order == ("lab",)
+    # OMN-27465: the step order is on the customer path; the file under the declared root is no longer read.
+    assert load_delegation_step_order_overlay(_env(tmp_path)) is None
     assert store.reads == [DELEGATION_STEP_ORDER_OVERLAY_ID]
 
 
