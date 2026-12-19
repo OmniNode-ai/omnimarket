@@ -318,13 +318,8 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
     first_document: {}
     whole_document: true
-  - overlay_id: node_branch_deploy_command_effect
-    loader_asserted: false
-    key: deploy_command
-    path: deploy_command
-    document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
-    first_document: {}
-    whole_document: true
+  # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
+  # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
   # OMN-27327: the bus lane of the stability refresh serve tick. The overlay reader lays the store's serve.bus_lane over the
   # file's serve block on every start, so a value set here is the next run's lane with no file edit. The store holds this key
   # alone; the host's other facts stay in the overlay file. The row holds no secret: the lane's credentials are the host's.
