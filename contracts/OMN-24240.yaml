@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-24240
 title: Repair a lab copy of a repository that git wrongly treats as empty
 summary: The canonical clone dirty-converge tick clears core.bare on a clone that holds a working tree and converges it to its upstream tip. A true bare mirror (no .git directory inside), a clone a lane has claimed or a process is using, a clone refused for less than the declared age, and a clone under an image build lock are left alone with the reason named. The same clone sat at core.bare=true on a lab host for nearly six days, 271 commits behind, refused every three minutes and never repaired.
+delivers:
+- AC1
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -52,6 +55,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/clone_dirty_converge -q --no-cov -k "whole_window or bare_skipped or zero_open_lanes"
+    cwd: .
+- id: dod-omn24240-claims-read-timeout
+  description: The open-CLAIM read's timeout comes from the node contract (timeouts.claims_read_seconds, at least 240 s) and reaches the ledger rows reader; a reader that fails still blocks the clone. The first two cases fail on the base revision.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/clone_dirty_converge -q --no-cov -k "claims_read_timeout"
     cwd: .
 - id: dod-omn24240-integration-proof
   description: Run this pull request's own tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.

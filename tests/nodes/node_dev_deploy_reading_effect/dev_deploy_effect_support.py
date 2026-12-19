@@ -88,8 +88,9 @@ def document(**changes: Any) -> dict[str, Any]:
         },
         "source_rule": "lab_pass_receipt",
         "deploy_agent": {
-            "health_url": "http://agent.test/health",
-            "queue_url": "http://agent.test/queue",
+            "kubectl_command": ["readonly-kubectl"],
+            "namespace": "test-ns",
+            "deployment": "omninode-runtime",
             "timeout_seconds": 5,
             "idle_grace_seconds": 7200,
             "provenance_section": "build_context",

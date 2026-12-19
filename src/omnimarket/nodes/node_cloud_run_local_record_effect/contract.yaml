@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_cloud_run_local_record_effect
+contract_name: node_cloud_run_local_record_effect
+node_name: node_cloud_run_local_record_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+lifecycle: experimental
+runtime_profiles: []
+description: >
+  Adds a run the cloud gateway answered to the local onex dashboard's Runs page (OMN-26622 AC2).
+  onex cloud delegate and onex cloud receipt call it with the receipt they have verified. It writes one
+  delegation-completed row into the local SQLite store through the delegation projection writer, under
+  this install's tenant and the receipt's run id, with the receipt's prompt and completion tokens and
+  its billed cost (an unknown cost stays unknown, a measured zero stays zero). A run already stored, a
+  receipt with no token split, and a split that does not add up to the total write nothing; a store
+  that cannot be written is said in one line and never fails the command.
+
+handler:
+  module: omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record
+  class: HandlerCloudRunLocalRecord
+  input_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordRequest
+  output_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordResult
+
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record:HandlerCloudRunLocalRecord
+  handlers:
+    - operation: record_cloud_run
+      input_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordRequest
+      output_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordResult
+      handler:
+        name: HandlerCloudRunLocalRecord
+        module: omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record
+
+input_model:
+  name: ModelCloudRunRecordRequest
+  module: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record
+  description: The receipt the gateway served, already verified against the submission, with the task type and endpoint of the command that fetched it.
+output_model:
+  name: ModelCloudRunRecordResult
+  module: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record
+  description: Whether a row was written (False when the run was already stored or could not be written).
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: Direct Python call from onex cloud delegate and onex cloud receipt (src/omnimarket/cli/cli_cloud.py), in the customer's own process.
+  callers:
+    - path: src/omnimarket/cli/cli_cloud.py
+  on_demand:
+    command: onex cloud delegate / onex cloud receipt, which call this after a run, in process.
+    owner: OmniNode Platform Team
+
+dependency_ownership:
+  - projection
+protocol_dependencies:
+  - name: projection
+    protocol: omnimarket.nodes.node_cloud_run_local_record_effect.protocols.protocol_cloud_run_projection:ProtocolCloudRunProjection
+    bind_as: projection
+    required: true
+    implementations:
+      - handler:
+          name: LazyCloudRunProjection
+          module: omnimarket.nodes.node_cloud_run_local_record_effect.container.lazy_cloud_run_projection
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  side_effects: [sqlite-write]
+  timeout_ms: 30000
+  runtime_profiles: []
+metadata:
+  ticket: OMN-26622
+  transport_type: local

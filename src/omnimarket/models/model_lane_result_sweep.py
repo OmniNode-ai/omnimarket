@@ -162,6 +162,10 @@ class ModelLaneResultSweepResult(BaseModel):
     would_close: tuple[str, ...] = ()
     #: Lanes whose closing TERMINAL this run appended.
     closed: tuple[str, ...] = ()
+    #: Lanes whose CLAIM this run closed for silence (OMN-27818).
+    silence_closed: tuple[str, ...] = ()
+    #: Silent CLAIMs with no TERMINAL still open after this run (the ones the cap left, or all, read-only).
+    silence_remaining: int = 0
     failure: str = ""
 
 

@@ -53,10 +53,6 @@ provider_ids:
   reflection: reflection
   anthropic: anthropic
   glm: zai
-  # On the shipped list under its own id already; named here because /config
-  # offers it (OMN-26688). The TUI reads no models.dev; its model details come
-  # from Hopscotch's own list answer.
-  hopscotch: hopscotch
   # OpenCode (pay as you go), offered by /config from its own docs (OMN-26688).
   opencode: opencode
   # OpenCode Go (subscription), offered by /config from its own docs (OMN-26688).

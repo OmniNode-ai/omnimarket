@@ -331,6 +331,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
         "added": 4,
         "stored": 4,
         "refused": [],
+        "stored_names": ["q-a", "q-b", "q-c", "q-d"],
+        "refused_names": [],
     }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
@@ -1430,3 +1432,30 @@ def test_a_slot_is_kept_the_moment_it_is_read_not_when_the_whole_lookback_is(
     )
     order = log.read_text().split("\n")
     assert order.index("put 20") < order.index("read 23")
+
+
+def test_site_overlap_is_cited() -> None:
+    output = (
+        "REFUSED open pull request omnibase_core#2587 "
+        "(fix (a (b)) thing) already changes this brief's declared site src/x.py "
+        "and the brief names it in no cell: add continues-pr=... or cites-pr=..."
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncites-pr=omnibase_core#2587"
+    again = judge(verdict.brief, verdict.pr, 3, output, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+
+
+def test_site_and_ticket_continues() -> None:
+    output = (
+        "REFUSED open pull request omnimarket#8 (draft) already changes this brief's "
+        "declared site src/x.py and the brief names it in no cell: add continues-pr=... "
+        "or cites-pr=... "
+        "REFUSED open pull request omnimarket#8 (draft) already covers this change by ticket OMN-1"
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
+    assert "cites-pr=omnimarket#8" not in verdict.brief
+    assert verdict.pr == "omnimarket#8"

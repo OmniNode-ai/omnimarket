@@ -48,12 +48,14 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn27822-answered-not-reopened"
     description: >-
-      Runs the tick test that an answered row older than 48 hours is not opened again; it passes before and after.
+      Runs the answered-row test together with the 60 hour test, so the item fails at the merge base through the 60
+      hour test while the answered-row test alone passes before and after: an answered row older than 48 hours is
+      not opened again once the window reaches it.
     source: "manual"
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly -k answered_row_older_than_48_hours_is_not_reopened"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly -k \"answered_row_older_than_48_hours_is_not_reopened or terminal_row_60_hours_old_opens_its_pr\""
         cwd: "."
   - id: "dod-omn27822-integration-proof"
     description: >-

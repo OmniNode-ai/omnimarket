@@ -12,8 +12,10 @@ is deferred fires and names the newest deferral; a merge in the hour is the know
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -69,9 +71,9 @@ def _options(tmp_path: Path) -> ModelSilentFailureAlarmOptions:
 
 def _decisions(
     options: ModelSilentFailureAlarmOptions,
-    rows: list[tuple[int, str, str]] | list[tuple[int, str, str, str]],
+    rows: Sequence[tuple[Any, ...]],
 ) -> None:
-    """(minutes before now, outcome, detail[, subject]) as kind=merge rows of the controller's decisions.jsonl."""
+    """(minutes before now, outcome, detail[, subject[, extra row fields]]) as kind=merge rows of the controller's decisions.jsonl."""
     body = "".join(
         json.dumps(
             {
@@ -80,6 +82,7 @@ def _decisions(
                 "subject": row[3] if len(row) > 3 else "omnimarket#1",
                 "outcome": row[1],
                 "detail": row[2],
+                **(row[4] if len(row) > 4 else {}),
             }
         )
         + "\n"
@@ -246,3 +249,67 @@ def test_controller_merges_alarm_criteria_check_not_run_incident_shape_alarms(
     assert "3 PRs held on controller-route gates" in row
     assert "criteria check not run x3" in row
     assert "needs-proof" not in row
+
+
+def test_controller_merges_distinct_subjects(tmp_path: Path) -> None:
+    """12 deferred rows over 3 PRs are 3 held PRs, not 12 decisions."""
+    options = _options(tmp_path)
+    rows = [
+        (tick * 2 + 1, "deferred", "criteria check not run: rc=3", f"omnimarket#{n}")
+        for n in (1, 2, 3)
+        for tick in range(4)
+    ]
+    assert len(rows) == 12
+    _decisions(options, rows)
+    result = _tick(options)
+    (row,) = [r for r in result.rows if "class=controller-merges" in r]
+    assert "with 3 PRs held on controller-route gates" in row
+
+
+def test_controller_merges_own_gate_not_counted(tmp_path: Path) -> None:
+    """A PR whose newest row is a hold on its own gate (needs_proof or pipeline true) is not a deferral."""
+    options = _options(tmp_path)
+    _decisions(
+        options,
+        [
+            (20, "deferred", "criteria check not run: rc=3", "omnimarket#1"),
+            (5, "deferred", "held", "omnimarket#1", {"needs_proof": True}),
+            (10, "deferred", "held", "omnimarket#2", {"pipeline": True}),
+        ],
+    )
+    assert "controller-merges" not in _tick(options).alarms
+    # Positive control: the same subject whose newest row is a controller-route hold is counted.
+    _decisions(
+        options,
+        [
+            (20, "deferred", "held", "omnimarket#1", {"needs_proof": True}),
+            (5, "deferred", "criteria check not run: rc=3", "omnimarket#1"),
+        ],
+    )
+    result = _tick(options)
+    assert "controller-merges" in result.alarms, result.summary
+    (row,) = [r for r in result.rows if "class=controller-merges" in r]
+    assert "with 1 PRs held on controller-route gates" in row
+
+
+def test_controller_merges_distinct_merged(tmp_path: Path) -> None:
+    """Merged counts distinct PRs, and a PR merged and deferred in one window counts merged only."""
+    options = _options(tmp_path)
+    _decisions(
+        options,
+        [
+            (30, "merged", "", "omnimarket#1"),
+            (25, "merged", "", "omnimarket#1"),
+            (20, "deferred", "criteria check not run: rc=3", "omnimarket#1"),
+            (10, "merged", "", "omnimarket#2"),
+            (5, "deferred", "criteria check not run: rc=3", "omnimarket#3"),
+        ],
+    )
+    merged, enqueued, held, _, _ = HandlerSilentFailureAlarm._read_controller_decisions(
+        options.controller_state_dir / "decisions.jsonl",
+        HOST_NOW,
+        options.controller_merge_window,
+    )
+    assert (merged, enqueued) == (2, 0)
+    assert held == 1  # omnimarket#3 only; omnimarket#1 was merged
+    assert "controller_merged=2 " in _tick(options).summary
