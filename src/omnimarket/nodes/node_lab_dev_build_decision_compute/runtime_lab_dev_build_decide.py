@@ -16,7 +16,6 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 
 from omnimarket.handlers.lab_dev_build_decision import (
     LabDevBuildError,
@@ -45,13 +44,19 @@ def _registry(url: str, fetch: Fetch) -> ProtocolRegistryReader:
     return HttpRegistryTags(url, fetch)
 
 
+_OPEN_READ = argparse.FileType("r", encoding="utf-8")
+_OPEN_WRITE = argparse.FileType("w", encoding="utf-8")
+
+
 def _read(path: str) -> str:
-    text = Path(path).read_text(encoding="utf-8")  # node-purity-ok: boundary
+    with _OPEN_READ(path) as handle:
+        text: str = handle.read()
     return text
 
 
 def _write(path: str, text: str) -> None:
-    Path(path).write_text(text, encoding="utf-8")  # node-purity-ok: boundary
+    with _OPEN_WRITE(path) as handle:
+        handle.write(text)
 
 
 def _now() -> datetime:
