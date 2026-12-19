@@ -40,6 +40,11 @@ requirements:
   acceptance:
   - id: AC29
     statement: 'AC29 (G5): the cloud terminal publishes one llm-call-completed usage call per attempt that reached a provider, on its own model with its own cost (summing to the run cost), tokens on the final call only, the run tier, keyed by the correlation id (or <id>:<n>); an unpriced call is unknown, not a measured 0 -- falsifier: tests/unit/delegation/test_omn27474_cloud_usage_by_model.py, red at the merge base.'
+- id: req-omn27474-r6-cloud-key-last-used
+  statement: 'Spec r6 G7: a cloud run on a customer key moves that key''s last-used time, as a local run does.'
+  acceptance:
+  - id: AC30
+    statement: 'AC30: the credentials writer reads the canonical delegation-completed and delegation-failed terminals a cloud run publishes and moves every customer key its attempts name, forward only and scoped to its tenant -- falsifier: tests/test_omn27474_cloud_key_last_used.py (K1-K5 fail before the fix) and tests/test_omn27474_cloud_key_last_used_postgres.py (last_used_at stays empty before the fix).'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -129,4 +134,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/delegation/test_omn27474_cloud_usage_by_model.py
+    cwd: .
+- id: dod-omn27474-r6-ac30-cloud-key-last-used
+  description: 'AC30: a cloud run''s canonical terminal moves its customer key''s last-used time, on mocks and on real Postgres.'
+  source: manual
+  binds_ac:
+  - AC30
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn27474_cloud_key_last_used.py tests/test_omn27474_cloud_key_last_used_postgres.py
     cwd: .
