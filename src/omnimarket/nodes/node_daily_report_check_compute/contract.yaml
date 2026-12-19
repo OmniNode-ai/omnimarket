@@ -59,6 +59,9 @@ metadata:
   transport_type: kafka
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.daily-report-check-requested.v1
+  # The sender is the daily report tick: after it writes today's report it publishes this command (OMN-27843).
+  callers:
+    - path: src/omnimarket/nodes/node_daily_report_tick_effect/runtime_daily_report_tick.py
 externally_consumed_topics:
 - onex.evt.omnimarket.daily-report-checked.v1
 

@@ -167,8 +167,8 @@ class ImageTagReader:
 class WorkloadReader:
     """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
 
-    Finished Jobs are history, not what runs, so they are not read. An image of any other repository is not
-    returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
+    Finished Jobs are history, not what runs, so they are not read, and a Deployment scaled to zero runs nothing, so its
+    pin is not read either (OMN-27834). An image of any other repository is not returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
     read as up to date.
     """
 
@@ -196,6 +196,8 @@ class WorkloadReader:
         images: list[ModelWorkloadImage] = []
         for item in json.loads(out).get("items", []):
             spec = item.get("spec", {})
+            if item.get("kind") == "Deployment" and spec.get("replicas", 1) == 0:
+                continue
             template = spec.get("template") or spec.get("jobTemplate", {}).get(
                 "spec", {}
             ).get("template", {})
@@ -273,6 +275,28 @@ class DeclaredApplier:
         self._run(before)
 
 
+class FileRollHold:
+    """The held roll as one JSON file; a missing, unreadable or malformed file holds nothing."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelRoll | None:
+        try:
+            return ModelRoll.model_validate_json(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def write(self, roll: ModelRoll | None) -> None:
+        if roll is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(roll.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
 class DeclaredCheck:
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
@@ -297,6 +321,7 @@ __all__: list[str] = [
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "FileRollHold",
     "ImageTagReader",
     "LabRolloutCommandError",
     "LabRolloutConfigError",

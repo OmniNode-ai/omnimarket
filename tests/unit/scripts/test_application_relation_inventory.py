@@ -748,7 +748,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-24286's experiment_arm_results, declared and created by node_projection_experiment_result = 149.
     # +3 for OMN-23776's hand-edit alarm tables, declared and created in the same PR = 152.
     # +1 for OMN-26444's savings_priced_models, created by node_projection_savings migration 102 and declared by node_projection_metering_summary in the same PR = 153.
-    assert census["source_created_tables"] == 153
+    # +1 for OMN-26677's agent_messages, declared and created by node_projection_agent_message = 154.
+    assert census["source_created_tables"] == 154
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
     # declarations (savings_injection_signals, savings_validator_catch_signals)

@@ -1774,7 +1774,6 @@ src/omnimarket/nodes/node_push_validation_effect/protocols/git_push_validation_s
 src/omnimarket/nodes/node_push_validation_effect/protocols/protocol_push_validation_client.py 1
 src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_compute.py 1
 src/omnimarket/nodes/node_question_guard_compute/handlers/handler_question_guard.py 2
-src/omnimarket/nodes/node_queue_backfill_effect/__main__.py 1
 src/omnimarket/nodes/node_queue_backfill_effect/handlers/handler_queue_backfill_append.py 2
 src/omnimarket/nodes/node_read_only_principal_effect/handlers/handler_read_only_command_gate.py 1
 src/omnimarket/nodes/node_read_only_principal_effect/handlers/handler_read_only_principal_key_install.py 3
@@ -1877,7 +1876,6 @@ src/omnimarket/nodes/node_running_read_due_compute/runtime_running_read_due.py 2
 src/omnimarket/nodes/node_runtime_boot_set_compute/node.py 1
 src/omnimarket/nodes/node_runtime_bus_forward_effect/adapter_core_forwarder.py 1
 src/omnimarket/nodes/node_runtime_bus_forward_effect/handlers/handler_runtime_bus_forward.py 1
-src/omnimarket/nodes/node_runtime_bus_forward_effect/models/model_workspace_roots.py 2
 src/omnimarket/nodes/node_runtime_bus_forward_effect/publishers/publisher_kafka.py 1
 src/omnimarket/nodes/node_runtime_closeout_orchestrator/handlers/handler_runtime_closeout_orchestrator.py 1
 src/omnimarket/nodes/node_runtime_coverage_effect/handlers/broker_reader.py 1

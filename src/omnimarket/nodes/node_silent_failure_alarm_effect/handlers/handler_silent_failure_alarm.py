@@ -1643,19 +1643,16 @@ class HandlerSilentFailureAlarm:
     def _read_controller_decisions(
         path: Path, now: datetime, window_minutes: int
     ) -> tuple[int, int, int, str, str]:
-        """(merged, enqueued, distinct PRs held on controller-route gates, newest such deferral's detail,
-        gate mix) of the controller's own kind=merge rows in the window before ``now``.
+        """(merged, enqueued, distinct PRs held on controller-route gates, newest deferral detail, gate mix).
 
-        A queue repo's merge is outcome=enqueued, so it counts as acted beside merged. A deferral on a
-        PR-route gate (CRITERIA_DRIFT, needs-proof) is the controller rightly holding a PR that has to
-        change and is not counted. decisions.jsonl that cannot be read raises
-        ``ControllerDecisionsUnreadableError``, never a count of zero. An absent
-        file is a controller that has decided nothing here: no deferral, so no alarm (a controller
-        that stopped is the tick-liveness alarm's finding)."""
+        Counts the controller's own kind=merge rows in the window before ``now``, one per subject. A queue
+        repo's merge is outcome=enqueued, acted beside merged. A PR whose newest deferral is on its own
+        gate (CRITERIA_DRIFT, needs-proof) is rightly held and not counted. Unreadable decisions.jsonl
+        raises ``ControllerDecisionsUnreadableError``; an absent file is a controller that has decided
+        nothing here: no deferral, so no alarm (a stopped controller is the tick-liveness alarm's finding)."""
         since = now - timedelta(minutes=window_minutes)
-        merged = enqueued = 0
-        held: dict[str, str] = {}
-        newest: tuple[datetime, str] | None = None
+        merged, enqueued = set[str](), set[str]()
+        newest_by: dict[str, tuple[datetime, str, bool]] = {}  # when, detail, own gate
         try:
             with path.open(encoding="utf-8") as lines:
                 for line in lines:
@@ -1668,33 +1665,38 @@ class HandlerSilentFailureAlarm:
                     at = _parse_stamp(str(row.get("ts") or ""))
                     if at is None or not since < at <= now:
                         continue
-                    outcome = row.get("outcome")
-                    if outcome == "merged":
-                        merged += 1
-                    elif outcome == "enqueued":
-                        enqueued += 1
-                    elif outcome == "deferred":
+                    who = str(row.get("subject") or "unknown")
+                    if row.get("outcome") == "merged":
+                        merged.add(who)
+                    elif row.get("outcome") == "enqueued":
+                        enqueued.add(who)
+                    elif row.get("outcome") == "deferred":
                         detail = one_line(row.get("detail") or "", "no detail recorded")
-                        lowered = detail.lower()
-                        if any(m in lowered for m in _PR_ROUTE_GATES):
-                            continue
-                        held[str(row.get("subject") or "unknown")] = (
-                            detail.split(":", 1)[0].strip()[:60] or "no detail recorded"
+                        own = (
+                            row.get("needs_proof") is True
+                            or row.get("pipeline") is True
                         )
-                        if newest is None or at >= newest[0]:
-                            newest = (at, detail[:300])
+                        own = own or any(m in detail.lower() for m in _PR_ROUTE_GATES)
+                        if at >= newest_by.get(who, (at,))[0]:
+                            newest_by[who] = (at, detail, own)
         except FileNotFoundError:
             return 0, 0, 0, "", ""
         except OSError as exc:
             raise ControllerDecisionsUnreadableError(
                 f"{path} could not be read: {one_line(exc, 'read failed')}"
             ) from exc
-        mix = Counter(held.values()).most_common()
+        acted = merged | enqueued
+        held = {k: v for k, v in newest_by.items() if k not in acted and not v[2]}
+        newest = max(held.values(), key=lambda v: v[0], default=None)
+        mix = Counter(
+            v[1].split(":", 1)[0].strip()[:60] or "no detail recorded"
+            for v in held.values()
+        ).most_common()
         return (
-            merged,
-            enqueued,
+            len(merged),
+            len(enqueued - merged),
             len(held),
-            newest[1] if newest else "",
+            newest[1][:300] if newest else "",
             ", ".join(f"{gate} x{n}" for gate, n in mix),
         )
 

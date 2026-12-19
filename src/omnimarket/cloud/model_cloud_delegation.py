@@ -29,6 +29,10 @@ from typing import Self
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_cloud_quality_rule_evaluation import (
+    ModelCloudQualityRuleEvaluation,
+)
+
 __all__ = [
     "ModelCloudDelegationAck",
     "ModelCloudDelegationReceipt",
@@ -37,31 +41,6 @@ __all__ = [
 ]
 
 _RESPONSE_CONFIG = ConfigDict(frozen=True, extra="ignore", from_attributes=True)
-
-
-class ModelCloudQualityRuleEvaluation(BaseModel):
-    """One quality rule's verdict, as the gateway renders it (OMN-18295).
-
-    Each declared check's own result, the threshold it applied, and whether it
-    was entitled to veto. Carried for PASSING rules too: a record that exists
-    only on failure cannot tell a rule that passed from one that never ran.
-
-    ``enforcement`` is a plain ``str`` rather than an enum for the same reason
-    ``credential_source`` is on the receipt below -- this is a client read
-    model on a customer laptop upgraded on the customer schedule, and a closed
-    enum would turn the next value the server learns to emit into a parse
-    failure on every installed copy at once. Callers compare against
-    ``"blocking"`` and ``"scored"`` and treat anything else as unrecognised.
-    """
-
-    model_config = _RESPONSE_CONFIG
-
-    rule: str
-    enforcement: str
-    passed: bool
-    threshold: int | None = None
-    threshold_unit: str | None = None
-    detail: str | None = None
 
 
 class ModelCloudDelegationAck(BaseModel):
@@ -155,6 +134,12 @@ class ModelCloudDelegationReceipt(BaseModel):
         default=None, validation_alias=AliasChoices("route_provider", "provider")
     )
     result_content: str | None
+    # OMN-27553: the usage split and the billed cost, as new fields only. Defaulted so
+    # a receipt from a gateway that predates them still parses; ``cost_usd`` is None
+    # when the gateway had no price for the serving tier, never 0.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
     # OMN-18196 / OMN-18079: the provenance of the call that answered.
     #
     # ``credential_source`` is the one fact that distinguishes a run on the

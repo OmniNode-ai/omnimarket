@@ -203,78 +203,42 @@ def apply_decision(pyproject: Path, decision: BumpDecision) -> bool:
 CHANGELOG_PATH = "CHANGELOG.md"
 
 
-def _squash_added_changelog(root: Path, tag: str, changelog: Path) -> bool:
-    """Whether the tag's tree has no CHANGELOG.md and the file opens on the tag's heading.
-
-    The release PR's squash on dev adds the file after the tag commit, so the tag's
-    own commit never lists it as added (OMN-26733). A tag that already carried the
-    file, an unreadable tag, or a file under another heading answers ``False``.
-    """
-    base = ["git", "-C", str(root)]
-    known = subprocess.run(
-        [*base, "rev-parse", "--verify", "-q", f"{tag}^{{commit}}"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    carried = subprocess.run(
-        [*base, "cat-file", "-e", f"{tag}^{{commit}}:{CHANGELOG_PATH}"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    if known.returncode != 0 or carried.returncode == 0:
-        return False
-    first = changelog.read_text(encoding="utf-8").splitlines()[:1]
-    return bool(first) and first[0].startswith(f"## {tag}")
+def _tree_lists_changelog(root: Path, rev: str) -> bool | None:
+    """Whether ``rev``'s tree lists ``CHANGELOG.md``; ``None`` when ``rev`` is unreadable."""
+    git = ["git", "-C", str(root), "ls-tree", rev, "--", CHANGELOG_PATH]
+    listing = subprocess.run(git, capture_output=True, text=True, timeout=60)
+    return bool(listing.stdout.strip()) if listing.returncode == 0 else None
 
 
 def remove_cut_changelog(root: Path, released: str, apply: bool) -> bool:
-    """Whether ``CHANGELOG.md`` is on the tree and the released tag's commit added it.
+    """Whether ``CHANGELOG.md`` is on the tree and the release added it.
 
-    ``apply`` deletes it then. An unreadable tag, parent or repository answers
-    ``False``: an unreadable cut never removes a file.
+    The release added it when the tag's commit did, or when the tag's tree lacks
+    it and the file opens on the tag's heading: the release PR's squash on dev
+    adds it after the tag commit (OMN-26733). ``apply`` deletes it then. An
+    unreadable tag or parent answers ``False``: an unreadable cut never removes a file.
     """
     changelog = root / CHANGELOG_PATH
     tag = f"v{released}"
-    args = ["diff", "--name-only", "--diff-filter=A", "--no-renames"]
-    args += [f"{tag}^1", f"{tag}^{{commit}}", "--", CHANGELOG_PATH]
-    git = ["git", "-C", str(root), *args]
-    listing = subprocess.run(git, capture_output=True, text=True, timeout=60)
-    if not changelog.is_file():
+    at_tag = _tree_lists_changelog(root, f"{tag}^{{commit}}")
+    if not changelog.is_file() or at_tag is None:
         return False
-    if listing.stdout.strip() != CHANGELOG_PATH and not _squash_added_changelog(
-        root, tag, changelog
-    ):
-        return False
-    if apply:
+    if at_tag:
+        added = _tree_lists_changelog(root, f"{tag}^1") is False
+    else:
+        added = changelog.read_text(encoding="utf-8").startswith(f"## {tag}")
+    if added and apply:
         changelog.unlink()
-    return True
+    return added
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=(
-            "Decide (and optionally apply) the post-release dev version bump "
-            "that disarms the OMN-13412 release-identity gate."
-        )
+        description="Decide (and optionally apply) the post-release dev version bump."
     )
-    parser.add_argument(
-        "--released",
-        required=True,
-        help="the version just published, e.g. v0.4.19 or 0.4.19",
-    )
-    parser.add_argument(
-        "--pyproject",
-        type=Path,
-        default=_DEFAULT_PYPROJECT,
-        help="path to the pyproject.toml carrying [project].version",
-    )
-    parser.add_argument(
-        "--apply",
-        action="store_true",
-        help="rewrite [project].version when the decision is `bump`",
-    )
+    parser.add_argument("--released", required=True, help="e.g. v0.4.19 or 0.4.19")
+    parser.add_argument("--pyproject", type=Path, default=_DEFAULT_PYPROJECT)
+    parser.add_argument("--apply", action="store_true", help="write a `bump`")
     return parser
 
 
