@@ -49,12 +49,19 @@ pytestmark = pytest.mark.unit
 T0 = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 QUEUE = (
     "# a comment line is not a lane\n"
-    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\tsonnet\n"
-    "q-b\tOMN-1\tomnimarket\tlab\t-\tsame ticket, later\t\n"
-    "q-c\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue c after omnimarket#9\tsonnet\n"
+    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+    "q-b\tOMN-1\tomnimarket\tlab\t-\tsame ticket, later\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\t\n"
+    "q-c\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue c after omnimarket#9\\nticket-criteria: OMN-2\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
     "\n"
-    "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\tsonnet\n"
+    "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\\nticket-criteria: OMN-3\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
 )
+
+
+def _fit(ticket: int) -> str:
+    """The lines a code brief carries to pass the criteria-fit rule: its ticket quote and the label it proves."""
+    return f"\\nticket-criteria: OMN-{ticket}\\n> AC1: c -- falsifier: f\\nproves: AC1"
+
+
 #: The queue as ``queue-load`` takes it: every brief states when its state was read.
 LOADABLE = "".join(
     "\t".join([*c[:5], c[5] + "\\nRead at: 2026-12-14T19:00:00Z", *c[6:]]) + "\n"
@@ -276,7 +283,12 @@ def test_a_passing_refusal_waits_and_a_line_out_of_attempts_is_refused() -> None
 
 def test_the_brief_continues_its_own_pull_request_and_cites_the_others() -> None:
     line = lane_queue.parse_line(QUEUE.splitlines()[3])
-    assert lane_queue.task_text(line).splitlines()[1:] == [
+    cited = [
+        text
+        for text in lane_queue.task_text(line).splitlines()[1:]
+        if text.startswith(("continues-pr=", "cites-pr="))
+    ]
+    assert cited == [
         "continues-pr=omnibase_core#7",
         "cites-pr=omnimarket#9",
     ]
@@ -286,7 +298,9 @@ def test_a_load_names_a_bad_line_and_two_lines_of_one_name() -> None:
     with pytest.raises(lane_queue.LaneQueueError, match="columns"):
         lane_queue.read_lines("q-x\tOMN-1\tomnimarket")
     with pytest.raises(lane_queue.LaneQueueError, match="two different lines"):
-        lane_queue.read_lines(QUEUE + "q-a\tOMN-9\tomnimarket\tlab\t-\tother\t\n")
+        lane_queue.read_lines(
+            QUEUE + "q-a\tOMN-9\tomnimarket\tlab\t-\tother\\nkind: analysis\t\n"
+        )
 
 
 def test_a_stored_line_reads_back_as_the_line_that_was_loaded() -> None:
@@ -655,7 +669,7 @@ def _wide_lab(extra: int) -> _Lab:
     lab.queue.enqueue_documents(
         lane_queue.read_lines(
             "".join(
-                f"q-x{i}\tOMN-{100 + i}\tomnimarket\tlab\t-\tfix {i}\tsonnet\n"
+                f"q-x{i}\tOMN-{100 + i}\tomnimarket\tlab\t-\tfix {i}{_fit(100 + i)}\tsonnet\n"
                 for i in range(extra)
             )
         )
@@ -1324,7 +1338,8 @@ def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
         store=store, now=lambda: T0, lease_ttl_seconds=600
     )
     lines = "".join(
-        f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}\tsonnet\n" for n in range(40)
+        f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}{_fit(n)}\tsonnet\n"
+        for n in range(40)
     )
     queue.enqueue_documents(lane_queue.read_lines(lines))
     store.loads.clear()
@@ -1379,7 +1394,7 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
     queue.enqueue_documents(
         {
             "q-old": f"q-old\tOMN-1\tomnimarket\tlab\t-\t{ledger_brief}\tsonnet\n",
-            "q-ok": "q-ok\tOMN-2\tomnimarket\tlab\t-\tfix b\tsonnet\n",
+            "q-ok": "q-ok\tOMN-2\tomnimarket\tlab\t-\tfix b\\nkind: analysis\tsonnet\n",
         }
     )
     assert queue.lease("q-old", "run-0")
