@@ -12513,6 +12513,7 @@
       ],
       "indexes": [
         "idx_work_ledger_rows_event_id",
+        "idx_work_ledger_rows_lane_ts",
         "idx_work_ledger_rows_legacy_ordinal",
         "idx_work_ledger_rows_seq",
         "idx_work_ledger_rows_ts",
@@ -12649,7 +12650,9 @@
         "SELECT, INSERT, UPDATE TO omninode_runtime"
       ],
       "indexes": [
-        "idx_work_ledger_state_open"
+        "idx_work_ledger_state_open",
+        "idx_work_ledger_state_open_inbox_ts",
+        "idx_work_ledger_state_open_lane"
       ],
       "internal_tenant_column_transform": {
         "key_fk_index_partition_dependencies": [],
