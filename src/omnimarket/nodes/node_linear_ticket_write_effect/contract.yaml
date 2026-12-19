@@ -87,6 +87,10 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.linear-ticket-write-completed.v1
     failure: onex.evt.omnimarket.linear-ticket-write-failed.v1
+  external_trigger: A lane or the fill tick runs one ticket operation, a read_batch included, through the onex ticket command over the bus.
+  on_demand:
+    command: uv run python -m omnimarket.handlers.ticket.ticket_cli read-batch --help
+    owner: OmniNode Platform Team
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
