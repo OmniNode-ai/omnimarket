@@ -83,6 +83,8 @@ REQUEST_KEYS: Final = frozenset(
         "title",
         "description",
         "ticket_id",
+        "ticket_ids",
+        "read_timeout_s",
         "body",
         "state",
         "repo",

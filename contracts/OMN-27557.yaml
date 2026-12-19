@@ -41,7 +41,7 @@ dod_evidence:
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_boundary_failure_ack_omn27557.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_boundary_failure_ack_omn27557.py -q --no-cov -p no:randomly --tb=short"
         cwd: "."
   - id: "dod-omn27557-projection-lag-alarm"
     description: >-
@@ -51,7 +51,7 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_projection_lag_alarm_omn27557.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/test_projection_lag_alarm_omn27557.py -q --no-cov -p no:randomly --tb=short"
         cwd: "."
   - id: "dod-omn27557-integration-proof"
     description: >-
@@ -62,5 +62,19 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27557 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_projection_delegation tests/test_projection_lag_alarm_omn27557.py -q --no-cov -p no:randomly"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27557 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_projection_delegation tests/test_projection_lag_alarm_omn27557.py -q --no-cov -p no:randomly --tb=short"
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn27557-boundary-failure-ack:
+      - label: AC1
+        criterion_hash: e6167da8b4d80c599fa43026293f386924e36422860c8ef80927d14d0db0d7c1
+        proposed_by: lane=dod-closeout-bind-2026-12-18T0914Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-18T0914Z-c2
+        accepted_at: '2026-12-18T09:47:10Z'
+    dod-omn27557-projection-lag-alarm:
+      - label: AC3
+        criterion_hash: 4456f64dc15458cdc0a04952dc439cf4b63443375a107523d6aa41dcbc9cf926
+        proposed_by: lane=dod-closeout-bind-2026-12-18T0914Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-18T0914Z-c2
+        accepted_at: '2026-12-18T09:47:10Z'

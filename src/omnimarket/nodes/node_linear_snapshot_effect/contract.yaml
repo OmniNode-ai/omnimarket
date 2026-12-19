@@ -42,6 +42,8 @@ descriptor:
   - a full read that reaches its page limit with a next page open is written as a partial snapshot (typed status partial, with the pages read and the reason); an incremental read is bounded to the team's issues that are the subject's own or in an open state, and one that reaches its limit is replaced by a full read
   - writes linear-<UTC date>.json under the output directory, replacing the file atomically
   - writes linear-snapshot-state.json beside it, the time of the last good read and of the last attempt with its status
+  - checks the local generation under an advisory .linear-publication.lock before publishing a result, including errors
+  - writes .linear-generation-v1.json containing SHA-256 digests of the v1 state and payload before committing the state
   - waits out an HTTP 429 by its Retry-After within a budget, and keeps the last good snapshot (copied to today's name when today has none) when the limit outlasts it
 metadata:
   transport_type: HTTP

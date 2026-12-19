@@ -5,6 +5,8 @@ summary: A new effect node reads the host drift checker's open items, renders ea
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC9
 requirements:
 - id: req-omn24239-owner-dispatch
   statement: An open drift item past its owner bound with no live lane covering its cause is answered with exactly one lane start, and a second pass starts no second lane for it.
@@ -17,6 +19,11 @@ requirements:
     statement: 'AC3: a second pass over the same open item starts no second lane (one dispatch per cause key per window) -- falsifier: the golden chain test fails when the dispatched record is not kept'
   - id: AC4
     statement: 'AC4: integrated: on lab host h053 one open drift item produces a lane placed (or the dry run naming the lane it would place) read from the node''s terminal event -- falsifier: the terminal event for a request on the dev broker names no lane for the open item'
+- id: req-omn24239-review-gateway-store-keys
+  statement: The review gateway counts a catalogued key as present when the machine's declared secret store holds it, not only when the host credential table does.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: gateway_key_values returns the declared store reader on a machine whose overlay declares a store and the host table otherwise -- falsifier: the unit test in tests/unit/nodes/node_claude_review_gateway_effect fails when the declared store is ignored'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -150,3 +157,19 @@ dod_evidence:
     reason: 'OMN-24239 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
     retired_by: claude-code-q-rebind6303-1710c
     retired_at: '2026-12-07T17:30:00Z'
+- id: dod-omn24239-review-gateway-store-keys
+  description: The review gateway reads a catalogued key's presence from the machine's declared secret store when its overlay declares one, and from the host table otherwise; the new unit test fails when gateway_key_values ignores the declared store.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_gateway_key_values_omn24239.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-gateway-keys-integration-proof
+  description: Run the review gateway key-values test on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-gateway --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_gateway_key_values_omn24239.py -q --no-cov -n 0

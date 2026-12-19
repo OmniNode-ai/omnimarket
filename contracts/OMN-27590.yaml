@@ -10,6 +10,13 @@ delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27590-ac1-accepted-20261218t1116z:
+      - label: AC1
+        criterion_hash: 5674cb976cf464bc8584f6226c119f51a89d9796af2f3eb55796d562da7c1026
+        proposed_by: lane=dod-closeout-bind-2026-12-18T1116Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-18T1116Z-c2
 requirements:
   - id: "req-omn27590-legacy-row-numbered"
     statement: >-
@@ -32,6 +39,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_overlay_store -q -k load_numbers_a_legacy_unnumbered_row --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27590-ac1-accepted-20261218t1116z"
+    description: >-
+      AC1 accepted binding: an unchanged load of a row at revision 0 stores revision 1 and a row at revision 3 keeps 3;
+      the test fails with the change of #7830 reverted.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_store -q -k load_numbers_a_legacy_unnumbered_row --no-cov"
         cwd: "."
   - id: "dod-omn27590-integration-proof"
     description: >-

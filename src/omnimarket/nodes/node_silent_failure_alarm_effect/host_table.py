@@ -141,3 +141,17 @@ def read_unavailable_hosts(
     ) as exc:  # any unreadable table is reported, never raised into the tick
         return frozenset(), " ".join(f"{type(exc).__name__}: {exc}".split())[:200]
     return frozenset(row.name for row in table.hosts if not row.available), ""
+
+
+def own_host_id(
+    declared: str | None, hostname: str, aliases: Mapping[str, str | tuple[str, ...]]
+) -> str:
+    """This host's own id: the declared one, else the pool id its short hostname answers to, else the short hostname."""
+    if declared:
+        return declared
+    label = event_label(hostname)
+    for host, names in aliases.items():
+        labels = (names,) if isinstance(names, str) else names
+        if label in (event_label(n) for n in labels):
+            return host
+    return label

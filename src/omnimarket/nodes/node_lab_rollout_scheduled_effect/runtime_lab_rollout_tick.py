@@ -25,6 +25,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.host_store_environment import host_store_environment
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    FileRollHold,
     ModelCommandResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
@@ -107,6 +108,7 @@ def run_once(
             {k: v for k, v in environ.items() if k not in set(keys.values())},
         ),
         clock=lambda: datetime.now(UTC),
+        hold=FileRollHold(state_dir / "held-roll.json"),
     )
     event = handler.handle(
         ModelRuntimeTick(

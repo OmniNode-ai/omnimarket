@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27927"
+title: "Shared GitHub client sends reads as the reader App and writes as the writer App"
+summary: >-
+  GitHub limits the calling identity: a person's token gets 5,000 calls an hour, an installation token of an App the
+  Enterprise Cloud organization owns gets 15,000. The gateway's reads now go out as onexbot-pr-reader and the write
+  effect's pull request writes as onexbot-occ-writer, each token minted from refs the contract declares and cached
+  until its refresh margin; an operation neither App holds a permission for stays on GITHUB_TOKEN and the contract
+  names the permission that would move it.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27927-app-identity"
+    statement: >-
+      A gateway read is sent with the reader App's installation token and a pull request write with the writer App's,
+      cached until the refresh margin; only an operation the App cannot make uses the personal token.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a gateway read sends the onexbot-pr-reader installation token, never the personal token, and branch_protection keeps the personal token -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect/test_gateway_reader_app_identity.py -q"
+      - id: "AC2"
+        statement: "AC2: a PR create, edit, comment, ready, close, label, review or check-run create sends the onexbot-occ-writer installation token; a variable, runner, secret, status, required-context or dispatch write keeps the personal token -- falsifier: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q"
+      - id: "AC3"
+        statement: "AC3: a cached installation token is reused until less than its refresh margin remains, then minted again, and quota readings are kept per identity -- falsifier: uv run pytest tests/unit/test_github_app_installation_token.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27927-identity-tests"
+    description: >-
+      The token-choice and cache tests pass, with the existing gateway and write-effect suites; they fail at the merge
+      base, where the identity module does not exist and every read and every write sends GITHUB_TOKEN.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/test_github_app_installation_token.py tests/nodes/node_github_repo_gateway_effect tests/unit/nodes/node_github_repo_write_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27927-integration-proof"
+    description: >-
+      The identity tests run on a lab host at the pushed head. The live read-back (one onex scm read and one write whose
+      x-ratelimit-limit reads 15000) is made in the running runtime after install and is read in the pull request body.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27927 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_github_app_installation_token.py tests/nodes/node_github_repo_gateway_effect/test_gateway_reader_app_identity.py tests/unit/nodes/node_github_repo_write_effect/test_app_credentials.py -q --no-cov -p no:randomly"
+        cwd: "."

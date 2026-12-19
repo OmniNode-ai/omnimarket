@@ -71,3 +71,66 @@ def next_throttle_pause(
         retry_after_seconds=retry_after_seconds, base=base, jitter_fn=jitter_fn
     )
     return base, wait
+
+
+def poll_throttle_note(throttled_polls: int) -> str:
+    """The sentence a spent poll budget adds when the gateway refused polls."""
+    if throttled_polls <= 0:
+        return ""
+    return (
+        f" {throttled_polls} poll(s) were refused by the gateway's rate "
+        f"limit and waited out, which is back-pressure on the polling, not "
+        f"a failure of the delegation."
+    )
+
+
+def receipt_refusal(message: str, refused: int, budget_seconds: float) -> str:
+    """The throttled message plus how many receipt reads were refused (OMN-27740).
+
+    Every refusal but the last was waited out; the last is the one that found
+    no budget left to wait in.
+    """
+    return (
+        f"{message} After the delegation finished, {refused} receipt reads "
+        f"were refused and {refused - 1} waited out within the "
+        f"{budget_seconds:g}s left of its budget."
+    )
+
+
+def poll_budget_note(
+    deadline_seconds: float,
+    deadline_source: str | None,
+    observed: str,
+    workflow_id: str,
+) -> str:
+    """Whose budget a spent poll was: the caller's, or the platform's own bound.
+
+    A budget the caller chose and the platform's declared bound are different
+    facts about the same elapsed time, and the customer's next move differs:
+    the first says wait longer, the second says the runtime owed a terminal.
+    """
+    if deadline_source:
+        return (
+            f" The {deadline_seconds:g}s budget is {deadline_source}, so a "
+            f"workflow still '{observed}' here should already have been closed "
+            f"out by the runtime; report it if it stays non-terminal."
+        )
+    return (
+        f" Retrieve it later with 'onex cloud receipt {workflow_id}' "
+        f"— it has NOT failed, it has not finished yet."
+    )
+
+
+def receipt_budget(
+    explicit: float | None, poll_deadline_at: float | None, now: float
+) -> float:
+    """The receipt read's wait budget (OMN-27740).
+
+    An explicit budget wins; otherwise what the status poll left of its own
+    deadline; otherwise one gateway rate window.
+    """
+    if explicit is not None:
+        return explicit
+    if poll_deadline_at is None:
+        return DEFAULT_RECEIPT_BUDGET_SECONDS
+    return max(0.0, poll_deadline_at - now)
