@@ -58,7 +58,7 @@ def test_umbrella_evidence_without_lane_kind_rule_3_is_refused(umbrella: None) -
 
 
 def test_umbrella_evidence_with_lane_kind_passes(umbrella: None) -> None:
-    base = "fix the thing\nUmbrella evidence: no child"
+    base = "fix the thing\nUmbrella evidence: no child\nkind: analysis"
     with_lane_kind = base + "\nLane kind: open-ended"
     assert intake_problems("OMN-17427", "-", with_lane_kind, model="sonnet") == ()
 
@@ -82,7 +82,9 @@ def test_fill_uses_controller_admission_refuses_a_kept_out_pr_cell(
     assert any("repository excluded_repo is excluded" in entry for entry in result)
     assert any("fix:" in entry for entry in result)
 
-    admitted = intake_problems("OMN-9", "omnimarket#1", "fix it", kept_out=kept_out)
+    admitted = intake_problems(
+        "OMN-9", "omnimarket#1", "fix it\nkind: analysis", kept_out=kept_out
+    )
     assert admitted == ()
 
     called: list[str] = []
@@ -91,7 +93,7 @@ def test_fill_uses_controller_admission_refuses_a_kept_out_pr_cell(
         called.append(pr)
         return ""
 
-    intake_problems("OMN-9", "-", "fix it", kept_out=track_kept_out)
+    intake_problems("OMN-9", "-", "fix it\nkind: analysis", kept_out=track_kept_out)
     assert called == []
 
 
