@@ -72,6 +72,7 @@ class ModelCommandResult(BaseModel):
 
     returncode: int
     stdout: str = ""
+    stderr: str = ""
 
 
 class ProtocolLabSettingsReader(Protocol):
@@ -117,8 +118,13 @@ class LabRolloutContext:
     ) -> str:
         result = self._runner.run(argv, env=env or {}, stdin=stdin)
         if result.returncode != 0:
+            first = next(
+                (line.strip() for line in result.stderr.splitlines() if line.strip()),
+                "",
+            )
             raise LabRolloutCommandError(
                 f"{Path(argv[0]).name} exited {result.returncode}"
+                + (f": {first}" if first else "")
             )
         return result.stdout
 
