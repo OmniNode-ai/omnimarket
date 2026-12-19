@@ -23,6 +23,8 @@ class ModelLabFillMacStepRequest(BaseModel):
     repo: str = ""
     terms: tuple[str, ...] = ()
     brief: str = Field(min_length=1)
+    # What a mac-launchd step asks the host to run, from a closed list; empty for every other step.
+    command: str = ""
     ledger_id: str = "rolling-work-ledger"
     requested_by_lane: str = "lab-fill"
 

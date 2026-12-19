@@ -48,25 +48,34 @@ def parse_tracker_rows(text: str) -> tuple[ModelActiveWorkRow, ...]:
     """Parse the tracker table; comment lines, the header and the separator are skipped."""
     rows: list[ModelActiveWorkRow] = []
     header: list[str] | None = None
+    in_table = False
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped.startswith("|"):
+            in_table = False
             continue
         cells = [c.strip() for c in stripped.strip("|").split("|")]
         if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
             continue
-        if header is None:
+        if not in_table:
+            # The first row of each table block is its header; a block resets it.
+            in_table = True
             header = [c.lower() for c in cells]
+            continue
+        if header is None:
             continue
         if len(cells) < _MIN_TABLE_CELLS:
             continue
         by_name = dict(zip(header, cells, strict=False))
+        if "state" not in by_name or "next step" not in by_name:
+            continue
         rows.append(
             ModelActiveWorkRow(
                 row_id=by_name.get("id", ""),
                 state=by_name.get("state", ""),
-                tickets=by_name.get("tickets", ""),
+                tickets=by_name.get("tickets", by_name.get("ticket", "")),
                 next_step=by_name.get("next step", ""),
+                pr=by_name.get("pr", ""),
             )
         )
     return tuple(rows)

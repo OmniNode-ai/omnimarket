@@ -23,6 +23,11 @@ requirements:
   acceptance:
   - id: AC7
     statement: 'AC7: for one store, the headline runs_unknown_spend, the savings view unpriced_call_count and model-routing unmeasured_cost_count agree on free model, local route and recorded tier type runs, and the views name exactly the registry free_local tiers -- falsifier: a pytest over each case failing at the merge base (10 failed, 3 passed), with a positive control that removing a view''s free clause parts the three readings'
+- id: req-omn27474-r5-catalogue-free-not-a-route
+  statement: 'Spec r5: a catalogue "free" price does not make a run on a route that is not free a measured $0.'
+  acceptance:
+  - id: AC15
+    statement: 'AC15: a tenant-overlay run whose BYOK backend the catalogue or models.dev lists at $0, with a stored cost of 0.00 or none, is unpriced in priced_spend and in the shared metering refresh, as migration 103''s savings view leaves it; the same run on a free route is measured $0 -- falsifier: tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py (C1 fails before the fix) and the R5 case of tests/test_omn27474_savings_view_free_routes_real_postgres.py (view 1, refresh 0 before the fix).'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -84,4 +89,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27474 --kind test -- uv run --frozen pytest tests/nodes/node_projection_metering_summary/test_dashboard_start_refreshes_metering_omn27474.py tests/unit/projection/test_free_and_local_run_savings_recompute_omn27474.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27474-r5-ac15-catalogue-free-not-a-route
+  description: 'AC15: a tenant-overlay run priced $0 only by the BYOK catalogue stays unpriced; the view and the refresh agree on real Postgres.'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/test_omn27474_savings_view_free_routes_real_postgres.py
     cwd: .

@@ -14,7 +14,10 @@ from uuid import uuid4
 import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.models.lab_rollout.model_lab_rollout_decision import ModelWorkloadImage
+from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
+    ModelRoll,
+    ModelWorkloadImage,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
@@ -81,6 +84,13 @@ class FakeWorkloads:
         self._images = images
         self.calls: list[str] = []
 
+    def converge(self, tag: str, *, leaving: frozenset[str] = frozenset()) -> None:
+        """What an apply does: every workload the overlay carries takes the tag; those named stay."""
+        self._images = tuple(
+            i if i.image in leaving else ModelWorkloadImage(image=i.image, tag=tag)
+            for i in self._images
+        )
+
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]:
         self.calls.append(namespace)
         return self._images
@@ -92,7 +102,11 @@ class FakeApplier:
         *,
         apply_raises: Exception | None = None,
         rollback_raises: Exception | None = None,
+        workloads: FakeWorkloads | None = None,
+        outside_overlay: frozenset[str] = frozenset(),
     ) -> None:
+        self._workloads = workloads
+        self._outside = outside_overlay
         self.applied: list[Any] = []
         self.rolled_back: list[Any] = []
         self._apply_raises = apply_raises
@@ -102,6 +116,8 @@ class FakeApplier:
         if self._apply_raises is not None:
             raise self._apply_raises
         self.applied.append(roll)
+        if self._workloads is not None:
+            self._workloads.converge(roll.to_tag, leaving=self._outside)
 
     def roll_back(self, roll: Any) -> None:
         if self._rollback_raises is not None:
@@ -156,10 +172,16 @@ def make_ports(
     answer_ok: bool = True,
     check_detail: str = "",
     registry_raises: Exception | None = None,
+    outside_overlay: frozenset[str] = frozenset(),
 ) -> Rig:
     registry = FakeRegistry(tags, raises=registry_raises)
     workloads = FakeWorkloads(images)
-    applier = FakeApplier(apply_raises=apply_raises, rollback_raises=rollback_raises)
+    applier = FakeApplier(
+        apply_raises=apply_raises,
+        rollback_raises=rollback_raises,
+        workloads=workloads,
+        outside_overlay=outside_overlay,
+    )
     check = FakeCheck(signin_ok=signin_ok, answer_ok=answer_ok, detail=check_detail)
     status = FakeStatus()
     ports = LabRolloutPorts(
@@ -543,3 +565,142 @@ def test_both_alarms_on_one_image() -> None:
     assert event is not None
     assert event.outcome == "failed"
     assert "alarm" in event.detail
+
+
+# ---------------------------------------------------------------------------
+# Behaviour 7: a workload outside the overlay holds the roll (OMN-27834)
+# ---------------------------------------------------------------------------
+
+
+def test_a_workload_the_overlay_does_not_carry_fails_the_run_and_holds_the_roll() -> (
+    None
+):
+    newer = "20261215T0524Z-1a2b3c4d"
+    older = "20261214T1906Z-0f0f0f0f"
+    rig = make_ports(
+        tags=(newer, older),
+        images=(
+            ModelWorkloadImage(image="runtime", tag=older),
+            ModelWorkloadImage(image="delegation", tag=older),
+        ),
+        outside_overlay=frozenset({"delegation"}),
+    )
+    h = HandlerLabRolloutScheduled(ports=rig.ports, settings=SETTINGS)
+    first = h.handle(tick(T0))
+    assert first is not None
+    assert first.outcome == "failed"
+    assert "outside the overlay" in first.detail
+    assert [r.verdict for r in rig.status.rows] == [EnumRolloutVerdict.FAILED]
+    second = h.handle(tick(T0 + timedelta(seconds=300)))
+    assert second is not None
+    assert second.outcome == "failed"
+    assert len(rig.applier.applied) == 1
+    assert len(rig.status.rows) == 1
+
+
+def test_a_held_roll_is_applied_again_when_a_newer_tag_arrives() -> None:
+    newer = "20261215T0524Z-1a2b3c4d"
+    older = "20261214T1906Z-0f0f0f0f"
+    newest = "20261215T1124Z-2b3c4d5e"
+    registry_tags = [newer, older]
+    rig = make_ports(
+        tags=(newer, older),
+        images=(
+            ModelWorkloadImage(image="runtime", tag=older),
+            ModelWorkloadImage(image="delegation", tag=older),
+        ),
+        outside_overlay=frozenset({"delegation"}),
+    )
+    h = HandlerLabRolloutScheduled(ports=rig.ports, settings=SETTINGS)
+    h.handle(tick(T0))
+    registry = rig.ports.registry
+    assert isinstance(registry, FakeRegistry)
+    registry._tags = (newest, *registry_tags)
+    h.handle(tick(T0 + timedelta(seconds=300)))
+    assert [r.to_tag for r in rig.applier.applied] == [newer, newest]
+
+
+def test_a_converged_roll_is_not_held() -> None:
+    newer = "20261215T0524Z-1a2b3c4d"
+    older = "20261214T1906Z-0f0f0f0f"
+    rig = make_ports(
+        tags=(newer, older),
+        images=(ModelWorkloadImage(image="runtime", tag=older),),
+    )
+    h = HandlerLabRolloutScheduled(ports=rig.ports, settings=SETTINGS)
+    event = h.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert [r.verdict for r in rig.status.rows] == [EnumRolloutVerdict.ROLLED]
+    again = h.handle(tick(T0 + timedelta(seconds=300)))
+    assert again is not None
+    assert "no roll" in again.detail
+    assert len(rig.applier.applied) == 1
+
+
+class FakeHold:
+    """A hold that outlives the handler, as the file under a host tick's state directory does."""
+
+    def __init__(self) -> None:
+        self.roll: ModelRoll | None = None
+
+    def read(self) -> ModelRoll | None:
+        return self.roll
+
+    def write(self, roll: ModelRoll | None) -> None:
+        self.roll = roll
+
+
+def test_the_hold_outlives_the_handler_so_a_fresh_process_does_not_apply_again() -> (
+    None
+):
+    newer = "20261215T0524Z-1a2b3c4d"
+    older = "20261214T1906Z-0f0f0f0f"
+    hold = FakeHold()
+    rig = make_ports(
+        tags=(newer, older),
+        images=(
+            ModelWorkloadImage(image="runtime", tag=older),
+            ModelWorkloadImage(image="delegation", tag=older),
+        ),
+        outside_overlay=frozenset({"delegation"}),
+    )
+    ports = LabRolloutPorts(
+        registry=rig.ports.registry,
+        workloads=rig.ports.workloads,
+        applier=rig.ports.applier,
+        check=rig.ports.check,
+        status=rig.ports.status,
+        hold=hold,
+    )
+    HandlerLabRolloutScheduled(ports=ports, settings=SETTINGS).handle(tick(T0))
+    assert hold.roll is not None
+    assert hold.roll.from_tag == older
+    fresh = HandlerLabRolloutScheduled(ports=ports, settings=SETTINGS)
+    event = fresh.handle(tick(T0 + timedelta(seconds=600)))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert len(rig.applier.applied) == 1
+
+
+def test_the_hold_is_cleared_when_the_namespace_converges() -> None:
+    newer = "20261215T0524Z-1a2b3c4d"
+    older = "20261214T1906Z-0f0f0f0f"
+    hold = FakeHold()
+    hold.roll = ModelRoll(namespace="lab-dev", from_tag=older, to_tag=newer)
+    rig = make_ports(
+        tags=(newer, older),
+        images=(ModelWorkloadImage(image="runtime", tag=newer),),
+    )
+    ports = LabRolloutPorts(
+        registry=rig.ports.registry,
+        workloads=rig.ports.workloads,
+        applier=rig.ports.applier,
+        check=rig.ports.check,
+        status=rig.ports.status,
+        hold=hold,
+    )
+    event = HandlerLabRolloutScheduled(ports=ports, settings=SETTINGS).handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert hold.roll is None

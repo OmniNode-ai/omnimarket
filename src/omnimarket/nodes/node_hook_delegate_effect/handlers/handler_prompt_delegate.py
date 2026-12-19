@@ -282,7 +282,6 @@ class HandlerPromptDelegate:
         cloud = cloud_first(
             self._container.get_service(CLI_PROTOCOL),
             request.prompt,
-            request.intent,
             self._hook_request(request).timeout_seconds,
         )
         if cloud is not None:

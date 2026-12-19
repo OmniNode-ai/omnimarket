@@ -17,6 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from pydantic import ValidationError
+
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillResponse,
+    delegate_skill_succeeded,
+)
+
 #: The text of a run or correlation id as the CLI writes it: a lowercase, hyphenated
 #: UUID. Anything else is never joined into a path.
 _UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -86,7 +93,7 @@ def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
         run_id=identity.run_id,
         problem=problem,
         receipt=receipt,
-        outcome=identity.outcome,
+        outcome=identity.outcome or _saved_outcome(receipt),
     )
 
 
@@ -123,7 +130,11 @@ def _envelope_outcome(envelope: dict[str, object]) -> str:
     """
     status = envelope.get("status")
     code = envelope.get("exit_code")
-    if status == "success" and code == 0 and not isinstance(code, bool):
+    if status == "success" and _zero_exit(code):
+        if not _uuid_text(envelope.get("correlation_id")):
+            return "success envelope lacks a valid correlation id"
+        if envelope.get("skill_name") != "node_delegate_skill_orchestrator":
+            return "timeout envelope cannot report success"
         return ""
     return (
         f"its receipt envelope reports status {repr(status)[:40]} "
@@ -209,7 +220,79 @@ def _receipt_identity(
             f"{str(receipt.get('correlation_id'))[:80]!r}, "
             f"not {identity.correlation_id}"
         )
+    if _identity_conflict(receipt):
+        return {}, "the saved delegate receipt contains conflicting identifiers"
     return receipt, ""
+
+
+def _identity_conflict(receipt: dict[str, object]) -> bool:
+    """Never charge another run's usage, even for a failed turn."""
+    cid = receipt.get("correlation_id")
+    if not _uuid_text(cid) or receipt.get("receipt_id", cid) != cid:
+        return True
+    inner = receipt.get("receipt")
+    if not isinstance(inner, dict):
+        return False  # Pre-dispatch refusals carry a null envelope.
+    if ("run_id" in inner and inner["run_id"] != receipt["run_id"]) or (
+        "correlation_id" in inner and inner["correlation_id"] != cid
+    ):
+        return True
+    result = inner.get("result")
+    if not isinstance(result, dict):
+        return False
+    if result.get("correlation_id", cid) != cid:
+        return True
+    if result.get("wire_correlation_id") not in (None, cid):
+        return True
+    # Both carriers may be present. Check both event envelopes and their
+    # payloads before selecting a terminal for the answer or its usage.
+    for carrier in _carriers(result):
+        for block in (carrier, carrier.get("payload")):
+            if isinstance(block, dict) and block.get("correlation_id", cid) != cid:
+                return True
+    return False
+
+
+def _zero_exit(code: object) -> bool:
+    return type(code) is int and code == 0
+
+
+def _saved_outcome(receipt: dict[str, object]) -> str:
+    """A matching run can owe tokens even when its saved outcome forbids an answer."""
+    if receipt.get("status") != "success":
+        return "saved receipt lacks a success status"
+    if "exit_code" in receipt and not _zero_exit(receipt["exit_code"]):
+        return "saved receipt declares an invalid exit code"
+    if any(
+        key in receipt and receipt[key] is not True
+        for key in ("terminal_recorded", "route_attributed")
+    ):
+        return "saved receipt records no attributed terminal"
+    if (
+        receipt.get("backend_pin_honoured") is False
+        or receipt.get("model_choice_honoured") is False
+    ):
+        return "saved receipt declares a routing mismatch"
+    inner = receipt.get("receipt")
+    if not isinstance(inner, dict) or "run_id" not in inner or _envelope_outcome(inner):
+        return "saved receipt lacks a successful delegate envelope"
+    result = inner.get("result")
+    if not isinstance(result, dict):
+        return "saved delegate envelope lacks a terminal"
+    if "exit_code" in result and not _zero_exit(result["exit_code"]):
+        return "saved workflow declares an invalid exit code"
+    if "workflow_result" in result and result["workflow_result"] != "completed":
+        return "saved workflow did not complete"
+    for carrier in _carriers(result):
+        if "exit_code" in carrier and not _zero_exit(carrier["exit_code"]):
+            return "saved terminal declares an invalid exit code"
+        try:
+            terminal = ModelDelegateSkillResponse.model_validate(_terminal(carrier))
+        except ValidationError:
+            return "invalid saved delegate terminal"
+        if not delegate_skill_succeeded(terminal):
+            return "saved delegation did not succeed"
+    return ""
 
 
 def delegate_usage(receipt: dict[str, object]) -> tuple[str, int, int]:
@@ -226,7 +309,8 @@ def delegate_usage(receipt: dict[str, object]) -> tuple[str, int, int]:
     inner = receipt.get("receipt")
     block = inner.get("result") if isinstance(inner, dict) else None
     result = block if isinstance(block, dict) else {}
-    metrics = _terminal(result).get("metrics")
+    # Usage is a single observation even when both carriers repeat it.
+    metrics = _terminal(_carriers(result)[0]).get("metrics")
     counts = metrics if isinstance(metrics, dict) else {}
     return (
         str(receipt.get("model", "")),
@@ -235,21 +319,25 @@ def delegate_usage(receipt: dict[str, object]) -> tuple[str, int, int]:
     )
 
 
-def _terminal(result: dict[str, object]) -> dict[str, object]:
-    """The delegation terminal inside an envelope's ``result``, or ``result`` itself."""
-    for field_name in ("terminal_payload", "handler_result"):
-        carrier = result.get(field_name)
-        if not isinstance(carrier, dict):
-            continue
-        event = carrier.get("payload")
-        if "envelope_id" in carrier and isinstance(event, dict):
-            return cast("dict[str, object]", event)
-        return cast("dict[str, object]", carrier)
-    return result
+def _carriers(result: dict[str, object]) -> tuple[dict[str, object], ...]:
+    """Keep both carriers in CLI order so neither can hide a contradiction."""
+    return tuple(
+        cast("dict[str, object]", carrier)
+        for carrier in (result.get("terminal_payload"), result.get("handler_result"))
+        if isinstance(carrier, dict)
+    ) or (result,)
+
+
+def _terminal(carrier: dict[str, object]) -> dict[str, object]:
+    """Unwrap a dispatched event or keep the in-process terminal."""
+    event = carrier.get("payload")
+    if "envelope_id" in carrier and isinstance(event, dict):
+        return cast("dict[str, object]", event)
+    return carrier
 
 
 def _count(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return value if type(value) is int and value >= 0 else 0
 
 
 __all__ = ["DelegateRun", "delegate_run", "delegate_usage"]

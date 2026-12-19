@@ -468,6 +468,10 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # OMN-24286: the experiment-results exposure declares
         # `cursor_column: projection_cursor` from its first commit.
         "node_projection_experiment_result::experiment_arm_results#0",
+        # OMN-26677: the agent message board declares `cursor_column:
+        # projection_cursor`, a BIGSERIAL on its create migration, from its
+        # first commit.
+        "node_projection_agent_message::agent_message_board#0",
     }
 )
 # 65 as of OMN-18769: runner_fleet_liveness (OMN-18768) and lab_lane_health
@@ -518,7 +522,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
 # 90 as of OMN-26623: delegation.quality-weekly.v1 declares cursor_column
 # latest_projection_updated_at in its first commit, so it joins the DECLARED side
 # and never enters the baseline; the measured gap is unchanged at 54.
-_AC3_TOTAL_EXPOSURES = 90
+# 91 as of OMN-26677: agent_message_board declares its BIGSERIAL cursor in the
+# same change as the exposure, so the measured backlog is unmoved.
+_AC3_TOTAL_EXPOSURES = 91
 _AC3_MEASURED_GAP = 54
 
 

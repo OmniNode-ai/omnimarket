@@ -143,10 +143,19 @@ profiles:
   # disable this profile via overlay, no code change. The directive is a benign
   # system_suffix reinforcement (the schema requires a directive); the
   # load-bearing change is reasoning_effort: none in request_options.
+  # OMN-27898: the pattern below is a wildcard on both sides, so it also caught the
+  # OpenRouter slug of the same model. That request then carried
+  # `reasoning_effort: none` from here and `reasoning.effort: minimal` from
+  # openrouter-reasoning-minimal-excluded, and OpenRouter refuses both together
+  # with HTTP 400, so `code_generation`, `refactor` and `test` were refused on
+  # cloud dev. A `vendor/model` id belongs to the OpenRouter profiles alone;
+  # this profile is for the slash-free ids Google serves directly.
   - profile_id: cloud-gemini-flash-no-think-code
     enabled: true
     model_name_patterns:
       - "*gemini-2.5-flash*"
+    exclude_model_name_patterns:
+      - "*/*"
     task_types:
       - "code_generation"
       - "node_generation"
