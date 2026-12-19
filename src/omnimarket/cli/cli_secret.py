@@ -76,9 +76,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.central_tenant_key_store import (
     CentralTenantKeyStore,
 )
-from omnimarket.handlers.routing.customer_key_revoke import (
-    registering_host,
-)
+from omnimarket.handlers.routing.customer_key_revoke import registering_host
 from omnimarket.handlers.routing.customer_key_revoke import (
     revoke_tenant_key as revoke_tenant_key_handler,
 )
