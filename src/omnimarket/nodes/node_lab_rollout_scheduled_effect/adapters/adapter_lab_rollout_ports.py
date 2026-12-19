@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import fcntl
 import json
 import os
 import shlex
 import tempfile
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Protocol
 
@@ -33,6 +36,8 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelLabBranchPin,
+    ModelLabBranchWorkload,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -250,6 +255,14 @@ class DeclaredApplier:
                     running.setdefault(logical, set()).add(image.tag)
         return running
 
+    def resolve(self, logical: str, tag: str) -> str:
+        """The tag the declared apply gives ``logical`` for a roll to ``tag`` (see ``_resolve``)."""
+        return self._resolve(logical, tag)
+
+    def apply_tags(self, tags: Mapping[str, str]) -> None:
+        """Run the declared apply command with one tag per declared image (a branch deploy and its rollback)."""
+        self._run(dict(tags))
+
     def _run(self, tags: dict[str, str]) -> None:
         command = tuple(shlex.split(self._ctx.value("apply_command")))
         argv = list(command)
@@ -317,6 +330,141 @@ class FileRollHold:
         staged.replace(self._path)
 
 
+class FileBranchPin:
+    """The branch pin as one JSON file; a missing, unreadable or malformed file pins nothing."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelLabBranchPin | None:
+        try:
+            return ModelLabBranchPin.model_validate_json(
+                self._path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return None
+
+    def write(self, pin: ModelLabBranchPin | None) -> None:
+        if pin is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(pin.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
+class RollLockBusyError(RuntimeError):
+    """Another run holds the namespace's roll lock."""
+
+
+@contextmanager
+def roll_lock(
+    path: Path,
+    wait_seconds: float,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> Iterator[None]:
+    """Hold the one roll lock of a state directory, so a scheduled roll and a branch deploy never apply at once.
+
+    Waits up to ``wait_seconds`` (0 tries once) and raises ``RollLockBusyError`` when another run still holds it.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+", encoding="utf-8") as handle:
+        deadline = clock() + wait_seconds
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if clock() >= deadline:
+                    raise RollLockBusyError(f"{path} is held by another run") from None
+                sleep(5.0)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+class RuntimeDeploymentReader:
+    """Every Deployment of the namespace with replicas that runs the declared runtime image, read with the deploy credential."""
+
+    def __init__(self, ctx: LabRolloutContext) -> None:
+        self._ctx = ctx
+
+    def read(self, namespace: str) -> tuple[ModelLabBranchWorkload, ...]:
+        runtime = self._ctx.value("image_runtime")
+        out = self._ctx.run_with_kubeconfig(
+            "deploy_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "get",
+                "deployments",
+                "--output",
+                "json",
+            ),
+        )
+        found: list[ModelLabBranchWorkload] = []
+        for item in json.loads(out).get("items", []):
+            spec = item.get("spec", {})
+            replicas = int(spec.get("replicas", 1))
+            if replicas == 0:
+                continue
+            status = item.get("status", {})
+            for container in (
+                spec.get("template", {}).get("spec", {}).get("containers", [])
+            ):
+                image, _, tag = str(container.get("image", "")).rpartition(":")
+                if image == runtime and tag:
+                    found.append(
+                        ModelLabBranchWorkload(
+                            name=str(item.get("metadata", {}).get("name", "")),
+                            tag=tag,
+                            replicas=replicas,
+                            ready=int(status.get("readyReplicas") or 0),
+                            updated=int(status.get("updatedReplicas") or 0),
+                        )
+                    )
+                    break
+        return tuple(found)
+
+    def ready_status(
+        self, namespace: str, deployment: str, port: int, path: str
+    ) -> int:
+        """The HTTP status the runtime answers on its own readiness path, read inside its pod; 0 when it does not answer."""
+        probe = (
+            "import sys, urllib.request, urllib.error\n"
+            "try:\n"
+            f"    print(urllib.request.urlopen('http://127.0.0.1:{port}{path}', timeout=10).status)\n"
+            "except urllib.error.HTTPError as exc:\n"
+            "    print(exc.code)\n"
+            "except Exception:\n"
+            "    print(0)\n"
+        )
+        out = self._ctx.run_with_kubeconfig(
+            "deploy_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "exec",
+                f"deployment/{deployment}",
+                "--",
+                "/app/.venv/bin/python",
+                "-c",
+                probe,
+            ),
+        )
+        lines = out.strip().splitlines()
+        try:
+            return int(lines[-1]) if lines else 0
+        except ValueError:
+            return 0
+
+
 class DeclaredCheck:
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
@@ -341,6 +489,7 @@ __all__: list[str] = [
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "FileBranchPin",
     "FileRollHold",
     "ImageTagReader",
     "LabRolloutCommandError",
@@ -349,6 +498,9 @@ __all__: list[str] = [
     "ModelCommandResult",
     "ProtocolCommandRunner",
     "ProtocolLabSettingsReader",
+    "RollLockBusyError",
+    "RuntimeDeploymentReader",
     "WorkloadReader",
     "repository_of",
+    "roll_lock",
 ]
