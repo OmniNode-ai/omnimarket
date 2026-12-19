@@ -83,8 +83,11 @@ _NO_PROVIDER_KEY: Final[str] = (
     "Your team has no model provider key on {where} yet, so onex ran this on "
     "this computer. Add one in the OmniNode app under Provider keys."
 )
-#: The hook's own limit is the caller's; the cloud wait ends inside it (C4).
-_CLOUD_WAIT_MARGIN_S: Final[float] = 20.0
+#: The cloud waits the delegation's whole limit, so a run of up to that limit is
+#: answered (OMN-21261 AC9; it waited 20 s less until 2026-12-19). The onex process
+#: gets this much more to report and exit; the hook's own alarm is the limit plus
+#: cli_claude_hook.GRACE_SECONDS (30 s), so the hook still has time to answer (C4).
+_CLOUD_EXIT_MARGIN_S: Final[float] = 15.0
 
 
 @dataclass(frozen=True)
@@ -119,7 +122,7 @@ def cloud_first(
     if why is not None:
         line = _BLOCKED.get(why, _BLOCKED_ANY)
         return CloudOutcome(line=line.format(where=where, flag=flag), run_here=True)
-    wait = max(1, int(limit - _CLOUD_WAIT_MARGIN_S))
+    wait = max(1, int(limit))
     ran = cli.run(
         [
             "cloud",
@@ -131,7 +134,7 @@ def cloud_first(
             "--timeout",
             str(wait),
         ],
-        max(1.0, limit - _CLOUD_WAIT_MARGIN_S / 4),
+        wait + _CLOUD_EXIT_MARGIN_S,
     )
     return _read(ran, name, where, flag)
 
