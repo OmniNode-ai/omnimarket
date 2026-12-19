@@ -28,6 +28,7 @@ from omnibase_infra.runtime.auto_wiring import (
 from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.ledger_row_grammar import (
@@ -62,6 +63,7 @@ from omnimarket.nodes.node_red_main_alarm_effect.handler import (
 )
 from omnimarket.nodes.node_red_main_alarm_effect.inventory import read_inventory
 from omnimarket.nodes.node_red_main_alarm_effect.models import (
+    EnumAlarmCause,
     EnumAlarmFailure,
     ModelAlarmFailure,
     ModelAlarmInventory,
@@ -1129,3 +1131,128 @@ async def test_red_main_alarm_runtime_login_is_named_only_when_both_halves_are_s
 
     with pytest.raises(LabRunBusError):
         ports_module._writer_principal()
+
+
+class RaisingCheckRuns(DuplicateAnswering):
+    """The check-run read fails with one chosen exception."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__()
+        self.error = error
+
+    async def check_runs(self, target: ModelAlarmTarget) -> ModelCommitCheckRunsResult:
+        raise self.error
+
+
+class RefusingGateway:
+    """The SCM gateway answering a failed terminal for every call."""
+
+    async def call(self, **_kwargs: object) -> object:
+        payload = {"status": "failed"}
+        return type("Terminal", (), {"failed": True, "payload": payload})()
+
+
+class GatewayInventory(DuplicateAnswering):
+    """The inventory read through the real bus ports, whose gateway refuses."""
+
+    def __init__(self, ports: AlarmBusPorts) -> None:
+        super().__init__()
+        self.bus_ports = ports
+
+    async def inventory(self, now: datetime) -> ModelAlarmInventory:
+        return await self.bus_ports.inventory(now)
+
+
+def _unreadable_rows(ports: LedgerAndScm) -> tuple[str, str]:
+    (request,) = ports.requests.values()
+    status, message = request.rows.splitlines()
+    return status, message
+
+
+async def test_red_main_alarm_unreadable_cause_timeout() -> None:
+    ports = RaisingCheckRuns(TimeoutError("read timed out"))
+    handler = HandlerRedMainAlarm(ports=ports, settings=SETTINGS, clock=lambda: NOW)
+
+    result = await handler.handle(tick())
+
+    (failure,) = result.failures
+    assert failure.cause == EnumAlarmCause.TIMED_OUT
+    status, message = _unreadable_rows(ports)
+    assert " | alarm=main-unreadable | " in status
+    assert " | failure=check_runs_unreadable | cause=timeout | " in status
+    assert "cause=timeout" in message
+
+
+async def test_red_main_alarm_unreadable_cause_gateway_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bus_ports = AlarmBusPorts(
+        None,
+        MAP,
+        EventBusInmemory(environment="test", group="test"),
+        cast(Any, object()),
+    )
+    monkeypatch.setattr(bus_ports, "_calls", RefusingGateway())
+    registry = ModelRepositoryRegistryOverlay.model_validate(
+        {
+            "repositories": [
+                {
+                    "name": "x",
+                    "repo": "OmniNode-ai/x",
+                    "type": "other",
+                    "description": "x",
+                }
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        ports_module, "load_structured_overlay", lambda *_a, **_k: registry
+    )
+    ports = GatewayInventory(bus_ports)
+    handler = HandlerRedMainAlarm(ports=ports, settings=MAP, clock=lambda: NOW)
+
+    result = await handler.handle(tick())
+
+    (unreadable,) = result.unreadable_alarms
+    assert unreadable.cause == EnumAlarmCause.GATEWAY_REFUSED
+    status, message = _unreadable_rows(ports)
+    assert " | failure=inventory_unreadable | cause=gateway-refused | " in status
+    assert "cause=gateway-refused" in message
+
+
+async def test_red_main_alarm_unreadable_cause_payload_invalid() -> None:
+    with pytest.raises(ValidationError) as invalid:
+        ModelCommitCheckRunsResult.model_validate({"repo": "not a payload"})
+    for error in (ValueError("bad payload"), invalid.value):
+        ports = RaisingCheckRuns(error)
+        handler = HandlerRedMainAlarm(ports=ports, settings=SETTINGS, clock=lambda: NOW)
+
+        await handler.handle(tick())
+
+        status, _message = _unreadable_rows(ports)
+        assert " | cause=payload-invalid | " in status
+
+
+async def test_red_main_alarm_unreadable_cause_transport() -> None:
+    ports = RaisingCheckRuns(ConnectionResetError("reset"))
+    handler = HandlerRedMainAlarm(ports=ports, settings=SETTINGS, clock=lambda: NOW)
+
+    await handler.handle(tick())
+
+    status, _message = _unreadable_rows(ports)
+    assert " | cause=transport | " in status
+
+
+async def test_red_main_alarm_unreadable_row_carries_no_exception_text() -> None:
+    text = "token=sk-LIVE-9f8e7d at gw-internal.example.test:8443"
+    ports = RaisingCheckRuns(TimeoutError(text))
+    handler = HandlerRedMainAlarm(ports=ports, settings=SETTINGS, clock=lambda: NOW)
+
+    result = await handler.handle(tick())
+
+    (failure,) = result.failures
+    assert text in failure.detail
+    (request,) = ports.requests.values()
+    assert " | cause=timeout | " in request.rows.splitlines()[0]
+    for fragment in ("sk-LIVE", "gw-internal", "8443", "token="):
+        assert fragment not in request.rows

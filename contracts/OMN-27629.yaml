@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27629"
 title: "onex 0.0.5 talks to dev, staging and prod, each with its own sign-in, and runs cloud work from the CLI and TUI"
-summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) and AC13 are not claimed here; AC10 landed on omnimarket#7851 and AC14 on omnidash#564."
-delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12"]
+summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) and AC13 are not claimed here; AC10 landed on omnimarket#7851 and AC14 on omnidash#564. onex 0.0.7 adds AC15, AC16 and AC39-AC44: the long-lived sign-in offered in the onex TUI, one ten-provider list, the cloud task type picked from the prompt, and the 0.0.7 version. AC45 pins the onex package to omnimarket 0.4.356, the first release carrying that code."
+delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12", "AC15", "AC16", "AC39", "AC40", "AC41", "AC42", "AC43", "AC44", "AC45"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -24,6 +24,28 @@ requirements:
         statement: "AC8: onex doctor checks the cloud sign-in, gateway and key for the current environment -- falsifier: uv run pytest tests -q -k doctor_checks_cloud in omnimarket"
       - id: "AC12"
         statement: "AC12: plain onex uses prod, onex --staging and onex --dev use staging and dev for that run, each keeps its own sign-in, and local work runs signed out while cloud work asks for sign-in -- falsifier: uv run pytest tests -q -k onex_env_flags in omnimarket"
+      - id: "AC15"
+        statement: "AC15: onex login --create-token keeps the sign-in after 35 minutes unused and after the short access token expires, and the onex TUI and onex setup offer it -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_create_token_keeps_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_create_token_keeps_sign_in_tui_omn27629.py -k create_token_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC16"
+        statement: "AC16: the onex CLI and the onex TUI offer the same ten providers, Local Provider and OpenAI-Compatible apart, and Hopscotch and models.dev providers are refused -- falsifier: uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py -k provider_lists_agree -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC39"
+        statement: "AC39: onex cloud delegate without --task-type picks the type from the prompt with the task-class authority and says which -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_submission and ac39 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC40"
+        statement: "AC40: an explicit --task-type, or a type chosen with ctrl+t in the onex TUI, is sent unchanged and recorded as chosen -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k cloud_autotype and ac40 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC41"
+        statement: "AC41: a prompt no rule claims, or one whose class the cloud does not take, is sent as the fallback type and recorded as fallback -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_submission and ac41 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC42"
+        statement: "AC42: the onex TUI's Cloud mode starts on Auto and shows the type that was sent after a run -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k cloud_autotype and ac42 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC43"
+        statement: "AC43: the cloud run's run.json keeps task_type_resolution next to task_type, and an older run.json without it is still listed -- falsifier: uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_ac43 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC44"
+        statement: "AC44: the onex package is 0.0.7 in pyproject.toml, onex_docs.json and tui_design.yaml, with a 0.0.7 changelog entry and the 0.0.6 and 0.0.5 entries as released -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC45"
+        statement: "AC45: the onex 0.0.7 package pins omnimarket==0.4.356, the first omnimarket release carrying omnimarket#8163's onex 0.0.7 code, so a customer install of 0.0.7 gets that code -- falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_007_code -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC56"
+        statement: "AC56: with Cloud on, a Claude Code prompt reaches the cloud with no task type of the hook's own, and the real onex cloud delegate accepts the exact arguments the hook passes, for prompts with and without a task class -- falsifier: uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k \"test_p1 or test_p2\" -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
+      - id: "AC57"
+        statement: "AC57: with Cloud on, the hook waits the delegation's whole limit (240 s by default) for a cloud run and stops the onex process inside its own grace, so a cloud run of up to that limit is answered (OMN-21261 AC9) -- falsifier: uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k test_p4 -q -n 0 --no-cov -p no:cacheprovider in omnimarket"
 evidence_requirements:
   - kind: "tests"
     description: "The onex environment, sign-in and cloud tests pass."
@@ -113,4 +135,92 @@ dod_evidence:
       - check_type: "command"
         check_value: |-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-onex005cloud-27629 -- uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py tests/unit/cli/test_cli_cloud_key_handling_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_doctor_checks_cloud_omn27629.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn27629-ac15"
+    description: "Binds AC15: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC15"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_create_token_keeps_sign_in_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_create_token_keeps_sign_in_tui_omn27629.py -k create_token_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac16"
+    description: "Binds AC16: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_provider_lists_agree_omn27629.py -k provider_lists_agree -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac39"
+    description: "Binds AC39: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC39"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud.py -k 'cloud_autotype_submission and ac39' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac40"
+    description: "Binds AC40: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC40"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k 'cloud_autotype and ac40' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac41"
+    description: "Binds AC41: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC41"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud.py -k 'cloud_autotype_submission and ac41' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac42"
+    description: "Binds AC42: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC42"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k 'cloud_autotype and ac42' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac43"
+    description: "Binds AC43: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC43"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud.py -k cloud_autotype_ac43 -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac44"
+    description: "Binds AC44: its tests pass at the head and fail on onex 0.0.5 as released."
+    source: "manual"
+    binds_ac: ["AC44"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac45"
+    description: "Binds AC45: its test passes at the head and fails with the 0.4.354 pin."
+    source: "manual"
+    binds_ac: ["AC45"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_007_code -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac56"
+    description: "Binds AC56: a cloud prompt from Claude Code carries the task type onex cloud delegate picks."
+    source: "manual"
+    binds_ac: ["AC56"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k \"test_p1 or test_p2\" -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-ac57"
+    description: "Binds AC57: a cloud run of up to the delegation limit is waited for and answered."
+    source: "manual"
+    binds_ac: ["AC57"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_claude_hook_cloud_omn27629.py -k test_p4 -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."

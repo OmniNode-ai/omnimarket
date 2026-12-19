@@ -25,7 +25,10 @@ _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("account", re.compile(r"PROVIDER_ACCOUNT_REFUSED")),
     (
         "key",
-        re.compile(r"credential_rejected|key_rejected|AUTH_FAILED|HTTP 40[13]|\b401\b"),
+        re.compile(
+            r"credential_rejected|key_rejected|AUTH_FAILED|provider_auth_failed"
+            r"|HTTP 40[13]|\b401\b"
+        ),
     ),
     (
         "model",
@@ -88,7 +91,16 @@ def plain_failure(
         return said
     if kind == "key":
         fix = (
-            f"If it needs one, add it{'' if app else ' with --key'}"
+            # OMN-27629: a Local Provider takes no key (there is no --key), so a
+            # server that wants one is added as OpenAI-compatible instead.
+            (
+                "A Local Provider takes no key: add a server that needs one as "
+                + (
+                    "OpenAI-Compatible"
+                    if app
+                    else "onex models add openai_compatible --url <address>"
+                )
+            )
             if local
             else "Check the key and add it again"
         )

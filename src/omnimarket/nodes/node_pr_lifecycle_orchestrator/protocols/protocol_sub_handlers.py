@@ -27,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.events.repo_health import (
     EnumFailureOrigin,
+)
+from omnimarket.models.repo_health_intake.model_repo_health_intake import (
     ModelRepoHealthFailureEvidence,
 )
 

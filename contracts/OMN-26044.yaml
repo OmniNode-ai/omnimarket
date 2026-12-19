@@ -40,6 +40,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k short_question_delegation_fix -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn26044-pip-resolves-newest-onex
+    description: "AC1: the published install line also holds for pip and pipx: omninode-onex 0.0.6 caps OpenTelemetry core at the pair of omnibase-infra's instrumentation cap, so an unpinned pip resolves the newest onex and not the release before it (0.0.4, sign-in gate on, which turned C13 and C14 red). The tests fail at the merge base, which declares 0.0.5 with no caps, and pass at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k "opentelemetry_core_caps or pairing_check or every_dependency_is_pinned" -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn26044-ac1
     description: "AC1: the install-and-help read is recorded in the PR body; the hosted proxy is the walk test reaching the setup and repo-state unit commands."
     source: manual

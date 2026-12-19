@@ -307,3 +307,82 @@ def test_queue_empty_not_printed_while_a_tracker_row_is_admitted() -> None:
         tracker_rows=[tracker_row("R1", "STALLED", "OMN-3001", has_open_pr=True)]
     )
     assert none_admitted.queue_empty_line == "QUEUE-EMPTY"
+
+
+def _row_on(row: dict[str, Any], **ticket_kw: Any) -> dict[str, Any]:
+    return {**row, "ticket": {**row["ticket"], **ticket_kw}}
+
+
+def test_prs_terminal_reading_line() -> None:
+    row = tracker_row("R1", "STALLED", "OMN-4001", prs_terminal=True)
+    result = run(tracker_rows=[row], read_at="2026-12-18T06:00:00Z")
+    assert len(result.lines) == 1
+    line = result.lines[0]
+    assert line.source == "tracker"
+    assert line.ticket == "OMN-4001"
+    assert "kind: analysis" in line.brief
+    assert any(b.startswith("proves:") for b in line.brief)
+    assert "Read at: 2026-12-18T06:00:00Z" in line.brief
+    assert not any(b.startswith("fix-site:") for b in line.brief)
+    text = " ".join(line.brief)
+    assert "next step of R1" in text
+    assert "TERMINAL" in text
+    # a row without prs_terminal keeps the code-change route
+    code = run(tracker_rows=[tracker_row("R2", "STALLED", "OMN-4002")]).lines[0]
+    assert any(b.startswith("fix-site:") for b in code.brief)
+    assert "kind: analysis" not in code.brief
+
+
+def test_prs_terminal_row_without_fix_site_is_still_admitted() -> None:
+    row = _row_on(
+        tracker_row("R1", "DROPPED", "OMN-4003", prs_terminal=True), fix_site=""
+    )
+    result = run(tracker_rows=[row])
+    assert [line.ticket for line in result.lines] == ["OMN-4003"]
+
+
+def test_prs_terminal_row_with_live_claim_prints_its_row_id() -> None:
+    row = tracker_row("R1", "STALLED", "OMN-4004", prs_terminal=True)
+    result = run(tracker_rows=[row], live_claim_tickets=["OMN-4004"])
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4004", "live-claim")
+    ]
+
+
+def test_umbrella_row_needs_child_ticket() -> None:
+    umbrella = _row_on(
+        tracker_row("R1", "STALLED", "OMN-4010", area="queue"), umbrella=True
+    )
+    child = tracker_row("R2", "STALLED", "OMN-4011", area="queue")
+    result = run(tracker_rows=[umbrella, umbrella, child])
+    assert [line.ticket for line in result.lines] == ["OMN-4011"]
+    assert result.printed_lines == ["NEEDS-CHILD-TICKET R1 queue"]
+
+
+def test_done_ticket_row_close_line() -> None:
+    rows = [
+        tracker_row("R1", "STALLED", "OMN-4020", "Done"),
+        tracker_row("R2", "DROPPED", "OMN-4021", "Canceled"),
+        tracker_row("R3", "STALLED", "OMN-4022", "Duplicate"),
+    ]
+    result = run(tracker_rows=rows)
+    assert result.lines == []
+    assert result.printed_lines == [
+        "CLOSE-ROW R1 OMN-4020 Done",
+        "CLOSE-ROW R2 OMN-4021 Canceled",
+        "CLOSE-ROW R3 OMN-4022 Duplicate",
+    ]
+
+
+def test_every_tracker_skip_prints_its_row_id() -> None:
+    result = run(
+        tracker_rows=[
+            tracker_row("R1", "STALLED", "OMN-4030", has_open_pr=True),
+            tracker_row("R2", "STALLED", "OMN-4031", mac_only=True),
+        ]
+    )
+    assert [(s.row_id, s.reason) for s in result.skipped] == [
+        ("R1", "has-open-pr"),
+        ("R2", "mac-only"),
+    ]

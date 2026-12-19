@@ -155,6 +155,12 @@ secrets:
     description: "Optional writer installation id; absent means discover the installation on the repository's owner."
     required: false
 
+# The landing orchestrators publish this node's command; the lifecycle
+# orchestrator's red triage names it.
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_ci_red_triage.py
+
 event_bus:
   version:
     major: 1

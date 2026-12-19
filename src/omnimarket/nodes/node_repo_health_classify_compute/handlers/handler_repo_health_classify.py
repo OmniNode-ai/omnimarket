@@ -38,10 +38,12 @@ from typing import Literal
 
 from omnimarket.events.repo_health import (
     EnumFailureOrigin,
-    EnumRepoHealthStage,
     ModelRepoHealthClassification,
-    ModelRepoHealthClassifyRequest,
     ModelRepoHealthFailureEnvelope,
+)
+from omnimarket.models.repo_health_intake.model_repo_health_intake import (
+    EnumRepoHealthStage,
+    ModelRepoHealthClassifyRequest,
     ModelRepoHealthRefusal,
 )
 

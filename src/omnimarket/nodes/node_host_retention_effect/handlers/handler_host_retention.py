@@ -41,6 +41,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     LaneLedgerState,
     LaneReceiptsPort,
     PreCommitStorePort,
+    UvCacheInUseError,
     read_references_portable,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
@@ -156,11 +157,22 @@ def _terminal_refusals(
     refusals: list[str] = []
     loader = terminal.loader
     allowed = bounds.terminal_loader
-    if terminal.terminal_keep_days < bounds.min_keep_days:
+    floor = (
+        bounds.min_terminal_keep_days
+        if bounds.min_terminal_keep_days is not None
+        else bounds.min_keep_days
+    )
+    if terminal.terminal_keep_days < floor:
         refusals.append(
             f"{age.name}: terminal_keep_days {terminal.terminal_keep_days} is below the "
-            f"contract minimum {bounds.min_keep_days}"
+            f"contract minimum {floor}"
         )
+    for suffix, days in terminal.terminal_keep_days_by_suffix.items():
+        if days < floor:
+            refusals.append(
+                f"{age.name}: terminal_keep_days_by_suffix {suffix!r} {days} is below the "
+                f"contract minimum {floor}"
+            )
     if allowed is None:
         refusals.append(f"{age.name}: the contract allows no terminal ledger loader")
         return refusals
@@ -173,10 +185,13 @@ def _terminal_refusals(
             f"{age.name}: terminal loader window_hours {loader.window_hours} is above the "
             f"contract maximum {allowed.max_window_hours}"
         )
-    if loader.window_hours <= terminal.terminal_keep_days * 24:
+    longest = max(
+        (terminal.terminal_keep_days, *terminal.terminal_keep_days_by_suffix.values())
+    )
+    if loader.window_hours <= longest * 24:
         refusals.append(
             f"{age.name}: terminal loader window_hours {loader.window_hours} cannot hold a "
-            f"TERMINAL {terminal.terminal_keep_days} days old"
+            f"TERMINAL {longest} days old"
         )
     return refusals
 
@@ -366,7 +381,11 @@ def _finished(
         ):
             return "", "lane_open"
         if state.terminal is not None:
-            if state.terminal > now - terminal.terminal_keep_days * _DAY:
+            keep_days = terminal.terminal_keep_days
+            for suffix, days in terminal.terminal_keep_days_by_suffix.items():
+                if entry_name.endswith(suffix):
+                    keep_days = days
+            if state.terminal > now - keep_days * _DAY:
                 return "", "terminal_too_new"
             return "ledger", None
     run = match.groupdict().get("run") or ""
@@ -453,7 +472,11 @@ def _age_class(
                 finished_by, reason = _finished(
                     age, entry.name, states or {}, receipts, now
                 )
-            if reason is None:
+            if reason is None and not (
+                finished_by
+                and age.terminal is not None
+                and age.terminal.finished_ignores_age
+            ):
                 scan = _scan(entry, device, cutoff)
                 if scan.special:
                     reason = "special_file"
@@ -731,6 +754,10 @@ def _uv_cache(
         after = ports.uv_cache.size_bytes(
             cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
+    except UvCacheInUseError:
+        # Another uv process holds the cache lock (OMN-26097): the prune did not run, which is not a failed pass. The cap
+        # pass below still evicts whole entries no process references, measured from the size read before the prune.
+        out.keep(UV_CACHE, cache.path, "store_locked")
     except OSError as exc:
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
         out.os_error(UV_CACHE, cache.path, exc)

@@ -48,5 +48,5 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: |-
-          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/events/repo_health.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "ModelRepoHealthRefusal" > /dev/null'
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/repo_health_intake/model_repo_health_intake.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "ModelRepoHealthRefusal" > /dev/null'
         cwd: "."

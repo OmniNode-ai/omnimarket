@@ -37,10 +37,6 @@ from typing import Any, Protocol, cast, runtime_checkable
 import yaml
 
 from omnimarket.config.service_endpoints import service_endpoint_url
-from omnimarket.events.repo_health import (
-    EnumRepoHealthStage,
-    ModelRepoHealthRefusal,
-)
 from omnimarket.handlers.handler_lane_intake import (
     LaneIntakeGate,
     declared_lane,
@@ -51,6 +47,10 @@ from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.inference.secret_store_resolver import resolve_api_key
+from omnimarket.models.repo_health_intake.model_repo_health_intake import (
+    EnumRepoHealthStage,
+    ModelRepoHealthRefusal,
+)
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_repo_health_repair_effect.models.model_repair_command import (
     ModelRepoHealthRepairCommand,

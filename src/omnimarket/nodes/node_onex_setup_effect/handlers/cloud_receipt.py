@@ -211,6 +211,17 @@ def _sign_in_command(environment: _Environment) -> str:
     return f"onex{flag} login"
 
 
+def _sign_in_first(environment: _Environment, onex_home: Path) -> str:
+    """The refusal for a saved key with no account sign-in; names what a key sign-in does not cover (OMN-27813)."""
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+        KEY_NOT_CLOUD,
+        api_key_sign_in_present,
+    )
+
+    line = f"Cloud work needs you to sign in to {_where(environment)} first: run {_sign_in_command(environment)}."
+    return f"{line} {KEY_NOT_CLOUD}" if api_key_sign_in_present(onex_home) else line
+
+
 def _login_command(environment: _Environment) -> str:
     flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return f"onex{flag} cloud login --api-key-stdin"
@@ -247,12 +258,36 @@ def _another_environments_key(stored: str, target: _Environment) -> str:
     )
 
 
+def _write_receipt_files(
+    run_dir: Path, receipt: ModelCloudDelegationReceipt
+) -> dict[str, Path]:
+    """Write ``result.txt`` (only when there is content) and ``receipt.json``.
+
+    Shared by ``onex cloud delegate`` and ``onex cloud receipt`` (OMN-26622), so the
+    two commands write one run the same way.
+    """
+    run_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    if receipt.result_content is not None:
+        result_path = run_dir / "result.txt"
+        result_path.write_text(receipt.result_content, encoding="utf-8")
+        written["result"] = result_path
+    receipt_path = run_dir / "receipt.json"
+    receipt_path.write_text(
+        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    written["receipt"] = receipt_path
+    return written
+
+
 def _write_run_files(
     *,
     output_dir: Path,
     workflow_id: str,
     prompt: str,
     task_type: str,
+    task_type_resolution: str,
     max_tokens: int | None,
     base_url: str,
     terminal_status: str,
@@ -271,21 +306,7 @@ def _write_run_files(
       to its request months later without the shell history.
     """
     run_dir = output_dir / workflow_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-
-    written: dict[str, Path] = {}
-
-    if receipt.result_content is not None:
-        result_path = run_dir / "result.txt"
-        result_path.write_text(receipt.result_content, encoding="utf-8")
-        written["result"] = result_path
-
-    receipt_path = run_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    written["receipt"] = receipt_path
+    written = _write_receipt_files(run_dir, receipt)
 
     run_path = run_dir / "run.json"
     run_path.write_text(
@@ -296,6 +317,7 @@ def _write_run_files(
                 "base_url": base_url,
                 "prompt": prompt,
                 "task_type": task_type,
+                "task_type_resolution": task_type_resolution,
                 "max_tokens": max_tokens,
                 "terminal_status": terminal_status,
                 "model_used": receipt.terminal_model_used,

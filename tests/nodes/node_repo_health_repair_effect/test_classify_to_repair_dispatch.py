@@ -30,6 +30,8 @@ from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
 from omnimarket.events.repo_health import (
     EnumFailureOrigin,
+)
+from omnimarket.models.repo_health_intake.model_repo_health_intake import (
     ModelRepoHealthFailureEvidence,
 )
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
