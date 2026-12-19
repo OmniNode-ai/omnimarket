@@ -158,6 +158,9 @@ event_bus:
     # OMN-20154: one observation per metered provider call on the live route,
     # folded by node_projection_provider_quota into provider_quota_state.
     - "onex.evt.omnimarket.provider-quota-observed.v1"
+    # OMN-27474 r6 G5: one usage call per model call of a cloud run, read by
+    # node_projection_usage_by_model_day (the local path folds the same calls in process).
+    - "onex.evt.omniintelligence.llm-call-completed.v1"
 published_events:
   - event_type: "RoutingIntent"
     topic: "onex.cmd.omnibase-infra.delegation-routing-request.v1"
@@ -211,6 +214,11 @@ published_events:
   - event_type: "ProviderQuotaObserved"
     topic: "onex.evt.omnimarket.provider-quota-observed.v1"
     description: "One metered provider call and its capacity outcome, projected into provider_quota_state."
+  # OMN-27474 r6 G5: the terminal's model calls, one per attempt that reached a
+  # provider, booked into usage_by_model_day by the local rule.
+  - event_type: "UsageCallEvent"
+    topic: "onex.evt.omniintelligence.llm-call-completed.v1"
+    description: "One model call of a delegation run, with its own model, tokens, cost and usage source."
 state_machine:
   version: {major: 1, minor: 0, patch: 0}
   state_machine_name: delegation_orchestrator
@@ -576,3 +584,10 @@ metadata:
     - llm
   related_tickets:
     - "OMN-7040"
+
+# OMN-27474 r6 G5: the terminal publishes each model call of a cloud run as a usage call.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: DESCRIBE}
