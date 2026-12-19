@@ -68,6 +68,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_window_point_reads_omn27896.py tests/handlers/bus_binding/test_bus_binding_outbox_refused_wired.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27896-request-kind-count"
+    description: >-
+      The ledger-query member logs one line per request that names the kind, the status and the request's shape
+      (which filter it carries, never the filter's value), so requests per interval by kind are countable from the
+      member's own log. The test file is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27896-repo-rows-paged"
     description: >-
       repo-rows is answered in pages cut by the rows keyset with a next_cursor, a later page reads to the window end
