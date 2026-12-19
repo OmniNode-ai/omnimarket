@@ -1,0 +1,75 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27839"
+title: "The queue-load door refuses a line that names no criterion it proves, so the writer reads the refusal and the line is not dropped later"
+summary: "intake_problems gains the placement door's criteria-fit rule, so parse_line, split_lines, queue-load and row_verdict refuse a code line that names no criterion of its own ticket quote it proves. AC4, the integrated reading on the running lab queue at the merged head, is not delivered here."
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27839-queue-load-refuses-fit:
+      - label: "AC1"
+        criterion_hash: "3f9b55016fef118c0bd5a9a9c55f940a6eb3b9c2e8ea28c5ca31feb00c6c8020"
+        proposed_by: "lane=q-5wqloadfit-0130cg"
+        accepted_by: "lane=q-5wqloadfit-0130cg"
+        accepted_at: "2026-12-18T16:30:00Z"
+    dod-omn27839-fit-matches-door:
+      - label: "AC2"
+        criterion_hash: "41ceb89fdd4f763646c485f235eab940147c24b503fce6ac1c64ec8d0630285f"
+        proposed_by: "lane=q-5wqloadfit-0130cg"
+        accepted_by: "lane=q-5wqloadfit-0130cg"
+        accepted_at: "2026-12-18T16:30:00Z"
+    dod-omn27839-stored-line-refused:
+      - label: "AC3"
+        criterion_hash: "91302819c5064e52e019072aa285e5f80ec793f71d9ce6d5319e4bf5e79d6153"
+        proposed_by: "lane=q-5wqloadfit-0130cg"
+        accepted_by: "lane=q-5wqloadfit-0130cg"
+        accepted_at: "2026-12-18T16:30:00Z"
+requirements:
+  - id: "req-omn27839-queue-load-criteria-fit"
+    statement: "A line the placement door refuses with CRITERIA-FIT is refused at queue-load and by the plan step, and stored nowhere."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: queue-load refuses a line that carries no `proves:` line naming a label of its own ticket-criteria quote and no `appends-criterion:` line with the append verb, answers REFUSED CRITERIA-FIT with the door's fix text in its refused list, and stores none of it -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q -k queue_load_refuses_criteria_fit in omnimarket, failing at the merge base"
+      - id: "AC2"
+        statement: "AC2: the rule is the placement door's rule on four recorded lines (a line with no proves line, a line whose proves names a label absent from its quote, a line with `proves: AC1` naming a quote label, a line with `appends-criterion: AC5` and the append verb) and a read-only `kind: analysis` line is never refused -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q -k criteria_fit_matches_door_verdicts in omnimarket, failing when any of the four fixture lines answers differently from the verdict recorded from the door"
+      - id: "AC3"
+        statement: "AC3: a line already in the store with no proves line is refused by the plan step's own malformed-line path and takes no placement slot -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q -k stored_line_without_proves_is_refused in omnimarket, failing at the merge base"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27839-queue-load-refuses-fit"
+    description: "queue-load answers a refusal with the door's CRITERIA-FIT fix text for a line with no proves line and stores none of it; at the merge base the line is stored and the test fails."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q --no-cov -k queue_load_refuses_criteria_fit"
+        cwd: "."
+  - id: "dod-omn27839-fit-matches-door"
+    description: "intake_problems answers the four recorded lines as the placement door does and never refuses kind: analysis; at the merge base the no-proves line passes and the test fails."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q --no-cov -k criteria_fit_matches_door_verdicts"
+        cwd: "."
+  - id: "dod-omn27839-stored-line-refused"
+    description: "a stored line with no proves line lands in plan.malformed and takes no slot; at the merge base it is taken and the test fails."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q --no-cov -k stored_line_without_proves_is_refused"
+        cwd: "."
+  - id: "dod-omn27839-integration-proof"
+    description: "On a lab host, at the pushed sha, the three focused tests run through the lab work runner; hosted CI holds no lab bus, so only the local Done gate runs this unbound check. AC4, the reading of the running queue after the merge, is left to the lane's TERMINAL."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27839 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q --no-cov -k \"queue_load_refuses_criteria_fit or criteria_fit_matches_door_verdicts or stored_line_without_proves_is_refused\""
+        cwd: "."
