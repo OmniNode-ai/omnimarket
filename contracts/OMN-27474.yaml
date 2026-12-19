@@ -28,6 +28,11 @@ requirements:
   acceptance:
   - id: AC15
     statement: 'AC15: a tenant-overlay run whose BYOK backend the catalogue or models.dev lists at $0, with a stored cost of 0.00 or none, is unpriced in priced_spend and in the shared metering refresh, as migration 103''s savings view leaves it; the same run on a free route is measured $0 -- falsifier: tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py (C1 fails before the fix) and the R5 case of tests/test_omn27474_savings_view_free_routes_real_postgres.py (view 1, refresh 0 before the fix).'
+- id: req-omn27474-r6-cloud-key-last-used
+  statement: 'Spec r6 G7: a cloud run on a customer key moves that key''s last-used time, as a local run does.'
+  acceptance:
+  - id: AC30
+    statement: 'AC30: the credentials writer reads the canonical delegation-completed and delegation-failed terminals a cloud run publishes and moves every customer key its attempts name, forward only and scoped to its tenant -- falsifier: tests/test_omn27474_cloud_key_last_used.py (K1-K5 fail before the fix) and tests/test_omn27474_cloud_key_last_used_postgres.py (last_used_at stays empty before the fix).'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -98,4 +103,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/test_omn27474_savings_view_free_routes_real_postgres.py
+    cwd: .
+- id: dod-omn27474-r6-ac30-cloud-key-last-used
+  description: 'AC30: a cloud run''s canonical terminal moves its customer key''s last-used time, on mocks and on real Postgres.'
+  source: manual
+  binds_ac:
+  - AC30
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn27474_cloud_key_last_used.py tests/test_omn27474_cloud_key_last_used_postgres.py
     cwd: .
