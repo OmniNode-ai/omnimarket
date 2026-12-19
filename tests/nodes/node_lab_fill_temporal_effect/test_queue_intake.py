@@ -264,6 +264,7 @@ def test_criteria_fit_matches_door_verdicts() -> None:
     )
     assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "proves: AC1") == ()
     assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "  - Proves: AC1, AC2") == ()
+    assert verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "proves: AC1 AC2") == ()
     assert (
         verdict(FIX_SITE, QUOTE_AC1_TO_AC4, "appends-criterion: AC5", APPEND_STEP) == ()
     )

@@ -205,7 +205,7 @@ _MAC_PATH = re.compile(
 #: The fit lines of the placement door: a quoted label (``AC1:`` after an optional checkbox), ``proves:``, ``appends-criterion:``.
 _QUOTE_LABEL = re.compile(r"(?:[-*][ \t]*(?:\[.\][ \t]*)?)?(AC\d+)[ \t]*:")
 _PROVES_LINE = re.compile(
-    r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:, AC\d+)*)[ \t]*$",
+    r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t,]+AC\d+)*)[ \t]*$",
     re.MULTILINE | re.IGNORECASE,
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
