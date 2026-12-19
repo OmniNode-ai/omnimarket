@@ -438,7 +438,7 @@ class RuntimeDeploymentReader:
         probe = (
             "import sys, urllib.request, urllib.error\n"
             "try:\n"
-            f"    print(urllib.request.urlopen('http://127.0.0.1:{port}{path}', timeout=10).status)\n"
+            f"    print(urllib.request.urlopen('http://127.0.0.1:{port}{path}', timeout=10).status)\n"  # url-authority-ok: the runtime's own loopback inside its pod; port and path are the contract's declared readiness probe
             "except urllib.error.HTTPError as exc:\n"
             "    print(exc.code)\n"
             "except Exception:\n"

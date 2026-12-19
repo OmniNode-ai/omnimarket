@@ -108,12 +108,14 @@ config:
     sanctioned:
       gh_cli: ["**/handlers/scm/**", "**/node_github_repo_write_effect/**", "**/node_github_repo_gateway_effect/**"]
       github_api: ["**/handlers/scm/**", "**/node_github_repo_write_effect/**", "**/node_github_repo_gateway_effect/**"]
-      git_remote: ["**/handlers/scm/**", "**/node_github_repo_write_effect/**", "**/node_github_repo_gateway_effect/**"]
+      git_remote: ["**/handlers/scm/**", "**/node_github_repo_write_effect/**", "**/node_github_repo_gateway_effect/**", "**/node_lab_rollout_scheduled_effect/runtime_lab_branch_deploy.py"]
       slack_api: ["**/node_slack_alerter_effect/**", "**/node_slack_publish_effect/**", "**/node_channel_slack_adapter/**", "**/node_view_render_slack_effect/**"]
       linear_api: ["**/node_linear_effect/**", "**/node_linear_ticket_write_effect/**", "**/node_linear_updater_effect/**", "**/node_linear_snapshot_effect/**", "**/node_db_error_linear_effect/**"]
       host_ssh: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**", "**/node_landing_state_mirror_effect/**"]
+      # OMN-27589: the lab rollout's branch deploy builds the head's runtime image and pushes it to the lab registry; only that
+      # one file of the rollout node holds the git fetch of the head and the docker build and push.
       # OMN-26620 amendment 26 (AC172): the Docker engine calls of onex stack live in their own effect node.
-      docker_admin: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**", "**/node_docker_engine_effect/**"]
+      docker_admin: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**", "**/node_docker_engine_effect/**", "**/node_lab_rollout_scheduled_effect/runtime_lab_branch_deploy.py"]
       kafka_admin: ["**/node_broker_topic_delete_effect/**", "**/node_broker_topic_removal_effect/**", "**/node_broker_acl_reconcile_effect/**"]
     categories:
       gh_cli:
