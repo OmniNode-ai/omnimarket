@@ -16,6 +16,10 @@ runtime_dispatch:
   point_command_topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-query-completed.v1
+  # What asks it (OMN-26490): the work ledger reader sends each point and window read to the request topics
+  # above, and the node answers on the completed topic. The bus runtime starts it; no timer does.
+  callers:
+    - path: src/omnimarket/nodes/node_work_ledger_reader_effect/handlers/handler_work_ledger_reader.py
 input_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryRequest
 output_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryResult
 description: >
@@ -169,7 +173,9 @@ work_ledger_query:
   # a point kind to point_command_topic and every other kind to command_topic; the old topic still
   # answers point kinds, so a caller that has not moved is answered as before.
   query_lanes:
-    point_kinds: [holds, open-claims, inbox, open-rulings]
+    # window-digest and repo-rows (OMN-27896): catchup's digest and pause_check's repo read, one answer each from
+    # the store's narrowed rows of a window of at most 72 hours, so they never wait behind paged window reads.
+    point_kinds: [holds, open-claims, inbox, open-rulings, window-digest, repo-rows]
   # The node's health item (OMN-26609): a lane whose consumer holds no partition assignment is
   # detached, and a lane whose group lag or oldest pending request is over these bounds is
   # backlogged; either reads degraded, never healthy.

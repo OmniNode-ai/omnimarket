@@ -16,8 +16,11 @@ from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict
+
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
+)
 
 LANES = ("point", "window")
 
@@ -44,8 +47,7 @@ class ModelQueryHealth(BaseModel):
 
 def load_query_health_bounds(contract_path: Path) -> ModelQueryHealthBounds:
     """The contract's ``work_ledger_query.health`` bounds (both positive)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = (contract.get("work_ledger_query") or {}).get("health") or {}
     bounds = ModelQueryHealthBounds(
         max_lag=section["max_lag"],

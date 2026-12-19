@@ -1006,6 +1006,30 @@ def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
     )
 
 
+def file_tool_attempt_fields(result: ModelLlmDelegationCallResult) -> dict[str, Any]:
+    """OMN-26043: the POSTs a rung sent and each read-only file tool call it made.
+
+    ``inference_posts`` is the number of chat-completion POSTs the call sent, so
+    a reader of the receipt can account for a second POST that is a tool round
+    and tell it from a call nothing recorded. A result that sent none adds no
+    key: absent is "not measured", never a zero to compare against.
+    """
+    if not result.inference_posts:
+        return {}
+    return {
+        "inference_posts": result.inference_posts,
+        "file_tool_calls": [
+            {
+                "name": str(call.get("name", "")),
+                "path": (call.get("arguments") or {}).get("path"),
+                "ok": bool(call.get("ok")),
+                "error": call.get("error"),
+            }
+            for call in result.file_tool_calls
+        ],
+    }
+
+
 def _is_local_ladder_rung(backend_id: str) -> bool:
     """Whether ``backend_id`` is a rung of the routing ladder's local tier."""
     return tier_for_backend(backend_id) == "local"
@@ -4222,6 +4246,8 @@ class LocalDelegationDispatchPort:
                     ),
                     "size_band": attempt_size_band,
                     "http_status": result.http_status,
+                    # OMN-26043: the POSTs this rung sent and its file tool calls.
+                    **file_tool_attempt_fields(result),
                     "failure_class": (
                         None
                         if quality_passed
