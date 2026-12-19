@@ -29,10 +29,22 @@ dod_evidence:
     description: >-
       The node prints the Goal 0 block, the newest 40 open rows, the open inbox and the rulings of the window in that
       order; each unset input and a reader that does not answer are named, and nothing reads the ledger file. The tests
-      fail at the merge base, where the node does not exist.
+      fail at the merge base, where the node does not exist, and run hosted in dod-verify.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_compact_live_state_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27699-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's tests run through the lab work unit (hosted CI holds no lab bus, so only
+      the local Done gate runs it). It binds AC2 beside the hosted test item; the hook-side observation on the
+      operator's Mac is the companion omniclaude change's.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27699 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_compact_live_state_effect -q --no-cov -p no:randomly"
         cwd: "."
