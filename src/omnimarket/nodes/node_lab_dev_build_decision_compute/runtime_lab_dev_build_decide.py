@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The first step of the lab dev build: poll the dev head, read the registry, decide, write the answer (OMN-27641).
 
-``python -m omnimarket.handlers.lab_dev_build_decide_command`` reads the head of the dev branch over HTTPS, the runtime
+``python -m omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide`` reads the head of the dev branch over HTTPS, the runtime
 and onex-api tags (and the build labels of the runtime tags) from the lab registry, and the pinned commits from the
 extras file, asks the shared decision and writes the answer as a shell-sourceable file for the later steps. Every
 address, repository name and bound is an argument: the CronJob that runs it declares them, none is held here. It prints
@@ -25,7 +25,7 @@ from omnimarket.handlers.lab_dev_build_decision import (
 )
 from omnimarket.handlers.lab_dev_build_reads import (
     Fetch,
-    HttpRegistry,
+    HttpRegistryTags,
     ProtocolRegistryReader,
     fetch_dev_head,
     make_fetch,
@@ -42,7 +42,16 @@ EXIT_HOLD = 3
 
 
 def _registry(url: str, fetch: Fetch) -> ProtocolRegistryReader:
-    return HttpRegistry(url, fetch)
+    return HttpRegistryTags(url, fetch)
+
+
+def _read(path: str) -> str:
+    text = Path(path).read_text(encoding="utf-8")  # node-purity-ok: boundary
+    return text
+
+
+def _write(path: str, text: str) -> None:
+    Path(path).write_text(text, encoding="utf-8")  # node-purity-ok: boundary
 
 
 def _now() -> datetime:
@@ -75,7 +84,8 @@ def main(
     now = clock()
     fetch = make_fetch(args.timeout_seconds)
     try:
-        extras = parse_extras(Path(args.extras_file).read_text(encoding="utf-8"), now)
+        extras_text = _read(args.extras_file)
+        extras = parse_extras(extras_text, now)
         registry = registry_factory(args.registry_url, fetch)
         head = fetch_head(args.branch, url=args.git_url, fetch=fetch)
         reading = read_registry(registry, args.runtime_repository)
@@ -92,7 +102,7 @@ def main(
     except LabDevBuildError as error:
         sys.stderr.write(f"lab-dev-build: {error}\n")
         return EXIT_REFUSED
-    Path(args.out).write_text(render_env(decision), encoding="utf-8")
+    _write(args.out, render_env(decision))
     write(
         json.dumps(
             {

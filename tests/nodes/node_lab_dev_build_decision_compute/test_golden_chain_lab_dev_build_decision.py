@@ -35,6 +35,7 @@ from omnimarket.models.lab_dev_build import (
     EnumDevBuildAction,
     ModelDevBuild,
     ModelLabDevBuildDecisionRequest,
+    ModelLabDevBuildDecisionResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -172,7 +173,7 @@ def _decide(
     newest: ModelDevBuild | None = None,
     base: str = BASE,
     api_tags: tuple[str, ...] = (BASE,),
-):  # type: ignore[no-untyped-def]
+) -> ModelLabDevBuildDecisionResult:
     return decide_lab_dev_build(
         ModelLabDevBuildDecisionRequest(
             head=head,

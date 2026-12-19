@@ -12,14 +12,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omnimarket.handlers.lab_dev_build_decide_command import (
-    EXIT_HOLD,
-    EXIT_REFUSED,
-    main,
-)
 from omnimarket.handlers.lab_dev_build_reads import LABEL_BASE, LABEL_EXTRAS, LABEL_HEAD
 from omnimarket.nodes.node_lab_dev_build_decision_compute.handlers.handler_lab_dev_build_decision import (
     HandlerLabDevBuildDecision,
+)
+from omnimarket.nodes.node_lab_dev_build_decision_compute.runtime_lab_dev_build_decide import (
+    EXIT_HOLD,
+    EXIT_REFUSED,
+    main,
 )
 
 pytestmark = pytest.mark.unit
@@ -148,4 +148,5 @@ def test_the_contract_names_the_handler_class_and_compute_type() -> None:
     loaded = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     assert loaded["node_type"] == "compute"
     assert loaded["handler"]["class"] == "HandlerLabDevBuildDecision"
+    assert loaded["terminal_event"] == "onex.evt.omnimarket.lab-dev-build-decided.v1"
     assert loaded["terminal_event"] in loaded["event_bus"]["publish_topics"]

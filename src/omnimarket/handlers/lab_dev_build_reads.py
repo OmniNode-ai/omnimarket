@@ -130,7 +130,7 @@ def fetch_dev_head(branch: str, *, url: str, fetch: Fetch) -> str:
     return parse_ls_refs(fetch(request), branch)
 
 
-class HttpRegistry:
+class HttpRegistryTags:
     """The lab registry over its plain HTTP v2 API (cluster-internal, anonymous read)."""
 
     def __init__(self, base_url: str, fetch: Fetch) -> None:
@@ -219,7 +219,7 @@ __all__: list[str] = [
     "LABEL_BASE",
     "LABEL_EXTRAS",
     "LABEL_HEAD",
-    "HttpRegistry",
+    "HttpRegistryTags",
     "ProtocolRegistryReader",
     "fetch_dev_head",
     "ls_refs_request",
