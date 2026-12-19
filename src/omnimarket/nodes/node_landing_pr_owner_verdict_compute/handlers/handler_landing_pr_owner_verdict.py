@@ -18,8 +18,14 @@ from omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 CONTROLLER_REASONS = frozenset({"worker_running", "pending_ci", "queued", "ready"})
-PUSH_REASONS = frozenset({"head_cap", "no_result_file", "escalation_exhausted"})
+PUSH_REASONS = frozenset(
+    {"head_cap", "no_result_file", "escalation_exhausted", "conflicting"}
+)
 EXTERNAL_PREFIX = "external:"
+RED_PREFIX = "red:"
+GATE_PREFIX = "gated:worker_gate:"
+GOAL_PAUSED = "goal_paused"
+NO_WORKER = "no worker"
 NO_OWNER = "no live owner"
 CONTROLLER = "controller"
 GOAL_LIST = "goal list"
@@ -31,9 +37,23 @@ def _at(stamp: str) -> datetime:
     return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
 
 
+def _word(reason: str) -> str:
+    """The controller's decorated reason words, reduced to the bare words below."""
+    if reason.startswith(GATE_PREFIX):
+        return reason[len(GATE_PREFIX) :]
+    if reason.startswith(f"gated:{GOAL_PAUSED}"):
+        return GOAL_PAUSED
+    if reason.startswith("worker_running:"):
+        return "worker_running"
+    return reason
+
+
 def _cells(reason: str | None) -> tuple[str, str]:
     if reason is None:
         return NO_OWNER, "unread: the tick holds no reason"
+    reason = _word(reason)
+    if reason.startswith(RED_PREFIX):
+        return NO_WORKER, f"{NO_WORKER}: {reason[len(RED_PREFIX) :]}"
     if reason in CONTROLLER_REASONS:
         return CONTROLLER, reason
     if reason in PUSH_REASONS:
@@ -67,6 +87,9 @@ class HandlerLandingPrOwnerVerdict:
         for pr in prs:
             reason = request.pr_reasons.get(pr)
             owner, action = _cells(reason)
+            gate = request.worker_gated.get(pr)
+            if gate and action.startswith("unread:"):
+                owner, action = _cells(gate)
             detail = ""
             if pr in deferred:
                 owner, action = CONTROLLER, DEFERRED
@@ -75,7 +98,6 @@ class HandlerLandingPrOwnerVerdict:
                 detail = (
                     f"lease {lease}" if lease else "no lease in the tick's lease table"
                 )
-            gate = request.worker_gated.get(pr)
             if gate:
                 detail = f"{detail}; gate {gate}".lstrip("; ")
             rows.append(
