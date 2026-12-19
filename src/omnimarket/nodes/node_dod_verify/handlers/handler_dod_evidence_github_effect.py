@@ -115,6 +115,7 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelRepoEvidenceCheckRun,
     ModelTicketMergedPr,
 )
+from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
 from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     REPO_EVIDENCE_CHECK_NAME,
@@ -1300,23 +1301,15 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         self, repo: str, number: int
     ) -> ModelTicketMergedPr | str | None:
         """A merged PR's head, merge commit and merge time; ``None`` when the PR
-        is not merged; a string saying why when the facts are unreadable."""
+        is not merged; a string saying why when the facts are unreadable.
+
+        OMN-27905: the facts are kept for the process (``merged_pr_facts``).
+        """
+        settled = merged_pr_facts.kept_or_refused(repo, number)
+        if settled is not None:
+            return settled
         view: object = self._local.pr_view(repo, number)
-
-        def _complete(data: object) -> bool:
-            if not isinstance(data, dict):
-                return False
-            if str(data.get("state") or "").upper() != "MERGED":
-                return True
-            merge = data.get("mergeCommit")
-            return (
-                bool(data.get("headRefOid"))
-                and bool(data.get("mergedAt"))
-                and isinstance(merge, dict)
-                and bool(merge.get("oid"))
-            )
-
-        if not _complete(view):
+        if not merged_pr_facts.view_complete(view):
             read = self.gateway_merged_pr(repo, number)
             if isinstance(read, str):
                 return f"{repo}#{number}: head, merge commit or merge time unreadable: {read}"
@@ -1326,20 +1319,9 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 "mergedAt": read.merged_at,
                 "mergeCommit": {"oid": read.merge_commit_sha},
             }
-            if not _complete(view):
+            if not merged_pr_facts.view_complete(view):
                 return f"{repo}#{number}: head, merge commit or merge time unreadable: gateway answer incomplete"
-        assert isinstance(view, dict)
-        if str(view.get("state") or "").upper() != "MERGED":
-            return None
-        merge = view["mergeCommit"]
-        assert isinstance(merge, dict)
-        return ModelTicketMergedPr(
-            repo=repo,
-            pr_number=number,
-            head_sha=str(view["headRefOid"]),
-            merge_commit_sha=str(merge["oid"]),
-            merged_at=str(view["mergedAt"]),
-        )
+        return merged_pr_facts.keep_from_view(repo, number, view)
 
     def _read_repo_contract(
         self, command: ModelDodEvidenceGithubLookupCommand
