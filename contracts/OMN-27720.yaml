@@ -64,3 +64,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_site_declare.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27720-producer-row-tests"
+    description: >-
+      build_producer_row, the one call a fill producer makes per row, declares the site, quotes the live criteria, names
+      what the row proves and asks the door: the three producer rows of the 2026-12-16 23:30Z batch fill (two
+      continuing-pull-request rows, one ticket row) come out writable with no SITE-UNDECLARED, a ticket row picks the
+      first named path present at the base, and a row with no resolvable site is parked once and writes nothing on the
+      second fill. At the merge base the function does not exist and the tests fail to import. AC4, the running fill
+      calling it, stays open.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_producer_row.py -q --no-cov -p no:randomly"
+        cwd: "."

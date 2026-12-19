@@ -23,14 +23,15 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-import yaml
-
 from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     ProtocolWorkLedgerQueryReader,
@@ -45,8 +46,7 @@ _LOGGER = logging.getLogger("omnimarket.nodes.node_work_ledger_query_effect")
 
 def load_request_expiry_default(contract_path: Path) -> float:
     """The contract's ``work_ledger_query.request_expiry.default_max_age_seconds`` (positive)."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     section = (contract.get("work_ledger_query") or {}).get("request_expiry") or {}
     value = section.get("default_max_age_seconds")
     if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:

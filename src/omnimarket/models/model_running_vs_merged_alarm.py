@@ -107,6 +107,9 @@ class ModelRunningVsMergedRequest(BaseModel):
     # The OMNI_HOME each host declares, for the fix lines that run a tool from a host's registry
     # root; a host with no row here reads its own environment.
     host_homes: tuple[ModelHostOmniHome, ...] = ()
+    # Hosts the deployment overlay declares read-only: they run no drift job, so their open items
+    # are never judged (OMN-27878).
+    read_only_hosts: tuple[str, ...] = ()
     # The dev deploy agent's /branch-installs readback. False when nobody asked for it, so a host
     # that does not run the dev lane reads no agent and raises nothing.
     branch_installs_requested: bool = False

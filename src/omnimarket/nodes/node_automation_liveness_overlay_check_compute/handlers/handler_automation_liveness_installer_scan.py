@@ -128,8 +128,9 @@ def _names_a_unit_directory(code: str) -> bool:
     return bool(_UNIT_DIRECTORIES.search(_GLOB_TOKEN.sub("", code)))
 
 
+# A name may be an attribute (``self.unit_dir``): an adapter keeps its unit directory on itself.
 _ASSIGNMENT = re.compile(
-    r"^\s*(?:export\s+|local\s+)?(?P<name>[A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)"
+    r"^\s*(?:export\s+|local\s+)?(?P<name>[A-Za-z_][\w.]*)\s*(?::[^=]+)?=(?!=)"
 )
 _FOR_LOOP = re.compile(r"^\s*for\s+(?P<name>[A-Za-z_]\w*)\s+in\s+(?P<source>.+)")
 _OPENERS = "([{"
@@ -176,30 +177,55 @@ def _unit_path_names(statements: list[str]) -> set[str]:
     return held
 
 
+# ``"Library" / "LaunchAgents"``: a path built from components names the same directory as the
+# joined literal does, so the components are joined before the unit directories are looked for.
+_PATH_COMPONENT_JOIN = re.compile(r"""["']\s*/\s*f?["']""")
+# A concrete unit file in a table (a plist or a unit under a unit directory) is a declaration of
+# something the code installs; a bare directory is also what a reader names.
+_DECLARED_UNIT_FILE = re.compile(
+    "(?:"
+    + "|".join(runtime_path_list("automation_liveness.unit_directory_patterns"))
+    + r")/[\w.@-]+\.(?:plist|service|timer)\b"
+)
+# ``["systemctl", "--user", *args]``: the verb is not a literal, so the call is read as a unit
+# change only where the code also names a unit directory.
+_SYSTEMCTL_ARGUMENT_LIST = re.compile(
+    r"""["']system""" + r"""ctl["']\s*,\s*(?:["']--(?:user|system)["']\s*,\s*)?\*"""
+)
+
+
 def _writes_units(name: str, text: str) -> bool:
     """True when the code installs a unit: a load or link, or a write whose target is a unit path.
 
     A write verb counts only when its own statement names a unit directory or a variable that was
-    assigned from one. A handler that holds the directories to read them and writes an unrelated
+    assigned from one (a name may be an attribute, and a path built from components is joined).
+    Code that declares concrete unit files in a path table and writes anywhere is an installer too:
+    the table is what it installs. A handler that holds the directories to read them and writes an unrelated
     file (a brief) installs nothing (OMN-27155).
     """
     code = "\n".join(line for line in text.splitlines() if not _is_comment(line))
+    code = _PATH_COMPONENT_JOIN.sub("/", code)
     if _LOAD_OR_LINK.search(code):
         return True
     if not _names_a_unit_directory(code):
         return False
+    if _SYSTEMCTL_ARGUMENT_LIST.search(code):
+        return True
     statements = _statements(code)
     held = _unit_path_names(statements)
     shell = PurePosixPath(name).suffix in _SHELL_SUFFIXES
-    for statement in statements:
-        if not (
-            _FILE_WRITE.search(statement)
-            or (shell and _SHELL_REDIRECT.search(statement))
-        ):
-            continue
-        if _names_a_unit_directory(statement) or _mentions(statement, held):
-            return True
-    return False
+    writes = [
+        statement
+        for statement in statements
+        if _FILE_WRITE.search(statement)
+        or (shell and _SHELL_REDIRECT.search(statement))
+    ]
+    if writes and _DECLARED_UNIT_FILE.search(_GLOB_TOKEN.sub("", code)):
+        return True
+    return any(
+        _names_a_unit_directory(statement) or _mentions(statement, held)
+        for statement in writes
+    )
 
 
 def _is_code(name: str, text: str) -> bool:

@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
-from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.handlers.node_overlay_reader import find_node_overlay
 from omnimarket.handlers.overlay_store.bootstrap_file import parse_bootstrap_file
@@ -27,6 +27,10 @@ from omnimarket.handlers.overlay_store.store_wiring import (
     build_overlay_store,
     environ_secrets,
 )
+
+if TYPE_CHECKING:
+    # Annotation only: importing the SPI protocol package costs a read process about a second (OMN-27756).
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"

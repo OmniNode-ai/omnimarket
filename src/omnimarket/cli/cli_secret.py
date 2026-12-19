@@ -76,12 +76,11 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.central_tenant_key_store import (
     CentralTenantKeyStore,
 )
-from omnimarket.handlers.routing.customer_key_revoke import (
-    registering_host,
-)
+from omnimarket.handlers.routing.customer_key_revoke import registering_host
 from omnimarket.handlers.routing.customer_key_revoke import (
     revoke_tenant_key as revoke_tenant_key_handler,
 )
+from omnimarket.handlers.routing.gateway_key_values import gateway_key_values
 from omnimarket.handlers.routing.gateway_tenant_key_client import (
     parse_expires,
     refusals_as_click_messages,
@@ -117,6 +116,10 @@ from omnimarket.nodes.node_captured_secret_store_effect.handlers.handler_capture
 )
 from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_request import (
     ModelCapturedSecretStoreRequest,
+)
+from omnimarket.nodes.node_model_setup_effect.cli_local_pick import (
+    offered_rows,
+    pick_server_model,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
@@ -433,9 +436,9 @@ def register_tenant_key(
 ) -> None:
     """Register a provider key from stdin: through the gateway when signed in.
 
-    Signed in (``onex cloud login``) the key and chosen models go to the gateway
-    over HTTPS and no message service settings are needed. ``--host`` and
-    ``--store central`` are operator tooling on lab hosts and keep the bus path.
+    Signed in (onex cloud login) the key and chosen models go to the gateway
+    over HTTPS and no message service settings are needed. --host and
+    --store central are operator tooling on lab hosts and keep the bus path.
     """
     if tenant is not None and not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
@@ -613,7 +616,7 @@ def set_secret(
     """Store the value for SECRET_REF, read from stdin.
 
     The value is never taken from an argument. Pipe it in
-    (``printf %s "$KEY" | onex secret set <ref>``) or let the command prompt
+    (printf %s "$KEY" | onex secret set <ref>) or let the command prompt
     for it with the input hidden.
 
     For a provider with more than one plan, the plan is detected by sending the
@@ -727,7 +730,7 @@ def store_captured(session: str) -> None:
 
     OMN-20926. The same write the content-capture producer makes for a secret
     its scrub detects, as the writer identity this machine's
-    ``~/.onex/config.yaml`` names (block ``captured_secret_store``). The value
+    ~/.onex/config.yaml names (block captured_secret_store). The value
     is read from stdin, or a hidden prompt on a terminal, never from argv.
     Prints the outcome and the reference, never the value.
     """
@@ -761,7 +764,7 @@ def check_captured(reference: str, accessor: str) -> None:
     """Check that a captured secret REFERENCE resolves through the store.
 
     OMN-20926. Resolves as the reader identity this machine's
-    ``~/.onex/config.yaml`` names (block ``captured_secret_store``), logged by
+    ~/.onex/config.yaml names (block captured_secret_store), logged by
     the store and by the resolver. Prints the outcome and the store key, NEVER
     the value; exits non-zero unless the reference resolved.
     """
@@ -837,6 +840,8 @@ def _read_model_key(provider: str) -> str:
 
 
 _model_choice = provider_labels.ModelProviderChoice()
+#: OMN-27629 AC16: ``onex models add`` offers what the TUI's /config offers.
+_add_choice = provider_labels.ModelProviderAddChoice()
 
 
 models_group = ModelsGroup(
@@ -847,7 +852,7 @@ models_group = ModelsGroup(
 
 
 @models_group.command("add")
-@click.argument("provider", type=_model_choice)
+@click.argument("provider", type=_add_choice)
 @click.option(
     "--model",
     "model_options",
@@ -866,17 +871,8 @@ models_group = ModelsGroup(
     default=None,
     help=(
         "local or openai_compatible: the base URL of a server speaking the "
-        "OpenAI-compatible API, such as http://<host>:<port>; local needs no key."
-    ),
-)
-@click.option(
-    "--key",
-    "needs_key",
-    is_flag=True,
-    help=(
-        "local only: the server needs a key. It is read from stdin when piped, or "
-        "asked for at a hidden prompt, and stored as onex setup stores a Local "
-        "Model's key."
+        "OpenAI API, such as http://<host>:<port>; local needs no key, "
+        "openai_compatible asks for one."
     ),
 )
 @model_json
@@ -885,7 +881,6 @@ def add_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
-    needs_key: bool,
     as_json: bool,
     verbose: bool,
 ) -> None:
@@ -893,23 +888,27 @@ def add_model(
 
     Nothing is saved when the test fails.
 
-    PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, local,
-    openai_compatible or the id of an OpenAI-API provider on the models.dev
-    list, such as deepseek, added with its own key, sent only to onex's base URL for it.
+    PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, opencode,
+    opencode-go, local or openai_compatible: the providers the onex TUI's /config
+    offers.
 
     The key is read from stdin when piped, or asked for at a hidden prompt. A key
     already stored for PROVIDER is replaced, with the models named here as its ordered
     list. The test passes only when it answers on the first model stored for the key.
-    Add models to a stored key later with ``onex models add-model``.
+    Add models to a stored key later with onex models add-model.
 
-    ``openai_compatible`` is any endpoint that speaks the OpenAI API and needs a key:
-    ``--url`` names its base URL, and each ``--model`` is checked against /v1/models.
+    local is a Local Provider: any server that speaks the OpenAI API, on this
+    computer, your network or your tailnet, with no key. --url names it, such as http://localhost:11434 (Ollama) or
+    the address of another computer on your network or tailnet, and each
+    --model a model it runs;
+    without --model onex lists the server's models for you to pick. It must
+    answer before it is declared in the local routes. Local Providers are tried in
+    order before any key; onex models reorder local and onex models remove
+    local --model change them.
 
-    ``local`` is a Local Model: any model server you run, with no key unless
-    ``--key`` says it needs one. ``--url`` names a server that speaks the
-    OpenAI-compatible API and each ``--model`` a model it runs. It must answer before
-    it is declared in the local routes. Local models are tried in order before any key;
-    ``onex models reorder local`` and ``onex models remove local --model`` change them.
+    openai_compatible is any hosted provider that speaks the OpenAI API, such
+    as Groq, Together, Mistral or DeepSeek: --url names its address, and its
+    key is read like any other key, then sent only to that address.
     """
     name = provider.lower()
     handler = _model_handler()
@@ -918,16 +917,11 @@ def add_model(
             "--url is for a local model server: onex models add local --url "
             "<base url> --model <name>"
         )
-    if needs_key and name != "local":
-        raise click.ClickException("--key is for a Local Model: onex models add local")
-    if name == "local" and needs_key:
-        if url is None or not model_options:
-            raise click.ClickException(_LOCAL_HOW)
-        # The same owner onex setup registers a keyed Local Model as.
-        name = setup_provider_traits().registration("local", keyed=True)
     if name == "local":
-        if url is None or not model_options:
+        if url is None:
             raise click.ClickException(_LOCAL_HOW)
+        if not model_options:
+            model_options = (pick_server_model(url, interactive=_stdin_is_tty()),)
         add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
@@ -980,14 +974,16 @@ def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
-        # OMN-23413: the TUI's /config order; the one tried first still leads.
-        order = {p: i for i, p in enumerate(provider_labels.LISTED_PROVIDERS)}
-        rows = tuple(sorted(rows, key=lambda r: (not r.tried_first, order[r.provider])))
+        offered = [p.provider for p in setup_provider_traits().offered()]
+        rows = offered_rows(rows, offered)  # OMN-27629 AC16, OMN-23413
     for row in rows:
         if as_json:
             click.echo(row.model_dump_json())
             continue
         label = f"{_MODEL_LABELS[row.provider]:<{_LABEL_WIDTH}}"
+        if row.provider in provider_labels.RETIRED_PROVIDERS:
+            click.echo(f"{label} no longer offered{models_text(row)}")
+            continue
         last = row.last_test
         models = models_text(row)
         if not row.set_up:
@@ -1246,7 +1242,7 @@ def review_gateway(
     store = _tenant_key_store()
     handler = HandlerClaudeReviewGateway(
         catalog=SqliteDatabaseAdapter(store.db_path),
-        key_values=store,
+        key_values=gateway_key_values(store),
         # The one sanctioned model caller (OMN-20295); it resolves the key's
         # value through the secret store at its own boundary.
         call=HandlerLlmDelegationCall(),

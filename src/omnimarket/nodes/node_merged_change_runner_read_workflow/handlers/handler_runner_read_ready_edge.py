@@ -23,6 +23,9 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runne
 
 logger = logging.getLogger(__name__)
 
+UNREAD_STREAK_LIMIT = 3
+UNREAD_CONDITION = "merged_change_ready_edge_sample_unread"
+
 
 class HandlerRunnerReadReadyEdge:
     """Record the ready edge and supervise its scheduled read."""
@@ -73,9 +76,53 @@ class HandlerRunnerReadReadyEdge:
             next_edge = await self._reconcile(edge, request.now)
             if next_edge is not None:
                 pending.append(next_edge)
+        streak, raised = await self._track_unread(state, request)
         return ModelRunnerReadReadyState(
-            latest_boot=latest, previous_build_at=lower, pending=tuple(pending)
+            latest_boot=latest,
+            previous_build_at=lower,
+            pending=tuple(pending),
+            unread_streak=streak,
+            unread_alarm_raised=raised,
         )
+
+    async def _track_unread(
+        self, state: ModelRunnerReadReadyState, request: ModelRunnerReadReadyRequest
+    ) -> tuple[int, bool]:
+        """Count consecutive unread samples; alarm at the third, clear on a good sample."""
+        raised = state.unread_alarm_raised
+        if request.snapshot is not None:
+            if raised and await self._deliver(
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=UNREAD_CONDITION,
+                    condition=UNREAD_CONDITION,
+                    outcome=EnumDeliveryCondition.OK,
+                    recovery_detail="dev runtime readiness sample read again",
+                )
+            ):
+                raised = False
+            return 0, raised
+        streak = state.unread_streak + 1
+        if streak >= UNREAD_STREAK_LIMIT and not raised:
+            error = request.unread_error or "unknown"
+            detail = (
+                f"dev runtime readiness sample unread {streak} times in a row: {error}"
+            )
+            raised = await self._deliver(
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=UNREAD_CONDITION,
+                    condition=UNREAD_CONDITION,
+                    outcome=EnumDeliveryCondition.ALARM,
+                    alarms=(
+                        ModelLabAlarm(
+                            condition=UNREAD_CONDITION,
+                            subject="dev runtime readiness sample",
+                            detail=detail,
+                        ),
+                    ),
+                    evidence=f"Unread sample error type: {error}",
+                )
+            )
+        return streak, raised
 
     async def _reconcile(
         self, edge: ModelRunnerReadReadyEdge, now: datetime

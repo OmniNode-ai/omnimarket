@@ -112,6 +112,7 @@ from omnimarket.cloud.transport_cloud_delegation import (
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
+from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _another_environments_key,
     _assert_binds_to_submission,
@@ -122,7 +123,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _named_by_gateway,
     _needs_a_key,
     _same_gateway,
-    _sign_in_command,
+    _sign_in_first,
     _where,
     _write_receipt_files,
     _write_run_files,
@@ -332,10 +333,7 @@ def _resolve_credential(
         # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
         # OmniNode environment for a signed-in person only, as in the onex TUI.
         # Explicit flags, machine credentials and self-hosted gateways are unchanged.
-        raise _fail(
-            f"Cloud work needs you to sign in to {_where(environment)} first: "
-            f"run {_sign_in_command(environment)}."
-        )
+        raise _fail(_sign_in_first(environment, _onex_root(onex_home)))
     # An explicit --base-url still wins over the stored one, so a customer can
     # point a stored key at a second environment without re-running login.
     return base_url or credential.base_url, credential.api_key
@@ -408,7 +406,7 @@ def cloud_login(
 ) -> None:
     """Store a dashboard API key by reference under ~/.onex.
 
-    It writes the same block ``onex auth login --api-key-stdin`` writes. Before
+    It writes the same block onex auth login --api-key-stdin writes. Before
     OMN-18422 the two commands owned two different blocks of this one file, so a
     machine onboarded through either was told by the other that it held no key.
 
@@ -514,12 +512,7 @@ def cloud_logout(onex_home: Path | None) -> None:
         "the Market task-class authority (onex.contracts:task_class_authority)",
         _public_task_classes,
     ),
-    required=True,
-    help=(
-        "Task classification the platform routes on. Required — the gateway "
-        "contract requires it, and guessing it for a paying customer would "
-        "silently change which model answers."
-    ),
+    help=autotype.TASK_TYPE_HELP,
 )
 @click.option(
     "--max-tokens",
@@ -621,7 +614,7 @@ def cloud_logout(onex_home: Path | None) -> None:
 def cloud_delegate(
     ctx: click.Context,
     prompt: str,
-    task_type: str,
+    task_type: str | None,
     max_tokens: int | None,
     output_dir: Path,
     base_url: str | None,
@@ -637,13 +630,13 @@ def cloud_delegate(
 
     Submits the delegation, polls it to a terminal state, fetches the signed
     receipt, prints the generated output on stdout, and writes the run to
-    ``<output-dir>/<workflow_id>/``. Exits non-zero when the run reaches a
-    terminal ``failed`` state — with the receipt still saved, because a failed
+    <output-dir>/<workflow_id>/. Exits non-zero when the run reaches a
+    terminal failed state — with the receipt still saved, because a failed
     run's receipt is the evidence for why.
 
     \b
     Examples:
-        onex cloud delegate "summarize this changelog" --task-type summarization
+        onex cloud delegate "summarize this changelog for the team"
         onex cloud delegate "write a retry helper" --task-type code_generation --max-tokens 2048
     """
     resolved_base_url, api_key = _resolve_credential(
@@ -657,6 +650,8 @@ def cloud_delegate(
             f"the first toward the second, so a ceiling under the floor "
             f"describes no schedule."
         )
+
+    task_type, resolution = autotype.pick(prompt, task_type, _public_task_classes)
 
     transport_factory = _transport_factory_from_context(ctx)
 
@@ -708,6 +703,7 @@ def cloud_delegate(
         workflow_id=workflow_id,
         prompt=prompt,
         task_type=task_type,
+        task_type_resolution=resolution,
         max_tokens=max_tokens,
         base_url=resolved_base_url,
         terminal_status=status.status,
@@ -723,6 +719,7 @@ def cloud_delegate(
                     "workflow_id": workflow_id,
                     "status": status.status,
                     "task_type": task_type,
+                    "task_type_resolution": resolution,
                     "response": receipt.result_content,
                     "model": receipt.terminal_model_used,
                     "total_tokens": receipt.terminal_total_tokens,
@@ -854,26 +851,26 @@ def cloud_receipt(
     """Fetch and save the receipt for an existing delegation.
 
     This is how a run is retrieved after the fact — a delegation that outlived
-    ``delegate``'s poll budget is still running on the platform, and its
+    delegate's poll budget is still running on the platform, and its
     workflow id is all that is needed to collect it later. It is also the
     command for re-downloading a receipt whose local copy was lost.
 
-    Writes ``receipt.json`` (and ``result.txt`` when the run produced content)
-    under ``<output-dir>/<workflow_id>/`` and prints the generated output.
+    Writes receipt.json (and result.txt when the run produced content)
+    under <output-dir>/<workflow_id>/ and prints the generated output.
 
-    WHY THE ARGUMENT IS TYPED ``click.UUID`` AND NOT LEFT A STRING
+    WHY THE ARGUMENT IS TYPED click.UUID AND NOT LEFT A STRING
         This id is not just looked up — it is interpolated into the gateway URL
-        path by ``TransportCloudDelegation.receipt`` and joined onto the
-        operator's ``--output-dir`` here, where the result is ``mkdir``'d and
+        path by TransportCloudDelegation.receipt and joined onto the
+        operator's --output-dir here, where the result is mkdir'd and
         written to. An unvalidated string is therefore URL path structure and a
-        filesystem path at once, and ``../`` in it escapes the directory the
+        filesystem path at once, and ../ in it escapes the directory the
         operator named. Typing it closes both, in the one place both start.
 
         It also makes the CLI agree with the contract: all three models in
-        ``omnimarket.cloud.model_cloud_delegation`` already type this field
-        ``uuid.UUID``, so the string form was the CLI widening its own models.
+        omnimarket.cloud.model_cloud_delegation already type this field
+        uuid.UUID, so the string form was the CLI widening its own models.
 
-        Normalising through ``str(uuid.UUID)`` is the half that matters as much
+        Normalising through str(uuid.UUID) is the half that matters as much
         as rejecting: a braced or upper-case spelling is legal and denotes the
         same workflow, so it must reach the gateway and the disk in the single
         canonical hyphenated lower-case form rather than minting a second

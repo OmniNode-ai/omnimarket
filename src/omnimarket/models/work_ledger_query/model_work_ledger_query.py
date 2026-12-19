@@ -146,7 +146,8 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # of requests whose callers timed out cannot become a backlog that every new read waits behind.
     # Absent means no deadline, and the request is worked whatever its age.
     deadline: AwareDatetime | None = None
-    # A paged rows answer carries lines and no typed rows; the reader prints lines only.
+    # A paged rows answer carries lines and no typed rows; a point answer carries lines and no typed
+    # entities (OMN-27756). The reader prints lines only.
     lines_only: bool = False
     # latest-state (OMN-23606): which kind of subject to read (a lane or a ticket), the tickets to read
     # (``tickets``; a lane filter is ``lanes``), and the row types (``kinds``) and the newest-at start
@@ -190,8 +191,10 @@ class ModelWorkLedgerQueryRequest(BaseModel):
         paged_rows = (
             self.query is EnumWorkLedgerQueryKind.ROWS and self.page_size is not None
         )
-        if self.lines_only and not paged_rows:
-            raise ValueError("lines_only applies to a paged rows query only")
+        if self.lines_only and not (paged_rows or self.query in POINT_QUERY_KINDS):
+            raise ValueError(
+                "lines_only applies to a paged rows query or a point query only"
+            )
         if (
             self.page_size is not None
             and self.query not in POINT_QUERY_KINDS
