@@ -394,3 +394,212 @@ def test_pinned_tree_recorded_state_worker_tree_follows_merges(
     assert row.action == "rerendered"
     assert (row.behind_dev or 0) > 0
     assert rerender_calls == [unit]
+
+
+# --------------------------------------------------------------------------- #
+# The re-render request is one the real installer accepts
+# --------------------------------------------------------------------------- #
+
+_LANE_PR_OPEN_UNIT_ENV = (
+    '"HOME={home}" "OMNI_HOME={root}" '
+    '"ONEX_WORKSPACE_CONFIG_ROOT={config_root}" "ONEX_LEDGER_HOST_NAME=fixture-host"'
+)
+
+
+def _write_lane_pr_open_fixture(
+    tmp_path: Path, root: Path, *, rendered: bool
+) -> tuple[Path, Path]:
+    """A pinned ``lane-pr-open`` install: its record and, when ``rendered``, its rendered service file.
+
+    The unit's contract requires ONEX_LEDGER_HOST_NAME and names ONEX_WORKSPACE_CONFIG_ROOT, and the
+    record holds ``config_inputs`` ``{}``: both values live only in the rendered file.
+    """
+    config_root = tmp_path / "config_root"
+    config_root.mkdir()
+    clone, head = _create_side_branch_clone(tmp_path, root)
+    home = Path.home()
+    _write_installed_record(
+        root,
+        "lane-pr-open",
+        "lane-pr-open",
+        project=str(clone),
+        project_is_canonical=False,
+        revision=head,
+    )
+    record = root / ".onex_state/lane-pr-open/lane-pr-open.installed.json"
+    record.write_text(
+        json.dumps(
+            {
+                **json.loads(record.read_text(encoding="utf-8")),
+                "label": "onex-lane-pr-open",
+                "platform": "systemd",
+                "config_inputs": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    if rendered:
+        unit_dir = home / ".config/systemd/user"
+        unit_dir.mkdir(parents=True)
+        (unit_dir / "onex-lane-pr-open.service").write_text(
+            "[Service]\nEnvironment="
+            + _LANE_PR_OPEN_UNIT_ENV.format(
+                home=home, root=root, config_root=config_root
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return clone, config_root
+
+
+def _uv_stub_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Put an executable ``uv`` first on PATH and return the PATH.
+
+    The installer only checks that ``uv`` resolves; a runner whose PATH lacks it refuses every
+    request, which would hide the refusals these tests are about.
+    """
+    import os
+    import stat
+
+    stub_dir = tmp_path / "stub_bin"
+    stub_dir.mkdir()
+    stub = stub_dir / "uv"
+    stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    path = f"{stub_dir}{os.pathsep}{os.environ['PATH']}"
+    monkeypatch.setenv("PATH", path)
+    return path
+
+
+def _capture_installer_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[str]:
+    """Record the request JSON the reconcile sends the installer; the installer itself does not run."""
+    import subprocess
+
+    from omnimarket.nodes.node_host_reconcile_effect.handlers import (
+        handler_host_reconcile_effect as mod,
+    )
+
+    sent: list[str] = []
+
+    def _record(self, args, **kwargs):
+        if mod._INSTALLER_MODULE in args:
+            sent.append(kwargs["input_text"])
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return original(self, args, **kwargs)
+
+    original = mod._ReconcilePass.command
+    monkeypatch.setattr(mod._ReconcilePass, "command", _record)
+    return sent
+
+
+_INSTALLER_SHIM = (
+    "import sys\n"
+    "from omnimarket.nodes.node_host_installer_registry_units import __main__ as installer\n"
+    "from omnimarket.nodes.node_host_installer_registry_units.handlers import handler_registry_units as units\n"
+    "units.interpreter_present = lambda path: True\n"
+    "sys.exit(installer.main())\n"
+)
+
+
+def _installer_argv(tmp_path: Path) -> list[str]:
+    """The installer entry point with the host interpreter check answered true.
+
+    The unit names system interpreters by absolute path; a runner image that carries other versions
+    refuses the request for them, which is not what these tests read.
+    """
+    import sys
+
+    shim = tmp_path / "installer_shim.py"
+    shim.write_text(_INSTALLER_SHIM, encoding="utf-8")
+    return [sys.executable, str(shim)]
+
+
+def _run_installer_through_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the reconcile's installer call run the shim instead of ``python -m`` on the module."""
+    from omnimarket.nodes.node_host_reconcile_effect.handlers import (
+        handler_host_reconcile_effect as mod,
+    )
+
+    argv = _installer_argv(tmp_path)
+    original = mod._ReconcilePass.command
+
+    def _shimmed(self, args, **kwargs):
+        if mod._INSTALLER_MODULE in args:
+            args = argv
+        return original(self, args, **kwargs)
+
+    monkeypatch.setattr(mod._ReconcilePass, "command", _shimmed)
+
+
+def test_pinned_tree_rerender_request_passes_the_installer_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import subprocess
+
+    root = setup_workspace(tmp_path, monkeypatch)
+    path = _uv_stub_on_path(tmp_path, monkeypatch)
+    _write_lane_pr_open_fixture(tmp_path, root, rendered=True)
+    sent = _capture_installer_request(monkeypatch)
+    handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root, "repair"))
+    assert len(sent) == 1
+
+    request = json.loads(sent[0])
+    request["mode"] = "dry-run"
+    environment = {
+        "HOME": os.environ["HOME"],
+        "OMNI_HOME": str(root),
+        "PATH": path,
+    }
+    done = subprocess.run(
+        _installer_argv(tmp_path),
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_pinned_tree_rerender_failure_prints_the_installer_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    _uv_stub_on_path(tmp_path, monkeypatch)
+    _write_lane_pr_open_fixture(tmp_path, root, rendered=False)
+    _run_installer_through_shim(tmp_path, monkeypatch)
+    monkeypatch.delenv("ONEX_LEDGER_HOST_NAME", raising=False)
+
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
+        command(root, "repair")
+    )
+
+    exited = [line for line in result.diagnostics if "re-render exited" in line]
+    assert len(exited) == 1
+    assert "which this request does not set" in exited[0]
+
+
+def test_pinned_tree_rerender_failed_row_is_not_an_in_sync_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    _uv_stub_on_path(tmp_path, monkeypatch)
+    _write_lane_pr_open_fixture(tmp_path, root, rendered=False)
+    _run_installer_through_shim(tmp_path, monkeypatch)
+    monkeypatch.delenv("ONEX_LEDGER_HOST_NAME", raising=False)
+
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
+        command(root, "repair")
+    )
+
+    assert _row_for(result.pinned_trees, "lane-pr-open").action == "rerender-failed"
+    assert not [line for line in result.diagnostics if "VERDICT: IN_SYNC" in line]
+    assert [line for line in result.diagnostics if line.startswith("VERDICT: ")], (
+        result.diagnostics
+    )

@@ -31,7 +31,6 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
-from omnimarket.models.host_installer_registry_units import ModelRegistryUnitsRequest
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -55,6 +54,7 @@ from omnimarket.nodes.node_host_reconcile_effect.protocols import (
     ProtocolHostReconcileEventPublisher,
 )
 
+from . import pinned_trees as trees
 from .adapter_holder import (
     ReconcileStopError,
     _live,
@@ -64,7 +64,6 @@ from .adapter_holder import (
     terminate_holder,
 )
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
-from .pinned_trees import decide, pinned_trees
 from .reconcile_failure_alarm import (
     append_friction,
     failure_alert_text,
@@ -1339,25 +1338,22 @@ class _ReconcilePass:
 
     def rerender(self, unit: str) -> bool:
         """Re-render one installed unit onto the canonical clone through the registry-units installer node."""
-        request = ModelRegistryUnitsRequest(
-            unit=unit,
-            mode="install",
-            home=str(Path.home()),
-            registry_root=str(self.root),
-        )
+        request = trees.rerender_request(self.root, unit, str(Path.home()))
         done = self.command(
             [sys.executable, "-m", _INSTALLER_MODULE],
             input_text=request.model_dump_json(),
-            discard_stdout=True,
         )
         if done.returncode:
-            self.say(f"pinned tree {unit}: re-render exited {done.returncode}")
+            self.say(
+                f"pinned tree {unit}: re-render exited {done.returncode}: "
+                f"{trees.installer_reason(done.stdout, done.stderr)}"
+            )
         return done.returncode == 0
 
     def pinned_tree_pass(self) -> None:
         """Read each unit that runs a tree other than the canonical clone; re-render the ones nothing holds."""
         repair = self.request.mode != "check"
-        for tree in pinned_trees(self.root):
+        for tree in trees.pinned_trees(self.root):
             revision, behind, dirty = "", None, False
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
             if tree.readable and head.returncode == 0:
@@ -1380,7 +1376,7 @@ class _ReconcilePass:
                     behind = int(count.stdout.strip())
             else:
                 tree = replace(tree, readable=False)
-            action = decide(
+            action = trees.decide(
                 tree,
                 dirty=dirty,
                 now=datetime.now(UTC),
@@ -1388,7 +1384,7 @@ class _ReconcilePass:
                 rendered=False,
             )
             if action == "stale" and repair:
-                action = decide(
+                action = trees.decide(
                     tree,
                     dirty=dirty,
                     now=datetime.now(UTC),
@@ -1456,7 +1452,7 @@ class _ReconcilePass:
             host=self.host,
             correlation_id=self.request.correlation_id,
             surfaces=tuple(self.surfaces),
-            diagnostics=tuple(self.diagnostics),
+            diagnostics=trees.downgrade_verdict(self.diagnostics, self.pinned),
             floor_stamped=self.floor_stamped,
             pinned_trees=tuple(self.pinned),
         )
