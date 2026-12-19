@@ -64,12 +64,11 @@ async def _chip_and_thresholds(
     built: list[float] = []
     real = cli_tui.SlowJob
 
-    class _Recording(real):  # type: ignore[valid-type, misc]
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            built.append(kwargs["after"])
-            super().__init__(*args, **kwargs)
+    def _recording(*args: Any, **kwargs: Any) -> Any:
+        built.append(kwargs["after"])
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(cli_tui, "SlowJob", _Recording)
+    monkeypatch.setattr(cli_tui, "SlowJob", _recording)
     the_app = _feedback_app(fail=False)
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
