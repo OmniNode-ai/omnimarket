@@ -84,6 +84,9 @@ def _no_host_local_source(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(hd_mod, "_REQUIRED_CONTEXTS_CACHE", {}, raising=False)
     monkeypatch.setattr(hd_mod, "_MERGED_CHECKS_GREEN_CACHE", {}, raising=False)
+    # OMN-27905: merged-PR facts are kept per process; each test builds its own
+    # world, so a fact kept by an earlier test must not answer this one.
+    monkeypatch.setattr(hd_mod, "_MERGED_PR_FACTS", {})
 
 
 @pytest.fixture(autouse=True)
