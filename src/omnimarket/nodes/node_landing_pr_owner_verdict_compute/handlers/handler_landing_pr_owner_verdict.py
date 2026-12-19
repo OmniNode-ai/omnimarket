@@ -31,6 +31,21 @@ def _at(stamp: str) -> datetime:
     return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
 
 
+def _word(word: str | None, gate: str | None) -> str | None:
+    """The bare reason inside the controller's tick word (``gated:worker_gate:head_cap``, ``worker_running:queue_rejected``)."""
+    if word and word.startswith("worker_running"):
+        return "worker_running"
+    if gate:
+        return gate
+    if not word:
+        return word
+    if word.startswith("gated:goal_paused"):
+        return "goal_paused"
+    if word.startswith("gated:worker_gate:"):
+        return word[len("gated:worker_gate:") :]
+    return word
+
+
 def _cells(reason: str | None) -> tuple[str, str]:
     if reason is None:
         return NO_OWNER, "unread: the tick holds no reason"
@@ -61,11 +76,22 @@ class HandlerLandingPrOwnerVerdict:
                     f"a verdict reads a tick at most {request.max_age_seconds} seconds old"
                 ),
             )
+        newest = request.controller_tick_at
+        if newest is not None and _at(request.tick_at) < _at(newest):
+            return ModelLandingPrOwnerVerdictResult(
+                status="stale",
+                age_seconds=age,
+                refusal=(
+                    f"tick {request.tick_at} is older than the controller host's newest tick {newest}; "
+                    "this copy of ticks.jsonl is behind"
+                ),
+            )
         deferred = set(request.deferred)
         prs = request.prs or sorted(request.pr_reasons)
         rows: list[ModelLandingPrOwnerVerdictRow] = []
         for pr in prs:
-            reason = request.pr_reasons.get(pr)
+            word = request.pr_reasons.get(pr)
+            reason = _word(word, request.worker_gated.get(pr))
             owner, action = _cells(reason)
             detail = ""
             if pr in deferred:
@@ -81,7 +107,7 @@ class HandlerLandingPrOwnerVerdict:
             rows.append(
                 ModelLandingPrOwnerVerdictRow(
                     pr=pr,
-                    reason=reason or "",
+                    reason=word or "",
                     owner=owner,
                     action=action,
                     detail=detail,

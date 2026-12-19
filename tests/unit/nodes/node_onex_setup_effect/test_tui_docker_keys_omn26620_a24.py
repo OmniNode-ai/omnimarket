@@ -32,6 +32,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     screen_text,
     settle,
     start,
+    until,
 )
 
 __all__ = ["offline", "pytestmark"]
@@ -68,6 +69,20 @@ def _stack_calls(backend: Backend) -> list[tuple[str, ...]]:
     return [c for c in backend.calls if c[:1] == ("stack",) and c[1:2] != ("status",)]
 
 
+async def _click_until_stacked(pilot, backend: Backend, selector: str) -> None:
+    """Click ``selector`` until the stack command it asks for has run.
+
+    A button can show before its page is laid out on a loaded runner, and the
+    first click then lands on nothing; click again while the button is there.
+    """
+    for _ in range(4):
+        await click_when_shown(pilot, selector)
+        if await until(pilot, lambda: bool(_stack_calls(backend)), 1.5):
+            return
+        if not pilot.app.screen.query(selector):
+            return
+
+
 # AC159 ----------------------------------------------------------------------
 
 
@@ -77,6 +92,7 @@ async def test_ac159_s_with_docker_off_starts_it_through_onex_stack_start() -> N
     async with made.run_test(size=(140, 40)) as pilot:
         await _open(pilot)
         await pilot.press("s")
+        await until(pilot, lambda: bool(_stack_calls(backend)))
         await settle(pilot, 12)
     assert tuple(tui_design().docker.start) in _stack_calls(backend)
 
@@ -94,7 +110,7 @@ async def test_ac160_plain_stop_never_quits_docker(
         await _open(pilot)
         await pilot.press("s")
         await settle(pilot)
-        await click_when_shown(pilot, "#stop-yes")
+        await _click_until_stacked(pilot, backend, "#stop-yes")
         await settle(pilot, 12)
     assert _stack_calls(backend) == [tuple(tui_design().docker.stop)]
 
@@ -112,7 +128,7 @@ async def test_ac160_also_quit_docker_is_a_choice_that_warns(
         await settle(pilot)
         # It names what quitting Docker stops (operator 2026-12-15: list them).
         assert "shop-web-1" in screen_text(made)
-        await click_when_shown(pilot, "#stop-docker")
+        await _click_until_stacked(pilot, backend, "#stop-docker")
         await settle(pilot, 12)
     assert _stack_calls(backend) == [tuple(tui_design().docker.stop_docker)]
 
@@ -158,6 +174,7 @@ async def test_ac161_ctrl_r_restarts_without_asking() -> None:
     async with made.run_test(size=(140, 40)) as pilot:
         await _open(pilot)
         await pilot.press("ctrl+r")
+        await until(pilot, lambda: bool(_stack_calls(backend)))
         await settle(pilot, 12)
         assert "Stop the stack?" not in screen_text(made)
     assert _stack_calls(backend) == [tuple(tui_design().docker.restart)]
@@ -194,6 +211,7 @@ async def test_ac162_l_shows_each_service_log_under_onex_names() -> None:
     async with made.run_test(size=(140, 40)) as pilot:
         await _open(pilot)
         await pilot.press("l")
+        await until(pilot, lambda: bool(_stack_calls(backend)))
         await settle(pilot, 12)
         text = screen_text(made)
     # One `onex stack logs`: the onex CLI names both services itself (AC162).
@@ -238,6 +256,7 @@ async def test_ac163_del_with_reset_typed_runs_onex_stack_reset() -> None:
         await settle(pilot)
         await pilot.press(*"reset")
         await pilot.press("enter")
+        await until(pilot, lambda: bool(_stack_calls(backend)))
         await settle(pilot, 12)
     assert _stack_calls(backend) == [tuple(tui_design().docker.reset)]
 

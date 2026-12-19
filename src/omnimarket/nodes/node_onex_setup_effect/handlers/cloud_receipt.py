@@ -211,6 +211,17 @@ def _sign_in_command(environment: _Environment) -> str:
     return f"onex{flag} login"
 
 
+def _sign_in_first(environment: _Environment, onex_home: Path) -> str:
+    """The refusal for a saved key with no account sign-in; names what a key sign-in does not cover (OMN-27813)."""
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+        KEY_NOT_CLOUD,
+        api_key_sign_in_present,
+    )
+
+    line = f"Cloud work needs you to sign in to {_where(environment)} first: run {_sign_in_command(environment)}."
+    return f"{line} {KEY_NOT_CLOUD}" if api_key_sign_in_present(onex_home) else line
+
+
 def _login_command(environment: _Environment) -> str:
     flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return f"onex{flag} cloud login --api-key-stdin"

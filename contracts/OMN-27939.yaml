@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27939"
+title: "The Temporal worker supervisor serves a named subset of its queues so the worker can move to Kubernetes one queue at a time"
+summary: >-
+  The supervisor takes a queue subset (--queues), starts children only for those
+  declared task queues, names the left-out ones on its start line, refuses an undeclared queue with a typed error and a
+  non-zero exit before any child starts, and serves every declared queue when no subset is given.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27939-queue-subset"
+    statement: >-
+      The Temporal worker supervisor serves a named subset of its declared task queues, refuses an undeclared one,
+      and serves all queues by default.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the supervisor accepts a queue subset (an argument naming queues) and starts children only for those queues, naming the left-out ones on its start line -- falsifier: uv run pytest tests -q -k temporal_worker_serves_only_named_queues in omnimarket, failing when a left-out queue's child is started"
+      - id: "AC2"
+        statement: "AC2: a subset naming a queue the contract does not declare is refused with a typed error and exit non-zero before any child starts -- falsifier: uv run pytest tests -q -k temporal_worker_refuses_unknown_queue in omnimarket"
+      - id: "AC3"
+        statement: "AC3: with no subset given the supervisor serves all declared queues exactly as today -- falsifier: uv run pytest tests -q -k temporal_worker_default_serves_all_queues in omnimarket, failing when the default start line differs from the recorded one"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27939-queue-subset"
+    description: >-
+      The focused test file starts the supervisor main with a named subset, an undeclared
+      queue and no subset. Subset tests fail at the merge base, where --queues is unrecognised; the default test holds the
+      recorded start line (start and skipped keys only, eight children).
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_queue_subset.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27939-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the focused test file runs through the lab work unit (hosted CI holds no lab bus,
+      so only the local Done gate runs this unbound check). It binds no acceptance criterion; the integrated criterion of
+      the ticket is read back from the Temporal task-queue describe on a lab host while a subset supervisor runs.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27939 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_queue_subset.py -q --no-cov -p no:randomly"
+        cwd: "."

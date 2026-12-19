@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from omnimarket import github_api
 from omnimarket.github_landing import github_landing_transport as landing
@@ -268,8 +269,11 @@ def test_gateway_read_rows_carry_the_operation_and_correlation_id(
     (overlay / "overlay.yaml").write_text(f"root: {tmp_path / 'bytes'}\n")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "ov"))
 
-    async def token() -> str:
-        return SECRET
+    class Credential:
+        token = SecretStr(SECRET)
+
+    async def credential(_operation: str, _repo: str) -> Credential:
+        return Credential()
 
     def read(
         request: ModelGithubGatewayRequest, _transport: object
@@ -288,7 +292,7 @@ def test_gateway_read_rows_carry_the_operation_and_correlation_id(
             name="x",
         )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", credential)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _t: object())
     monkeypatch.setattr(gateway, "dispatch_typed", read)
     request = ModelGithubGatewayRequest(

@@ -31,6 +31,10 @@ from omnimarket.github_landing.github_landing_transport import (
     _read_window,
     step_second,
 )
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.nodes.node_github_repo_gateway_effect import __main__ as gateway_cli
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
@@ -1201,7 +1205,11 @@ def test_cli_passes_check_name_to_the_commit_read(
         ]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport
@@ -1235,7 +1243,11 @@ def test_cli_passes_the_window_and_step_to_the_job_log_read(
         [_deploy_job(), _window_exchange(_JOB, log, start=0, length=2048)]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport
