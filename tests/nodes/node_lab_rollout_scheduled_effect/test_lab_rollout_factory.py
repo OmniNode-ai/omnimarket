@@ -503,7 +503,9 @@ def test_a_held_failed_roll_is_applied_again_when_a_newer_build_lands() -> None:
     assert _flag_value(applies[2][0], "--runtime-image").endswith(f":{newest}")
 
 
-def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row() -> None:
+def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runner = FakeRunner(
         tags=(SECONDS_TAG, OLDER_TAG),
         check_json=json.dumps(
@@ -517,14 +519,14 @@ def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row() 
     handler, runner = _build(runner=runner)
     rows: list[str] = []
     ports = handler._ports
-    ports.status.write = lambda row: rows.append(row.detail)  # type: ignore[method-assign]
+    monkeypatch.setattr(ports.status, "write", lambda row: rows.append(row.detail))
     original = ports.applier.roll_back
 
     def failing_roll_back(roll: Any) -> None:
         original(roll)
         raise LabRolloutCommandError("python exited 1")
 
-    ports.applier.roll_back = failing_roll_back  # type: ignore[method-assign]
+    monkeypatch.setattr(ports.applier, "roll_back", failing_roll_back)
     handler.handle(tick(T0))
     assert len(rows) == 1
     assert "smoke exited 1: FATAL: no correlation id" in rows[0]
