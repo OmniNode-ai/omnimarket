@@ -1429,6 +1429,10 @@ jobs:
       # check runs its known-bad and known-good samples. SYNC with pre-commit hook 'hard-issue-route-check'.
       - name: Hard-issue route check - src/omnimarket/handlers/routing/hard_issue_route_check.py (OMN-27099)
         run: uv run --frozen python -m omnimarket.handlers.routing.hard_issue_route_check && uv run --frozen pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0 -p no:randomly
+      # OMN-19998: the automatic review request effect asks the reviewing teammate once per PR head; the
+      # check runs its known-bad and known-good samples. SYNC with pre-commit hook 'review-request-check'.
+      - name: Review request check - src/omnimarket/nodes/node_review_request_effect/handlers/review_request_check.py (OMN-19998)
+        run: uv run --frozen python -m omnimarket.nodes.node_review_request_effect.handlers.review_request_check && uv run --frozen pytest tests/nodes/node_review_request_effect/test_review_request_effect.py tests/ci/test_review_request_wired_omn19998.py -q --no-cov -n 0 -p no:randomly
       - name: Pin supersede rule - src/omnimarket/nodes/node_dev_tag_pin_mover_compute/handlers/handler_dev_tag_pin_supersede.py (OMN-25728)
         run: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
 

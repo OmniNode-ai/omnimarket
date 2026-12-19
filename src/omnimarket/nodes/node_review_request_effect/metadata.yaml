@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_review_request_effect
+version: "1.0.0"
+description: Asks the reviewing teammate for each open PR head that needs a person, once, and logs each ask
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_review_request_effect: omnimarket.nodes.node_review_request_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: external_io
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, review-request, slack]
+node_role: effect
+pack: "routing"
+display_name: "Review Request Effect"
