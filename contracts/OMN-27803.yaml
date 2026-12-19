@@ -69,3 +69,23 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-gpuserrt-2025c -- uv run --frozen pytest tests/unit/delegation -q -k "user_runtime_models_wired or user_runtime_models_scope or routing_decision_published_once"'
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn27803-wired:
+      - label: AC1
+        criterion_hash: e9209b6023b198f4542c1fc5e70bb4ad475ba9ec1aaa3b6c8dc646f84a53c12c
+        proposed_by: lane=dod-closeout-bind-2026-12-19T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-19T0945Z-c0
+        accepted_at: "2026-12-19T10:21:19Z"
+    dod-omn27803-scope:
+      - label: AC2
+        criterion_hash: d64d886e7aa13c793d01910a803952fae47218ce4ed5ab7054f615a68e0d3579
+        proposed_by: lane=dod-closeout-bind-2026-12-19T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-19T0945Z-c0
+        accepted_at: "2026-12-19T10:21:19Z"
+    dod-omn27803-published-once:
+      - label: AC3
+        criterion_hash: ffe5282499f18bef797b9afafc781d8c844820d50cdea698f299ecef7fc7f274
+        proposed_by: lane=dod-closeout-bind-2026-12-19T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-19T0945Z-c0
+        accepted_at: "2026-12-19T10:21:19Z"
