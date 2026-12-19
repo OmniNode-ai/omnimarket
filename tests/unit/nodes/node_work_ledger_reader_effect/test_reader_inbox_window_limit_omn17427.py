@@ -14,6 +14,9 @@ import pytest
 from pydantic import ValidationError
 
 from omnimarket.models.model_point_query import ModelPointQuery
+from omnimarket.models.work_ledger_query import (
+    ModelWorkLedgerStateEntity,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import InMemoryEventSink
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
     HandlerWorkLedgerReader,
@@ -23,6 +26,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderStatus,
     ModelPointAnswer,
     ModelReaderRequest,
+    ModelReaderResult,
 )
 from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import (
     NOW,
@@ -38,8 +42,10 @@ from tests.unit.nodes.node_work_ledger_reader_effect.test_reader_chain_events im
 pytestmark = pytest.mark.unit
 
 
-def read(entities: tuple[object, ...], **fields: object) -> tuple[object, object]:
-    reader = QueryNodePointRead(FakeStateReader(entities))  # type: ignore[arg-type]
+def read(
+    entities: tuple[ModelWorkLedgerStateEntity, ...], **fields: object
+) -> tuple[ModelReaderResult, QueryNodePointRead]:
+    reader = QueryNodePointRead(FakeStateReader(entities))
     result = HandlerWorkLedgerReader(
         overlay(moved_readers=("cutover-owner",)),
         reader,
@@ -57,8 +63,8 @@ def test_golden_chain_inbox_window_hours_sends_since_and_limit_one_page() -> Non
         window_hours=24,
         limit=100,
     )
-    assert result.status is EnumReaderStatus.OK  # type: ignore[attr-defined]
-    [sent] = reader.requests  # type: ignore[attr-defined]
+    assert result.status is EnumReaderStatus.OK
+    [sent] = reader.requests
     assert sent.since == NOW - timedelta(hours=24)
     assert sent.limit == 100
     assert sent.page_size == 100
@@ -67,8 +73,8 @@ def test_golden_chain_inbox_window_hours_sends_since_and_limit_one_page() -> Non
 
 def test_golden_chain_open_claims_lane_is_sent_to_the_node() -> None:
     result, reader = read((claim_entity(),), query="open-claims", lane="lane-x")
-    assert result.status is EnumReaderStatus.OK  # type: ignore[attr-defined]
-    [sent] = reader.requests  # type: ignore[attr-defined]
+    assert result.status is EnumReaderStatus.OK
+    [sent] = reader.requests
     assert sent.lane == "lane-x"
     assert sent.lanes == ()
 
@@ -84,7 +90,7 @@ def test_error_chain_window_on_a_holds_read_and_limit_on_a_claims_read_are_refus
 
 def test_control_inbox_without_window_or_limit_sends_neither() -> None:
     _, reader = read((msg_entity(),), query="inbox", lane="lane-x")
-    [sent] = reader.requests  # type: ignore[attr-defined]
+    [sent] = reader.requests
     assert sent.since is None
     assert sent.limit is None
 

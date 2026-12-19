@@ -83,7 +83,7 @@ def run(
             *extra,
         ],
         environ={"ONEX_LEDGER_READER_OVERLAY": str(moved)},
-        point_read=read,  # type: ignore[arg-type]
+        point_read=read,
     )
     return code, read.requests
 
