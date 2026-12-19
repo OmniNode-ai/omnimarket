@@ -7,7 +7,7 @@
 # returns a small discriminated-union result. Reuses the existing GitHub
 # GraphQL/REST transport; performs no mutation and no subprocess shell-out.
 name: node_github_repo_gateway_effect
-contract_version: {major: 1, minor: 8, patch: 0}
+contract_version: {major: 1, minor: 9, patch: 0}
 node_type: effect
 node_version: {major: 1, minor: 3, patch: 0}
 lifecycle: experimental
@@ -190,13 +190,51 @@ descriptor:
   runtime_profiles:
     - effects
 
+# OMN-27927: which identity a read is sent as. GitHub limits the calling identity:
+# a person's token gets 5,000 calls an hour, an installation token of an App the
+# Enterprise Cloud organization owns gets 15,000. Every read is sent as the
+# reader App (onexbot-pr-reader), minted with exactly these read permissions and
+# cached until refresh_margin_seconds of its hour remain. An operation under
+# personal_operations needs the permission named beside it, which the App does
+# not hold, so it stays on GITHUB_TOKEN until an organization owner grants it.
+# When the App's id or key does not resolve, a read uses GITHUB_TOKEN and says
+# so; a mint that fails never switches identity.
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-pr-reader
+    app_id_secret: ONEX_PR_READER_APP_ID
+    private_key_secret: ONEX_PR_READER_APP_PRIVATE_KEY
+    installation_id_secret: ONEX_PR_READER_INSTALLATION_ID
+    narrow_to_repository: false
+    permissions:
+      metadata: read
+      contents: read
+      pull_requests: read
+      checks: read
+      statuses: read
+      actions: read
+  personal_operations:
+    branch_protection: "Administration: Read-only (repository)"
+    code_scanning_alerts: "Code scanning alerts: Read-only (repository)"
+
 secrets:
   # GitHub token is contract-declared so the token resolver reads the ref name
   # from here — not a bare source literal. Value is resolved at the effect
   # boundary via the canonical secret-store resolver.
   GITHUB_TOKEN:
-    description: "GitHub PAT or Actions token for read-only PR/repo status."
+    description: "A person's GitHub token: the reads under github_identity.personal_operations, and every read when the reader App's refs are absent."
     required: true
+  ONEX_PR_READER_APP_ID:
+    description: "Reader GitHub App (onexbot-pr-reader) id."
+    required: false
+  ONEX_PR_READER_APP_PRIVATE_KEY:
+    description: "Reader App signing key; never logged."
+    required: false
+  ONEX_PR_READER_INSTALLATION_ID:
+    description: "Reader App installation id; absent means discover the installation on the repository's owner."
+    required: false
 
 terminal_event: onex.evt.omnimarket.github-repo-gateway-read-completed.v1
 
@@ -223,6 +261,9 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.github-repo-gateway-read-requested.v1
+  # Every `onex scm` read reaches this node through the read client.
+  callers:
+    - path: src/omnimarket/handlers/scm/handler_gateway_read_client.py
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
