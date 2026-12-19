@@ -20,6 +20,10 @@ from omnimarket.nodes.node_collaborator_instruction_send_effect.handlers.handler
     HandlerCollaboratorInstructionSend,
     load_settings,
 )
+from omnimarket.nodes.node_collaborator_instruction_send_effect.models.model_collaborator_instruction_send import (
+    ModelCollaboratorInstructionSendRequest,
+    ModelCollaboratorInstructionSendSettings,
+)
 from omnimarket.nodes.node_collaborator_instruction_send_effect.protocols.protocol_instruction_sender import (
     InMemoryInstructionSender,
 )
@@ -85,11 +89,11 @@ def tick(
     return code, reasons, send, appender
 
 
-def _request(lines, now, settings):  # type: ignore[no-untyped-def]
-    from omnimarket.nodes.node_collaborator_instruction_send_effect.models.model_collaborator_instruction_send import (
-        ModelCollaboratorInstructionSendRequest,
-    )
-
+def _request(
+    lines: list[str],
+    now: datetime,
+    settings: ModelCollaboratorInstructionSendSettings,
+) -> ModelCollaboratorInstructionSendRequest:
     return ModelCollaboratorInstructionSendRequest(
         lines=tuple(lines), now=now.strftime("%Y-%m-%dT%H:%M:%SZ"), settings=settings
     )
@@ -175,3 +179,16 @@ def test_the_tick_reads_rows_over_the_bus_for_the_three_kinds() -> None:
         False,
     )
     assert [q.kinds for q in source.queries] == [("MSG",), ("MSG", "ACK"), ("STATUS",)]
+
+
+def test_the_handler_plans_one_send_for_the_unanswered_row_and_none_once_answered() -> (
+    None
+):
+    settings = load_settings(DEFAULT_OVERLAY).model_copy(
+        update={"collaborators": {"release-owner": "D0RELEASE"}}
+    )
+    handler = HandlerCollaboratorInstructionSend()
+    due = handler.handle(_request([UNANSWERED], LATER, settings))
+    assert [s.instruction_id for s in due.sends] == [MSG_ID]
+    answered = handler.handle(_request([UNANSWERED, OPERATOR_ANSWER], LATER, settings))
+    assert answered.sends == ()
