@@ -263,7 +263,7 @@ def _append_row(
     fd = os.open(
         day_dir / f"{now.strftime('%Y-%m-%d')}.jsonl",
         os.O_WRONLY | os.O_APPEND | os.O_CREAT,
-        0o644,
+        0o600,
     )
     try:
         os.write(fd, line)
