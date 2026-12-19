@@ -9,7 +9,7 @@ summary: >-
   landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
   action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
   runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
