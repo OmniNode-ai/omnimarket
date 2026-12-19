@@ -230,6 +230,7 @@ from omnimarket.nodes.node_github_repo_write_effect.services.pr_thread_resolve i
 from omnimarket.nodes.node_github_repo_write_effect.services.repo_variable import (
     create_variable_request,
     get_variable_request,
+    inline_variable_value,
     read_variable_source_value,
     update_variable_request,
     variable_digest,
@@ -658,16 +659,23 @@ class HandlerGithubRepoWriteEffect:
                 "repo_variables overlay; no call made",
             )
         try:
-            root = self._variable_source_root or pinned_overlay_root(NODE_NAME)
-            source_value = read_variable_source_value(
-                root,
-                entry.source,
-                fmt=entry.format,
-                select=entry.select,
-                name=entry.name,
-                repository=entry.repository,
-                max_chars=MAX_VARIABLE_CHARS,
-            )
+            if entry.value is not None:
+                source_value = inline_variable_value(
+                    entry.value, fmt=entry.format, max_chars=MAX_VARIABLE_CHARS
+                )
+            else:
+                if entry.source is None:
+                    raise ValueError("the entry names neither a source nor a value")
+                root = self._variable_source_root or pinned_overlay_root(NODE_NAME)
+                source_value = read_variable_source_value(
+                    root,
+                    entry.source,
+                    fmt=entry.format,
+                    select=entry.select,
+                    name=entry.name,
+                    repository=entry.repository,
+                    max_chars=MAX_VARIABLE_CHARS,
+                )
         except ValueError:
             # The declared source cannot be read: a set refuses before any
             # call, a get still reads GitHub and reports in_sync as None.

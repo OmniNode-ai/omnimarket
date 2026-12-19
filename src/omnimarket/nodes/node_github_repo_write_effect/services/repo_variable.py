@@ -179,6 +179,29 @@ def read_variable_source_value(
     return rendered
 
 
+def inline_variable_value(value: object, *, fmt: str, max_chars: int) -> str:
+    """The value of a variable whose overlay entry carries it inline (OMN-19998).
+
+    ``text`` takes a string as it is; ``json_compact`` renders the JSON value the way a
+    selected source key is rendered, with every None dropped and no spaces. Refuses
+    (raises ``ValueError``, with a message that never contains the value) a value that
+    is not of its format, is empty or renders longer than ``max_chars``.
+    """
+    if fmt == "text":
+        if not isinstance(value, str) or not value:
+            raise ValueError("the inline value is not a non-empty string")
+        rendered = value
+    elif fmt == "json_compact":
+        rendered = json.dumps(
+            _without_nones(value), separators=(",", ":"), ensure_ascii=True
+        )
+    else:
+        raise ValueError("an inline value is text or json_compact")
+    if len(rendered) > max_chars:
+        raise ValueError("the rendered value exceeds the maximum variable length")
+    return rendered
+
+
 def variable_digest(value: str) -> str:
     """The sha256 hex digest of ``value``."""
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
