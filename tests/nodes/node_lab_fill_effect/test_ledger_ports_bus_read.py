@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The lab-fill tick's ledger ports read the bus work ledger reader, never the ledger file (OMN-26330).
+"""The lab-fill tick's ledger ports read the bus work ledger reader, never the ledger file (OMN-26330, OMN-20739).
 
 Each test runs with the ledger path variable unset and no ledger file anywhere, and hands the port a
 stub rows reader: the old adapters opened the file named by their ``ledger_path`` argument, so these
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
 )
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_adapters import (
+    LAB_FILL_CLAIMS_WINDOW_HOURS,
     LAB_FILL_PORTS_READER,
     LAB_FILL_PORTS_WINDOW_HOURS,
     LocalLedgerReader,
@@ -143,3 +145,105 @@ def test_the_default_rows_reader_is_the_subprocess_reader_of_the_bus_node() -> N
         LocalMergedWork(reader=LocalOwnerReader())._rows,
         SubprocessLedgerRowsReader,
     )
+
+
+_NOW = datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
+_HEADING = "open-claims since=2026-12-08T21:30:00Z claims=500 open=3 ledger-newest=2026-12-15T21:29:50Z now=2026-12-15T21:30:00Z"
+
+
+def _claim_line(lane: str, ticket: str, pr: str, newest: str) -> str:
+    return (
+        f"OPEN-CLAIM lane={lane} claim=2026-12-15T10:00:00Z db:abc ticket={ticket} pr={pr} plan=none "
+        f"newest-row={newest} kind=CLAIM age=1h rows=1 host=none run=none leases=none liveness=unknown"
+    )
+
+
+class _StubClaims:
+    """A ProtocolLedgerOpenClaimsReader that records its asks and answers a fixed open-claims answer."""
+
+    def __init__(self, lines: Sequence[str] = (), fail: str = "") -> None:
+        self._lines, self._fail = tuple(lines), fail
+        self.asks: list[dict[str, object]] = []
+
+    def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
+        self.asks.append({"reader": reader, "window_hours": window_hours})
+        if self._fail:
+            raise LedgerReadError(self._fail)
+        return self._lines
+
+
+def test_claims_come_from_the_open_claims_answer_with_no_ledger_file() -> None:
+    stub = _StubClaims(
+        (
+            _HEADING,
+            _claim_line("fill-a", "OMN-1", "none", "2026-12-15T21:00:00Z"),
+            _claim_line(
+                "fill-b", "OMN-2,OMN-3", "omnimarket#7", "2026-12-15T21:10:00Z"
+            ),
+            _claim_line(
+                "fill-c", "none", "OmniNode-ai/omnimarket#9", "2026-12-15T21:20:00Z"
+            ),
+        )
+    )
+    facts = LocalOwnerReader(claims=stub, clock=lambda: _NOW).claims(
+        "/no/such/ledger.md", ["OMN-1", "OMN-3", "OMN-9"]
+    )
+    assert stub.asks == [
+        {"reader": LAB_FILL_PORTS_READER, "window_hours": LAB_FILL_CLAIMS_WINDOW_HOURS}
+    ]
+    assert facts.index == {
+        "OMN-1": {"lane": "fill-a", "state": "held"},
+        "OMN-3": {"lane": "fill-b", "state": "held"},
+    }
+    assert facts.open_claims == [
+        {"lane": "fill-a", "subject": "OMN-1", "when": "2026-12-15T21:00:00Z"},
+        {"lane": "fill-b", "subject": "OMN-2", "when": "2026-12-15T21:10:00Z"},
+        {"lane": "fill-b", "subject": "OMN-3", "when": "2026-12-15T21:10:00Z"},
+        {"lane": "fill-b", "subject": "omnimarket#7", "when": "2026-12-15T21:10:00Z"},
+        {"lane": "fill-c", "subject": "omnimarket#9", "when": "2026-12-15T21:20:00Z"},
+    ]
+    assert facts.staleness_hours == 12.0
+
+
+def test_a_claim_quiet_past_the_staleness_bound_is_listed_but_does_not_hold_the_ticket() -> (
+    None
+):
+    stub = _StubClaims(
+        (_HEADING, _claim_line("old", "OMN-5", "none", "2026-12-15T09:00:00Z"))
+    )
+    facts = LocalOwnerReader(claims=stub, clock=lambda: _NOW).claims("", ["OMN-5"])
+    assert facts.index == {}
+    assert facts.open_claims == [
+        {"lane": "old", "subject": "OMN-5", "when": "2026-12-15T09:00:00Z"}
+    ]
+
+
+def test_the_newest_lane_row_names_the_holder_of_a_ticket_two_lanes_claim() -> None:
+    stub = _StubClaims(
+        (
+            _HEADING,
+            _claim_line("first", "OMN-5", "none", "2026-12-15T20:00:00Z"),
+            _claim_line("second", "OMN-5", "none", "2026-12-15T21:00:00Z"),
+        )
+    )
+    facts = LocalOwnerReader(claims=stub, clock=lambda: _NOW).claims("", ["OMN-5"])
+    assert facts.index == {"OMN-5": {"lane": "second", "state": "held"}}
+
+
+def test_an_empty_open_set_is_a_read_and_an_unreadable_answer_is_not() -> None:
+    owners = LocalOwnerReader(claims=_StubClaims((_HEADING,)), clock=lambda: _NOW)
+    facts = owners.claims("", ["OMN-5"])
+    assert facts.index == {}
+    assert facts.open_claims == []
+    with pytest.raises(LabFillPortError, match="open claims unreadable"):
+        LocalOwnerReader(claims=_StubClaims(fail="reader exited 69")).claims("", [])
+    with pytest.raises(LabFillPortError, match="no heading line"):
+        LocalOwnerReader(claims=_StubClaims(()), clock=lambda: _NOW).claims("", [])
+    with pytest.raises(LabFillPortError, match="line unreadable"):
+        LocalOwnerReader(
+            claims=_StubClaims((_HEADING, "OPEN-CLAIM lane=x")), clock=lambda: _NOW
+        ).claims("", [])
+
+
+def test_the_default_claims_reader_is_the_subprocess_reader_of_the_bus_node() -> None:
+    assert isinstance(LocalOwnerReader()._claims, SubprocessLedgerRowsReader)

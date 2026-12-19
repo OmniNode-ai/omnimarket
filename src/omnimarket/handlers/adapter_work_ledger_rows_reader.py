@@ -57,6 +57,13 @@ class SubprocessLedgerRowsReader:
         self._timeout = timeout_seconds
         self._run = run
 
+    @classmethod
+    def from_process_environment(
+        cls, *, timeout_seconds: float
+    ) -> SubprocessLedgerRowsReader:
+        """A reader that runs under this process's environment and waits at most ``timeout_seconds`` for each answer."""
+        return cls(os.environ, timeout_seconds=timeout_seconds)
+
     def _interpreter(self) -> str:
         """The first candidate that is an executable file; when none is, every skipped one is named."""
         skipped: list[str] = []

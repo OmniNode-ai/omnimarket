@@ -224,3 +224,39 @@ def test_no_usable_candidate_raises_naming_all_three_and_why_each_was_skipped(
         f".onex-dispatch-venv/bin/python {venv} is not executable",
     ):
         assert name in text
+
+
+def test_open_claims_asks_the_query_node_for_its_open_claims_answer(
+    append_env: dict[str, str], append_python: str
+) -> None:
+    out = (
+        "open-claims since=2026-12-08T21:00:00Z claims=9 open=1 ledger-newest=2026-12-15T21:33:47Z now=2026-12-15T21:34:00Z\n"
+        "OPEN-CLAIM lane=a claim=2026-12-15T20:00:00Z db:x ticket=OMN-1 pr=none plan=none newest-row=2026-12-15T21:00:00Z kind=CLAIM age=1h rows=1 host=none run=none leases=none liveness=unknown\n"
+    )
+    run = Runner(0, out)
+    lines = SubprocessLedgerRowsReader(append_env, run=run).open_claims(
+        reader="lab-fill-ports", window_hours=168
+    )
+    assert lines == tuple(out.splitlines())
+    assert run.argv == [
+        append_python,
+        "-m",
+        READER_MODULE,
+        "--reader",
+        "lab-fill-ports",
+        "--query",
+        "open-claims",
+        "--window-hours",
+        "168",
+    ]
+
+
+@pytest.mark.parametrize("code", [3, 69])
+def test_an_open_claims_read_that_did_not_answer_raises_never_an_empty_set(
+    code: int, append_env: dict[str, str]
+) -> None:
+    run = Runner(code, "", "READER reader=r status=unreadable\n")
+    with pytest.raises(LedgerReadError, match=f"exited {code}"):
+        SubprocessLedgerRowsReader(append_env, run=run).open_claims(
+            reader="r", window_hours=1
+        )
