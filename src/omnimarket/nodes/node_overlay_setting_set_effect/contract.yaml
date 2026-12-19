@@ -108,6 +108,16 @@ settable_settings:
     # The gateway document has required keys with no default, so the value is the whole document; the first set creates the record.
     first_document: {}
     whole_document: true
+  # OMN-27928: the repository variables the GitHub repo write node may set or read (repo_variables), so a new variable is a store
+  # set with a revision check and no overlay pull request. The document model is the node's own ModelRepoVariablesOverlay plus a
+  # value-marker check on each source, so every refuse name and value marker stays in force. The row holds no secret: an entry
+  # names a variable and the relative file its value is read from, never the value. The first set creates the record holding this key alone.
+  - overlay_id: node_github_repo_write_effect
+    loader_asserted: false
+    key: repo_variables
+    path: repo_variables
+    document_model: "omnimarket.models.overlay_documents.model_repo_variables_document_overlay:ModelRepoVariablesDocumentOverlay"
+    first_document: {}
   # OMN-27115: the cloud dev check target's gateway row, the same shape as delegation_check_gateway (gateway URL, tenant slug, credential
   # secret name, chosen provider and model). The lab row is untouched; the probe reads this row only for the cloud_dev check target.
   - overlay_id: delegation_check_gateway_cloud_dev
