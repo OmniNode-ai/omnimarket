@@ -223,6 +223,11 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.github-repo-gateway-read-requested.v1
+  # OMN-26906 -- what runs this node: a lane's `onex scm` read sends one request on the command topic.
+  external_trigger: true
+  on_demand:
+    command: onex scm pr-checks <owner>/<repo>#<number>
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
