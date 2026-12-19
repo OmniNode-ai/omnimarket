@@ -698,6 +698,18 @@ settable_settings:
     document_model: "omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot_overlay:ModelPoolSnapshotOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27791: the host reading's declared hosts (name, scheduler, probes, venv, environment). A host that needs a reading, such as the
+  # one running the forwarder, is a store write of the whole list, never an edit of the overlay file, which only bootstraps. Every set is
+  # validated against the whole overlay document by the node's own overlay model, so an unknown probe, a duplicate host or a probe whose
+  # settings the overlay lacks is refused with nothing written. The loader does not list this overlay, so the record is as old as the last
+  # set. The first record is empty: the overlay has required keys with no default, so the first set is refused by the model until the
+  # record has been loaded. A declared setting holds no secret.
+  - overlay_id: node_host_reading_effect
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_host_reading_effect.overlay:ModelHostReadingOverlay"
+    first_document: {}
   # OMN-23497: the secret reading's exposure surface lists. A surface list is an operational setting, set in the store and read
   # back, never an edit of a per-host overlay file. ``optional_surfaces`` names globs that may match nothing on a host; one that
   # does is named in the scan and does not fail the reading.
