@@ -19,7 +19,6 @@ runtime that does not declare a usable value verifies every record, as it did be
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from datetime import UTC, datetime
@@ -29,6 +28,7 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
+from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
 )
@@ -47,7 +47,7 @@ _Key = tuple[str, str | None, str | None]
 def covered_window_s() -> float | None:
     """The overlay-declared window, or None for an absent, malformed or non-positive value."""
     try:
-        value = float(os.environ.get(COVERED_WINDOW_ENV, "").strip())
+        value = float(declared_setting(COVERED_WINDOW_ENV))
     except ValueError:
         return None
     return value if value > 0 else None
