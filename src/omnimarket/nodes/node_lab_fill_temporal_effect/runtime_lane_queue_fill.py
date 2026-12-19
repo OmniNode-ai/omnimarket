@@ -51,6 +51,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import host_state_end
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     reader_from_config,
@@ -208,7 +209,7 @@ _LANE_ERROR_TEXT = "ended status=lane-error"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 3
+_DIGEST_SHAPE = 4
 
 
 class ModelLaneRows(NamedTuple):
@@ -226,6 +227,8 @@ class ModelLaneRows(NamedTuple):
     notes: Mapping[str, Mapping[str, str]] = {}
     #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
     no_host: Mapping[str, str] = {}
+    #: For a lane whose newest STATUS row carries ``exit=75``: that row's time and status text.
+    host_state: Mapping[str, tuple[datetime, str]] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -314,6 +317,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for reason in [cells.get("reason", "")]
             if cells.get("status") == "no-host" and reason
         ],
+        "host_state": host_state_end.digest_entries(rows, _stamp_of),
     }
 
 
@@ -441,6 +445,9 @@ def lane_rows(
             for lane, stamp, reason in digests[start]["no_host"]
         )
     }
+    host_state = host_state_end.newest(
+        [e for start in starts for e in digests[start]["host_state"]]
+    )
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     remote = {
         str(row["row_lane"])
@@ -458,6 +465,7 @@ def lane_rows(
             lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
         no_host=no_host,
+        host_state=host_state,
     )
 
 
@@ -685,6 +693,7 @@ def _answer(
             gone_pr=reader_from_config(config["pr_state"]),
             on_refused=refusal_appender(config, env, now),
             no_host=lanes.no_host,
+            host_state=lanes.host_state,
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())

@@ -34,6 +34,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     STATE_LEASED,
     HandlerFloorFillWorkQueue,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import host_state_end
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
     MERGED_REASON_PREFIX,
@@ -170,6 +171,8 @@ class ModelLaneQueueBounds(BaseModel):
     claim_grace_seconds: int = Field(ge=1)
     claim_lookback_seconds: int = Field(ge=1)
     max_restarts: int = Field(ge=0)
+    #: A line whose starts ended on the host's own state this many times in a row is refused, not reopened again.
+    max_host_state_ends: int = Field(default=6, ge=1)
 
 
 class ModelLaneQueueSettings(BaseModel):
@@ -438,6 +441,7 @@ def plan_tick(
     notes: Mapping[str, Mapping[str, str]] | None = None,
     on_queue_ended: Callable[[str, str, str], None] | None = None,
     no_host: Mapping[str, str] | None = None,
+    host_state: Mapping[str, tuple[datetime, str]] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -447,7 +451,9 @@ def plan_tick(
     and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
-    maximum sends carries it, not the bare phrase. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
+    maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the time and status of its newest STATUS row
+    with ``exit=75``: when that row is newer than the line's last send, the line is reopened without spending a send, and
+    refused after ``max_host_state_ends`` such ends in a row. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
     why = why or {}
@@ -471,6 +477,16 @@ def plan_tick(
             else None
         )
         reason = why.get(lane, "crashed") if crash_age is not None else "never-started"
+        ended_on_host = (host_state or {}).get(lane)
+        if (
+            ended_on_host is None
+            or placed is None
+            or ended_on_host[0] <= placed
+            or crash_age is not None
+        ):
+            ended_on_host = None
+        else:
+            reason = host_state_end.reopen_reason(ended_on_host[1])
         if (
             row.get("state") != STATE_DONE
             or age is None
@@ -482,7 +498,7 @@ def plan_tick(
             or lane in claimed
             or (lane in crashed and crash_age is None)
             or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
-            or not queue.reopen(lane, reason)
+            or not queue.reopen(lane, reason, spend=ended_on_host is None)
         ):
             continue
         changed.append(lane)
@@ -499,7 +515,16 @@ def plan_tick(
                     reason.removeprefix("ended-"),
                 )
             continue
-        if int(row.get("restarts", 0)) < bounds.max_restarts:
+        host_ends = int(row.get("host_ends", 0)) + 1
+        if ended_on_host is not None:
+            if host_ends < bounds.max_host_state_ends:
+                never_started.append(lane)
+            elif queue.lease(lane, placer):
+                reason = host_state_end.refusal_reason(host_ends, ended_on_host[1])
+                if queue.refuse(lane, placer, reason):
+                    _told(on_refused, queue, lane, reason)
+                gave_up.append(lane)
+        elif int(row.get("restarts", 0)) < bounds.max_restarts:
             if crash_age is not None and reason != "crashed":
                 # A line stored before today's intake rules stays reopened and the lease loop below refuses it.
                 with contextlib.suppress(LaneQueueError):
