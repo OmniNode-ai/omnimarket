@@ -189,6 +189,7 @@ SCHEDULABLE_VERBS = (
     "lab-pass-receipt",
     "stale-indeterminate",
     "alarm-digest",
+    "hygiene-last-run-stale",
 )
 
 
@@ -321,6 +322,28 @@ class ModelOnexDevImageStaleSettings(BaseModel):
     persistence: ModelConditionPersistence
 
 
+class ModelHygieneHost(BaseModel):
+    """One host whose disk hygiene evidence file the condition reads."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1)
+    #: The argv prefix that reaches a shell on this host.
+    host_command: tuple[str, ...] = Field(min_length=1)
+
+
+class ModelHygieneLastRunStaleSettings(BaseModel):
+    """The hygiene last-run stale condition: hosts, evidence file, age bound."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    hosts: tuple[ModelHygieneHost, ...] = Field(min_length=1)
+    evidence_file: str = Field(min_length=1)
+    max_age_seconds: float = Field(gt=0)
+    timeout_seconds: float = Field(gt=0)
+    persistence: ModelConditionPersistence
+
+
 class ModelDelegationChainCanarySettings(BaseModel):
     """The delegation chain canary condition (OMN-24400): which workflow's newest completed run decides, and how old it may be."""
 
@@ -347,8 +370,10 @@ class ModelWorkLedgerProjectionStaleSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The rolling ledger file, relative to the registry root the run works from.
+    #: The rolling ledger file, relative to the registry root the run works from; read only when ``ledger_source`` is ``file``.
     ledger_path: str = Field(min_length=1)
+    #: Where the ledger's newest row is read: the file tail on a host, or the work-ledger query node over the bus in a pod.
+    ledger_source: Literal["file", "bus"] = "file"
     #: How much of the end of the file is read: the old script's 256 KiB.
     tail_bytes: int = Field(ge=1)
     #: The row types that count; a stamped row of any other type cannot make the projection look behind.
@@ -461,6 +486,8 @@ class ModelLabAlarmOverlay(BaseModel):
     #: Read by the dev-tag heartbeat verbs alone; absent, the overlay still loads and the other verbs run.
     dev_tag_heartbeat: ModelDevTagHeartbeatSettings | None = None
     onex_dev_image_stale: ModelOnexDevImageStaleSettings | None = None
+    #: Read by the hygiene-last-run-stale verbs alone; absent, the overlay still loads and the other verbs run.
+    hygiene_last_run_stale: ModelHygieneLastRunStaleSettings | None = None
     #: Read by the delegation-chain-canary verbs alone; absent, the overlay still loads and the other verbs run.
     delegation_chain_canary: ModelDelegationChainCanarySettings | None = None
     #: Read by the work-ledger-projection-stale verbs alone; absent, the overlay still loads and the other verbs run.
@@ -521,6 +548,8 @@ __all__ = [
     "ModelEffectsHeldSettings",
     "ModelEscalationSettings",
     "ModelGroupDerivation",
+    "ModelHygieneHost",
+    "ModelHygieneLastRunStaleSettings",
     "ModelLabAlarmOverlay",
     "ModelLabAlarmSchedule",
     "ModelLabAlarmScheduleHost",

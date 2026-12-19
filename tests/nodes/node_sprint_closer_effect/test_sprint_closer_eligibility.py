@@ -179,3 +179,66 @@ def test_parse_criteria_and_dod_mapping() -> None:
     assert ref is None
     assert checks == ()
     assert err == "CONTRACT_MISSING: none"
+
+
+# The third basis: a merged PR that names the ticket (the closer's by-PR ruling), decided by closer_by_pr_rules.decide.
+def _by_pr(**kw: object) -> ModelTicketEvidence:
+    base: dict[str, object] = {
+        "ticket_id": "OMN-1",
+        "criteria": ("AC1",),
+        "checks": (),
+        "merged_prs": ("OmniNode-ai/omnimarket#10",),
+        "open_prs": (),
+        "child_count": 0,
+    }
+    base.update(kw)
+    return ModelTicketEvidence.model_validate(base)
+
+
+def test_merged_pr_alone_closes() -> None:
+    el = decide_eligibility(_by_pr())
+    assert el.verdict is EnumCloserVerdict.CLOSE
+    assert el.basis == "merged_pr"
+    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
+    assert not el.missing
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"child_count": 2}, "epic"),
+        ({"open_prs": ("OmniNode-ai/omnimarket#11",)}, "open-pr"),
+        ({"merged_prs": ()}, "no-merged-pr"),
+    ],
+)
+def test_by_pr_exceptions_leave_with_named_reason(
+    kw: dict[str, object], reason: str
+) -> None:
+    el = decide_eligibility(_by_pr(**kw))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert el.basis == ""
+    assert any(reason in m for m in el.missing)
+
+
+def test_unread_child_count_is_left() -> None:
+    el = decide_eligibility(_by_pr(child_count=None))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("child" in m for m in el.missing)
+
+
+def test_merged_pr_does_not_override_failing_check() -> None:
+    checks = (ModelCheckResult(evidence_id="c1", status=FAIL, binds=("AC1",)),)
+    el = decide_eligibility(_by_pr(checks=checks))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+
+
+def test_seen_running_still_closes_when_no_merged_pr() -> None:
+    el = decide_eligibility(
+        _by_pr(
+            merged_prs=(),
+            seen_running=("integration row r1",),
+            criteria_ticked=("AC1",),
+        )
+    )
+    assert el.verdict is EnumCloserVerdict.CLOSE
+    assert el.basis == "seen_running"

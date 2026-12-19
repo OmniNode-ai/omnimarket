@@ -39,6 +39,9 @@ class ProtocolLedgerRowsReader(Protocol):
     ) -> tuple[str, ...]:
         """The window's rows of the given row types (every type when ``kinds`` is empty) and lanes (every lane when ``lanes`` is empty); raises LedgerReadError."""
 
+    def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
+        """The open-claims point query's answer lines (its ``open-claims since=`` heading and one ``OPEN-CLAIM`` line per open CLAIM opened inside the window); raises LedgerReadError."""
+
 
 @runtime_checkable
 class ProtocolLedgerOpenClaimsReader(Protocol):

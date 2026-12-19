@@ -148,6 +148,7 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, str]]:
                 "0000_create_work_ledger.sql",
                 "0003_work_ledger_seq.sql",
                 "0013_work_ledger_seq_provisional.sql",
+                "0016_work_ledger_state_inbox_and_claim_indexes.sql",
             ):
                 cursor.execute(
                     (MIGRATIONS / name)
@@ -393,3 +394,75 @@ def test_point_query_postgres_timed_loop_meets_the_bars_over_100_calls(
             assert result.matched == expected
             reader.close()
         assert _percentile95(elapsed) <= bar, f"{kind.value} p95 over {bar}s"
+
+
+WINDOWED = (
+    "2026-11-01T01:00:00Z | MSG | from=orch | to=lane-w | id=w-old | ticket=OMN-1 | an old ask",
+    "2026-11-02T00:10:00Z | MSG | from=orch | to=lane-w | id=w-new-1 | ticket=OMN-1 | a new ask",
+    "2026-11-02T00:20:00Z | MSG | from=orch | to=lane-w,lane-z | id=w-new-2 | ticket=OMN-1 | another new ask",
+    "2026-11-02T00:30:00Z | MSG | from=orch | to=all | id=w-new-3 | ticket=OMN-1 | an ask for everyone",
+    "2026-11-02T00:40:00Z | MSG | from=orch | to=lane-z | id=w-other | ticket=OMN-1 | not for lane-w",
+)
+SINCE = "2026-11-02T00:00:00Z"
+
+
+def test_point_query_postgres_inbox_since_lists_only_entries_opened_in_the_window(
+    database: Any,
+) -> None:
+    conn, schema = database
+    project(conn, schema, WINDOWED)
+    every = ask(node(schema), K.INBOX, lane="lane-w")
+    assert every.lines[0].startswith("inbox lane-w: 4 open, 3 need action")
+    windowed = ask(node(schema), K.INBOX, lane="lane-w", since=SINCE)
+    ids = [
+        line.split("id=")[1].split()[0] for line in windowed.lines if "MSG id=" in line
+    ]
+    # the message to everyone is an FYI: counted open and listed after the action lines, marked FYI
+    assert ids == ["w-new-1", "w-new-2", "w-new-3"]
+    assert any(line.startswith("  FYI MSG id=w-new-3") for line in windowed.lines)
+    assert windowed.lines[0].startswith("inbox lane-w: 3 open, 2 need action")
+
+
+def test_point_query_postgres_inbox_limit_is_one_page_and_says_so(
+    database: Any,
+) -> None:
+    conn, schema = database
+    project(conn, schema, WINDOWED)
+    limited = ask(node(schema), K.INBOX, lane="lane-w", since=SINCE, limit=2)
+    assert limited.next_cursor is None
+    assert limited.page_size == 2
+    assert limited.lines[0].startswith("inbox lane-w: 2 open, 2 need action")
+    assert limited.lines[-1] == "  limit 2 reached: later open entries are not listed"
+
+
+def test_point_query_postgres_open_claims_for_one_lane(database: Any) -> None:
+    conn, schema = database
+    project(conn, schema, LEDGER)
+    one = ask(node(schema), K.OPEN_CLAIMS, lane="lane-open")
+    assert one.matched == 1
+    assert ask(node(schema), K.OPEN_CLAIMS, lane="lane-done").matched == 0
+
+
+def test_point_query_postgres_inbox_and_claims_reads_use_their_indexes(
+    database: Any,
+) -> None:
+    conn, schema = database
+    project(conn, schema, WINDOWED + LEDGER)
+    with conn.cursor() as cursor:
+        cursor.execute(f"SET search_path TO {schema}")
+        cursor.execute("SET enable_seqscan = off")
+        cursor.execute(
+            "EXPLAIN SELECT entity_key FROM work_ledger_state s WHERE s.is_open "
+            "AND s.kind = ANY(ARRAY['msg','hold']) "
+            "AND string_to_array(s.scope_to, ',') && ARRAY['lane-w','all']::text[] "
+            "AND s.opened_at >= %s ORDER BY s.opened_at, s.entity_key LIMIT 10",
+            (SINCE,),
+        )
+        inbox_plan = "\n".join(row[0] for row in cursor.fetchall())
+        cursor.execute(
+            "EXPLAIN SELECT entity_key FROM work_ledger_state s WHERE s.is_open "
+            "AND s.kind = ANY(ARRAY['claim']) AND s.lane = 'lane-open'"
+        )
+        claim_plan = "\n".join(row[0] for row in cursor.fetchall())
+    assert "idx_work_ledger_state_open_inbox" in inbox_plan, inbox_plan
+    assert "idx_work_ledger_state_open_lane" in claim_plan, claim_plan

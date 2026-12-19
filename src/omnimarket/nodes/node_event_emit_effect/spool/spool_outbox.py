@@ -42,6 +42,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -55,6 +56,10 @@ from omnimarket.nodes.node_event_emit_effect.spool.topic_resolver import (
 )
 
 logger = logging.getLogger(__name__)
+
+_REASON_SUFFIX = ".reason.json"
+_STAGING_SUFFIX = ".quarantining"
+_RECORD_NAME = re.compile(r"\d{20}_.+\.json")
 
 JsonType = dict[str, object] | list[object] | str | int | float | bool | None
 
@@ -380,32 +385,44 @@ class SpoolOutbox:
         it would make a missing authorization indistinguishable from data that
         never existed.
 
-        The reason is written FIRST and the record moved second. In the other
-        order a crash between the two leaves a quarantined record with no
-        reason, which reads exactly like a lost one; in this order it leaves an
-        orphan reason beside a still-pending record, which is inert and
-        self-correcting on the next attempt.
+        The record and its reason change as one transition, and only the
+        caller that owns the record writes a reason (OMN-27776). Ownership is
+        taken first, by an atomic rename of the pending file into a staging
+        name inside the quarantine directory; a caller whose source is already
+        gone lost the race to a peer, returns without touching the peer's
+        reason, and writes nothing. The winner then publishes the reason and
+        renames the staged record to its final name, so a record is never
+        visible in quarantine without the reason that names it. If the reason
+        cannot be written the record goes back to pending.
         """
         self.quarantine_dir.mkdir(parents=True, exist_ok=True)
-        reason_path = self.quarantine_dir / f"{path.stem}.reason.json"
-        tmp_reason = reason_path.with_suffix(
-            f".tmp-{os.getpid()}-{_next_monotonic_seq()}"
-        )
-        tmp_reason.write_text(reason.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp_reason, reason_path)
         destination = self.quarantine_dir / path.name
+        staging = self.quarantine_dir / f"{path.name}{_STAGING_SUFFIX}"
         try:
-            os.replace(path, destination)
+            os.replace(path, staging)
         except FileNotFoundError:
             # A peer emitter drained the same record first (it published and acked it,
             # or quarantined it with its own reason). The record has left the pending
-            # queue either way, which is all this call owes; the orphan reason beside
-            # an acked record is inert, as the order above documents.
+            # queue either way, which is all this call owes. The peer's reason, if any,
+            # is not ours to rewrite.
             logger.info(
                 "Spool record %s left the pending queue before this quarantine",
                 path.name,
             )
             return destination
+        reason_path = self.quarantine_dir / f"{path.stem}{_REASON_SUFFIX}"
+        tmp_reason = reason_path.with_suffix(
+            f".tmp-{os.getpid()}-{_next_monotonic_seq()}"
+        )
+        try:
+            tmp_reason.write_text(reason.model_dump_json(indent=2), encoding="utf-8")
+            os.replace(tmp_reason, reason_path)
+            os.replace(staging, destination)
+        except BaseException:
+            tmp_reason.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                os.replace(staging, path)
+            raise
         logger.warning(
             "Quarantined spool record %s: %s (topic %s, event %s). It is moved, "
             "not deleted -- provision the grant and replay it.",
@@ -415,6 +432,100 @@ class SpoolOutbox:
             reason.event_id,
         )
         return destination
+
+    def _record_path_for(self, reason_path: Path) -> Path | None:
+        """The record a reason file names: its terminal ``.reason.json`` swapped for ``.json``.
+
+        Only the terminal suffix is removed. An event id that itself contains
+        ``.reason`` keeps it (OMN-27776).
+        """
+        name = reason_path.name
+        if not name.endswith(_REASON_SUFFIX) or name == _REASON_SUFFIX:
+            return None
+        return self.quarantine_dir / f"{name.removesuffix(_REASON_SUFFIX)}.json"
+
+    def _matched_pair(
+        self, reason_path: Path
+    ) -> tuple[Path, ModelQuarantineReason] | None:
+        """The quarantined record and reason of one sidecar, or None unless they agree.
+
+        The sidecar must be a regular file that parses strictly as a
+        :class:`ModelQuarantineReason` (unknown fields refused). The record it
+        names must be a regular file, parse as a spool record, carry a
+        ``{seq:020d}_{event_id}.json`` filename, and match the sidecar on event
+        id, event type, topic and queue time. Anything short of that selects
+        nothing (OMN-27776).
+        """
+        record_path = self._record_path_for(reason_path)
+        if record_path is None:
+            return None
+        try:
+            if reason_path.is_symlink() or record_path.is_symlink():
+                return None
+            reason = ModelQuarantineReason.model_validate_json(
+                reason_path.read_text(encoding="utf-8")
+            )
+            record = self.read(record_path)
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if reason.schema_version != 1:
+            return None
+        if not _RECORD_NAME.fullmatch(record_path.name):
+            return None
+        if record_path.name[21:] != f"{reason.event_id}.json":
+            return None
+        if (
+            record.event_id != reason.event_id
+            or record.event_type != reason.event_type
+            or record.topic != reason.topic
+            or record.queued_at != reason.queued_at
+        ):
+            return None
+        return record_path, reason
+
+    def quarantined_count_for(self, reason_code: str) -> int:
+        """How many quarantined records carry this ``reason_code``."""
+        if not self.quarantine_dir.is_dir():
+            return 0
+        count = 0
+        for reason_path in self.quarantine_dir.glob(f"*{_REASON_SUFFIX}"):
+            matched = self._matched_pair(reason_path)
+            if matched is not None and matched[1].reason_code == reason_code:
+                count += 1
+        return count
+
+    def requeue_quarantined(self, reason_code: str, *, fits_within_bytes: int) -> int:
+        """Move quarantined records of one class back to pending; return how many.
+
+        A size refusal is a verdict about the producer's limit at the time, not
+        about the record (OMN-27212): when the limit is raised the record is
+        owed again. A record is requeued only when its sidecar names it with a
+        full identity match (see :meth:`_matched_pair`) and its file size, which
+        is at least its payload size, is within ``fits_within_bytes``, so a
+        limit that is still too small leaves it quarantined rather than cycling
+        it. The move is an atomic ``os.replace`` and the reason file is removed
+        after it, so a crash leaves an inert orphan reason, never a lost record.
+        """
+        if not self.quarantine_dir.is_dir():
+            return 0
+        requeued = 0
+        for reason_path in sorted(self.quarantine_dir.glob(f"*{_REASON_SUFFIX}")):
+            matched = self._matched_pair(reason_path)
+            if matched is None:
+                continue
+            record_path, reason = matched
+            if reason.reason_code != reason_code:
+                continue
+            try:
+                if record_path.stat().st_size > fits_within_bytes:
+                    continue
+                os.replace(record_path, self._spool_dir / record_path.name)
+            except FileNotFoundError:
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                reason_path.unlink()
+            requeued += 1
+        return requeued
 
     def quarantined_count(self) -> int:
         """How many records are currently quarantined. Zero when none ever were."""

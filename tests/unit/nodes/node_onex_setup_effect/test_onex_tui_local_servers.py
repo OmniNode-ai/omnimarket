@@ -119,9 +119,9 @@ async def test_model_opens_with_one_row_per_server_and_each_its_own_test() -> No
             for e in table.entries
         }
         assert shown == {
-            ("Local Model · vLLM", _MODEL, _VLLM, "ready"),
-            ("Local Model · llama.cpp", _MODEL, _LLAMA, "untested"),
-            ("Local Model · Ollama", "saluki:latest", _OLLAMA, "untested"),
+            ("Local Provider · vLLM", _MODEL, _VLLM, "ready"),
+            ("Local Provider · llama.cpp", _MODEL, _LLAMA, "untested"),
+            ("Local Provider · Ollama", "saluki:latest", _OLLAMA, "untested"),
         }
         assert table.query_one(DataTable).row_count == 3
 
@@ -332,7 +332,9 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
     )
     runner = _Runner([], captured=answer)
     app = OnexTui(root=_root, runner=runner, load_status=_status)
-    async with app.run_test() as pilot:
+    # OMN-27629: the bar starts with Local now; at 80 columns the last run
+    # keeps only its cost, so the answering model is read at 100.
+    async with app.run_test(size=(100, 24)) as pilot:
         await pilot.pause()
         await _type(pilot, "hello")
         await pilot.press("enter")

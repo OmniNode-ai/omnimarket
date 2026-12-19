@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_lane_result_sweep_effect
 version: 1.0.0
-description: Classifies every lane receipt by the error rule table, writes the class row and an action row, and reads NOT WORKING when a class row stands an hour without an action row or a valid park, or a park has passed its review time.
+description: Classifies every lane receipt by the error rule table, writes the class row and an action row, and reads NOT WORKING when a class row stands an hour without an action row or a valid park, or a park has passed its review time. Closes each finished lane that holds an open CLAIM and wrote no TERMINAL, from its run receipt.
 pack: operator_tooling
 node_role: effect
 display_name: Lane Result Sweep Effect

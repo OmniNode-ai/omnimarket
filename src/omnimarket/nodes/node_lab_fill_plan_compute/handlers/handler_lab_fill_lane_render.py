@@ -41,6 +41,8 @@ TASKS = {
 APPROVED_TASK = "Finish approved {kind} {id} ({ticket}) in {repo}. Its goal and acceptance check are row {id} of the approved-work list, read by id when this brief was written:\n{marker}\nRead the ticket live and integrate existing work before building. Close-out scope: process fixes and finishing or wiring partially built work only. Worktree: {where}. Run focused RED tests first, open a PR and hand it off."
 # The CLOSE rule every lab-fill brief carries: how a lane's TERMINAL reads (OMN-20864).
 CLOSE_RULE = "your TERMINAL states what you did and what backs it. A lane that only reads (no commit, no PR, no ticket edit, no drafted text) closes with the typed not-applicable delegation: the pipe cell `delegation=na:<reason>` (a reason of 2 to 41 lowercase letters, digits and hyphens, such as `read-only-verification`) and no `delegated=` cell. A lane that drafts text or code goes through 3a.9 and writes `delegated=<n> runs=<ids>`. Write outcome=done only when the TERMINAL carries `evidence=<the report file you wrote under .claude_scratch/reports/>` and that report lists each command you ran in this lane with its exit code and output, and a `pr=` cell for every PR you pushed; a result copied from an earlier lane's report is not evidence. A lane that ran no command, or could not read what its brief names, writes outcome=blocked and says which."
+# The line every lab-fill brief carries so a finished item that waits on a later reading queues it with a time (OMN-27717).
+FUTURE_READING_LINE = "FUTURE READING: a lane that ends done with a reading due at a future time queues that reading as one line of the floor fill queue with not_before set to the unit's own next fire, read on the host (systemctl --user list-timers, or the run list), never typed from memory: a timer unit carries no zone, and one stated time was 5 hours off."
 LINES = [
     "# Lane {lane} (parent {parent_lane}, ticket {ticket})",
     "Dispatched by the lab-fill controller, run {run_key}, for the {pillar} pillar, {placement}",
@@ -182,6 +184,8 @@ class HandlerLabFillLaneRender:
                 LINES[6].format_map(values),
                 "",
                 rules.format_map(values),
+                "",
+                FUTURE_READING_LINE,
                 "",
                 f"CLOSE: {CLOSE_RULE}",
                 "",

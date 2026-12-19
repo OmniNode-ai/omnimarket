@@ -113,7 +113,8 @@ async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
             # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30
             # rows Cloud is said on the local dashboard's one line, no panel.
             assert not cloud.area
-            assert "Cloud: coming soon" in screen_lines(the_app)[local.y]
+            # OMN-27629 AC6: Cloud's line counts today's cloud runs.
+            assert "Cloud: no runs yet" in screen_lines(the_app)[local.y]
         else:
             assert cloud.y == local.y
             assert cloud.x == local.right + 1

@@ -22,10 +22,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
+
 from ..models import ModelTickLivenessRequest, ModelTickLivenessResult
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-19998"
+# No ticket is decided for this class: its rows say no ticket owns it, never an umbrella.
+TICKET: str | None = None
 FIX = "run onex-host-install queue-status-tick --status, then --kickstart"
 WATCHER_FIX = (
     "read the PR-INVENTORY and tick lines in $OMNI_HOME/.onex_state/pr-watcher/pr-watcher.out.log, "
@@ -88,7 +91,7 @@ class HandlerTickLivenessAlarm:
         finding = "; ".join(stale)
         fix_text = "; ".join(fixes)
         cells = (
-            f"FRICTION | lane={LANE} | ticket={TICKET} | actor=launchd:{LANE} | "
+            f"FRICTION | lane={LANE} | {ticket_cell(TICKET)} | actor=launchd:{LANE} | "
             f"class=tick-liveness | stale={len(stale)} | "
             f"cost=est ~{max(int(oldest), *bars)} minutes without a "
             f"fresh tick source while the landing controller is live | {finding}; fix: {fix_text}"

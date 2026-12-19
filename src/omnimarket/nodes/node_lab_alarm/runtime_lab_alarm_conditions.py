@@ -29,6 +29,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryDevImageSource,
     InMemoryGrowthStreaks,
+    InMemoryHygieneLastRunSource,
     InMemoryRunRecords,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
@@ -48,6 +49,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     FileGrowthStreaks,
     FileRunRecords,
     SshDevImageSource,
+    SshHygieneLastRunSource,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     HandlerAlarmSeverityRoute,
@@ -60,6 +62,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import 
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import (
     load_topics as container_restarts_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale import (
+    HandlerHygieneLastRunStale,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale import (
+    events_for as hygiene_last_run_stale_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale import (
+    load_topics as hygiene_last_run_stale_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_lab_pass_receipt import (
     HandlerLabPassReceipt,
@@ -111,6 +122,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_hygiene_last_run_stale import (
+    EnumHygieneLastRunStaleOutcome,
+    ModelHygieneLastRunStaleCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_lab_pass_receipt import (
     EnumLabPassReceiptFault,
     EnumLabPassReceiptOutcome,
@@ -137,6 +152,7 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate 
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
+    ModelHygieneLastRunStaleSettings,
     ModelLabAlarmOverlay,
     ModelLabPassReceiptSettings,
     ModelLaneCensusSettings,
@@ -147,6 +163,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolContainerRestartReader,
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
+    ProtocolHygieneLastRunSource,
     ProtocolRestartBoundSource,
     RunRecordUnwritableError,
 )
@@ -159,6 +176,7 @@ __all__ = [
     "JOURNALED_EXIT_VERBS",
     "add_condition_parsers",
     "build_container_restarts_handler",
+    "build_hygiene_last_run_stale_ports",
     "build_lab_pass_receipt_handler",
     "build_lane_census_handler",
     "build_loaded_code_sha_handler",
@@ -167,6 +185,7 @@ __all__ = [
     "journal_exit",
     "run_condition_verb",
     "run_container_restarts",
+    "run_hygiene_last_run_stale",
     "run_lab_pass_receipt",
     "run_lane_census",
     "run_loaded_code_sha",
@@ -846,6 +865,103 @@ _ONEX_DEV_IMAGE_STALE_EXIT: dict[EnumOnexDevImageStaleOutcome, int] = {
 }
 
 
+def _runtime_hygiene_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelHygieneLastRunStaleSettings
+) -> tuple[ProtocolHygieneLastRunSource, ProtocolGrowthStreakStore]:
+    return (
+        SshHygieneLastRunSource(
+            settings.hosts, settings.evidence_file, settings.timeout_seconds
+        ),
+        FileGrowthStreaks(Path(settings.persistence.streak_path)),
+    )
+
+
+def _inmemory_hygiene_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelHygieneLastRunStaleSettings
+) -> tuple[ProtocolHygieneLastRunSource, ProtocolGrowthStreakStore]:
+    return (
+        InMemoryHygieneLastRunSource(
+            unreachable={host.name: "injected: unreachable" for host in settings.hosts}
+        ),
+        InMemoryGrowthStreaks(),
+    )
+
+
+_HYGIENE_PORT_BUILDERS: dict[
+    str,
+    Callable[
+        [ModelLabAlarmOverlay, ModelHygieneLastRunStaleSettings],
+        tuple[ProtocolHygieneLastRunSource, ProtocolGrowthStreakStore],
+    ],
+] = {
+    "inmemory": _inmemory_hygiene_ports,
+    "runtime": _runtime_hygiene_ports,
+}
+
+
+def build_hygiene_last_run_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelHygieneLastRunStaleSettings
+) -> tuple[ProtocolHygieneLastRunSource, ProtocolGrowthStreakStore]:
+    """The hygiene-last-run ports wired to the overlay's backend: the host-command source on the runtime backend, fixtures in memory."""
+    return _HYGIENE_PORT_BUILDERS[overlay.bus.backend](overlay, settings)
+
+
+def run_hygiene_last_run_stale(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerHygieneLastRunStale | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One hygiene-last-run-stale tick; the probe form keeps no streak and delivers nothing."""
+    settings = overlay.hygiene_last_run_stale
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED hygiene_last_run_stale: the overlay has no hygiene_last_run_stale block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        source, streaks = build_hygiene_last_run_stale_ports(overlay, settings)
+        handler = HandlerHygieneLastRunStale(
+            settings=settings,
+            source=source,
+            streaks=streaks,
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelHygieneLastRunStaleCommand(
+            correlation_id=f"lab-alarm-hygiene-last-run-stale-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in hygiene_last_run_stale_events_for(
+        result, hygiene_last_run_stale_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"HYGIENE-LAST-RUN-STALE outcome={result.outcome.value} "
+        f"alarms={len(result.alarms)} reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    for reading in result.readings:
+        out(f"READING {reading}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return 2
+    return _HYGIENE_LAST_RUN_STALE_EXIT[result.outcome]
+
+
+_HYGIENE_LAST_RUN_STALE_EXIT: dict[EnumHygieneLastRunStaleOutcome, int] = {
+    EnumHygieneLastRunStaleOutcome.OK: 0,
+    EnumHygieneLastRunStaleOutcome.ALARM: 2,
+    EnumHygieneLastRunStaleOutcome.INDETERMINATE: 3,
+}
+
+
 # ---------------------------------------------------------------------------
 # CLI verb table and parser registration
 # ---------------------------------------------------------------------------
@@ -864,6 +980,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "container-restarts-probe",
     "dev-image-stale",
     "dev-image-stale-probe",
+    "hygiene-last-run-stale",
+    "hygiene-last-run-stale-probe",
 )
 
 _FAULT_ENUMS: dict[
@@ -910,6 +1028,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("hygiene-last-run-stale", "hygiene-last-run-stale-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     # The loaded-code-sha read only reads: no probe form and no --fault to inject
     sub.add_parser(
         "loaded-code-sha", help="Read the sha the lane's deploy agent has loaded"
@@ -937,6 +1059,8 @@ def run_condition_verb(
         )
     if base == "dev-image-stale":
         return run_onex_dev_image_stale(verb, overlay=overlay)
+    if base == "hygiene-last-run-stale":
+        return run_hygiene_last_run_stale(verb, overlay=overlay)
     if base == "loaded-code-sha":
         return run_loaded_code_sha(overlay=overlay)
     if base == "container-restarts":

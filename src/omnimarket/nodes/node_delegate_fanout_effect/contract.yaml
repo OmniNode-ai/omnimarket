@@ -46,6 +46,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.delegation-fanout-completed.v1"
     failure: "onex.evt.omnimarket.delegation-fanout-failed.v1"
+  # An operator runs one fanout from a request file; nothing on the bus starts this node.
+  on_demand:
+    command: uv run onex node node_delegate_fanout_effect --input <request.json>
+    owner: OmniNode Platform Team
 # The delegate-skill request and its terminals are published and consumed by the
 # delegation client and node_delegate_skill_orchestrator, not by this node, so
 # they are declared under delegation_transport and not as this node's publishes.

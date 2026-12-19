@@ -44,7 +44,7 @@ def _usable(source: str, path: str, skipped: list[str]) -> bool:
 
 
 class SubprocessLedgerRowsReader:
-    """Runs ``<interpreter> -m <reader module> --reader NAME --query rows ...`` and returns the rows."""
+    """Runs ``<interpreter> -m <reader module> --reader NAME --query rows|open-claims ...`` and returns the answer's lines."""
 
     def __init__(
         self,
@@ -108,15 +108,11 @@ class SubprocessLedgerRowsReader:
             argv += ["--kind", kind]
         for lane in lanes:
             argv += ["--row-lane", lane]
-        return self._answer(argv, reader)
+        return self._answer(reader, argv)
 
     def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
-        """The query node's ``open-claims`` answer for claims made in the window: its heading line, then one ``OPEN-CLAIM`` line per open claim.
-
-        One point query on the projection's open set (``work_ledger_state``), never a fold over rows. A refused or unreadable
-        answer is a ``LedgerReadError``, so no caller reads "no open claims" from a ledger that did not answer.
-        """
-        return self._answer(self._argv(reader, "open-claims", window_hours), reader)
+        """The point query ``open-claims`` of the window: one small answer from the state table, never the window queue."""
+        return self._answer(reader, self._argv(reader, "open-claims", window_hours))
 
     def _argv(self, reader: str, query: str, window_hours: int) -> list[str]:
         return [
@@ -131,7 +127,7 @@ class SubprocessLedgerRowsReader:
             str(window_hours),
         ]
 
-    def _answer(self, argv: list[str], reader: str) -> tuple[str, ...]:
+    def _answer(self, reader: str, argv: list[str]) -> tuple[str, ...]:
         try:
             done = self._run(
                 argv,

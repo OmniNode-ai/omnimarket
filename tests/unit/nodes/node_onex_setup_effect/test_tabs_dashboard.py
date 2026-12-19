@@ -178,37 +178,35 @@ async def test_no_raw_error_on_screen_when_the_state_cannot_be_read(
 # cuts something off; C5 the local dashboard changes (the tests above and below)
 @pytest.mark.parametrize("size", [*sup.SIZES, (80, 24)])
 @pytest.mark.parametrize("running", [True, False])
-async def test_the_cloud_dashboard_is_coming_soon(
-    size: tuple[int, int], running: bool, monkeypatch: pytest.MonkeyPatch
+async def test_tui_cloud_switch_and_panel_dashboard_lists_runs(
+    size: tuple[int, int],
+    running: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    """C1, C2, C4. Even for a signed-in person whose environment has an address."""
-    from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in
-
-    monkeypatch.setattr(
-        sign_in,
-        "signed_in_dashboard",
-        lambda: ("https://cloud.test", "https://cloud.test/auth/login"),
-    )
+    """OMN-27629 AC6 (replaces "coming soon"): the Cloud panel lists the cloud runs
+    saved here, newest first, then the dashboard of the environment onex uses."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    monkeypatch.delenv("ONEX_ENVIRONMENTS_FILE", raising=False)
     app = sup.app(_Dashboard(running=running))
     async with app.run_test(size=size) as pilot:
         await sup.open_tab(pilot, app, "dashboard")
         text = sup.screen_text(app)
-        assert "cloud.test" not in text
-        assert "Open cloud" not in text
-        assert "open cloud" not in text
+        assert "Coming soon" not in text
+        assert "coming soon" not in text
         assert "? keys" in text
         if size[1] < 30:
-            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30
-            # rows Local and Cloud share one line, Cloud at its right.
-            assert text.index("Local dashboard") < text.index("Cloud: coming soon"), (
+            # Below 30 rows Local and Cloud share one line, Cloud at its right.
+            assert text.index("Local dashboard") < text.index("Cloud: no runs yet"), (
                 text
             )
             return
         assert text.index("─ Local") < text.index("─ Cloud")
-        assert "○ Coming soon" in text
-        soon = app.screen.query_one("#csoon").region
-        assert soon.height == 1
-        assert soon.bottom <= app.screen.query_one("#hint").region.y
+        assert "No cloud runs yet." in text
+        assert "Open dev.dash.omninode.ai" in text
+        panel = app.screen.query_one("#csoon").region
+        assert panel.bottom <= app.screen.query_one("#hint").region.y
 
 
 @pytest.mark.parametrize("running", [True, False])

@@ -22,6 +22,17 @@ publish:
 # reads NOT WORKING; the reading clears when the class row appears. Absent, the rule is off.
 join_j12:
   class_row_deadline_seconds: 900
+# Optional (OMN-27494): the directory of lane run receipts (one <run>.json each, with lane, status and
+# exit_code). A finished lane (done or failed) with an open CLAIM and no TERMINAL gets one closing TERMINAL.
+run_receipts:
+  directory_env: EXAMPLE_LANE_RECEIPT_DIR
+# Optional (OMN-27818): a CLAIM whose lane wrote no row of any type for silence_seconds and no TERMINAL
+# at or after it gets one closing TERMINAL (outcome=abandoned), read from the ledger alone. At most cap
+# per run; rows are read over look_back_seconds.
+silence_close:
+  silence_seconds: 43200
+  look_back_seconds: 604800
+  cap: 50
 source: lane
 producer: remote-lane-runner
 normalizer_facts:

@@ -135,6 +135,25 @@ class ModelHostTableCopiesProbeSettings(BaseModel):
     drill: bool = False
 
 
+class ModelRuntimeReadyProbeSettings(BaseModel):
+    """The runtime-ready probe: one GET of a runtime's /ready body, read as a typed body.
+
+    The URL is a deployment fact, so the overlay names only the variable holding it. The paths are the
+    JSON keys under which the body serves the parse counts and the time to ready; the boot wired count is
+    read from ``details.supplemental_readiness.contract_attach``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    url_env: str = Field(min_length=1)
+    timeout_seconds: int = Field(ge=1)
+    parse_counts_path: tuple[str, ...] = Field(min_length=1)
+    time_to_ready_path: tuple[str, ...] = Field(min_length=1)
+    injected_fault: str = Field(min_length=1)
+    #: A drill overlay sets this, so its rows carry drill=yes and never count as operational.
+    drill: bool = False
+
+
 class ModelDurabilityProbeSettings(BaseModel):
     """One probe row appended through the bus and read back from the durable store by a deadline.
 
@@ -261,6 +280,8 @@ class ModelHostReadingOverlay(BaseModel):
     join_j2: ModelJoinJ2Overlay | None = None
     #: Absent means no host declares the host-table-copies probe.
     host_table_copies: ModelHostTableCopiesProbeSettings | None = None
+    #: Absent means no host declares the runtime-ready probe.
+    runtime_ready: ModelRuntimeReadyProbeSettings | None = None
     hosts: tuple[ModelHostReadingHost, ...]
 
     @model_validator(mode="after")
@@ -293,6 +314,10 @@ class ModelHostReadingOverlay(BaseModel):
             ):
                 raise ValueError(
                     f"host {host.name} declares host-table-copies with no host_table_copies settings"
+                )
+            if EnumHostProbe.RUNTIME_READY in host.probes and not self.runtime_ready:
+                raise ValueError(
+                    f"host {host.name} declares runtime-ready with no runtime_ready settings"
                 )
         return self
 
@@ -329,6 +354,11 @@ class ModelHostReadingOverlay(BaseModel):
                         )
                     }
                     if self.host_table_copies
+                    else {}
+                ),
+                **(
+                    {"runtime_ready": self.runtime_ready.model_dump(mode="json")}
+                    if self.runtime_ready
                     else {}
                 ),
             },

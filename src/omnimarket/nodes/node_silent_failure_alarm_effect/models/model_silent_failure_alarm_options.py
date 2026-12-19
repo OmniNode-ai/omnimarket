@@ -4,6 +4,7 @@
 
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,10 +13,22 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
 
-from ..host_table import HostTableError, read_host_aliases
+from ..host_table import HostTableError, own_host_id, read_host_aliases
 from .model_closer_liveness_options import ModelCloserLivenessOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
+
+# The open ticket that owns the thing each alarm class watches (OMN-27751). A class with no entry
+# names no ticket and its rows say so; none falls back to an umbrella. Throughput-results,
+# quiet-host, tick-liveness and placement-share are not decided here.
+ALARM_CLASS_TICKETS: dict[str, str] = {
+    "controller-merges": "OMN-26950",  # sibling on the same count: OMN-27710
+    "drainer-dead": "OMN-23976",
+}
+# The open ticket that owns each launchd job, by label: the rows loader and answerer timeout.
+JOB_TICKETS: dict[str, str] = {
+    "ai.omninode.landing-tick-orchestrator": "OMN-26609",
+}
 
 
 def _state_home() -> Path:
@@ -139,6 +152,10 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         )
     )
     job_lanes: dict[str, str] = Field(default_factory=dict)
+    alarm_class_tickets: dict[str, str] = Field(
+        default_factory=lambda: dict(ALARM_CLASS_TICKETS)
+    )
+    job_tickets: dict[str, str] = Field(default_factory=lambda: dict(JOB_TICKETS))
     # One failed exit opens an episode (OMN-19998): a daily job at three runs in a row stayed
     # unseen for three days. The cooldown and the per-tick cap keep that from flooding the lab.
     job_exit_threshold: int = Field(default=1, gt=0)
@@ -208,6 +225,17 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         value the configuration names is never replaced.
         """
         options = cls._load_environment()
+        # A configuration with no host id names this machine by the pool id its short hostname answers to, else by
+        # that short name, so it is never an anonymous sender of lab-wide alarms (OMN-27751). The drainer this host
+        # watches is its own, so its row carries that id and never a host the configuration names (OMN-27826).
+        host_id = own_host_id(
+            options.host_id, socket.gethostname(), options.host_aliases
+        )
+        options = options.model_copy(update={"host_id": host_id})
+        if options.drainer is not None:
+            options = options.model_copy(
+                update={"drainer": options.drainer.model_copy(update={"host": host_id})}
+            )
         runner = Path.home() / PLUGIN_UNDER_HOME / _RUNNER_UNDER_PLUGIN
         if options.dispatch_command is None and runner.is_file():
             return options.model_copy(

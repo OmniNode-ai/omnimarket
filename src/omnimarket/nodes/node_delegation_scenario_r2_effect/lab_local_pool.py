@@ -61,6 +61,16 @@ def list_models(base_url: str) -> tuple[str, ...] | None:
     )
 
 
+def read_waiting(origins: Sequence[str]) -> dict[str, int | None]:
+    """The waiting-request count each server origin reports on its metrics page, ``None`` when it cannot be read."""
+    snapshot = _read_load({origin: origin for origin in origins})
+    result: dict[str, int | None] = {}
+    for origin in origins:
+        reading = snapshot.load_of(origin)
+        result[origin] = None if reading is None else reading.waiting
+    return result
+
+
 class LabLocalPool:
     """The live local servers of the lab's spread groups, least waiting requests first."""
 
@@ -104,4 +114,4 @@ class LabLocalPool:
         )
 
 
-__all__ = ["LabLocalPool", "list_models"]
+__all__ = ["LabLocalPool", "list_models", "read_waiting"]

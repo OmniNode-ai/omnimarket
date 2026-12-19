@@ -42,6 +42,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_escalation_plan_compute -k escplan -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27686-prior-text-void"
+    description: >-
+      Runs the prior-results text tests: three prior results naming a closed pull request as their blocker render as
+      void and never as 'fixed by open'; an open ref keeps its text; the triage and decide texts carry the base-tip
+      rule (a red check is base-inherited only when the same check name reads failure at the base tip now) and the
+      merge-the-base rule for a run older than a green base tip.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_escalation_plan_compute/test_prior_text_escplan.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27686-workflow-step"
     description: >-
       Runs the landing workflow test. It reads the escalation_plan step, its node and the command topic that node's

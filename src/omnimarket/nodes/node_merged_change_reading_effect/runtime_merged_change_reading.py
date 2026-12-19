@@ -27,7 +27,11 @@ from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
     load_structured_overlay,
 )
-from omnimarket.models.model_merged_change_reading import ModelMcrChange, ModelMcrConfig
+from omnimarket.models.model_merged_change_reading import (
+    ModelMcrChange,
+    ModelMcrConfig,
+    ModelMcrRunRecord,
+)
 from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
 from omnimarket.nodes.node_merged_change_reading_effect.handlers.handler_merged_change_reading_effect import (
     HandlerMergedChangeReadingEffect,
@@ -232,6 +236,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Resolve the supplied changes to merge SHAs without reading the runtime",
     )
+    ap.add_argument(
+        "--run-record",
+        action="store_true",
+        help="Print the build facts and the runtime's last output events for the supplied changes",
+    )
     ap.add_argument("--overlay", help="a YAML file holding a full ModelMcrConfig")
     args = ap.parse_args(arguments)
     if not args.change and not args.all_runners:
@@ -247,6 +256,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(
             json.dumps([change.model_dump(mode="json") for change in resolved]) + "\n"
         )
+        return 0
+
+    if args.run_record:
+        wanted = tuple(parse_change(c) for c in args.change)
+        facts, build_unread, _ = sources.read_build(wanted)
+        runtime = sources.read_runtime(())
+        record = ModelMcrRunRecord(
+            build_facts=facts,
+            build_unread=build_unread,
+            published=runtime.published,
+            published_unread="published" in runtime.unread,
+        )
+        sys.stdout.write(record.model_dump_json() + "\n")
         return 0
 
     config = (

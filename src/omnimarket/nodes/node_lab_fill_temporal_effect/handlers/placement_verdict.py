@@ -29,6 +29,8 @@ LINE_OWN_REFUSALS = (
     "Required host must name",
     "Host-local inputs",
 )
+# The runner's status for a change the landing controller keeps out (OMN-27135): the answer does not change on a retry, so the line ends refused with the runner's words.
+CONTROLLER_KEEPS_OUT = "status=controller-keeps-out"
 HELD_TICKET_DELAY_SECONDS = 1800
 RETRY_DELAY_SECONDS = 300
 REASON_CHARS = 400
@@ -43,8 +45,17 @@ _CITES = re.compile(
     r"cites-pr=([\w.-]+#\d+): name it"
     r"|names (?:an )?open (?:draft )?pull request ([\w.-]+#\d+)"
 )
+# A title may hold parentheses two deep; a plain ``[^)]*`` would stop inside it.
+_TITLE = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
 _COVERED = re.compile(
-    r"open pull request ([\w.-]+#\d+) \([^)]*\) already covers this change by ticket"
+    rf"open pull request ([\w.-]+#\d+) {_TITLE} already covers this change by ticket"
+)
+_SITE_OVERLAP = re.compile(
+    rf"open pull request ([\w.-]+#\d+) {_TITLE} already changes this brief's declared site"
+)
+# A resend refusal whose newest TERMINAL is blocked for a reason that is not a repository bar (a bar reads ``blocked on host``).
+_RESEND = re.compile(
+    r"REFUSED-RESEND (OMN-\d+): newest TERMINAL of (\S+) is blocked \(not a repo bar\) \d+m ago: (.*?); answer that blocker"
 )
 _RETIRED_HEAD = re.compile(
     r"([\w.-]+#\d+) is at head [0-9a-f]+ where its newest TERMINAL .{0,80}outcome=blocked"
@@ -102,6 +113,15 @@ def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
             brief = re.sub(rf"\ncites-pr={re.escape(covering)}(?!\d)", "", brief)
             brief += f"\ncontinues-pr={covering}"
             pr = covering
+    for sited in dict.fromkeys(_SITE_OVERLAP.findall(refusal)):
+        if not re.search(rf"-pr={re.escape(sited)}(?!\d)", brief):
+            brief += f"\ncites-pr={sited}"
+    for _ticket, lane, blocker in dict.fromkeys(_RESEND.findall(refusal)):
+        if f"addresses-block={lane}" not in brief:
+            brief += (
+                f"\naddresses-block={lane}"
+                f"\nFirst step: the newest TERMINAL of {lane} ended blocked: {blocker}. Remove that blocker before anything else."
+            )
     for retired in dict.fromkeys(_RETIRED_HEAD.findall(refusal)):
         if f"supersedes-pr={retired}" not in brief:
             brief = re.sub(rf"\ncontinues-pr={re.escape(retired)}(?!\d)", "", brief)
@@ -158,6 +178,8 @@ def judge(
         return verdict("release", NO_HOST, counted=False, stops_run=True)
     if HOST_FAULT in output and not any(m in output for m in LINE_OWN_REFUSALS):
         return verdict("release", reason, counted=False, stops_run=True)
+    if CONTROLLER_KEEPS_OUT in output:
+        return verdict("refuse", reason)
     if attempts + 1 >= max_attempts:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:

@@ -23,6 +23,12 @@ landing controller's window delivered 9,592 of 11,897 records and read the goal'
 revision 28 (OMN-27098). A reader that sets ``idle_stop_s`` listens until no record has arrived for that long, so a replay that is
 still delivering is read to its end, and ``max_window_s`` bounds the whole listen; a reader that sets neither listens one
 ``window_s`` as before.
+
+A quiet spell is not the end of the log: the broker can pause a replay for longer than ``idle_stop_s`` part way through, and a
+read that stopped there answered revision 33 of the goal's ticket rule while the store held 56 (one of ten reads, measured
+2026-12-15, OMN-24028). The loader asserts every overlay each cycle, so the end of the topic holds records minutes old. A
+reader that sets ``tail_max_age_s`` takes a quiet spell as the end only once the newest record it has been delivered was loaded
+within that many seconds; before that it listens on, still bounded by ``max_window_s``.
 """
 
 from __future__ import annotations
@@ -32,7 +38,7 @@ import inspect
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from omnibase_core.types import JsonType
@@ -63,7 +69,9 @@ class BusSnapshotOverlayStore:
         catch_up_budget_s: float = 0.0,
         idle_stop_s: float = 0.0,
         max_window_s: float = 0.0,
+        tail_max_age_s: float = 0.0,
         group_deleter: GroupDeleter | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._open_bus = open_bus
         self._topic = topic
@@ -73,7 +81,10 @@ class BusSnapshotOverlayStore:
         self._catch_up_budget_s = catch_up_budget_s
         self._idle_stop_s = idle_stop_s
         self._max_window_s = max(max_window_s, window_s)
+        self._tail_max_age_s = tail_max_age_s
         self._group_deleter = group_deleter
+        self._clock = clock
+        self._tail_loaded_at: datetime | None = None
         self.delivered = 0
         self._newest: dict[str, dict[str, JsonType]] | None = None
         self.malformed = 0
@@ -128,6 +139,7 @@ class BusSnapshotOverlayStore:
     async def _listen(self) -> dict[str, dict[str, JsonType]]:
         newest: dict[str, dict[str, JsonType]] = {}
         self.delivered = 0
+        self._tail_loaded_at = None
         loop = asyncio.get_running_loop()
         last_delivery = loop.time()
 
@@ -142,6 +154,10 @@ class BusSnapshotOverlayStore:
             except (ValueError, KeyError, TypeError, UnicodeDecodeError):
                 self.malformed += 1
                 return
+            # A time with no offset is taken as UTC, so the tail age never subtracts a naive time from an aware one.
+            tail = loaded_at if loaded_at.tzinfo else loaded_at.replace(tzinfo=UTC)
+            if self._tail_loaded_at is None or tail > self._tail_loaded_at:
+                self._tail_loaded_at = tail
             held = newest.get(overlay_id)
             if held is None or loaded_at >= datetime.fromisoformat(
                 str(held["loaded_at"])
@@ -182,11 +198,23 @@ class BusSnapshotOverlayStore:
             if now - started >= self._max_window_s:
                 return
             quiet = now - last_delivery()
-            if now - started >= self._window_s and quiet >= self._idle_stop_s:
-                return
-            if self.delivered and quiet >= self._idle_stop_s:
+            if (
+                quiet >= self._idle_stop_s
+                and self._reached_tail()
+                and (now - started >= self._window_s or self.delivered)
+            ):
                 return
             await asyncio.sleep(min(self._idle_stop_s / 4, 0.25))
+
+    def _reached_tail(self) -> bool:
+        """True when a quiet spell may be taken as the end of the log: no tail bound is set, or the newest record
+        delivered was loaded within it. An empty topic with a bound set listens to ``max_window_s``."""
+        if self._tail_max_age_s <= 0:
+            return True
+        if self._tail_loaded_at is None:
+            return False
+        age = (self._clock() - self._tail_loaded_at).total_seconds()
+        return age <= self._tail_max_age_s
 
 
 def _is_of(record: Mapping[str, JsonType] | None, revision: str) -> bool:

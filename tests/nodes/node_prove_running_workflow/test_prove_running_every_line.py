@@ -542,3 +542,47 @@ def test_the_node_package_names_no_agent_launcher() -> None:
         text = path.read_text(encoding="utf-8").lower()
         for banned in ("claude", "anthropic", "subagent", "codex exec"):
             assert banned not in text, f"{path.name} names {banned}"
+
+
+# --- a merge sha is read once: a retried or later read step reuses it --------------------------------------------
+
+
+def test_a_merge_sha_already_read_is_not_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """1514 lines at ~11 s a read and 8 at a time outlast the step's 1800 s timeout, so the retry started over and
+    timed out again. A merge sha never changes once merged, so the shas the first attempt read are kept for the next."""
+    calls = tmp_path / "calls.txt"
+    counter = tmp_path / "counting_merge_sha.py"
+    counter.write_text(
+        "import sys\n"
+        f"open({str(calls)!r}, 'a').write(sys.argv[1] + '\\n')\n"
+        "print('a' * 40)\n"
+    )
+    count = 12
+    declare_projection(monkeypatch, not_running_lines(count))
+    monkeypatch.setenv(
+        "ONEX_PROVE_RUNNING_MERGE_SHA_ARGV", json.dumps([sys.executable, str(counter)])
+    )
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(
+        f"hosts: [host-a]\nmerge_sha_cache: {tmp_path / 'merge-sha-cache.jsonl'}\n"
+    )
+    monkeypatch.setenv(
+        runtime.contract_config()["batch"]["hosts_file_env"], str(overlay)
+    )
+
+    outputs = []
+    for _ in range(2):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(schedule_step_input()))
+        assert runtime.main(["read-not-running"]) == 0
+        outputs.append(capsys.readouterr().out)
+
+    assert len(calls.read_text().splitlines()) == count
+    assert outputs[0] == outputs[1]
+    assert (
+        len(ModelProveRunningStartBatch.model_validate_json(outputs[1]).changes)
+        == count
+    )

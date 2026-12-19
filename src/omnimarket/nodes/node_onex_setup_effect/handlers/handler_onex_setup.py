@@ -46,9 +46,6 @@ from omnibase_infra.handlers.handler_workspace_config_root_resolve import (
 from pydantic import SecretStr, ValidationError
 
 from omnimarket.handlers.model_failure_words import plain_failure
-from omnimarket.handlers.routing.byok_provider_backends import (
-    customer_provider_catalogue,
-)
 from omnimarket.nodes.node_onex_setup_effect.models import (
     ModelOnexSetupFailure,
     ModelOnexSetupReceipt,
@@ -68,10 +65,12 @@ SETUP_STEPS: tuple[str, ...] = (
     "runtime_config",
     "model",
 )
-#: Hosted choices come from the canonical provider registry. A Local Model is an
-#: endpoint-only setup mode (any model server, by URL); it provisions no software.
+#: The ten providers the onex TUI's /config offers (operator 2026-12-17, YES
+#: PROVIDERS-10-A): setup takes exactly these, as ``onex models add`` does. A
+#: Local Provider is an endpoint-only setup mode (a server you run, by URL); it
+#: provisions no software.
 SETUP_PROVIDERS: tuple[str, ...] = tuple(
-    dict.fromkeys((*customer_provider_catalogue(), "local"))
+    p.provider for p in setup_provider_traits().offered()
 )
 #: Providers setup refuses, each with its problem and the way to reach it instead.
 REFUSED_PROVIDERS: dict[str, tuple[str, str]] = {}

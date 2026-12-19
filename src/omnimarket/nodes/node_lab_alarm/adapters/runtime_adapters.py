@@ -34,13 +34,17 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale
     ModelDevImageReadings,
     ModelRunningWorkload,
 )
-from omnimarket.nodes.node_lab_alarm.overlay import ModelEscalationSettings
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    ModelEscalationSettings,
+    ModelHygieneHost,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
     DevImageSourceUnreadableError,
     EffectsGroupReadError,
     GroupNeverCommittedError,
     GroupUnreadableError,
     HeartbeatUnreadableError,
+    HygieneSourceUnreadableError,
     LaneDispatchError,
     LedgerUnreadableError,
     ListenerRefusedError,
@@ -327,6 +331,61 @@ class SshDevImageSource:
             registry_tags=tuple(str(tag) for tag in tags),
             newest_merge_at=newest,
         )
+
+
+class SshHygieneLastRunSource:
+    """One host's hygiene evidence file mtime and that host's own clock, read through the overlay's argv prefix (OMN-20712).
+
+    One fixed read-only ``sh -c`` word list runs without a shell on the host the host's prefix reaches, each remote
+    word shell-quoted as ``SshUserUnitStateSource`` does. It prints ``missing`` or the file's integer mtime on the
+    first line and the host's integer clock on the second, so the age is a difference of two readings of one clock and
+    skew between hosts never enters it. A timeout, an OSError, a non-zero exit or any other output raises
+    ``HygieneSourceUnreadableError`` naming the host; a missing file is an answer, not a failure.
+    """
+
+    SCRIPT = 'if [ -e "$1" ]; then stat -c %Y "$1"; else echo missing; fi; date +%s'
+
+    def __init__(
+        self,
+        hosts: Sequence[ModelHygieneHost],
+        evidence_file: str,
+        timeout: float,
+    ) -> None:
+        self._hosts = {host.name: tuple(host.host_command) for host in hosts}
+        self._evidence = evidence_file
+        self._timeout = timeout
+
+    def read(self, host: str) -> tuple[bool, int, int]:
+        prefix = self._hosts.get(host)
+        if prefix is None:
+            raise HygieneSourceUnreadableError(host, "the overlay lists no such host")
+        remote = ["sh", "-c", self.SCRIPT, "sh", self._evidence]
+        argv = [*prefix, *(shlex.quote(part) for part in remote)]
+        try:
+            result = subprocess.run(
+                argv, capture_output=True, text=True, check=False, timeout=self._timeout
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise HygieneSourceUnreadableError(
+                host, f"the read failed ({type(exc).__name__})"
+            ) from None
+        if result.returncode != 0:
+            raise HygieneSourceUnreadableError(
+                host,
+                f"the read exited {result.returncode}: {(result.stderr or '').strip()[:200]}",
+            )
+        lines = (result.stdout or "").split()
+        try:
+            if len(lines) != 2:
+                raise ValueError("expected two lines")
+            now = int(lines[1])
+            if lines[0] == "missing":
+                return True, 0, now
+            return False, int(lines[0]), now
+        except ValueError:
+            raise HygieneSourceUnreadableError(
+                host, "the read printed no mtime and clock"
+            ) from None
 
 
 class HttpManifest:
@@ -858,6 +917,7 @@ __all__ = [
     "KafkaEffectsGroups",
     "KafkaLag",
     "SshDevImageSource",
+    "SshHygieneLastRunSource",
     "SshUserUnitStateSource",
     "TcpApiVersionsProbe",
     "lane_client_kwargs",

@@ -126,3 +126,48 @@ def test_contract_binds_the_work_queue_handler() -> None:
         "omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue"
         in bound
     )
+
+
+def _refused_at_four(tmp_path: Path) -> None:
+    """Line ``alpha:a1`` with ``doc-v1``: reopened once, tried four times, then refused."""
+    queue = _queue(tmp_path)
+    queue.enqueue_documents({"alpha:a1": "doc-v1"})
+    assert queue.lease("alpha:a1", "host-a")
+    assert queue.complete("alpha:a1", "host-a")
+    assert queue.reopen("alpha:a1", "lane never started")
+    for hour in range(1, 5):
+        later = _queue(tmp_path, T0 + timedelta(hours=hour))
+        assert later.lease("alpha:a1", "host-a")
+        assert later.release("alpha:a1", "host-a", "NOT-PLACED")
+    last = _queue(tmp_path, T0 + timedelta(hours=5))
+    assert last.lease("alpha:a1", "host-a")
+    assert last.refuse("alpha:a1", "host-a", "attempts=4: NOT-PLACED")
+    row = last.row("alpha:a1") or {}
+    assert (row["state"], row["attempts"], row["restarts"]) == ("refused", 4, 1)
+
+
+def test_fill_uses_controller_admission_resend_keeps_budget(tmp_path: Path) -> None:
+    _refused_at_four(tmp_path)
+    resend = _queue(tmp_path, T0 + timedelta(hours=6))
+    resend.enqueue_documents({"alpha:a1": "doc-v1"})
+    assert resend.activate(["alpha:a1"]) == 1
+    row = resend.row("alpha:a1") or {}
+    assert row["state"] == "released"
+    assert (row["attempts"], row["restarts"]) == (4, 1)
+    # the next failed placement is the fifth: it is over the cap of four and refuses at once
+    assert resend.lease("alpha:a1", "host-b")
+    assert resend.release("alpha:a1", "host-b", "NOT-PLACED")
+    assert (resend.row("alpha:a1") or {})["attempts"] == 5
+
+
+def test_fill_uses_controller_admission_edited_resend_starts_fresh(
+    tmp_path: Path,
+) -> None:
+    _refused_at_four(tmp_path)
+    resend = _queue(tmp_path, T0 + timedelta(hours=6))
+    resend.enqueue_documents({"alpha:a1": "doc-v2"})
+    assert resend.activate(["alpha:a1"]) == 1
+    row = resend.row("alpha:a1") or {}
+    assert row["state"] == "released"
+    assert row.get("attempts", 0) == 0
+    assert row.get("restarts", 0) == 0

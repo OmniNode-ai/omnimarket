@@ -43,6 +43,7 @@ NOW = datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
 def _line(lane: str, **changes: str) -> str:
     row = {**RECORDED[lane], **changes}
     brief = row["brief"].replace("{MAC_USER_HOME}", MAC_USER_HOME)
+    brief += "\nRead at: 2026-12-15T21:00:00Z"
     return "\t".join(
         (
             row["lane"],
@@ -86,17 +87,24 @@ def test_the_line_continuing_a_pull_request_its_pr_cell_lacks_is_refused_at_load
 
 
 def test_the_recorded_lines_the_runner_placed_are_not_refused() -> None:
-    """The report path relative to the registry and the path under a lab host's own home are the host's to answer."""
-    for lane in ("q-owprove1-2150c", "q-5wsecoptional-0520c"):
-        assert list(lane_queue.read_lines(_line(lane))) == [lane]
+    """The path under a lab host's own home is the host's to answer; the report path under the registry's scratch folder is
+    refused by the runner's own prerequisites check, which the door now asks."""
+    assert list(lane_queue.read_lines(_line("q-5wsecoptional-0520c"))) == [
+        "q-5wsecoptional-0520c"
+    ]
+    with pytest.raises(lane_queue.LaneQueueError) as refused:
+        lane_queue.read_lines(_line("q-owprove1-2150c"))
+    assert "LAB-INPUT-MISSING" in str(refused.value)
 
 
 def test_an_umbrella_line_carrying_its_evidence_or_a_child_ticket_passes() -> None:
     plain = RECORDED["q-5wqsreaders-1830c"]["brief"]
     assert intake_problems("OMN-17427", "-", plain)
-    assert not intake_problems(
-        "OMN-17427", "-", plain + "\nUmbrella evidence: no child"
-    )
+    evidenced = plain + "\nUmbrella evidence: no child"
+    assert intake_problems(
+        "OMN-17427", "-", evidenced
+    )  # lane-kind rule 3 still refuses a Sonnet line
+    assert not intake_problems("OMN-17427", "-", evidenced + "\nLane kind: open-ended")
     assert intake_problems("OMN-17427", "-", plain + "\nUmbrella evidence: <reason>")
     assert not intake_problems("OMN-9", "-", plain)
     quoted = plain + "\n```\nUmbrella evidence: shown as an example\n```\n"
@@ -143,7 +151,7 @@ def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_s
     store = InMemoryFloorStateStore()
     source = tmp_path / "queue.tsv"
     source.write_text(
-        _line("q-owprove1-2150c") + "\n" + _line("q-5wqsreaders-1830c") + "\n",
+        _line("q-5wsecoptional-0520c") + "\n" + _line("q-5wqsreaders-1830c") + "\n",
         encoding="utf-8",
     )
     root = ["--registry-root", str(tmp_path)]
@@ -152,7 +160,7 @@ def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_s
     )
     out, err = capsys.readouterr()
     assert "q-5wqsreaders-1830c refused at intake" in err
-    assert "q-owprove1-2150c" not in err
+    assert "q-5wsecoptional-0520c" not in err
     assert [r["lane"] for r in json.loads(out)["refused"]] == ["q-5wqsreaders-1830c"]
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
@@ -163,7 +171,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     queue = HandlerFloorFillWorkQueue(
         store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
     )
-    good = lane_queue.read_lines(_line("q-owprove1-2150c"))
+    good = lane_queue.read_lines(_line("q-5wsecoptional-0520c"))
     stored: dict[str, Any] = {
         "q-5wqsreaders-1830c": _line("q-5wqsreaders-1830c"),
         "q-5wctldispatch-1205c-frz": _line("q-5wctldispatch-1205c-frz"),
@@ -183,7 +191,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     plan = lane_queue.plan_tick(
         queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
     )
-    assert plan.take == ("q-owprove1-2150c",)
+    assert plan.take == ("q-5wsecoptional-0520c",)
     assert set(plan.malformed) == {
         "q-5wqsreaders-1830c",
         "q-5wctldispatch-1205c-frz",

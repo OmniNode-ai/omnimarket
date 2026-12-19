@@ -44,6 +44,7 @@ from tests.nodes.node_reading_writer_effect.reading_support import (
     START,
     delegation_row,
     healthy_ledger,
+    is_escalation_read,
     overlay,
     overlay_document,
     parity_row,
@@ -158,14 +159,22 @@ class _CountingLedger(InMemoryLedger):
 
     def read(self, query: ModelLedgerQuery):
         self.reads.append(query)
-        if query.lane == "reading-writer" and self.fail_next_reading_row_read:
+        if (
+            query.lane == "reading-writer"
+            and not is_escalation_read(query)
+            and self.fail_next_reading_row_read
+        ):
             self.fail_next_reading_row_read = False
             return ModelLedgerRead(error="read-command-exit-1:TimeoutError")
         return super().read(query)
 
 
 def _reading_row_reads(ledger: _CountingLedger) -> list[ModelLedgerQuery]:
-    return [q for q in ledger.reads if q.lane == "reading-writer"]
+    return [
+        q
+        for q in ledger.reads
+        if q.lane == "reading-writer" and not is_escalation_read(q)
+    ]
 
 
 def test_a_cycle_reads_the_reading_rows_once_not_once_per_piece() -> None:

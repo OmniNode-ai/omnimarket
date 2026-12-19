@@ -45,3 +45,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'curl -s -m 10 \"$ONEX_RUNTIME_READY_URL\" | python3 -c \"import json,sys;print(json.dumps({\\\"target\\\":\\\"dev\\\",\\\"read_at\\\":\\\"2026-12-15T00:00:00Z\\\",\\\"ready\\\":json.load(sys.stdin)}))\" > /tmp/boot_hotload_req.json && uv run --frozen onex node node_boot_hotload_prove_running_compute --input /tmp/boot_hotload_req.json | grep -q W150'"
         cwd: "."
+  - id: "dod-omn21592-host-reading-runtime-ready"
+    description: >-
+      The host reading node reads the dev runtime's /ready body as a declared, typed probe (runtime-ready): the boot wired
+      count, the parse counts per contract and the time to ready. It reads the recorded dev body as NOT_WORKING with all
+      three numbers named (1 of 5 attached, parse counts and time to ready unread), a complete body as WORKING, and an
+      unreachable or non-JSON body as UNKNOWN. The tests fail at the merge base, where the probe does not exist.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_reading_effect/test_runtime_ready_probe.py -q --no-cov -p no:randomly"
+        cwd: "."

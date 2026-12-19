@@ -20,25 +20,23 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+if TYPE_CHECKING:
+    from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_CONTRACT_PATH = (
-    _REPO_ROOT
-    / "src"
-    / "omnimarket"
-    / "nodes"
-    / "node_overseer_verifier"
-    / "contract.yaml"
-)
+_NODES = _REPO_ROOT / "src/omnimarket/nodes"
+_CONTRACT_PATH = _NODES / "node_overseer_verifier/contract.yaml"
 _OMNIMARKET_COMMAND_TOPIC_PREFIX = ".".join(("onex", "cmd", "omnimarket", ""))
 
 CaseName = Literal["pass", "low-confidence", "negative-cost", "bad-action"]
@@ -122,7 +120,6 @@ def _build_cases() -> tuple[ProofCase, ...]:
             expected_verdict="ESCALATE",
             command=_make_command(
                 "low-confidence",
-                task_id="proof-of-life-low-confidence",
                 confidence=0.12,
                 cost_so_far=0.001,
                 allowed_actions=["complete"],
@@ -135,7 +132,6 @@ def _build_cases() -> tuple[ProofCase, ...]:
             expected_verdict="ESCALATE",
             command=_make_command(
                 "negative-cost",
-                task_id="proof-of-life-negative-cost",
                 confidence=0.95,
                 cost_so_far=-0.5,
                 allowed_actions=["complete"],
@@ -148,7 +144,6 @@ def _build_cases() -> tuple[ProofCase, ...]:
             expected_verdict="FAIL",
             command=_make_command(
                 "bad-action",
-                task_id="proof-of-life-bad-action",
                 status="running",
                 confidence=0.88,
                 cost_so_far=0.002,
@@ -161,10 +156,7 @@ def _build_cases() -> tuple[ProofCase, ...]:
 
 def _select_cases(selected: Sequence[CaseName]) -> tuple[ProofCase, ...]:
     cases = _build_cases()
-    if not selected:
-        return cases
-    selected_names = set(selected)
-    return tuple(case for case in cases if case.name in selected_names)
+    return tuple(case for case in cases if not selected or case.name in selected)
 
 
 def _print_case(case: ProofCase, topic: str, dry_run: bool) -> None:
@@ -186,13 +178,24 @@ async def _publish_commands(
     from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
     from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 
-    bus = (
-        EventBusKafka(
-            config=ModelKafkaEventBusConfig(bootstrap_servers=bootstrap_servers)
+    factory = (
+        partial(
+            EventBusKafka.from_config,
+            ModelKafkaEventBusConfig(bootstrap_servers=bootstrap_servers),
         )
         if bootstrap_servers
-        else EventBusKafka.default()
+        else EventBusKafka.default
     )
+    await _publish(topic=topic, commands=commands, bus_factory=factory)
+
+
+async def _publish(
+    *,
+    topic: str,
+    commands: Sequence[ModelOverseerVerifyCommand],
+    bus_factory: Callable[[], EventBusKafka],
+) -> None:
+    bus = bus_factory()
     await bus.start()
     try:
         for command in commands:

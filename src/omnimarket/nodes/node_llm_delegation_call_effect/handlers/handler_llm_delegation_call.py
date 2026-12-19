@@ -27,7 +27,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -359,6 +359,17 @@ def _resolve_endpoint(endpoint_ref: str) -> str:
     if not value.startswith(("http://", "https://")):
         raise ValueError("endpoint_ref must be a resolved http(s) endpoint URL")
     return value
+
+
+def forget_endpoint_health(endpoint_urls: Iterable[str]) -> None:
+    """Drop the cached health verdicts of these urls.
+
+    A verdict belongs to the endpoint that earned it. A caller that has just bound fresh endpoints on loopback ports, as a
+    readiness leg does, calls this first: the OS reuses a freed port, so a url a stopped rung used earlier can hold a
+    ``False`` verdict that would skip the healthy server now behind it.
+    """
+    for url in endpoint_urls:
+        _health_cache.pop(url, None)
 
 
 def _is_endpoint_healthy(endpoint_url: str) -> bool:
@@ -1321,6 +1332,7 @@ class HandlerLlmDelegationCall:
                 )
             )
             request_left_at = time.monotonic()
+            inference_posts = [0]
 
             # OMN-12815/OMN-13159: the transport posts the COMPLETE endpoint URL
             # VERBATIM — no append, no construction — using curl on the macOS LAN
@@ -1328,6 +1340,10 @@ class HandlerLlmDelegationCall:
             # OMN-13170: thread the contract-resolved per-backend timeout so large
             # generations are not capped by a hardcoded transport default.
             def _post(body: dict[str, Any]) -> transport.ModelTransportResponse:
+                # OMN-26043: every POST this call sends is counted, a tool round
+                # and a refused-tools retry included, so the receipt can account
+                # for each one.
+                inference_posts[0] += 1
                 if request.expected_payload_sha256 is not None:
                     if served_model_id is None:
                         raise ValueError("pinned request has no served-model evidence")
@@ -1608,7 +1624,7 @@ class HandlerLlmDelegationCall:
             )
 
         if native:
-            return self._finish_native_call(
+            native_result = self._finish_native_call(
                 request,
                 endpoint_url,
                 response_json,
@@ -1616,6 +1632,9 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
                 model_entry=model_entry,
                 event_publisher=event_publisher,
+            )
+            return native_result.model_copy(
+                update={"inference_posts": inference_posts[0]}
             )
 
         choices = response_json.get("choices") or []
@@ -1719,6 +1738,7 @@ class HandlerLlmDelegationCall:
             finish_reason=finish_reason,
             http_status=200,
             file_tool_calls=file_tool_calls,
+            inference_posts=inference_posts[0],
         )
 
         observation, _ = self._observe_quota(

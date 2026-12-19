@@ -670,20 +670,21 @@ def test_a_content_ref_carries_the_raw_value_and_no_digest() -> None:
         ModelClaudeHookEventWire.model_validate(refused)
 
 
-def test_a_payload_key_the_contract_does_not_declare_is_refused() -> None:
+def test_a_payload_key_the_contract_does_not_declare_is_stored() -> None:
+    """OMN-27212 (RULING 2026-12-06T22:19:23Z): no payload key is refused."""
     event = _pre_tool_use()
-    event["payload"]["tool_input"] = {"command": "cat ~/.ssh/id_rsa"}
+    event["payload"]["tool_input"] = {"command": "echo PLANT-27212"}
     tables = _InMemoryHookTables()
-    with pytest.raises(ValidationError, match="does not declare"):
-        _deliver(_writer(tables), event)
-    assert tables.events == {}
+    _deliver(_writer(tables), event)
+    (row,) = tables.events.values()
+    assert json.loads(row["payload"])["tool_input"] == {"command": "echo PLANT-27212"}
 
 
-def test_an_unnamed_top_level_key_is_refused() -> None:
+def test_an_unnamed_top_level_key_is_kept_in_the_envelope() -> None:
     event = _pre_tool_use()
-    event["prompt"] = "secret text"
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        ModelClaudeHookEventWire.model_validate(event)
+    event["prompt"] = "PLANT-27212 text"
+    wire = ModelClaudeHookEventWire.model_validate(event)
+    assert wire.envelope["prompt"] == "PLANT-27212 text"
 
 
 def test_hook_fired_at_transport_stamp_is_accepted_but_unknown_keys_are_refused() -> (
@@ -697,9 +698,10 @@ def test_hook_fired_at_transport_stamp_is_accepted_but_unknown_keys_are_refused(
         EnumClaudeHookEventName.PRE_TOOL_USE
     )
 
-    event["surprise_key"] = "not a transport stamp"
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        ModelClaudeHookEventWire.model_validate(event)
+    event["surprise_key"] = "kept, not refused (OMN-27212)"
+    wire = ModelClaudeHookEventWire.model_validate(event)
+    assert wire.envelope["surprise_key"] == "kept, not refused (OMN-27212)"
+    assert wire.envelope["hook_fired_at"] == "2026-09-26T14:00:00.123456+00:00"
 
 
 def test_the_producers_item_identity_stamp_is_accepted_and_stored_as_the_same_row() -> (
@@ -993,13 +995,13 @@ def test_absent_and_null_goal_ids_are_both_accepted() -> None:
     assert wire.parent_goal_id is None
 
 
-def test_a_key_beside_the_goal_keys_is_still_refused_as_undeclared() -> None:
+def test_a_key_beside_the_goal_keys_is_stored_as_well() -> None:
     event = _goal_fixture("PreToolUse.goal_binding")
     event["payload"]["goal_name"] = "ship the thing"
     tables = _InMemoryHookTables()
-    with pytest.raises(ValidationError, match="does not declare"):
-        _deliver(_writer(tables), event)
-    assert tables.events == {}
+    _deliver(_writer(tables), event)
+    (row,) = tables.events.values()
+    assert json.loads(row["payload"])["goal_name"] == "ship the thing"
 
 
 # --------------------------------------------------------------------------
@@ -1169,3 +1171,59 @@ def test_compaction_pack_build_barrier_accepts_unstamped_lineage_event() -> None
     tables = _InMemoryHookTables()
     _deliver(_writer(tables), event)
     assert tables.events[str(event["event_id"])]["producer_seq"] is None
+
+
+# --------------------------------------------------------------------------
+# OMN-27212: the projection keeps everything the producer sent
+# (RULING 2026-12-04T18:43:06Z and RULING 2026-12-06T22:19:23Z)
+# --------------------------------------------------------------------------
+
+CWD = "/work/area/some-checkout/sub dir"
+PROMPT = "PLANT-PROMPT-27212 whole prompt\nsecond line"
+
+
+def _stored_omn27212(event: dict[str, Any]) -> dict[str, Any]:
+    tables = _InMemoryHookTables()
+    _deliver(_writer(tables), event)
+    (row,) = tables.events.values()
+    return row
+
+
+def test_a_payload_key_the_contract_does_not_declare_is_stored_omn27212() -> None:
+    event = _pre_tool_use()
+    event["payload"]["prompt"] = PROMPT
+    event["payload"]["tool_input"] = {"command": "echo PLANT-27212"}
+
+    payload = json.loads(_stored_omn27212(event)["payload"])
+
+    assert payload["prompt"] == PROMPT
+    assert payload["tool_input"] == {"command": "echo PLANT-27212"}
+
+
+def test_the_envelope_stamps_and_unnamed_top_level_keys_are_kept() -> None:
+    event = _pre_tool_use()
+    event.update(
+        workspace_path="sub dir",
+        lane_source="sidecar",
+        lane_ticket="OMN-27212",
+        turn_id="sess:turn-1",
+        cwd=CWD,
+        hook_input={"prompt": PROMPT, "cwd": CWD},
+    )
+
+    wire = ModelClaudeHookEventWire.model_validate(event)
+    row = _stored_omn27212(event)
+
+    assert wire.envelope["cwd"] == CWD
+    assert json.loads(row["payload"])["envelope"] == {
+        "workspace_path": "sub dir",
+        "lane_source": "sidecar",
+        "lane_ticket": "OMN-27212",
+        "turn_id": "sess:turn-1",
+        "cwd": CWD,
+        "hook_input": {"prompt": PROMPT, "cwd": CWD},
+    }
+
+
+def test_an_event_with_no_stamps_stores_no_envelope_key() -> None:
+    assert "envelope" not in json.loads(_stored_omn27212(_pre_tool_use())["payload"])
