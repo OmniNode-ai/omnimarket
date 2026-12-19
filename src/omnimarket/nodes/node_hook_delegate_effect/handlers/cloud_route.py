@@ -34,7 +34,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_where_and_flag,
     run_environment,
     save_cloud,
-    task_types,
 )
 
 #: C1: why Cloud cannot run here, by the reason cloud_blocker() names.
@@ -57,9 +56,6 @@ _BLOCKED: Final[dict[str, str]] = {
 _BLOCKED_ANY: Final[str] = (
     "Cloud is off for {where}, so onex ran this on this computer. Run "
     "onex{flag} doctor to see why."
-)
-_NOT_TAKEN: Final[str] = (
-    "The cloud does not take {task_type} tasks, so onex ran this on this computer."
 )
 _NOT_STARTED: Final[str] = (
     "Cloud could not start this task, so onex ran it on this computer."
@@ -105,28 +101,16 @@ class CloudOutcome:
     run_here: bool = False
 
 
-def _intent_task_type(intent: str) -> str | None:
-    from omnimarket.nodes.node_hook_delegate_effect.models.task_class_by_intent import (
-        TASK_CLASS_BY_INTENT,
-    )
-
-    return TASK_CLASS_BY_INTENT.get(intent)
-
-
-def cloud_task_type(intent: str, types: list[str]) -> str | None:
-    """The cloud task type for a prompt's intent: its own class when the cloud
-    takes it, the cloud's default when it has none, None when the cloud does
-    not take it (C3)."""
-    wanted = _intent_task_type(intent)
-    if wanted is None:
-        return types[0] if types else None
-    return wanted if wanted in types else None
-
-
 def cloud_first(
-    cli: ProtocolDelegateCli, prompt: str, intent: str, limit: float
+    cli: ProtocolDelegateCli, prompt: str, limit: float
 ) -> CloudOutcome | None:
-    """None when Cloud is not saved on for this environment, so nothing changes."""
+    """None when Cloud is not saved on for this environment, so nothing changes.
+
+    No task type is passed: `onex cloud delegate` picks it from the prompt, the
+    same one a person typing that command gets (OMN-27629, OMN-21261 AC9). The
+    hook used to pick it from the classifier's intent and, for an intent with no
+    task class, sent the onex TUI's "Auto" label, which the command refuses.
+    """
     name = run_environment()[0]
     if not cloud_saved(name):
         return None
@@ -135,18 +119,12 @@ def cloud_first(
     if why is not None:
         line = _BLOCKED.get(why, _BLOCKED_ANY)
         return CloudOutcome(line=line.format(where=where, flag=flag), run_here=True)
-    task_type = cloud_task_type(intent, task_types())
-    if task_type is None:
-        wanted = _intent_task_type(intent) or "these"
-        return CloudOutcome(line=_NOT_TAKEN.format(task_type=wanted), run_here=True)
     wait = max(1, int(limit - _CLOUD_WAIT_MARGIN_S))
     ran = cli.run(
         [
             "cloud",
             "delegate",
             prompt,
-            "--task-type",
-            task_type,
             "--json",
             "--output-dir",
             str(cloud_runs_dir()),
