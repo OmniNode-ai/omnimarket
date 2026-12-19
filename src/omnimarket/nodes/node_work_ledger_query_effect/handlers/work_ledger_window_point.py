@@ -49,11 +49,12 @@ def repo_rows(
     pause_rows: Sequence[ModelWorkLedgerRowRecord],
     named_rows: Sequence[ModelWorkLedgerRowRecord],
     repo: str,
-) -> tuple[str, ...]:
-    """The pause rows and the rows whose first line names ``repo`` (ignoring case), oldest first, each once."""
+) -> tuple[ModelWorkLedgerRowRecord, ...]:
+    """The pause rows and the rows whose first line names ``repo`` (ignoring case), oldest first by
+    (row_ts, row_id), each once. The order is the rows keyset a page cursor cuts."""
     wanted = repo.casefold()
     named = [r for r in named_rows if wanted in r.text.casefold()]
-    return tuple(r.text for r in _ordered([*pause_rows, *named]))
+    return tuple(_ordered([*pause_rows, *named]))
 
 
 def _cells(text: str) -> list[str]:
