@@ -182,13 +182,84 @@ def test_window_expiry_verifies_again(clock: _Clock) -> None:
     assert _Collector.collected == ["OMN-17427", "OMN-17427"]
 
 
-def test_unresolved_or_unverifiable_verdict_is_never_reused() -> None:
-    _Collector.result = _unverifiable()
+def test_a_verdict_that_only_ran_out_of_budget_covers_its_repeats() -> None:
+    """OMN-27905: a rerun inside the window spends the same budget on the same checks.
 
-    first = _run(_command("OMN-17427"))
-    _run(_command("OMN-17427"))
+    The pod's measured cost of one record of a ticket whose checks do not fit the budget is the
+    whole budget (536 s of the 540 s start budget for OMN-17427), and the topic holds 151 such
+    records of it. Its checks run in a fixed order, so the repeat reaches the same unverifiable
+    checks and answers the same verdict after the same wait.
+    """
+    _Collector.result = _unverifiable()
+    first_delegation, second_delegation = uuid4(), uuid4()
+
+    first = _run(_command("OMN-17427", delegation=first_delegation))
+    second_command = _command("OMN-17427", delegation=second_delegation)
+    second = _run(second_command)
 
     assert first.status is not EnumDodVerifyStatus.VERIFIED
+    assert _Collector.collected == ["OMN-17427"]
+    assert second.status is first.status
+    assert second.checks == first.checks
+    assert second.correlation_id == second_command.correlation_id
+    assert second.delegation_correlation_id == second_delegation
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        cause
+        for cause in EnumEvidenceUnverifiableCause
+        if cause is not EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
+    ],
+)
+def test_a_verdict_unverifiable_for_any_other_cause_is_never_reused(
+    cause: EnumEvidenceUnverifiableCause,
+) -> None:
+    """Every other cause says something about the host or its inputs, which can change."""
+    _Collector.result = ModelEvidenceCheckResult(
+        evidence_id="dod-1",
+        description="a check that could not be evaluated",
+        status=EnumEvidenceCheckStatus.SKIPPED,
+        message="not evaluated",
+        unverifiable_cause=cause,
+    )
+
+    _run(_command("OMN-17427"))
+    _run(_command("OMN-17427"))
+
+    assert _Collector.collected == ["OMN-17427", "OMN-17427"]
+
+
+def test_a_budget_unverifiable_check_beside_another_cause_is_never_reused() -> None:
+    _Collector.result = _unverifiable()
+    other = ModelEvidenceCheckResult(
+        evidence_id="dod-2",
+        description="a check that could not be evaluated",
+        status=EnumEvidenceCheckStatus.SKIPPED,
+        message="not evaluated",
+        unverifiable_cause=EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
+    )
+
+    class _Both(_Collector):
+        def collect(
+            self,
+            ticket_id: str,
+            contract_path: str | None = None,
+            execution_audience: EnumDodVerifyExecutionAudience = (
+                EnumDodVerifyExecutionAudience.HOSTED
+            ),
+        ) -> list[ModelEvidenceCheckResult]:
+            type(self).collected.append(ticket_id)
+            return [_unverifiable(), other]
+
+    class _BothHandler(HandlerDodVerify):
+        def _make_collector(self) -> EvidenceCollector:
+            return _Both()
+
+    _BothHandler()._handle_typed(_command("OMN-17427"))
+    _BothHandler()._handle_typed(_command("OMN-17427"))
+
     assert _Collector.collected == ["OMN-17427", "OMN-17427"]
 
 

@@ -10,8 +10,9 @@ so the consumer committed no faster than one verification per record.
 A hosted start command whose ticket and contract were verified to a DECIDED verdict inside the
 window is answered with that verdict. The answer keeps the record's own correlation_id and
 delegation_correlation_id, so the verdict still joins to the delegation run it judges. A verdict that
-is unresolved, or that holds a check that never reached a verdict, is never kept: the next record
-verifies again.
+is unresolved, or that holds a check that never evaluated for a cause other than its budget, is never
+kept: the next record verifies again. A verdict whose undecided checks only ran out of budget is kept,
+because the next record would spend the same budget on the same checks (OMN-27905).
 
 The window is declared by the overlay (``DOD_VERIFY_COVERED_WINDOW_S``). There is NO code default: a
 runtime that does not declare a usable value verifies every record, as it did before.
@@ -24,15 +25,16 @@ import time
 from datetime import UTC, datetime
 from uuid import UUID
 
+from omnimarket.config.settings import Settings
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
-from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
+    EnumEvidenceUnverifiableCause,
     ModelDodVerifyState,
 )
 
@@ -45,9 +47,9 @@ _Key = tuple[str, str | None, str | None]
 
 
 def covered_window_s() -> float | None:
-    """The overlay-declared window, or None for an absent, malformed or non-positive value."""
+    """The declared window, from the typed Settings, or None for an absent, malformed or non-positive value."""
     try:
-        value = float(declared_setting(COVERED_WINDOW_ENV))
+        value = float(Settings().dod_verify_covered_window_s.strip())
     except ValueError:
         return None
     return value if value > 0 else None
@@ -79,11 +81,25 @@ def _key(command: ModelDodVerifyStartCommand) -> _Key:
     return (command.ticket_id, command.contract_path, command.full_contract_path)
 
 
-def _is_decided(state: ModelDodVerifyState) -> bool:
+def _is_reusable(state: ModelDodVerifyState) -> bool:
+    """Whether a repeat inside the window would reach the verdict this state holds.
+
+    A decided verdict is. So is one whose only undecided checks ran out of budget: the checks
+    run in a fixed order against the same contract, so the repeat spends the same budget on the
+    same checks and stops at the same place (OMN-27905: 536 of the 540 s start budget per record
+    of OMN-17427). An unresolved verdict is not kept, because the facts its run read are kept
+    for the next dispatch to resume from. Any other unverifiable cause names the host or an input,
+    which can change before the next record, so that record verifies again.
+    """
     return (
         state.status is not EnumDodVerifyStatus.UNRESOLVED
         and state.unresolved_cause is None
-        and not any(check.unverifiable_cause is not None for check in state.checks)
+        and all(
+            check.unverifiable_cause is None
+            or check.unverifiable_cause
+            is EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
+            for check in state.checks
+        )
     )
 
 
@@ -117,7 +133,7 @@ def keep(
     *,
     caller_supplied_evidence: bool = False,
 ) -> None:
-    """Keep a decided verdict of a coverable command for the window; keep nothing else.
+    """Keep a reusable verdict of a coverable command for the window; keep nothing else.
 
     A run whose evidence the caller supplied is never kept.
     """
@@ -126,7 +142,7 @@ def keep(
         caller_supplied_evidence
         or window is None
         or not is_coverable(command)
-        or not _is_decided(state)
+        or not _is_reusable(state)
     ):
         return
     now = _now()
