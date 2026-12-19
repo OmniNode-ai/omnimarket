@@ -192,8 +192,40 @@ class HandlerWorkLedgerQuery:
         if not isinstance(request, ModelWorkLedgerQueryRequest):
             raise TypeError("work ledger query handler requires its contract payload")
         if request.deadline is not None and self._now() >= request.deadline:
-            return self._expired(request)
-        return bound_answer(request, self._answer_request(request), self._answer_bound)
+            return self._count(request, self._expired(request))
+        return self._count(
+            request,
+            bound_answer(request, self._answer_request(request), self._answer_bound),
+        )
+
+    @staticmethod
+    def _count(
+        request: ModelWorkLedgerQueryRequest, result: ModelWorkLedgerQueryResult
+    ) -> ModelWorkLedgerQueryResult:
+        """One log line per request, so requests per interval by kind are countable from the
+        member's own log (OMN-27896). It names the kind, the status and the request's shape (which
+        filter it carries, never the filter's value), so senders that ask for different shapes are
+        told apart. No request value is logged."""
+        scope = (
+            "lane"
+            if request.lane is not None
+            else "lanes"
+            if request.lanes
+            else "ticket"
+            if request.ticket is not None
+            else "pr"
+            if request.pr is not None
+            else "none"
+        )
+        _LOG.info(
+            "ledger-query request kind=%s status=%s scope=%s full=%s paged=%s",
+            request.query.value,
+            result.status,
+            scope,
+            request.full,
+            request.page_size is not None or request.cursor is not None,
+        )
+        return result
 
     def _expired(
         self, request: ModelWorkLedgerQueryRequest

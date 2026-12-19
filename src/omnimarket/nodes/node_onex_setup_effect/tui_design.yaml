@@ -2364,6 +2364,11 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.8"
+    summary: Local routing reads true on a clean install.
+    changes:
+      - "A delegated call now counts the requests it sends to the model and names the file tools it used, so the local routing check on a clean onex install reads what really ran."
+      - "onex now installs omnimarket 0.4.357."
   - version: "0.0.7"
     summary: Ten providers everywhere, a sign-in that lasts, and the cloud picks the task type.
     changes:

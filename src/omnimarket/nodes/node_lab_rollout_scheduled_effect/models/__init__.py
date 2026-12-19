@@ -2,6 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Models of the lab rollout scheduled effect."""
 
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_branch_pin import (
+    EnumBranchDeployVerdict,
+    ModelLabBranchDeployResult,
+    ModelLabBranchPin,
+    ModelLabBranchWorkload,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout_settings import (
     ModelLabRolloutSettings,
 )
@@ -12,7 +18,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout
 )
 
 __all__: list[str] = [
+    "EnumBranchDeployVerdict",
     "EnumRolloutVerdict",
+    "ModelLabBranchDeployResult",
+    "ModelLabBranchPin",
+    "ModelLabBranchWorkload",
     "ModelLabRolloutSettings",
     "ModelRolloutCheck",
     "ModelRolloutStatusRow",
