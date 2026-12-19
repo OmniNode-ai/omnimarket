@@ -14,7 +14,7 @@ import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from omnimarket.models.work_ledger_query import (
     DEFAULT_POINT_PAGE_SIZE,
@@ -977,6 +977,10 @@ class HandlerWorkLedgerQuery:
         """holds, inbox, open-claims and open-rulings from ``work_ledger_state``:
         one keyset page of the open set, with its size and the table's watermark."""
         page_size = request.page_size or DEFAULT_POINT_PAGE_SIZE
+        if request.limit is not None:
+            # A limit is the most entities the answer lists, and the answer ends there: one page of that size,
+            # no cursor (OMN-17427). A page that was cut says so in a last line, never silently.
+            page_size = min(page_size, request.limit)
         reader = self._reader
         assert isinstance(reader, ProtocolWorkLedgerStateReader)
         try:
@@ -997,9 +1001,20 @@ class HandlerWorkLedgerQuery:
                 claims_since=parse_claims_since(request.claims_since)
                 if request.claims_since
                 else None,
+                since=request.since
+                if request.query is EnumWorkLedgerQueryKind.INBOX
+                else None,
             )
             page = reader.read_state_page(query=query)
             answer = state_answer(request, page, now, self._hold_stale_after)
+            if request.limit is not None and page.has_more:
+                answer = {
+                    **answer,
+                    "lines": (
+                        *cast("tuple[str, ...]", answer["lines"]),
+                        f"  limit {request.limit} reached: later open entries are not listed",
+                    ),
+                }
         except Exception as exc:  # the reader already redacts connection details
             with contextlib.suppress(Exception):
                 close = getattr(reader, "close", None)
@@ -1012,7 +1027,7 @@ class HandlerWorkLedgerQuery:
                 "page_size": page_size,
                 "watermark": page.watermark,
                 "next_cursor": encode_cursor(request.query, page.entities[-1])
-                if page.has_more and page.entities
+                if page.has_more and page.entities and request.limit is None
                 else None,
             }
         )
