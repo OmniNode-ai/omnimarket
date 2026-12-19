@@ -153,6 +153,9 @@ HARNESS = textwrap.dedent(
     globalThis.location = {hash: "", pathname: "/", search: ""};
     globalThis.setInterval = () => 0;
     globalThis.fetch = async url => {
+      if (url === "publish-status.json") {
+        return {ok: true, status: 200, json: async () => ({published_at: JSON.parse(recordJson).generated_at})};
+      }
       if (url.startsWith("favicon.svg")) {
         return {ok: true, status: 200, text: async () => fs.readFileSync(svgPath, "utf8")};
       }

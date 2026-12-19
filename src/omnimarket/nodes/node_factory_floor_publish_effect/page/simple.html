@@ -11,7 +11,7 @@ main{max-width:760px;margin:0 auto;padding:20px 16px 32px}
 .now{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--grey);border-radius:8px;padding:16px 18px}
 .now.red{border-left-color:var(--red)}.now.amber{border-left-color:var(--amber)}.now.green{border-left-color:var(--green)}
 .now h1{font-size:22px;line-height:1.3;margin:0 0 6px;font-weight:650}.now p{margin:0;color:var(--mute)}.now p.age{margin-top:6px;font-size:13px}.now p.age.old{color:var(--red);font-weight:650}
-.frozen{background:var(--red);color:#fff;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-weight:650}
+.frozen{overflow-wrap:anywhere;background:var(--red);color:#fff;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-weight:650}
 .nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
 .num{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
 .num b{display:block;font-size:26px;font-weight:650;line-height:1.1}.num span{font-size:13px;color:var(--mute)}
@@ -53,6 +53,7 @@ a{color:var(--blue);font-size:14px;text-decoration:none}.more{margin-top:18px}
 #ppanel .mute{color:var(--mute)}
 .tabs{display:flex;gap:6px;margin-bottom:14px;border-bottom:1px solid var(--line)}
 .tabs a{padding:8px 14px;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;color:var(--mute);font-size:15px;font-weight:650}
+@media(max-width:480px){.tabs{display:grid;grid-template-columns:1fr 1fr}.tabs a{text-align:center;padding:8px 4px;border-radius:8px;border-bottom:1px solid transparent}}
 .tabs a[aria-selected="true"]{background:var(--card);border-color:var(--line);color:var(--ink);margin-bottom:-1px}
 .hs{font-size:13px;color:var(--mute);margin:0 0 10px}
 .hcards{display:grid;gap:10px}
@@ -92,33 +93,83 @@ async function tintIcon(tint){
   iconTint = tint;
   try {
     if (iconSvg === null) { const r = await fetch("favicon.svg"); if (!r.ok) throw new Error("HTTP " + r.status); iconSvg = await r.text(); }
+    if (iconTint !== tint) return;
     document.getElementById("icon-svg").href = "data:image/svg+xml," + encodeURIComponent(iconSvg.split(ICON_BASE).join(ICON_TINT[tint]));
   } catch (e) { iconTint = ""; }
 }
+const TIME_FMT = new Intl.DateTimeFormat("en-US", {month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
+function clock(iso){ const t = Date.parse(iso); return Number.isNaN(t) ? "" : TIME_FMT.format(new Date(t)); }
+// A refusal is added to the last successful status. Its steps describe that earlier record.
+function publisherNotice(status){
+  const r = status && status.refused;
+  if (r) {
+    const since = clock(r.since || r.at);
+    return "Refreshes have failed at " + (r.step || "an unknown step") + (since ? " since " + since : "") +
+      (r.detail ? " (" + r.detail + ")" : "") + ". Showing the last published record.";
+  }
+  return status && Number.isFinite(Date.parse(status.published_at)) ? "" : "Publisher status unavailable. The latest refresh cannot be confirmed.";
+}
+let notice = "Checking publisher status…";
+function publisherWarning(){
+  return notice ? `<div class="frozen" role="status">${esc(notice)}</div>` : "";
+}
+// The record is useful even when a secondary file is slow or corrupt.
+// Paint it independently and let each optional read update only its own state.
+async function readPanel(path){
+  const response = await fetch(path, {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(5000)});
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  return response.json();
+}
+let refreshId = 0;
 async function load(){
-  try {
-    const r = await fetch(DATA, {cache: "no-store"});
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    doc = await r.json(); failure = "";
-  } catch (e) { failure = String(e.message || e); }
-  // Each live piece against the old way (OMN-23081) is in the comparison record; a failed read leaves the panel saying so.
-  try {
-    const c = await fetch(COMPARE_DATA, {cache: "no-store"});
-    if (!c.ok) throw new Error("HTTP " + c.status);
-    const cd = await c.json();
+  const id = ++refreshId;
+  const primary = readPanel(DATA);
+  notice = "Checking publisher status…";
+  const status = readPanel("publish-status.json").catch(() => null).then(reading => {
+    if (id !== refreshId) return;
+    notice = publisherNotice(reading);
+    if (doc) draw();
+    if (mdoc) drawMachines();
+  });
+  const comparison = readPanel(COMPARE_DATA).then(cd => {
+    if (id !== refreshId) return;
     pieceMeasures = {}; for (const pm of (cd.pieces || [])) pieceMeasures[pm.piece] = pm;
     measuresFailure = "";
-  } catch (e) { measuresFailure = String(e.message || e); }
-  // The cost-and-throughput panel (OMN-26211): written by node_floor_cost_throughput_effect; a failed read says so on the panel.
+  }).catch(e => {
+    if (id !== refreshId) return;
+    pieceMeasures = {}; measuresFailure = String(e.message || e);
+  });
+  const cost = readPanel(COST_DATA).then(panel => {
+    if (id !== refreshId) return;
+    if (!validCostPanel(panel)) throw new Error("incomplete or invalid cost record");
+    costDoc = panel; costFailure = "";
+  }).catch(e => {
+    if (id !== refreshId) return;
+    costDoc = null; costFailure = String(e.message || e);
+  });
   try {
-    const k = await fetch(COST_DATA, {cache: "no-store"});
-    if (!k.ok) throw new Error("HTTP " + k.status);
-    costDoc = await k.json(); costFailure = "";
-  } catch (e) { costDoc = null; costFailure = String(e.message || e); }
+    const record = await primary;
+    if (id !== refreshId) return;
+    doc = record; failure = "";
+  } catch (e) {
+    if (id !== refreshId) return;
+    failure = String(e.message || e);
+  }
   draw();
+  await Promise.all([status, comparison, cost]);
+  if (id === refreshId) draw();
 }
 // The cost-and-throughput panel (OMN-26211). Every number is drawn with the node and the data it came from and the time it was read;
 // a figure with no value says UNREADABLE and why, never 0 and never blank.
+// A partial optional payload must never break the rest of the floor.
+function validCostPanel(d){
+  const figure = f => f && typeof f === "object" && "value" in f;
+  return d && d.schema_id === "omnimarket.floor_cost_throughput.v1" &&
+    [d.merges_per_hour, d.seen_running_per_hour, d.cost_per_change_seen_running].every(figure) &&
+    Array.isArray(d.engines) && d.engines.every(e => e && [e.calls, e.tokens, e.dollars].every(figure)) &&
+    d.trend && Array.isArray(d.trend.days) && d.trend.days.every(day => day && [day.merged, day.seen_running, day.cost_usd].every(figure)) &&
+    (!d.unreadable_reasons || Array.isArray(d.unreadable_reasons));
+}
 function costSource(f){
   const sr = f.source || {};
   return esc(sr.node) + ": " + esc(sr.data_read) + (sr.read_at ? ", read " + esc(sr.read_at) : ", never read");
@@ -181,18 +232,23 @@ function integrationSection(s){
 }
 // The warning a refresh failure or an expired record calls for; the open panel shows it too, since it sits over the page.
 function recordWarning(age, limit){
-  if (failure) return `<div class="frozen">The last refresh failed (${esc(failure)}); this is the record from ${ago(age)}.</div>`;
-  if (age > limit) return `<div class="frozen">The floor is frozen: its record is ${ago(age)} old, the limit is ${Math.floor(limit / 60)} min. Everything below is old.</div>`;
-  return "";
+  if (failure) return publisherWarning() + `<div class="frozen">The last refresh failed (${esc(failure)}); this is the record from ${ago(age)}.</div>`;
+  if (!Number.isFinite(age)) return publisherWarning() + '<div class="frozen">Record time unreadable.</div>';
+  if (age > limit) return publisherWarning() + `<div class="frozen">The floor is frozen. The last update was ${ago(age)}. The limit is ${Math.floor(limit / 60)} min. Readings below are stale.</div>`;
+  if (age > 60 && !notice) return `<p class="hs">Snapshot from ${ago(age)}. Values may have changed since this reading.</p>`;
+  return publisherWarning();
 }
 function draw(){
   const app = document.getElementById("app");
-  if (!doc) { app.innerHTML = `<div class="frozen">The floor record cannot be read (${esc(failure)}). Nothing below can be trusted.</div><div class="more"><a href="detail.html">Details: lines, machines, shipping, delegation</a></div>`; return; }
+  if (!doc) { app.innerHTML = publisherWarning() + `<div class="frozen">The floor record cannot be read (${esc(failure)}). Nothing below can be trusted.</div><div class="more"><a href="detail.html">Details: lines, machines, shipping, delegation</a></div>`; return; }
   const age = Math.max(0, Math.floor((Date.now() - Date.parse(doc.generated_at)) / 1000));
   const limit = doc.freshness_max_age_s || FALLBACK_MAX_AGE_S;
   let h = "";
-  tintIcon(failure || age > limit || !ICON_TINT[doc.level] ? "grey" : doc.level);
+  const stale = failure || !Number.isFinite(age) || age > limit;
+  const uncertain = stale || (notice && doc.level === "green");
+  tintIcon(uncertain || !ICON_TINT[doc.level] ? "grey" : doc.level);
   document.title = (failure || age > limit ? "STALE " : "") + "Factory floor, record " + ago(age);
+  if (notice || !Number.isFinite(age)) document.title = "REFRESH UNCONFIRMED · " + document.title;
   h += recordWarning(age, limit);
   const cur = doc.rebuild.current_piece;
   // The rebuild is the first section of the page (OMN-23135). Each tile draws its own state colour; the current piece is
@@ -201,14 +257,15 @@ function draw(){
   h += `<div class="legend" id="strip-legend"><span><i class="sw green"></i>Green: working</span><span><i class="sw amber"></i>Amber: held up, a lane is on it</span><span><i class="sw red"></i>Red: held up, nobody on it or it needs you</span><span><i class="sw"></i>Grey: not started</span><span><i class="sw cur"></i>Outline: the piece the rebuild is on now</span></div>`;
   h += `<div class="piece"><b>${esc(doc.rebuild.headline)}</b> ${esc(doc.rebuild.next_text)}</div></section>`;
   if (doc.readiness) h += `<div class="piece"><b>Ready, not just working:</b> ${esc(doc.readiness.text)}</div>`;
-  h += `<section class="now ${esc(doc.level)}"><h1>${esc(doc.sentence)}</h1><p>${esc(doc.subline)}</p><p class="age${age > limit ? " old" : ""}">Record read ${ago(age)}, limit ${Math.floor(limit / 60)} min.</p></section>`;
+  h += `<section class="now ${uncertain && doc.level === "green" ? "amber" : esc(doc.level)}"><h1>${esc(doc.sentence)}</h1><p>${esc(doc.subline)}</p><p class="age${age > limit ? " old" : ""}">Record read ${ago(age)}, limit ${Math.floor(limit / 60)} min.</p></section>`;
   h += healthRow(doc.health);
   h += `<div class="nums">` + doc.numbers.map(n => `<div class="num${n.read ? "" : " unread"}" title="${esc(n.basis)}"><b>${esc(n.value)}</b><span>${esc(n.label)}</span></div>`).join("") + `</div>`;
   const open = doc.alarms.filter(a => a.delivery !== "delivered");
   if (open.length) h += `<div class="row"><span class="dot red"></span><div><b>${open.length} lab alarms have no delivery receipt</b><small>${open.some(a => a.delivery === "undelivered") ? "No channel has proven delivery; it needs you." : "Waiting for a delivery receipt."} Oldest raised ${ago(Math.max(...open.map(a => Math.floor((Date.now() - Date.parse(a.raised_at)) / 1000))))}.</small></div></div>`;
   const listed = doc.causes.filter(c => c.listed);
   h += `<h2>What's holding things up, biggest first</h2>`;
-  if (!listed.length) h += `<div class="row"><span class="dot green"></span><div><b>Nothing is holding things up.</b></div></div>`;
+  if (!listed.length && (uncertain || notice || age > 60)) h += `<div class="row"><span class="dot grey"></span><div><b>No blockers were listed in this snapshot.</b></div></div>`;
+  else if (!listed.length) h += `<div class="row"><span class="dot green"></span><div><b>Nothing is holding things up.</b></div></div>`;
   for (const c of listed.slice(0, doc.causes_shown)) {
     const who = c.state === "red" ? (c.needs_operator ? "It needs you." : c.owner_state === "unknown" ? "Owner unknown: " + c.owner_note + "." : "Nobody is on it.") : c.state === "quiet" ? "Not occurring since it was last seen; nothing is needed from you." : "A lane is on it: " + c.lanes.slice(0, 2).join(", ") + ".";
     h += `<div class="row"><span class="dot ${esc(c.state)}"></span><div><b>${esc(c.title)}</b><small>${esc(c.detail)} ${esc(who)}</small></div></div>`;
@@ -321,6 +378,10 @@ const VERDICT_WORD = {better: "Better than the old way", worse: "Worse than the 
 const VERDICT_DRAW = {better: "green", worse: "red", unread: "amber", pending: "grey"};
 const measureNum = (v, u) => v == null ? "unread" : (Math.round(v * 100) / 100) + " " + u;
 function measureSection(p){
+  try { return drawMeasures(p); }
+  catch { return '<p class="mute">The comparison record cannot be read (malformed measurements).</p>'; }
+}
+function drawMeasures(p){
   const pm = pieceMeasures[p.piece];
   if (!pm) return measuresFailure ? `<p class="mute">The comparison record cannot be read (${esc(measuresFailure)}).</p>` : `<p class="mute">No measure against the old way is declared for this piece.</p>`;
   let h = `<p><span class="pst ${esc(VERDICT_DRAW[pm.verdict] || "grey")}" id="pm-verdict-${pm.piece}">${esc(VERDICT_WORD[pm.verdict] || pm.verdict)}</span></p>`;
@@ -473,11 +534,20 @@ function hostCard(h){
 }
 function drawMachines(){
   const box = document.getElementById("machines");
-  if (!mdoc) { box.innerHTML = `<div class="frozen">The machine record cannot be read (${esc(mfailure)}). No machine below can be trusted.</div>`; return; }
+  try { drawMachineCards(box); }
+  catch {
+    mdoc = null;
+    mfailure = "The machine record is malformed";
+    box.innerHTML = publisherWarning() + '<div class="frozen">The machine record is malformed. No reading is available.</div>';
+  }
+}
+function drawMachineCards(box){
+  if (!mdoc) { box.innerHTML = publisherWarning() + `<div class="frozen">The machine record cannot be read (${esc(mfailure)}). No machine below can be trusted.</div>`; return; }
   const age = Math.max(0, Math.floor(sinceRecord() / 1000));
   const limit = (doc && doc.freshness_max_age_s) || FALLBACK_MAX_AGE_S;
-  let h = "";
+  let h = publisherWarning();
   if (mfailure) h += `<div class="frozen">The last refresh of the machines failed (${esc(mfailure)}); this is the record from ${ago(age)}.</div>`;
+  else if (!Number.isFinite(Date.parse(mdoc.generated_at))) h += '<div class="frozen">Machine record time unreadable.</div>';
   else if (age > limit) h += `<div class="frozen">The machine record was read ${ago(age)}, the limit is ${Math.floor(limit / 60)} min. Everything below is old.</div>`;
   const rows = ((mdoc.floor || {}).host_status) || [];
   if (!rows.length) { box.innerHTML = h + `<p class="unread">The record carries no per-host status: it was written before the Machines tab existed, or the host table was not read.</p>`; return; }
@@ -488,9 +558,7 @@ function drawMachines(){
 }
 async function loadMachines(){
   try {
-    const r = await fetch(MACHINES_DATA, {cache: "no-store"});
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    mdoc = await r.json(); mfailure = "";
+    mdoc = await readPanel(MACHINES_DATA); mfailure = "";
   } catch (e) { mfailure = String(e.message || e); }
   drawMachines();
 }
