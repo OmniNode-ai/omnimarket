@@ -19,6 +19,10 @@ import urllib.request
 import pytest
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from omnimarket.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.github_landing import github_landing_transport
 from omnimarket.github_landing.github_landing_requests import (
     GithubLandingRequestError,
@@ -1201,7 +1205,11 @@ def test_cli_passes_check_name_to_the_commit_read(
         ]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport
@@ -1235,7 +1243,11 @@ def test_cli_passes_the_window_and_step_to_the_job_log_read(
         [_deploy_job(), _window_exchange(_JOB, log, start=0, length=2048)]
     )
     monkeypatch.setattr(
-        gateway_cli, "resolve_github_token", lambda: SecretStr("test-token")
+        gateway_cli,
+        "resolve_read_credential",
+        lambda _operation, _repo: GithubCredential(
+            SecretStr("test-token"), EnumGithubIdentity.APP, "test"
+        ),
     )
     monkeypatch.setattr(
         gateway_cli, "RealGitHubReadTransport", lambda _token: transport

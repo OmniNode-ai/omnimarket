@@ -23,7 +23,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
+from omnimarket.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubBytesResponse,
     ModelGithubHttpRequest,
@@ -78,10 +83,12 @@ def _handle(request: ModelGithubGatewayRequest) -> None:
 
 
 def _wire(monkeypatch, root: Path, transport, **declared: float) -> None:
-    async def token() -> str:
-        return "token-not-printed"
+    async def token(_operation: str, _repo: str) -> GithubCredential:
+        return GithubCredential(
+            SecretStr("token-not-printed"), EnumGithubIdentity.APP, "test"
+        )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
     monkeypatch.setattr(gateway, "cache_policy", lambda: _policy(root, **declared))
 

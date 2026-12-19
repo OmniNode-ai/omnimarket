@@ -14,8 +14,12 @@ import asyncio
 from datetime import UTC, datetime
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
+from omnimarket.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.github_landing.github_landing_transport import JobLogWindow
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubBytesResponse,
@@ -208,10 +212,12 @@ def _handler_request(monkeypatch, tmp_path, transport) -> ModelGithubGatewayRequ
     (overlay / "overlay.yaml").write_text(f"root: {tmp_path / 'bytes'}\n")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
 
-    async def token() -> str:
-        return "token-not-printed"
+    async def token(_operation: str, _repo: str) -> GithubCredential:
+        return GithubCredential(
+            SecretStr("token-not-printed"), EnumGithubIdentity.APP, "test"
+        )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
     return ModelGithubGatewayRequest(
         operation=EnumGithubGatewayOperation.JOB_LOG_FILL,
