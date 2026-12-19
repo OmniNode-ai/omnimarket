@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from subprocess import CompletedProcess
@@ -13,9 +14,6 @@ import pytest
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
     LedgerQueryLiveLanes,
-)
-from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
-    LiveLanesUnreadableError,
 )
 
 pytestmark = pytest.mark.unit
@@ -86,10 +84,50 @@ def test_after_one_cause_read_timed_out_no_further_rows_read_is_made() -> None:
     assert live.unread_causes == ("cause-a", "cause-b", "cause-c")
 
 
-def test_a_point_read_that_times_out_stays_unreadable() -> None:
+def test_a_point_read_that_times_out_leaves_every_cause_unread_and_does_not_raise() -> (
+    None
+):
+    # The top-of-hour slots of 2026-12-19 ended exit 3: the open-claims point read itself timed out and its error
+    # left the reader, so the pass ended before it held any cause back (OMN-27916).
     ledger = Ledger(points_time_out=True)
-    with pytest.raises(LiveLanesUnreadableError, match="TimeoutError"):
-        _live(ledger).read(("cause-a",))
+    live = _live(ledger).read(("cause-a", "cause-b"))
+    assert live.unread_causes == ("cause-a", "cause-b")
+    assert live.covered_causes == ()
+    assert ledger.rows_reads() == 0
+
+
+def test_a_point_read_whose_command_outlives_its_bound_leaves_every_cause_unread() -> (
+    None
+):
+    def hangs(argv: list[str], **kwargs: object) -> CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(argv, 30)
+
+    live = LedgerQueryLiveLanes(
+        ("onex-example", "ledger", "query"),
+        72,
+        50,
+        30,
+        lambda: NOW,
+        hangs,
+        lambda: "11111111-1111-4111-8111-111111111111",
+    ).read(("cause-a",))
+    assert live.unread_causes == ("cause-a",)
+
+
+def test_a_point_read_cursor_that_does_not_advance_leaves_every_cause_unread() -> None:
+    def stuck(argv: list[str], **kwargs: object) -> CompletedProcess[str]:
+        return _answer(argv, {"lines": [], "next_cursor": "same"})
+
+    live = LedgerQueryLiveLanes(
+        ("onex-example", "ledger", "query"),
+        72,
+        50,
+        30,
+        lambda: NOW,
+        stuck,
+        lambda: "11111111-1111-4111-8111-111111111111",
+    ).read(("cause-a",))
+    assert live.unread_causes == ("cause-a",)
 
 
 def test_the_read_budget_stops_the_cause_reads_it_has_no_time_for() -> None:

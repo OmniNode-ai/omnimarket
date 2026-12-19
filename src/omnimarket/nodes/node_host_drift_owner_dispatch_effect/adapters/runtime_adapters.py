@@ -486,7 +486,17 @@ class LedgerQueryLiveLanes:
         lanes: list[str] = []
         stopped: dict[str, str] = {}
         began = self._clock()
-        open_claims = self._open_claims()
+        try:
+            open_claims = self._open_claims()
+        except LiveLanesUnreadableError:
+            # The point read itself timed out or was refused (the top-of-hour slots of 2026-12-19): no cause is read,
+            # so the pass holds every cause back this tick and still ends exit 0, never dispatching blind (OMN-27916).
+            return ModelLiveLanes(
+                covered_causes=(),
+                covered_lanes=(),
+                stopped_blockers={},
+                unread_causes=tuple(cause_keys),
+            )
         for key in cause_keys:
             for line in open_claims:
                 lane = _OPEN_CLAIM_LANE.match(line)

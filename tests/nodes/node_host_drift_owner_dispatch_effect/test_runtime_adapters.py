@@ -19,9 +19,6 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_ada
     LedgerQueryLiveLanes,
     SubprocessLanePlacer,
 )
-from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
-    LiveLanesUnreadableError,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -230,11 +227,9 @@ def test_a_failed_ledger_read_is_unreadable_never_no_lanes() -> None:
             argv, 2, "", "Error: the ledger node refused the read\n"
         )
 
-    with pytest.raises(
-        LiveLanesUnreadableError,
-        match=r"exited 2: Error: the ledger node refused the read",
-    ):
-        _live(run).read((CAUSE,))
+    live = _live(run).read((CAUSE,))
+    assert live.unread_causes == (CAUSE,)
+    assert live.covered_causes == ()
 
 
 def test_a_ledger_answer_with_a_refusal_is_unreadable() -> None:
@@ -243,11 +238,12 @@ def test_a_ledger_answer_with_a_refusal_is_unreadable() -> None:
             argv, 0, json.dumps({"rows": [], "lines": [], "refusal": "too large"}), ""
         )
 
-    with pytest.raises(LiveLanesUnreadableError, match="too large"):
-        _live(run).read((CAUSE,))
+    live = _live(run).read((CAUSE,))
+    assert live.unread_causes == (CAUSE,)
+    assert live.covered_causes == ()
 
 
-def test_a_read_the_bus_bound_ended_names_the_timeout() -> None:
+def test_a_read_the_bus_bound_ended_leaves_the_cause_unread() -> None:
     """The recorded failure of 2026-12-18 on four lab hosts (exit 3), verbatim."""
 
     def run(argv: list[str], **_: object) -> CompletedProcess[str]:
@@ -259,11 +255,9 @@ def test_a_read_the_bus_bound_ended_names_the_timeout() -> None:
             "Error: Work-ledger read refused (TimeoutError)\n",
         )
 
-    with pytest.raises(
-        LiveLanesUnreadableError,
-        match=r"ledger query exited 1: Error: Work-ledger read refused \(TimeoutError\)",
-    ):
-        _live(run).read((CAUSE,))
+    live = _live(run).read((CAUSE,))
+    assert live.unread_causes == (CAUSE,)
+    assert live.covered_causes == ()
 
 
 def _argv(code: str, tmp: Path) -> tuple[str, ...]:

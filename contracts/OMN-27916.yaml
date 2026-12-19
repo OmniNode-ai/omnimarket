@@ -61,3 +61,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_live_read_budget.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27916-point-read-unread"
+    description: "An open-claims point read that times out, is refused, outlives its bound or never advances its cursor leaves every cause unread and held back, so the pass ends exit 0 instead of exit 3."
+    source: "manual"
+    binds_ac: ["AC1", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_live_read_budget.py -q --no-cov -p no:randomly -k point_read"
+        cwd: "."
