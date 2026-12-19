@@ -194,8 +194,8 @@ def test_fit_missing_proves_is_refused() -> None:
     for text in (
         "OMN-1",
         "proves: AC<n>",
-        "appends-criterion: AC<n>",
-        "onex ticket append-criteria OMN-1 --label AC<n> --line-file",
+        "`appends-criterion: ACn`",
+        "onex ticket append-criteria OMN-1 --label ACn --line-file",
     ):
         assert text in result[0]
 
@@ -217,7 +217,7 @@ def test_fit_unquoted_label_is_refused() -> None:
     assert len(result) == 1
     assert result[0].startswith("CRITERIA-FIT")
     assert "AC9" in result[0]
-    assert "quoted: AC1" in result[0]
+    assert "not a label of the quote (AC1)" in result[0]
     assert not _has(_verdict(f"{SITE}\n{QUOTE_ONLY}\nproves: AC1"), "CRITERIA-FIT")
 
 

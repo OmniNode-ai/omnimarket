@@ -29,8 +29,8 @@ pytestmark = pytest.mark.unit
 T0 = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 
 QUEUE = (
-    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\tsonnet\n"
-    "q-b\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue b\tsonnet\n"
+    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+    "q-b\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue b\\nticket-criteria: OMN-2\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
 )
 
 BOUNDS = lane_queue.ModelLaneQueueBounds(
@@ -135,8 +135,8 @@ def test_a_placement_judged_refuse_appends_exactly_one_status_row_naming_lane_ti
 def test_a_load_of_an_umbrella_line_and_a_child_line_stores_the_child_and_exits_65_naming_the_umbrella(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    umbrella_line = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers of the lane queue\tsonnet"
-    child_line = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\tsonnet"
+    umbrella_line = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers of the lane queue\\nticket-criteria: OMN-17427\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet"
+    child_line = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\\nticket-criteria: OMN-27001\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet"
     queue_file = tmp_path / "queue.tsv"
     queue_file.write_text(umbrella_line + "\n" + child_line + "\n", encoding="utf-8")
 
@@ -175,8 +175,8 @@ def test_a_refused_load_line_reaches_the_append_command_as_one_status_row(
     )
     queue_file = tmp_path / "queue.tsv"
     queue_file.write_text(
-        "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\tsonnet\n"
-        "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\tsonnet\n",
+        "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\\nticket-criteria: OMN-17427\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+        "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nticket-criteria: OMN-27001\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n",
         encoding="utf-8",
     )
     code = _run(
@@ -214,8 +214,8 @@ def test_a_stored_line_the_plan_finds_malformed_is_told_once_with_its_ticket() -
     assert "columns" in told[0][2]
 
 
-_UMBRELLA = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\tsonnet\n"
-_CHILD = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\tsonnet\n"
+_UMBRELLA = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\\nticket-criteria: OMN-17427\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+_CHILD = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\\nticket-criteria: OMN-27001\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
 
 
 def _append_script(tmp_path: Path) -> tuple[Path, Path]:
