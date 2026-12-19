@@ -5,8 +5,8 @@ ticket_id: "OMN-27589"
 title: "The lab Kubernetes namespace rolls to the newest registry tag on its own, with a check, a rollback and a staleness alarm"
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
-  k3s agent unit and the read-only kubectl in another repository, so this change binds only AC4, the two nodes.
-delivers: ["AC4"]
+  k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: the lab rollout decision node picks the newest registry tag by build time and rolls the oldest running tag once, and the scheduled rollout effect node rolls the lab namespace to it, runs the check after the roll, rolls back on a failed check and alarms on an image older than 24 h or a tag absent from the registry -- falsifier: uv run pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q fails at the merge base, where neither node exists"
+  - id: "req-omn27589-ac5"
+    statement: "a failed or rolled-back lab roll says which step failed and why"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a failed or rolled-back lab roll writes a STATUS row that names the failing step and carries the check detail and the first line of the refused command message -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_rollout_row_names_failing_step.py -q fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -112,4 +117,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly -k 'outside_the_overlay_kept or check_failed_is_not_applied or newer_build_lands or check_detail'"
+        cwd: "."
+  - id: "dod-omn27589-row-names-failing-step"
+    description: >-
+      A refused apply writes a STATUS row naming step apply with the first line of the command's message (the runner now
+      returns the command's standard error), a failed check writes the failing step (sign-in, answer) with the check's detail or
+      a statement that it gave none, and the sign-in check waits for the newest seed Job to complete before it submits the
+      smoke. Built from the two rows of 2026-12-19 that carried no cause (to-tags 20261219T121025Z-f98a6b54 and
+      20261219T123004Z-8abed81e). The test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_rollout_row_names_failing_step.py -q --no-cov -p no:randomly"
         cwd: "."

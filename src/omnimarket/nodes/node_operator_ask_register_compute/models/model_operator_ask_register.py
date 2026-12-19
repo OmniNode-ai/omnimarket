@@ -71,6 +71,10 @@ class ModelOperatorLedgerRow(BaseModel):
     to: str = ""
     re: str = Field(default="", description="The ask id an ACK answers.")
     row_id: str = Field(default="", description="The active-work row an ask carries.")
+    answers_rows: list[str] = Field(
+        default_factory=list,
+        description="The active-work row ids an answer names, whatever its ticket cell.",
+    )
     question: str = ""
     text: str = ""
     parks: bool = Field(
