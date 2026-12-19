@@ -134,8 +134,8 @@ def _result_body(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
     raise ProjectionUnreadableError("the terminal event carries no query result")
 
 
-class BusProjectionNewest:
-    """The projection's newest row_ts at or after ``since``, asked of the work-ledger query node over the bus."""
+class BusQueryCaller:
+    """One typed bus call to the work-ledger query node, shared by the projection and ledger newest readers."""
 
     def __init__(
         self,
@@ -147,34 +147,6 @@ class BusProjectionNewest:
         self._lane = lane
         self._timeout = timeout_seconds
         self._call = call or self._bus_call
-
-    def newest(self, since: datetime) -> datetime | None:
-        correlation_id = uuid.uuid4()
-        request = ModelWorkLedgerQueryRequest(
-            correlation_id=correlation_id,
-            query=EnumWorkLedgerQueryKind.ROWS,
-            since=since,
-            page_size=1,
-            lines_only=True,
-        )
-        terminal = self._call(request, correlation_id)
-        if terminal.failed or terminal.payload.get("status") == "failed":
-            raise ProjectionUnreadableError(
-                f"the query node refused: {terminal.payload.get('error', 'no reason given')}"
-            )
-        try:
-            result = ModelWorkLedgerQueryResult.model_validate(
-                _result_body(terminal.payload)
-            )
-        except ValidationError as exc:
-            raise ProjectionUnreadableError(
-                "the query node's answer is not a query result"
-            ) from exc
-        if result.error:
-            raise ProjectionUnreadableError(f"the query node answered: {result.error}")
-        if result.freshness is None or result.freshness.newest_row_ts is None:
-            return None
-        return result.freshness.newest_row_ts
 
     def ask(self, request: BaseModel, correlation_id: uuid.UUID) -> ModelScmTerminal:
         """One typed bus call to the work-ledger query node; the default ``call`` of ProjectionLedgerReader."""
@@ -228,7 +200,39 @@ class BusProjectionNewest:
             raise ProjectionUnreadableError(f"bus lane {self._lane!r}: {exc}") from exc
 
 
-class BusLedgerNewest(BusProjectionNewest):
+class BusProjectionNewest(BusQueryCaller):
+    """The projection's newest row_ts at or after ``since``, asked of the work-ledger query node over the bus."""
+
+    def newest(self, since: datetime) -> datetime | None:
+        correlation_id = uuid.uuid4()
+        request = ModelWorkLedgerQueryRequest(
+            correlation_id=correlation_id,
+            query=EnumWorkLedgerQueryKind.ROWS,
+            since=since,
+            page_size=1,
+            lines_only=True,
+        )
+        terminal = self._call(request, correlation_id)
+        if terminal.failed or terminal.payload.get("status") == "failed":
+            raise ProjectionUnreadableError(
+                f"the query node refused: {terminal.payload.get('error', 'no reason given')}"
+            )
+        try:
+            result = ModelWorkLedgerQueryResult.model_validate(
+                _result_body(terminal.payload)
+            )
+        except ValidationError as exc:
+            raise ProjectionUnreadableError(
+                "the query node's answer is not a query result"
+            ) from exc
+        if result.error:
+            raise ProjectionUnreadableError(f"the query node answered: {result.error}")
+        if result.freshness is None or result.freshness.newest_row_ts is None:
+            return None
+        return result.freshness.newest_row_ts
+
+
+class BusLedgerNewest(BusQueryCaller):
     """The ledger's newest canonical row, asked of the work-ledger query node over the bus.
 
     The pod form of ``FileLedgerNewest``: a pod has no ledger file tail, so the newest row of the declared types in
@@ -251,7 +255,7 @@ class BusLedgerNewest(BusProjectionNewest):
         self._window = timedelta(seconds=window_seconds)
         self._clock = clock
 
-    def newest(self, since: datetime | None = None) -> tuple[datetime, str]:  # type: ignore[override]
+    def newest(self) -> tuple[datetime, str]:
         correlation_id = uuid.uuid4()
         request = ModelWorkLedgerQueryRequest(
             correlation_id=correlation_id,
