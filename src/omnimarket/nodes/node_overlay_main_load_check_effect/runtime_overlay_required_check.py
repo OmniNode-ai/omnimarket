@@ -247,6 +247,23 @@ def _pre_push(args: argparse.Namespace) -> int:
         return _judge_pre_push(args, repo, nodes, needing, clone)
 
 
+PAIR_BRANCH_PREFIX = "refs/pair-overlay-branch"
+
+
+def _fetch_pair_ref(clone: Path, source: str, target: str) -> None:
+    """Best effort: fetch ``source`` of the clone's origin to ``target``; a clone with no origin or a missing ref leaves ``target`` unset."""
+    _git_out(clone, "fetch", "--quiet", "--depth", "1", "origin", f"+{source}:{target}")
+
+
+def _prepared_branch_ref(clone: Path, branch: str) -> str:
+    """The ref of the prepared overlay-repo branch: the branch in the clone when it holds one, else the branch fetched from origin."""
+    if _git_out(clone, "rev-parse", "--verify", "--quiet", branch).returncode == 0:
+        return branch
+    target = f"{PAIR_BRANCH_PREFIX}/{branch}"
+    _fetch_pair_ref(clone, f"refs/heads/{branch}", target)
+    return target
+
+
 def _judge_pre_push(
     args: argparse.Namespace,
     repo: Path,
@@ -271,13 +288,29 @@ def _judge_pre_push(
         sys.stderr.write(f"INDETERMINATE: {PAIR_PR_ENV}={raw_pr!r} is not a number\n")
         return 3
     refused = 0
+    if raw_pr:
+        _fetch_pair_ref(
+            clone, f"refs/pull/{raw_pr}/head", f"refs/pair-overlay/{raw_pr}"
+        )
+    branch_ref = (
+        _prepared_branch_ref(clone, args.overlays_pair_branch)
+        if args.overlays_pair_branch and not raw_pr
+        else None
+    )
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(tmp, filter="data")
         missing = missing_overlays(repo, Path(tmp) / DOCUMENTS_DIR, nodes)
         for requirement in missing:
             oid = requirement.overlay_id
-            if raw_pr:
+            if branch_ref is not None:
+                reason = open_pair_refusal(
+                    clone, DOCUMENTS_DIR, 0, oid, head, ref=branch_ref
+                )
+                if reason is None:
+                    continue
+                sys.stdout.write(f"pair refused: {reason}\n")
+            elif raw_pr:
                 pr = int(raw_pr)
                 if merged_pr_adds_overlay(clone, pr, oid):
                     continue
@@ -330,6 +363,7 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--overlays-clone")
     parser.add_argument("--overlays-url")
     parser.add_argument("--overlays-ref")
+    parser.add_argument("--overlays-pair-branch")
     parser.add_argument("--overlays-checkout")
     parser.add_argument("--store-snapshot-root")
     parser.add_argument("--base-ref")

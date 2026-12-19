@@ -8,7 +8,11 @@ summary: >-
   ProtocolUserRuntimeModels), the routing dispatcher publishes the delegation inference request through the injected
   bus addressed to that runtime in the canonical destination header, which the cloud pull door serves from. The
   answering machine, the receipt and the offline error (the receipt half of AC1, AC2, AC3, AC4) are not delivered here.
-delivers: ["AC1"]
+  Step 2: the batch pull handler reads the machine's answer from the bus and ends the call as answered with the model,
+  the machine and the tokens, or as a named error when the machine is offline, drops, fails or is silent past its time
+  limit; an answer from another machine, another tenant or a cloud route is never taken. The integrated AC3 and AC4 are
+  not delivered here.
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -19,6 +23,8 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a delegation that names a model served by one of the user's connected machines is answered by that machine, and the receipt names the model, the machine and the tokens -- falsifier: uv run pytest tests -q -k delegation_answered_by_own_machine fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: when that machine is offline or drops during the call, the request ends with a named error inside its time limit and is never answered by another user's machine or silently by a cloud model -- falsifier: uv run pytest tests -q -k own_machine_offline_ends_named fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -33,6 +39,24 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_user_runtime_destination_omn27599.py -k delegation_answered_by_own_machine -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27599-own-machine-answer-receipt"
+    description: "A request pulled by the machine and answered on the bus ends as answered naming the model, the machine and the three token counts, and still holds when the machine leaves after; the tests do not exist at the merge base."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_own_machine_offline_omn27599.py -k delegation_answered_by_own_machine -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27599-own-machine-offline-ends-named"
+    description: "A machine that never attached or drops before answering ends the call as own-machine-offline inside the limit, a silent attached one as own-machine-timeout at the limit, a failed answer as own-machine-failed; an answer from another machine, another tenant or a cloud route is never taken."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_own_machine_offline_omn27599.py -k own_machine_offline_ends_named -q --no-cov"
         cwd: "."
   - id: "dod-omn27599-integration-proof"
     description: "On a lab host at the pushed sha, the destination suite and the routing dispatcher suite run together; only the local Done gate runs this unbound check."

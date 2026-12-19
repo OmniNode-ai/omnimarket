@@ -24,6 +24,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     # A held unit is one an operator stopped on purpose (OMN-27660): an install writes its files and reloads the manager
     # but never enables or restarts its timer while the timer is stopped, so a drift run leaves the hold in place.
     held: bool = False
+    # When a branch install of this unit stops being protected from the host reconcile (ISO 8601, UTC); empty
+    # records no branch install. The reconcile reads it back from the install record.
+    branch_install_expires_at: str = ""
     mode: Literal[
         "dry-run", "install", "status", "kickstart", "uninstall", "rollback"
     ] = "dry-run"
@@ -76,6 +79,11 @@ class ModelRegistryUnitsRequest(BaseModel):
     # The folder the host retention unit's archive entries copy into (ONEX_RETENTION_ARCHIVE_ROOT, OMN-26097). Optional: with none,
     # an archive entry removes nothing and is kept as archive_unavailable. An install refuses a value that is not an existing directory.
     retention_archive_root: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
+    # The secret store folder the Linear snapshot unit reads LINEAR_API_KEY from (OMN-22361). A setting of the installing shell
+    # (ONEX_LINEAR_SNAPSHOT_STORE_FOLDER), never spelled in the contract; the unit refuses an install that names none.
+    snapshot_store_folder: str = Field(
+        default="", pattern=r"^(?:/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)?$"
+    )
     # The remote-lane runner script the alarm starts for each episode it opens. Optional: a configuration that has no
     # value for it carries no dispatch_command, and the alarm sends no lane (it says so in its row).
     remote_lane_runner: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")

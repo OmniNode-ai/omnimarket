@@ -61,6 +61,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.delegation-health-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.delegation-health-requested.v1
+  on_demand:
+    command: uv run onex node node_delegation_health_compute --input <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.delegation-health-requested.v1
@@ -90,6 +93,8 @@ verdict_rules:
   # required_local_model (a model name is a setting, never a contract literal); the rendered routing's first
   # ordinary rung of this tier must name it, or the check is DEGRADED.
   required_local_tier: local
+  # A peer of the ruled tier may serve the ruled name followed by this separator and a variant suffix; that is the ruled model.
+  local_model_variant_separator: "-"
   # RULING 2026-12-12T18:29:52Z: every agent model call goes through delegation. A model the hook events saw more
   # often than the delegation events did, in the same window, by more than this many calls, is DEGRADED.
   agent_call_outside_delegation_max: 0

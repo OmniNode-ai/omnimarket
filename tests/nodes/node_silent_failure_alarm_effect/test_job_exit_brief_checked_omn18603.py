@@ -98,6 +98,10 @@ def _options(
             "brief_dir": tmp_path / "briefs",
             "job_state_file": tmp_path / "job-state.json",
             "job_max_opened": 100,
+            # A job with no map entry names no ticket and sends no lane (OMN-27751), so each stand-in job is mapped.
+            "job_tickets": {
+                f"ai.omninode.job-{n:03d}": "OMN-26609" for n in range(jobs)
+            },
             "lane_brief_root": _plugin(tmp_path / "plugin", rules),
             "dispatch_unconfigured_state_file": tmp_path / "unconfigured.json",
         }

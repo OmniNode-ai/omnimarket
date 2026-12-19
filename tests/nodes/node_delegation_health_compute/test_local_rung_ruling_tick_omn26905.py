@@ -154,3 +154,20 @@ def test_an_empty_ruled_model_is_unreadable_never_ok(tmp_path: Path) -> None:
         append=[].append,
     )
     assert code == EXIT_UNREADABLE
+
+
+def test_variant_named_spread_peer_does_not_fail_the_ruled_model() -> None:
+    """A rung serving the ruled name plus a hyphen and a variant suffix is the ruled model."""
+    verdict = judge(_overlay(f"{RULED}-FP8"), RULED, NOW)
+    assert verdict.verdict is EnumDelegationHealthVerdict.OK
+    assert verdict.findings == ()
+
+
+@pytest.mark.parametrize("served", [f"{RULED}-", f"{RULED}x", f"x-{RULED}", OTHER])
+def test_a_name_that_is_not_the_ruled_name_plus_a_variant_suffix_still_fails(
+    served: str,
+) -> None:
+    verdict = judge(_overlay(served), RULED, NOW)
+    assert [f.kind for f in verdict.findings] == [
+        EnumDelegationHealthFindingKind.LOCAL_RUNG_WRONG_MODEL
+    ]

@@ -77,6 +77,7 @@ from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
+    ModelTicketBatchEntry,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
@@ -864,6 +865,8 @@ class HandlerCreateTicket:
         """Process one create, read or comment request."""
         if request.operation is EnumTicketOperation.READ:
             return self._read(request)
+        if request.operation is EnumTicketOperation.READ_BATCH:
+            return self._read_batch(request)
         if request.operation is EnumTicketOperation.COMMENT:
             return self._comment(request)
         if request.operation is EnumTicketOperation.LIST_OPEN:
@@ -1074,6 +1077,47 @@ class HandlerCreateTicket:
             description_sha256_after=_sha256(str(issue.description or "")),
         )
 
+    def _read_batch(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        """Read every requested ticket through one client; an unreadable one is marked unread."""
+        tracker = self._get_tracker()
+        ids = list(dict.fromkeys(request.ticket_ids))
+
+        async def _one(ticket_id: str) -> ModelTicketBatchEntry:
+            try:
+                issue = await asyncio.wait_for(
+                    tracker.get_issue(ticket_id), timeout=request.read_timeout_s
+                )
+            except TimeoutError:
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason="timeout"
+                )
+            except Exception as exc:
+                # The type name alone: exception text can carry adapter headers.
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason=type(exc).__name__
+                )
+            return ModelTicketBatchEntry(
+                ticket_id=ticket_id,
+                read=True,
+                ticket_status=str(issue.state),
+                assignee=str(getattr(issue, "assignee", "") or ""),
+                title=str(issue.title),
+                ticket_url=str(issue.url or ""),
+            )
+
+        async def _all() -> list[ModelTicketBatchEntry]:
+            try:
+                return list(await asyncio.gather(*(_one(t) for t in ids)))
+            finally:
+                await tracker.close()
+
+        return ModelCreateTicketResult(
+            status="read_batch",
+            operation=EnumTicketOperation.READ_BATCH,
+            team=request.team,
+            batch=_run_coroutine(_all),
+        )
+
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         """The identifiers of a project's tickets that are not completed or canceled, sorted."""
         ids = self._get_open_lister().open_issue_ids(request.project.strip())
@@ -1281,7 +1325,7 @@ class HandlerCreateTicket:
             is_seam_ticket=is_seam,
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
-            description_body=description,
+            description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
             dry_run=False,

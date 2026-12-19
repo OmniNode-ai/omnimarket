@@ -4,9 +4,13 @@
 
 Every host, address, command and credential is a settings-store row read by a key name the node contract declares; none is
 spelled here. The applier runs the declared apply command with the four image arguments and never an in-place verb
-(set image, patch): a rollback is the same command with the previous tag set. The apply command runs with the deploy
-credential, a write kubeconfig held under a key distinct from the read-only one; an unset deploy key is a
-``LabRolloutConfigError`` that names it.
+(set image, patch). Each image gets the roll's tag when its own repository lists it and that repository's newest
+stamped tag otherwise, because a merge build pushes the runtime, onex-api and infra-migrate under one tag and never
+the cloud-migrate bundle. A rollback is the same command with the references the namespace ran before the roll,
+read per image, never one tag applied to all four. The apply and the check run with the deploy credential, a write
+kubeconfig held under a key distinct from the read-only one; an unset deploy key is a ``LabRolloutConfigError`` that
+names it. The workload reader keeps only the four declared images, so a third-party image (the database, the broker,
+the sign-in server) never takes part in the decision.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelRoll,
     ModelWorkloadImage,
@@ -130,25 +135,52 @@ class LabRolloutContext:
             Path(name).unlink(missing_ok=True)
 
 
+def repository_of(image: str) -> str:
+    """The registry repository of an image reference without its tag: the path after a registry host, if any."""
+    first, sep, rest = image.partition("/")
+    if sep and ("." in first or ":" in first or first == "localhost"):
+        return rest
+    return image
+
+
 class ImageTagReader:
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
 
-    def read_tags(self) -> tuple[str, ...]:
+    def read_repository_tags(self, repository: str) -> tuple[str, ...]:
         url = self._ctx.value("registry_url").rstrip("/")
-        repository = self._ctx.value("registry_repository").strip("/")
         out = self._ctx.run(
-            ("curl", "--fail", "--silent", f"{url}/v2/{repository}/tags/list")
+            (
+                "curl",
+                "--fail",
+                "--silent",
+                f"{url}/v2/{repository.strip('/')}/tags/list",
+            )
         )
         tags = json.loads(out).get("tags") or []
         return tuple(str(tag) for tag in tags)
 
+    def read_tags(self) -> tuple[str, ...]:
+        return self.read_repository_tags(self._ctx.value("registry_repository"))
+
 
 class WorkloadReader:
+    """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
+
+    Finished Jobs are history, not what runs, so they are not read, and a Deployment scaled to zero runs nothing, so its
+    pin is not read either (OMN-27834). An image of any other repository is not returned. A namespace that runs none of the declared images is an error: a reader that returns nothing would
+    read as up to date.
+    """
+
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
 
+    def declared_images(self) -> dict[str, str]:
+        """The declared image reference (without tag) of each logical image."""
+        return {logical: self._ctx.value(logical) for _, logical in IMAGE_FLAGS}
+
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]:
+        declared = set(self.declared_images().values())
         out = self._ctx.run_with_kubeconfig(
             "read_kubeconfig",
             (
@@ -156,7 +188,7 @@ class WorkloadReader:
                 "--namespace",
                 namespace,
                 "get",
-                "deployments,jobs,cronjobs",
+                "deployments,cronjobs",
                 "--output",
                 "json",
             ),
@@ -164,34 +196,125 @@ class WorkloadReader:
         images: list[ModelWorkloadImage] = []
         for item in json.loads(out).get("items", []):
             spec = item.get("spec", {})
+            if item.get("kind") == "Deployment" and spec.get("replicas", 1) == 0:
+                continue
             template = spec.get("template") or spec.get("jobTemplate", {}).get(
                 "spec", {}
             ).get("template", {})
             for container in template.get("spec", {}).get("containers", []):
                 image, _, tag = str(container.get("image", "")).rpartition(":")
-                if image and tag:
+                if image in declared and tag:
                     images.append(ModelWorkloadImage(image=image, tag=tag))
+        if not images:
+            raise LabRolloutCommandError(
+                f"no Deployment or CronJob in {namespace} runs a declared image"
+            )
         return tuple(images)
 
 
 class DeclaredApplier:
     """Runs the declared apply command with the four images; no in-place verb."""
 
-    def __init__(self, ctx: LabRolloutContext) -> None:
+    def __init__(
+        self,
+        ctx: LabRolloutContext,
+        tags: ImageTagReader,
+        workloads: WorkloadReader,
+    ) -> None:
         self._ctx = ctx
+        self._tags = tags
+        self._workloads = workloads
+        self._before: dict[str, set[str]] = {}
+        self._applied: dict[str, str] = {}
 
-    def _run(self, roll: ModelRoll, tag: str) -> None:
+    def _resolve(self, logical: str, tag: str) -> str:
+        """``tag`` when the image's repository lists it, else that repository's newest stamped tag."""
+        repository = repository_of(self._ctx.value(logical))
+        listed = self._tags.read_repository_tags(repository)
+        if tag in listed:
+            return tag
+        stamped = [(stamp, t) for t in listed if (stamp := build_time(t)) is not None]
+        if not stamped:
+            raise LabRolloutCommandError(
+                f"{repository} lists neither {tag} nor any stamped tag"
+            )
+        return max(stamped)[1]
+
+    def _running(self, namespace: str) -> dict[str, set[str]]:
+        """Every tag each declared image runs in the namespace now."""
+        declared = self._workloads.declared_images()
+        running: dict[str, set[str]] = {}
+        for image in self._workloads.read_images(namespace):
+            for logical, reference in declared.items():
+                if image.image == reference:
+                    running.setdefault(logical, set()).add(image.tag)
+        return running
+
+    def _run(self, tags: dict[str, str]) -> None:
         command = tuple(shlex.split(self._ctx.value("apply_command")))
         argv = list(command)
         for flag, logical in IMAGE_FLAGS:
-            argv += [flag, f"{self._ctx.value(logical)}:{tag}"]
+            argv += [flag, f"{self._ctx.value(logical)}:{tags[logical]}"]
         self._ctx.run_with_kubeconfig("deploy_kubeconfig", tuple(argv))
 
     def apply(self, roll: ModelRoll) -> None:
-        self._run(roll, roll.to_tag)
+        self._before = self._running(roll.namespace)
+        self._applied = {
+            logical: self._resolve(logical, roll.to_tag) for _, logical in IMAGE_FLAGS
+        }
+        self._run(self._applied)
+
+    def _rollback_tags(self, roll: ModelRoll) -> dict[str, str]:
+        """The tag each image goes back to: the one the apply replaced, never one a workload outside the overlay kept.
+
+        A workload the overlay does not carry keeps its old tag through the apply, so the oldest tag the namespace ran
+        before the roll can belong to it (the dev-bus delegation Deployment held the runtime at an older build than
+        onex-api, and rolling back to it left the pair in the version skew the apply script refuses). The tags that
+        stopped running because of the apply belong to the overlay's own workloads; the oldest of those is the target.
+        When the apply replaced nothing, the newest tag the image ran before is the overlay's.
+        """
+        if not self._before:
+            return {
+                logical: self._resolve(logical, roll.from_tag)
+                for _, logical in IMAGE_FLAGS
+            }
+        now = self._running(roll.namespace)
+        targets: dict[str, str] = {}
+        for _, logical in IMAGE_FLAGS:
+            before = self._before.get(logical, set())
+            replaced = before - now.get(logical, set())
+            if replaced:
+                targets[logical] = sorted(replaced)[0]
+            elif before:
+                targets[logical] = sorted(before)[-1]
+            else:
+                targets[logical] = self._applied[logical]
+        return targets
 
     def roll_back(self, roll: ModelRoll) -> None:
-        self._run(roll, roll.from_tag)
+        self._run(self._rollback_tags(roll))
+
+
+class FileRollHold:
+    """The held roll as one JSON file; a missing, unreadable or malformed file holds nothing."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelRoll | None:
+        try:
+            return ModelRoll.model_validate_json(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def write(self, roll: ModelRoll | None) -> None:
+        if roll is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(roll.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
 
 
 class DeclaredCheck:
@@ -200,7 +323,7 @@ class DeclaredCheck:
 
     def check(self, namespace: str) -> ModelRolloutCheck:
         argv = (*shlex.split(self._ctx.value("check_command")), namespace)
-        out = self._ctx.run(argv)
+        out = self._ctx.run_with_kubeconfig("deploy_kubeconfig", argv)
         return ModelRolloutCheck.model_validate(json.loads(out))
 
 
@@ -218,6 +341,7 @@ __all__: list[str] = [
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "FileRollHold",
     "ImageTagReader",
     "LabRolloutCommandError",
     "LabRolloutConfigError",
@@ -226,4 +350,5 @@ __all__: list[str] = [
     "ProtocolCommandRunner",
     "ProtocolLabSettingsReader",
     "WorkloadReader",
+    "repository_of",
 ]

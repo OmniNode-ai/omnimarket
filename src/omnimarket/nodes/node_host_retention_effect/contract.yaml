@@ -94,6 +94,8 @@ overlay:
 # this node remove from anywhere else; a runner mount's container root must sit under one of the allowed container roots.
 retention_bounds:
   min_keep_days: 1
+  # An ended lane's run folder goes within the hour of its TERMINAL (the ledger loader needs that long to show it); the age classes keep min_keep_days.
+  min_terminal_keep_days: 0.04
   root_leaf_names:
     lane_scratch: [scratch]
     lane_results: [harness-delegate, runs, remote-lanes, reports, delegation-receipts]
@@ -122,6 +124,11 @@ retention_bounds:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}
     git-v1/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
+    # uv's sdists buckets (`<bucket>/<kind>/<hash>`, kind one of editable, git, path): a source build uv redoes when it is missing; no hard link
+    # into a virtual environment guards an entry, so the changed-within-keep_days and live-process guards are the only ones.
+    sdists-v9: {depth: 2, keep_linked: false}
+    sdists-v10: {depth: 2, keep_linked: false}
+    sdists-v11: {depth: 2, keep_linked: false}
   # The one sanctioned reader of the rolling work ledger (the bus-fed rows loader; it counts any file fallback itself). A terminal guard
   # runs this module and no other, and opens no ledger file: 720 hours is the loader's own window cap.
   terminal_loader: {module: omnimarket.nodes.node_ledger_rows_loader_effect, max_window_hours: 720}

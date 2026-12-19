@@ -259,6 +259,12 @@ class ModelOverlayReadPolicy(_Frozen):
     ring_host: str | None = Field(default=None, min_length=1)
 
 
+class ModelOverlayStoreKeepList(_Frozen):
+    """The keep-list the store holds beside the reader's overlay file: each overlay a host keeps a snapshot of, by policy (OMN-20804)."""
+
+    kept: dict[OverlayId, ModelOverlayReadPolicy] = Field(default_factory=dict)
+
+
 class ModelOverlayStoreReadOverlay(_Frozen):
     """Overlay of the reader: its backend, its snapshot root and which overlays this host keeps."""
 

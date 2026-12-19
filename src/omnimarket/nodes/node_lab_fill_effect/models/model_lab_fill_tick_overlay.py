@@ -59,6 +59,8 @@ class ModelLabFillTickOverlay(BaseModel):
     cloud: ModelLabFillTickCloud
     host_reach: Mapping[str, tuple[str, ...]]
     fact_hosts: tuple[str, ...]
+    # OMN-27371: repo -> destination for repositories ruled no-new-work; absent in an older overlay, then empty.
+    frozen_repos: Mapping[str, str] = Field(default_factory=dict)
     ledger_path: str
     # Where the fill's work is read from, in goal order; replaces the retired approved-work list file. Transitional: an overlay
     # written before this key (the one on the overlays repository's main branch until its change merges) still loads, with the
@@ -136,6 +138,7 @@ class ModelLabFillTickOverlay(BaseModel):
             cloud=self.cloud,
             host_reach=self.host_reach,
             fact_hosts=self.fact_hosts,
+            frozen_repos=self.frozen_repos,
             selection_holds=selection_holds,
             red_check_reading=red_check_reading,
         )

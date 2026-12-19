@@ -206,6 +206,16 @@ requirements:
         statement: 'AC1: a diff with one unbound command item and one unbound local_done_gate item is refused, a bound local_done_gate item is refused, and one bound test_passes item stays clean -- falsifier: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-held-handoff
     statement: A tick that held a human ask hands one entry per held comment to the operator and records its completion once, and the closer's bundle check names each schema break in a readable error file.
+  - id: req-omn19998-mac-step-ledger-row
+    statement: A Mac-bound brief the send gate refuses leaves one typed mac-step STATUS row per queue id, and the open-step node returns the steps no CLAIM item=mac-step:<id> has taken and drops the ones it has.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a Mac-bound send writes one mac-step row (step, ticket, repo, terms, brief-sha; a resend carries the same request id), a plain brief and a merged-ticket skip write none, and the open-step node returns an unclaimed step, drops a claimed or closed one, caps oldest first and flags a stale one -- falsifier: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the node and the row do not exist'
+  - id: req-omn19998-lane-toolchain-kubectl
+    statement: The lane toolchain table declares kubectl for the operator Mac, probes the client, and installs it through the host overlay argv when missing.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the table declares kubectl with the probe kubectl version --client, and a missing client is installed by the overlay argv and re-probed -- falsifier: uv run --frozen pytest tests/nodes/node_lane_toolchain_provision_effect/test_kubectl_declared.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2015,6 +2025,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-mac-step-ledger-row
+    description: A Mac-bound send writes one typed mac-step row per queue id through the node's ledger appender, a resend carries the same request id, and the open-step node returns the unclaimed step and drops the claimed one. The compute tests fail to collect and the send tests fail with an unexpected appender argument at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-lab-fallback-dns-declared
     description: The hosts that take the systemd-resolved fallback DNS drop-in are a declared setting of the settings store (overlay node_host_installer_net_units, key lab_fallback_dns_hosts). A first set with three hosts creates the record; an empty list, a host with no servers, a server that is not an IPv4 address, a duplicate host name and an undeclared sibling key are refused with nothing published. The resolved-dropin unit kind writes the drop-in, restarts systemd-resolved and never stops it. This scoped proof does not assert the controller criteria.
     source: manual
@@ -2030,4 +2048,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_hourly_tick_effect/test_hourly_tick.py tests/nodes/node_dod_closeout_sweep_compute/test_bundle_check_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lane-toolchain-kubectl
+    description: The committed lane toolchain table declares kubectl for the operator Mac with the probe kubectl version --client, and a missing client is installed by the overlay argv and re-probed. The test file does not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_toolchain_provision_effect/test_kubectl_declared.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-kubectl-integration-proof
+    description: On a lab host, at the pushed sha, the kubectl declaration test file runs through the lab work unit. Hosted CI holds no lab bus, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-kubectl --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_toolchain_provision_effect/test_kubectl_declared.py -q --no-cov -n 0 -p no:randomly
         cwd: .

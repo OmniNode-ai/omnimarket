@@ -63,6 +63,11 @@ DELEGATION_SAVINGS_VIEW_STEPS = (
         "sqlite/delegation_savings_view_one_unpriced_population.sql",
         "counted unpriced only over the runs the metering headline classes as priced or unknown spend",
     ),
+    (
+        "omn27474_delegation_savings_free_runs_zero",
+        "sqlite/delegation_savings_view_free_runs_zero.sql",
+        "priced a run on a free model or a free route with no cost at 0",
+    ),
 )
 
 

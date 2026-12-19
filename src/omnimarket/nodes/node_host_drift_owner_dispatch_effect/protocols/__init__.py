@@ -63,8 +63,11 @@ class ProtocolLaneRunner(Protocol):
 
 
 class ProtocolParkNotice(Protocol):
-    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
-        """Write one message to the orchestrator that the cause is parked on a missing OPERATOR-CONSENT, naming ``names``."""
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
+        """Write one message to the orchestrator that the cause is parked, naming ``names``.
+
+        An empty ``reason`` is the missing OPERATOR-CONSENT text; a reopen refused inside the window passes its own.
+        """
         ...
 
 

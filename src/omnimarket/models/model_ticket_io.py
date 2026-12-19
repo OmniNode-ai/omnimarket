@@ -24,6 +24,7 @@ class EnumTicketOperation(StrEnum):
 
     CREATE = "create"
     READ = "read"
+    READ_BATCH = "read_batch"
     COMMENT = "comment"
     TRANSITION = "transition"
     CLEAR_PROJECT = "clear_project"
@@ -40,6 +41,28 @@ def _is_utc_day(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+MAX_READ_BATCH = 200
+
+
+class ModelTicketBatchEntry(BaseModel):
+    """One ticket's answer inside a read_batch result (OMN-27938).
+
+    ``read`` is False when that ticket could not be read; the others are unaffected.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    read: bool
+    ticket_status: str = ""
+    assignee: str = ""
+    title: str = ""
+    ticket_url: str = ""
+    unread_reason: str = Field(
+        default="", description="Exception type name or timeout when read is False."
+    )
 
 
 class ModelCreateTicketRequest(BaseModel):
@@ -69,6 +92,19 @@ class ModelCreateTicketRequest(BaseModel):
     )
     ticket_id: str | None = Field(
         default=None, description="Ticket identifier, e.g. OMN-1234 (read, comment)."
+    )
+    ticket_ids: list[str] = Field(
+        default_factory=list,
+        description="Ticket identifiers to read in one request (read_batch).",
+    )
+    read_timeout_s: float = Field(
+        default=30.0,
+        gt=0,
+        le=120,
+        description=(
+            "read_batch: seconds one ticket's read may take; past it that ticket is "
+            "marked unread and the others are unaffected."
+        ),
     )
     body: str = Field(default="", description="Comment body (comment).")
     state: str = Field(
@@ -164,6 +200,21 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError(
                 "day and from_project are only valid with operation=repair_project"
             )
+        if self.ticket_ids and op is not EnumTicketOperation.READ_BATCH:
+            raise ValueError("ticket_ids is only valid with operation=read_batch")
+        if op is EnumTicketOperation.READ_BATCH:
+            if not self.ticket_ids or len(self.ticket_ids) > MAX_READ_BATCH:
+                raise ValueError(
+                    f"operation=read_batch requires 1 to {MAX_READ_BATCH} ticket_ids"
+                )
+            bad = [t for t in self.ticket_ids if not _TICKET_ID_RE.match(t)]
+            if bad:
+                raise ValueError(
+                    f"operation=read_batch requires ticket_ids like OMN-1234, got {bad[0]!r}"
+                )
+            if self.ticket_id:
+                raise ValueError("read_batch takes ticket_ids, not ticket_id")
+            return self
         if op is EnumTicketOperation.LIST_OPEN:
             if not self.project.strip():
                 raise ValueError("operation=list_open requires project (a project id)")
@@ -275,6 +326,10 @@ class ModelCreateTicketResult(BaseModel):
             "repair_project: the tickets the listing found for the day, label and project; "
             "list_open: the identifiers of the project's tickets that are not completed or canceled."
         ),
+    )
+    batch: list[ModelTicketBatchEntry] = Field(
+        default_factory=list,
+        description="read_batch: one entry per requested ticket, in request order.",
     )
     skipped: list[str] = Field(
         default_factory=list,

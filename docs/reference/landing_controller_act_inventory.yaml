@@ -22,8 +22,8 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 42
-  ported: 17
-  partial: 6
+  ported: 18
+  partial: 5
   private_to_move: 2
   to_build: 17
 rows:
@@ -326,6 +326,5 @@ rows:
   controller_step: the write-ahead state, sidecar memory, strict-slot record, decision log and tick receipt
   effect: local_state
   recorded: 0
-  status: partial
+  status: ported
   nodes: [node_pr_landing_bus_tick_effect]
-  gap: the bus tick records the node state on the bus; the sidecar memories (about 30 keys) the next tick reads are not

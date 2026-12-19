@@ -77,6 +77,8 @@ overlay:
       - "onex.cmd.omnibase-infra.delegation-inference-request.v1"
     # One event per attach, heartbeat and end of a machine's session, published by the gateway attach node.
     session_topic: "onex.evt.omnibase-infra.gateway-session.v1"
+    # Where a machine's answer to a delegation lands, under the tenant prefix, read to say what became of a call.
+    response_topic: "onex.evt.omnibase-infra.inference-response.v1"
     # As long as an attach token may live, so a machine that only re-attaches is still seen.
     attached_window_s: 900
     max_records: 100

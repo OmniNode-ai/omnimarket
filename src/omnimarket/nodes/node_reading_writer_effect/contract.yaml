@@ -107,7 +107,7 @@ friction:
 
 # The MSG a window appends, before it reads any piece, for a piece whose last `consecutive_runs` reading rows on the ledger are red on one reason (handler _escalate_unowned).
 owner_escalation:
-  to: orchestrator
+  to: orchestrator-31d9-swarm
   ticket: OMN-23588
   consecutive_runs: 3
 

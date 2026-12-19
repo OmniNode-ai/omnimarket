@@ -89,6 +89,14 @@ class ModelLandingStrictPlanRequest(BaseModel):
         default_factory=dict,
         description="Per repo:base, whether it requires branches up to date; None or absent is unread, ordered like strict.",
     )
+    merge_queue_of: dict[str, bool | None] = Field(
+        default_factory=dict,
+        description=(
+            "Per repo:base, whether its pull requests land through a merge queue (merge group). "
+            "A strict base with a merge queue is ordered by the queue: the plan merges as the decision "
+            "named and plans no update_branch there. None or absent is unread and keeps today's plan."
+        ),
+    )
     slot_memory: dict[str, ModelStrictSlotEntry] = Field(default_factory=dict)
     fix_prs: tuple[str, ...] = Field(
         default=(), description="PRs a cause lease declares as its fix."

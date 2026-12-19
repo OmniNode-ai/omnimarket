@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +19,7 @@ from pydantic import (
 )
 
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
+from omnimarket.models.protocol_model_match import model_allowed
 
 _DEFAULT_CONFIG_PATH = (
     Path(__file__).resolve().parent.parent / "configs" / "inference_protocols.v1.yaml"
@@ -64,6 +64,7 @@ class ModelInferenceProtocolProfile(BaseModel):
     backend_ids: tuple[str, ...] = Field(default_factory=tuple)
     task_types: tuple[str, ...] = Field(default_factory=tuple)
     model_name_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    exclude_model_name_patterns: tuple[str, ...] = Field(default_factory=tuple)
     system_prompt_contains: tuple[str, ...] = Field(default_factory=tuple)
     directive: ModelInferencePromptDirective | None = Field(
         default=None,
@@ -342,10 +343,7 @@ def _profile_matches(
         return False
     if profile.backend_ids and backend_id not in profile.backend_ids:
         return False
-    if profile.model_name_patterns and not any(
-        fnmatch.fnmatchcase(model.lower(), pattern.lower())
-        for pattern in profile.model_name_patterns
-    ):
+    if not model_allowed(profile, model):
         return False
     if profile.task_types:
         if task_type is not None:
