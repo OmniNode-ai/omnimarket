@@ -67,6 +67,54 @@ def answered(smoke_stdout: str) -> bool:
     return False
 
 
+def seed_complete(
+    namespace: str, rollout_timeout: str, run: Run, notes: list[str]
+) -> bool:
+    """Wait for the newest seed Job of this namespace to complete: the smoke signs in with the key that Job seeds.
+
+    The apply creates the seed Job and returns; a smoke submitted before it completes is refused for a key that is not
+    there yet. A namespace with no seed Job has nothing to wait for.
+    """
+    listing = run(
+        (
+            "kubectl",
+            "--namespace",
+            namespace,
+            "get",
+            "jobs",
+            "--sort-by=.metadata.creationTimestamp",
+            "--output",
+            "name",
+        ),
+        None,
+    )
+    if listing.returncode != 0:
+        notes.append(
+            f"the Jobs could not be listed: kubectl exited {listing.returncode}"
+        )
+        return False
+    seeds = [ln.strip() for ln in listing.stdout.splitlines() if "seed" in ln]
+    if not seeds:
+        return True
+    job = seeds[-1]
+    done = run(
+        (
+            "kubectl",
+            "--namespace",
+            namespace,
+            "wait",
+            "--for=condition=complete",
+            job,
+            f"--timeout={rollout_timeout}",
+        ),
+        None,
+    )
+    if done.returncode != 0:
+        notes.append(f"seed job {job} did not complete")
+        return False
+    return True
+
+
 def check(
     namespace: str, smoke_script: Path, rollout_timeout: str, run: Run = _run
 ) -> ModelRolloutCheck:
@@ -94,10 +142,17 @@ def check(
 
     signin_ready = rolled(SIGNIN_DEPLOYMENTS)
     answer_ready = rolled(ANSWER_DEPLOYMENTS)
-    smoke = run(("bash", str(smoke_script)), {"NAMESPACE": namespace})
-    submitted = smoke.returncode == 0
-    if not submitted:
-        notes.append(f"smoke exited {smoke.returncode}: {smoke.stderr.strip()[-200:]}")
+    seeded = seed_complete(namespace, rollout_timeout, run, notes)
+    if seeded:
+        smoke = run(("bash", str(smoke_script)), {"NAMESPACE": namespace})
+        submitted = smoke.returncode == 0
+        if not submitted:
+            notes.append(
+                f"smoke exited {smoke.returncode}: {smoke.stderr.strip()[-200:]}"
+            )
+    else:
+        smoke = subprocess.CompletedProcess([], 1, "", "")
+        submitted = False
     recorded = submitted and answered(smoke.stdout)
     if submitted and not recorded:
         notes.append("the submitted delegation has no delegation_events row")

@@ -162,6 +162,10 @@ class ModelDriftOwnerOverlay(_Frozen):
     secret_store: ModelSecretStoreOverlay
     #: The environment names the brief check reads and where their values come from when the unit's environment has none.
     brief_environment: ModelBriefEnvironment
+    #: What one pass spends preparing briefs and placing lanes. The unit ends a pass at its ``run_timeout_s`` (600 s),
+    #: and a pass that ran into it was killed with no record saved (exit 143 on 2026-12-18, OMN-24239): a lane whose
+    #: brief cannot be checked inside what is left waits for the next pass.
+    pass_budget_seconds: float = Field(default=480, gt=0)
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDriftOwnerOverlay:
