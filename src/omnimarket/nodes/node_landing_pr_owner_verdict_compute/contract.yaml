@@ -11,7 +11,7 @@ description: >-
   worker_running, pending_ci, queued and ready read controller; head_cap, no_result_file and
   escalation_exhausted read no live owner with the action needs a push; external:<ref> reads wait for <ref>;
   goal_paused reads goal list; a PR in landing_classes.deferred reads deferred by class budget. A tick older
-  than the limit (600 s) is refused and its age named. Reads no file, runs no process, has no clock.
+  than the limit (600 s) is refused and its age named, and so is a copy whose tick is older than the controller host's newest tick (controller_tick_at). The tick's own words (gated:worker_gate:<gate>, gated:goal_paused:<why>, worker_running:queue_rejected) read as their bare reasons. Reads no file, runs no process, has no clock.
 input_model:
   name: ModelLandingPrOwnerVerdictRequest
   module: omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing_pr_owner_verdict
@@ -45,6 +45,7 @@ inputs:
   deferred: {type: list, required: false}
   leases: {type: object, required: false}
   prs: {type: list, required: false}
+  controller_tick_at: {type: str, required: false, description: ISO-Z time of the newest tick on the controller host.}
 outputs:
   status: {type: str}
   age_seconds: {type: int}
