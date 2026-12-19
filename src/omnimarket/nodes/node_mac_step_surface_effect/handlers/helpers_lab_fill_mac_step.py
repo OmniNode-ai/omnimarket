@@ -27,7 +27,10 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendRequest,
 )
 
-from ..protocols import ProtocolLabFillClock, ProtocolLabFillStatusAppender
+from ..protocols.protocol_lab_fill_ports import (
+    ProtocolLabFillClock,
+    ProtocolLabFillStatusAppender,
+)
 from .helpers_lab_fill_effect import (
     FIELD,
     iso_utc,
@@ -42,27 +45,6 @@ _OUTCOMES = {
     EnumWorkLedgerAppendStatus.REFUSED: "refused",
     EnumWorkLedgerAppendStatus.ERROR: "error",
 }
-
-
-class UnwiredLedgerAppender:
-    """The appender of a node whose deployment declares none: every append says so and writes nothing."""
-
-    async def append(
-        self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float
-    ) -> ModelWorkLedgerAppendReceipt | None:
-        raise RuntimeError(
-            "no ledger appender is wired: set ONEX_LAB_FILL_LEDGER_BUS_LANE and OMNIBASE_PATH"
-        )
-
-
-UNWIRED_LEDGER_APPENDER = UnwiredLedgerAppender()
-
-
-def appender_or_unwired() -> ProtocolLabFillStatusAppender:
-    """The bus appender the deployment declares, else the unwired one."""
-    from ..protocols.local_lab_fill_adapters import appender_from_environment
-
-    return appender_from_environment() or UNWIRED_LEDGER_APPENDER
 
 
 def _cell(value: str) -> str:

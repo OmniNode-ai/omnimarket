@@ -15,7 +15,6 @@ capabilities:
   side_effect_class: external_write
 dependencies:
   - node_mac_step_compute
-  - node_lab_fill_effect
   - node_work_ledger_reader_effect
   - "pydantic-settings>=2.0.0"
 authors: ["OmniNode Platform Team"]

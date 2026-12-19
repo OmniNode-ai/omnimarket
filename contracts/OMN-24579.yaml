@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-24579
 title: Remove the unused copies of the factory job-filling step from the main code repository
-summary: 'This repository held three copies of the lab fill (node_lab_fill_effect, node_lab_fill_selection_compute, node_lab_fill_plan_compute) and a copy of the idle slot fill (node_idle_slot_fill_effect) that no live runner uses: the hourly throughput tick runs the internal idle slot fill. This change removes the four nodes with their tests, their pyproject entry points, their landing workflow inventory entry, their pre-commit file pattern, their routing source inventory sites and the declaration of the lab-fill-tick launchd unit (and its test) from node_host_installer_registry_units. Kept on purpose: node_floor_fill_orchestrator; node_lab_fill_orchestrator (the code eval trial orchestrator imports its host readings handler); node_lab_fill_launcher_effect and node_lab_fill_fire_outcome_compute (the host morning tick runs the launcher with python -m to judge a lab fill fire, and the launcher calls the fire outcome judge in process); the shared lab fill tickets rules handler (rules_lab_fill_tickets) and the shared lab_fill models.'
+summary: 'This repository held three copies of the lab fill (node_lab_fill_effect, node_lab_fill_selection_compute, node_lab_fill_plan_compute) and a copy of the idle slot fill (node_idle_slot_fill_effect) that no live runner uses: the hourly throughput tick runs the internal idle slot fill. This change removes the four nodes with their tests, their pyproject entry points, their landing workflow inventory entry, their pre-commit file pattern, their routing source inventory sites and the declaration of the lab-fill-tick launchd unit (and its test) from node_host_installer_registry_units. The Mac step surface keeps working: its ledger row helpers, its two ports and its bus appender moved into node_mac_step_surface_effect, and the lab fill temporal workflow now runs only the lane queue verbs. Kept on purpose: node_floor_fill_orchestrator; node_lab_fill_orchestrator (the code eval trial orchestrator imports its host readings handler); node_lab_fill_launcher_effect and node_lab_fill_fire_outcome_compute (the host morning tick runs the launcher with python -m to judge a lab fill fire, and the launcher calls the fire outcome judge in process); the shared lab fill tickets rules handler (rules_lab_fill_tickets) and the shared lab_fill models.'
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -39,6 +39,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_no_lab_fill_tick_unit.py tests/nodes/node_host_installer_registry_units/test_registry_units.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24579-ac1-dependents-survive
+  description: 'The nodes that imported the removed lab fill pieces pass without them: the Mac step surface (its helpers, ports and appender now live in that node) and the lab fill temporal workflow (queue verbs only).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_mac_step_surface_effect tests/nodes/node_lab_fill_temporal_effect/test_handler_lab_fill_run.py tests/nodes/node_lab_fill_temporal_effect/test_lab_fill_step_environment_and_retry.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24579-ac2-integration-proof
   description: 'The registry units run on a lab host at the pushed head; hosted CI cannot reach the lab host holding the registry root, so only the local Done gate runs this unbound check. The hosted AC2 control is dod-omn24579-ac1-registry-units, which fails while a second fill unit is declared; the AC2 host reading is taken after the change deploys.'

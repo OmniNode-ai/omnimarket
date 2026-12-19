@@ -27,13 +27,6 @@ from typing import Any
 from omnibase_core.container import ModelONEXContainer
 
 from omnimarket.models.model_point_query import ModelPointQuery
-from omnimarket.nodes.node_lab_fill_effect.protocols import (
-    ProtocolLabFillClock,
-    ProtocolLabFillStatusAppender,
-)
-from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_adapters import (
-    appender_from_environment,
-)
 from omnimarket.nodes.node_mac_step_compute.handlers.handler_mac_step import (
     HandlerMacStep,
 )
@@ -48,6 +41,13 @@ from omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface
 )
 from omnimarket.nodes.node_mac_step_surface_effect.protocols import (
     ProtocolMacStepJudge,
+)
+from omnimarket.nodes.node_mac_step_surface_effect.protocols.local_ledger_appender import (
+    appender_from_settings,
+)
+from omnimarket.nodes.node_mac_step_surface_effect.protocols.protocol_lab_fill_ports import (
+    ProtocolLabFillClock,
+    ProtocolLabFillStatusAppender,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters.point_read_adapters import (
     CommandPointRead,
@@ -187,7 +187,7 @@ def main(
             "mac-step-surface: ONEX_LEDGER_BUS_READ_COMMAND is not set (fail fast, no default)\n"
         )
         return 2
-    appender = appender_from_environment()
+    appender = appender_from_settings(settings.ledger_bus_lane, settings.workspace_root)
     if appender is None:
         sys.stderr.write("mac-step-surface: no ledger bus append lane is declared\n")
         return 2

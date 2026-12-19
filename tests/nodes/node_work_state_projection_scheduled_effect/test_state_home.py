@@ -145,7 +145,9 @@ def test_golden_state_home_unset_validates() -> None:
     assert schedule().state_home is None
 
 
-def test_seam_the_floor_reads_what_the_state_home_run_wrote(tmp_path: Path) -> None:
+def test_seam_the_floor_reads_what_the_state_home_run_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Seam with the floor (validates the payload): the file the state home run wrote is the projection the floor reads."""
     now = datetime.now(UTC).replace(microsecond=0)
     state_home = tmp_path / "state"

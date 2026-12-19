@@ -16,14 +16,14 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
-from omnimarket.nodes.node_lab_fill_effect.protocols import (
-    ProtocolLabFillStatusAppender,
-)
 from omnimarket.nodes.node_mac_step_surface_effect.handlers.handler_mac_step_surface import (
     HandlerMacStepSurface,
 )
 from omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface_tick import (
     ModelMacStepSurfaceTickSettings,
+)
+from omnimarket.nodes.node_mac_step_surface_effect.protocols.protocol_lab_fill_ports import (
+    ProtocolLabFillStatusAppender,
 )
 from omnimarket.nodes.node_mac_step_surface_effect.runtime_mac_step_surface_tick import (
     _container,

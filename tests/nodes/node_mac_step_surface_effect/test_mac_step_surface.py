@@ -16,10 +16,6 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
-from omnimarket.nodes.node_lab_fill_effect.protocols import (
-    ProtocolLabFillClock,
-    ProtocolLabFillStatusAppender,
-)
 from omnimarket.nodes.node_mac_step_compute.handlers.handler_mac_step import (
     HandlerMacStep,
 )
@@ -32,6 +28,10 @@ from omnimarket.nodes.node_mac_step_surface_effect.models.model_mac_step_surface
 )
 from omnimarket.nodes.node_mac_step_surface_effect.protocols import (
     ProtocolMacStepJudge,
+)
+from omnimarket.nodes.node_mac_step_surface_effect.protocols.protocol_lab_fill_ports import (
+    ProtocolLabFillClock,
+    ProtocolLabFillStatusAppender,
 )
 
 pytestmark = pytest.mark.unit

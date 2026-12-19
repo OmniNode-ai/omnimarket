@@ -41,10 +41,6 @@ from omnimarket.nodes.node_integration_sweep_orchestrator.models.model_integrati
     IntegrationRecordError,
     read_integration_record,
 )
-from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_approved_work_file import (
-    ApprovedWorkFileError,
-    parse_approved_work_file,
-)
 from omnimarket.nodes.node_linear_comments_decision_compute.models.model_held_draft import (
     HeldDraftListError,
     read_held_drafts,
@@ -409,24 +405,6 @@ def test_scheduled_job_contract_hourly_sweep_counts_are_exact_counts(
         ModelSweepResult.model_validate({"held_by_class": {"timeout": "1"}})
 
 
-def test_scheduled_job_contract_approved_work_file_names_the_field() -> None:
-    assert (
-        parse_approved_work_file('{"version": 1, "rows": []}', file="a.json").rows == []
-    )
-    for text, field in (
-        ('{"version": 2, "rows": []}', "version"),
-        ('{"version": 1, "rows": {}}', "rows"),
-        ('{"version": 1}', "rows"),
-        ('{"version": 1, "rows": [], "x": 1}', "x"),
-    ):
-        with pytest.raises(ApprovedWorkFileError) as caught:
-            parse_approved_work_file(text, file="a.json")
-        assert caught.value.fields == (field,)
-        assert "a.json" in str(caught.value)
-    with pytest.raises(ApprovedWorkFileError, match="not JSON"):
-        parse_approved_work_file("{", file="a.json")
-
-
 # The hand-written field checks the models replaced: a reader that tests a bundle's or a list
 # file's own fields with isinstance/get is hand-parsing it.
 HAND_CHECKS = (
@@ -438,7 +416,6 @@ HAND_CHECKS = (
 NODES = Path(runtime.__file__).parents[1]
 CONVERTED_READERS = (
     NODES / "node_dod_closeout_sweep_compute" / "runtime_dod_closeout_sweep.py",
-    NODES / "node_lab_fill_effect" / "protocols" / "local_lab_fill_enumerate_facts.py",
 )
 
 
@@ -446,22 +423,10 @@ def _hand_checks(text: str) -> list[str]:
     return [m.group(0) for pattern in HAND_CHECKS for m in pattern.finditer(text)]
 
 
-def _approved_work_loader_text() -> str:
-    adapters = (
-        NODES / "node_lab_fill_effect" / "protocols" / "local_lab_fill_adapters.py"
-    ).read_text()
-    start = adapters.index("class LocalApprovedWork")
-    return adapters[start : adapters.index("def depth", start)]
-
-
 def test_no_hand_parsed_bundle_in_the_converted_readers() -> None:
     for reader in CONVERTED_READERS:
         text = reader.read_text()
-        if reader.name == "local_lab_fill_enumerate_facts.py":
-            start = text.index("class LocalApprovedRows")
-            text = text[start : text.index("def fresh_watcher_state", start)]
         assert _hand_checks(text) == [], reader.name
-    assert _hand_checks(_approved_work_loader_text()) == []
 
 
 def test_no_hand_parsed_bundle_positive_control() -> None:

@@ -3,7 +3,7 @@
 """CLI of the lab fill workflow node.
 
 worker      run the Temporal worker for the lab fill task queue
-schedule    create (or update) the recurring lab fill schedule (``--source lane-queue``: the shared lane queue's)
+schedule    create (or update) the recurring lane queue fill schedule
 read        print a finished workflow run's result
 queue-*     the lane queue fill's steps and its queue (runtime_lane_queue_fill)
 """
@@ -22,13 +22,7 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run import (
-    HandlerLabFillRun,
-    StepRunner,
-    run_step,
-)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
-    ModelLabFillRunResult,
     ModelLabFillTemporalPlan,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
@@ -45,8 +39,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
-TICK_MODULE = "omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick"
-LAUNCH_MODULE = "omnimarket.nodes.node_lab_fill_effect.tick_entry"
 THIS_MODULE = "omnimarket.nodes.node_lab_fill_temporal_effect"
 
 
@@ -68,10 +60,11 @@ def build_plan(
             "the lab fill steps need the overlay roots the host's lab-fill tick unit carries "
             "(ONEX_SKILL_OVERLAY_ROOTS): without them the tick loads work sources the host does not hold"
         )
+    plan_argv, launch_argv = queue_argv(python, THIS_MODULE, registry_root)
     return ModelLabFillTemporalPlan(
         task_queue=task_queue,
-        plan_argv=(python, "-m", TICK_MODULE, "--plan"),
-        launch_argv=(python, "-m", LAUNCH_MODULE),
+        plan_argv=tuple(plan_argv),
+        launch_argv=tuple(launch_argv),
         max_attempts=int(cast(int, cfg["max_attempts"])),
         retry_initial_seconds=int(cast(int, cfg["retry_initial_seconds"])),
         activity_timeout_seconds=int(cast(int, cfg["activity_timeout_seconds"])),
@@ -92,7 +85,7 @@ def build_queue_plan(
     registry_root: str,
     overlay_roots: str,
 ) -> ModelLabFillTemporalPlan:
-    """The lane queue fill: the same two-step workflow, its steps the queue verbs."""
+    """The lane queue fill's plan, its timings read from the queue's own settings."""
     base = build_plan(
         cfg,
         task_queue=task_queue,
@@ -100,33 +93,13 @@ def build_queue_plan(
         registry_root=registry_root,
         overlay_roots=overlay_roots,
     )
-    plan_argv, launch_argv = queue_argv(python, THIS_MODULE, registry_root)
     queue_cfg = load_queue_config(registry_root)
     return base.model_copy(
         update={
-            "plan_argv": tuple(plan_argv),
-            "launch_argv": tuple(launch_argv),
             "activity_timeout_seconds": int(queue_cfg["activity_timeout_seconds"]),
             "retry_initial_seconds": int(queue_cfg["retry_initial_seconds"]),
         }
     )
-
-
-def run_once(
-    cfg: dict[str, object],
-    *,
-    registry_root: str,
-    overlay_roots: str,
-    runner: StepRunner = run_step,
-) -> ModelLabFillRunResult:
-    plan = build_plan(
-        cfg,
-        task_queue=str(cfg["task_queue"]),
-        python=sys.executable,
-        registry_root=registry_root,
-        overlay_roots=overlay_roots,
-    )
-    return HandlerLabFillRun(runner=runner).handle(plan)
 
 
 async def _client(target: str, namespace: str) -> Client:
@@ -209,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     ap = argparse.ArgumentParser(prog="node_lab_fill_temporal_effect")
     sub = ap.add_subparsers(dest="verb", required=True)
-    for verb in ("worker", "schedule", "read", "run"):
+    for verb in ("worker", "schedule", "read"):
         p = sub.add_parser(verb)
         p.add_argument("--target-host", default=str(cfg["target_host"]))
         p.add_argument("--namespace", default="default")
@@ -217,24 +190,12 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--workflow-id", default=None)
         p.add_argument("--registry-root", default="")
         p.add_argument("--overlay-roots", default="")
-        p.add_argument(
-            "--source", choices=("lab-fill", "lane-queue"), default="lab-fill"
-        )
+        p.add_argument("--source", choices=("lane-queue",), default="lane-queue")
     for verb in QUEUE_VERBS:
         add_arguments(sub.add_parser(verb), verb)
     args = ap.parse_args(argv)
     if args.verb in QUEUE_VERBS:
         return run_verb(args)
-    if args.verb == "run":
-        if not args.registry_root:
-            ap.error("run needs --registry-root")
-        if not args.overlay_roots:
-            ap.error("run needs --overlay-roots")
-        result = run_once(
-            cfg, registry_root=args.registry_root, overlay_roots=args.overlay_roots
-        )
-        sys.stdout.write(result.launch_output + "\n")
-        return 0
     if args.verb == "worker":
         asyncio.run(run_worker(args.target_host, args.namespace, args.task_queue))
         return 0
@@ -248,9 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("schedule needs --registry-root")
     if not args.overlay_roots:
         ap.error("schedule needs --overlay-roots")
-    queued = args.source == "lane-queue"
-    recurrence = load_queue_config(args.registry_root) if queued else cfg
-    plan = (build_queue_plan if queued else build_plan)(
+    recurrence = load_queue_config(args.registry_root)
+    plan = build_queue_plan(
         cfg,
         task_queue=args.task_queue,
         python=sys.executable,

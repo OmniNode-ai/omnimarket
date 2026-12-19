@@ -150,16 +150,20 @@ async def test_fire_with_fresh_readings_publishes_one_request_naming_the_hosts()
 ):
     requests = await _drive(
         [
-            _reading("h201", age_seconds=5),
-            _reading("h202", age_seconds=8),
-            _reading("h200", age_seconds=4),
+            _reading("pool-a", age_seconds=5),
+            _reading("pool-b", age_seconds=8),
+            _reading("pool-c", age_seconds=4),
         ],
         [_fire_wire("lab-fill", FIRE_ID)],
     )
 
     assert len(requests) == 1
     assert requests[0]["fire"]["fire_id"] == FIRE_ID
-    assert {r["host_name"] for r in requests[0]["readings"]} == {"h201", "h202", "h200"}
+    assert {r["host_name"] for r in requests[0]["readings"]} == {
+        "pool-a",
+        "pool-b",
+        "pool-c",
+    }
 
 
 async def test_fire_with_no_reading_at_all_publishes_a_request_with_no_readings() -> (
@@ -174,7 +178,7 @@ async def test_fire_with_no_reading_at_all_publishes_a_request_with_no_readings(
 
 async def test_replayed_fire_with_the_same_fire_id_publishes_nothing_new() -> None:
     requests = await _drive(
-        [_reading("h201", age_seconds=5)],
+        [_reading("pool-a", age_seconds=5)],
         [_fire_wire("lab-fill", FIRE_ID)] * 3,
     )
 
@@ -183,7 +187,7 @@ async def test_replayed_fire_with_the_same_fire_id_publishes_nothing_new() -> No
 
 async def test_fire_of_another_workflow_publishes_nothing() -> None:
     requests = await _drive(
-        [_reading("h201", age_seconds=5)],
+        [_reading("pool-a", age_seconds=5)],
         [_fire_wire("other", "other-20261010T061000Z")],
     )
 
