@@ -38,7 +38,7 @@ from omnimarket.nodes.node_overlay_store_load_effect import (
 from omnimarket.nodes.node_overlay_store_read_effect import (
     runtime_overlay_store_read as read,
 )
-from tests.unit.nodes.node_overlay_store.support import TABLE
+from tests.unit.nodes.node_overlay_store.support import TABLE, hold_keep_list
 from tests.unit.nodes.node_overlay_store.test_overlay_store_load_tick import (
     OVERLAY,
     fake_run,
@@ -253,6 +253,7 @@ def _read_tick(
             "overlays": {"lab_hosts": {"stale_after_s": 21600, "on_stale": "read"}},
         }
     )
+    hold_keep_list(snapshot_root)
     handler = read.build_handler(overlay, env)
     return asyncio.run(handler.refresh_all())[0]
 

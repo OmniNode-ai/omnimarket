@@ -4,13 +4,6 @@
       "authoritative_sources": [],
       "current_database": "omnidash_analytics",
       "kind": "table",
-      "name": "agent_messages",
-      "reason": "no authoritative CREATE TABLE migration found"
-    },
-    {
-      "authoritative_sources": [],
-      "current_database": "omnidash_analytics",
-      "kind": "table",
       "name": "branch_deploy_state",
       "reason": "no authoritative CREATE TABLE migration found"
     },
@@ -145,9 +138,9 @@
   "relation_counts": {
     "extension": 1,
     "function": 16,
-    "sequence": 44,
+    "sequence": 45,
     "table": 169,
-    "view": 12
+    "view": 13
   },
   "relations": [
     {
@@ -785,6 +778,53 @@
       "readers": [],
       "target_schema": "omninode_internal",
       "writers": []
+    },
+    {
+      "accessor_nodes": [
+        "node_projection_agent_message",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "implicit BIGSERIAL sequence for agent_messages",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_projection_agent_message/contract.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [
+        "agent_messages"
+      ],
+      "dependent_objects": [
+        "table:agent_messages"
+      ],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "keys": [],
+      "kind": "sequence",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_projection_agent_message",
+      "name": "agent_messages_projection_cursor_seq",
+      "owner_declaration": "node_projection_agent_message",
+      "partitioning": [],
+      "producer": "node_projection_agent_message",
+      "readers": [],
+      "target_schema": "public",
+      "writers": [
+        "node_projection_agent_message",
+        "service:omnimarket_projection_migration_runner"
+      ]
     },
     {
       "accessor_nodes": [
@@ -2986,44 +3026,61 @@
     },
     {
       "accessor_nodes": [
+        "node_projection_agent_message",
         "service:omnimarket_projection_migration_runner"
       ],
-      "authoritative_sources": [],
-      "blocked_reasons": [
-        "no authoritative CREATE TABLE migration found"
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql"
       ],
+      "blocked_reasons": [],
       "classification_evidence": "contract.yaml -> db_io.db_tables schema",
-      "classification_status": "blocked",
-      "constraints": [],
+      "classification_status": "classified",
+      "constraints": [
+        "agent_messages_refusal_reason_matches_status",
+        "agent_messages_status_known"
+      ],
       "contract_sources": [
-        "scripts/application-relation-ownership.yaml"
+        "scripts/application-relation-ownership.yaml",
+        "src/omnimarket/nodes/node_projection_agent_message/contract.yaml"
       ],
       "current_schema": [
         "public"
       ],
       "dependencies": [],
-      "dependent_objects": [],
+      "dependent_objects": [
+        "sequence:agent_messages_projection_cursor_seq",
+        "view:agent_message_board"
+      ],
       "domain": "TENANT",
       "dsn_consumers": [
         "OMNIDASH_ANALYTICS_DB_URL"
       ],
       "foreign_keys": [],
-      "grants": [],
-      "indexes": [],
+      "grants": [
+        "SELECT, INSERT, UPDATE TO tenant_projection_writer"
+      ],
+      "indexes": [
+        "idx_agent_messages_projected_at",
+        "idx_agent_messages_sent_at",
+        "idx_agent_messages_thread"
+      ],
       "internal_tenant_column_transform": null,
-      "keys": [],
+      "keys": [
+        "PRIMARY KEY (source_partition, source_offset)"
+      ],
       "kind": "table",
       "migration_root": "src/omnimarket/nodes",
-      "migration_stream": null,
+      "migration_stream": "node:node_projection_agent_message",
       "name": "agent_messages",
-      "owner_declaration": null,
+      "owner_declaration": "node_projection_agent_message",
       "partitioning": [],
-      "producer": null,
+      "producer": "node_projection_agent_message",
       "readers": [
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
       "writers": [
+        "node_projection_agent_message",
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -5277,6 +5334,7 @@
       "readers": [
         "node_baseline_probe_capture",
         "node_c30_claude_code_plugin_probe_effect",
+        "node_cloud_run_local_record_effect",
         "node_database_sweep",
         "node_delegate_skill_orchestrator",
         "node_delegation_check_probe_effect",
@@ -9281,6 +9339,7 @@
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
         "node_lab_fill_temporal_effect",
+        "node_ledger_outbox_drain_scheduled_effect",
         "node_overlay_assertion_stale_compute",
         "node_overlay_drift_effect",
         "node_overlay_main_load_check_effect",
@@ -12041,6 +12100,7 @@
       "readers": [
         "node_beacon_trace_capture_effect",
         "node_build_loop_orchestrator",
+        "node_delegation_check_probe_effect",
         "node_generation_consumer",
         "node_projection_delegation",
         "node_projection_eval_results",
@@ -12454,6 +12514,7 @@
       ],
       "indexes": [
         "idx_work_ledger_rows_event_id",
+        "idx_work_ledger_rows_lane_ts",
         "idx_work_ledger_rows_legacy_ordinal",
         "idx_work_ledger_rows_seq",
         "idx_work_ledger_rows_ts",
@@ -12590,7 +12651,9 @@
         "SELECT, INSERT, UPDATE TO omninode_runtime"
       ],
       "indexes": [
-        "idx_work_ledger_state_open"
+        "idx_work_ledger_state_open",
+        "idx_work_ledger_state_open_inbox_ts",
+        "idx_work_ledger_state_open_lane"
       ],
       "internal_tenant_column_transform": {
         "key_fk_index_partition_dependencies": [],
@@ -12719,6 +12782,46 @@
         "node_projection_worktree_reconcile",
         "service:omnimarket_projection_migration_runner"
       ]
+    },
+    {
+      "accessor_nodes": [
+        "node_projection_agent_message"
+      ],
+      "authoritative_sources": [
+        "src/omnimarket/nodes/node_projection_agent_message/migrations/0000_create_agent_messages.sql"
+      ],
+      "blocked_reasons": [],
+      "classification_evidence": "owning node migration plus referenced table domains",
+      "classification_status": "classified",
+      "constraints": [],
+      "contract_sources": [],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [
+        "agent_messages"
+      ],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [
+        "SELECT TO tenant_projection_writer"
+      ],
+      "indexes": [],
+      "keys": [],
+      "kind": "view",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": "node:node_projection_agent_message",
+      "name": "agent_message_board",
+      "owner_declaration": "node_projection_agent_message",
+      "partitioning": [],
+      "producer": "node_projection_agent_message",
+      "readers": [],
+      "target_schema": "public",
+      "writers": []
     },
     {
       "accessor_nodes": [
@@ -13005,7 +13108,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/096_delegation_savings_unpriced_calls.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/098_delegation_savings_measured_population.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/101_delegation_savings_unpriced_single_pass.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
@@ -13268,7 +13372,7 @@
     "parity_status": "blocked",
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
-    "source_created_tables": 153,
+    "source_created_tables": 154,
     "source_declared_tables": 169
   },
   "runtime_evidence": {
@@ -13285,7 +13389,7 @@
       "status": "blocked"
     },
     "live_catalog_parity": {
-      "reason": "repository sources contain 153 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
+      "reason": "repository sources contain 154 CREATE TABLE objects while the retained live census reports 86 base tables; exact overlap and the at-least-0-table gap require an authorized catalog read",
       "status": "blocked"
     }
   },

@@ -233,7 +233,7 @@ def refused_classes(tmp_path: Path) -> list[tuple[str, dict[str, Any], str]]:
         ),
         (
             "terminal_keep_days",
-            results_class(root, terminal_keep_days=0.5),
+            results_class(root, terminal_keep_days=0.01),
             "terminal_keep_days",
         ),
         (

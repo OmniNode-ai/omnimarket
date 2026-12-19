@@ -27,9 +27,13 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 from omnibase_infra.errors import InfraConnectionError
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, SecretStr, create_model
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.handlers.scm import scm_cli
 from omnimarket.handlers.scm.handler_scm_dispatch import (
     SCM_REFUSED_VERBS,
@@ -2212,10 +2216,12 @@ def test_pr_threads_uses_the_gateway_handler_and_returns_threads(
 
     transport = _transport(_pages())
 
-    async def token() -> str:
-        return "recorded-transport-token"
+    async def token(_operation: str, _repo: str) -> GithubCredential:
+        return GithubCredential(
+            SecretStr("recorded-transport-token"), EnumGithubIdentity.APP, "test"
+        )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
     result = CliRunner().invoke(
         scm_cli.scm_group,
@@ -2246,10 +2252,10 @@ def test_gateway_boundary_failure_is_reported_as_failed(
         handler_github_repo_gateway as gateway,
     )
 
-    async def token() -> str:
+    async def token(_operation: str, _repo: str) -> GithubCredential:
         raise RuntimeError("credential unavailable")
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     result = CliRunner().invoke(
         scm_cli.scm_group,
         [

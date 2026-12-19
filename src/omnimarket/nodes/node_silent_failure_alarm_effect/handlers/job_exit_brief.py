@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.handlers.ledger_row_grammar import GOVERNED_LEDGER_NAMES as LEDGER_NAMES
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 
 from ..models.model_silent_failure_alarm_options import PLUGIN_UNDER_HOME
@@ -38,7 +39,6 @@ ROUTE = ("B3", "S2A1R1V2N1C1J1")
 ASSEMBLE_TIMEOUT_S = 120
 # The window of ledger rows the brief's inbox, holds and rulings readers see: a day, as the alarm's own tick reads.
 LEDGER_WINDOW_HOURS = 24
-SNAPSHOT_SUFFIX = ".ledger-window.md"
 # ``lane_brief.py check`` queues for one of two check slots for up to 900 s before it runs; its own bound is that wait
 # plus a margin, where the other assembly steps keep ASSEMBLE_TIMEOUT_S (OMN-23280).
 CHECK_QUEUE_WAIT_S = 900
@@ -106,8 +106,7 @@ def prepare_job_brief(
 
     The lane-brief readers take their ledger as a file. The alarm unit declares none and nothing new may
     depend on one, so the window of rows is read over the bus through ``ledger_rows`` (the work-ledger
-    reader node, the landing RULING by its stamp), written beside the brief and handed to the readers as ``--ledger``. An unread window
-    is a refusal, never an empty ledger.
+    reader node, the landing RULING by its stamp), written as ``<brief>.ledger/<ledger name>`` (the lab check unit's name for its rebuilt ledger) and handed to the readers as ``--ledger``. An unread window is a refusal.
     """
     run_env = {**os.environ, **(env or {})}
     skills = skill_root(root, run_env)
@@ -127,15 +126,15 @@ def prepare_job_brief(
             + "\n"
             + ledger_range(landing, landing, "RULING")
         )
-        snapshot = brief_path.with_name(brief_path.name + SNAPSHOT_SUFFIX)
-        snapshot.parent.mkdir(parents=True, exist_ok=True)
-        snapshot.write_text(rows.rstrip("\n") + "\n", encoding="utf-8")
+        snap = brief_path.with_name(brief_path.name + ".ledger") / min(LEDGER_NAMES)
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        snap.write_text(rows.rstrip("\n") + "\n", encoding="utf-8")
     except LedgerRowsUnreadableError as exc:
         return f"{UNCHECKED}: ledger window not read over the bus: {_tail(str(exc))}"
     except OSError as exc:
         return f"{UNCHECKED}: ledger window not written: {_tail(str(exc))}"
     # --ledger is the script's own option, before the subcommand.
-    lane_brief += ["--ledger", str(snapshot)]
+    lane_brief += ["--ledger", str(snap)]
     band, dims = ROUTE
     score = str(sum(int(d) for d in dims[1::2]))
     steps = {

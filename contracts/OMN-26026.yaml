@@ -138,3 +138,11 @@ dod_evidence:
               assert tick["raised"] == tick["delivered"] == 0 and not state.exists(), tick
           '
         cwd: .
+  - id: dod-omn26026-lab-unit-reads-settings-snapshot
+    description: The lab systemd unit of the key-expiry alarm appends the overlay store reader snapshot directory as the last ONEX_SKILL_OVERLAY_ROOTS root (the declared overlay root still answers first) and writes no store bootstrap name, and watching_host is a declared settable setting beside owner, channel_library and host_aliases, so the tick finds its settings in the store snapshot on a lab host instead of exiting 3. At the base the unit declares no appended root and watching_host is refused. The live tick reading on the lab host follows the merge.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q -n 0 --no-cov tests/nodes/node_host_installer_registry_units/test_key_expiry_unit_reads_settings_snapshot_omn26026.py tests/nodes/node_tailscale_key_expiry_alarm_effect/test_key_expiry_store_settings.py
+        cwd: .

@@ -65,7 +65,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     CommandLedgerAppender,
 )
 
-DETAIL_LIMIT = 240
+DETAIL_LIMIT = 2000
 Clock = Callable[[], datetime]
 
 
@@ -355,7 +355,7 @@ def scenario_main(
     node_module: str,
     scenario_id: str,
     schedule: ModelScenarioSchedule,
-    build: Callable[[EnumScenarioTrigger], ReadinessScenarioBase],
+    build: Callable[[EnumScenarioTrigger], ProtocolScenarioRunner],
 ) -> int:
     """``run`` runs the scenario once; ``schedule install|uninstall`` manages the node's own timer."""
     parser = argparse.ArgumentParser(prog=prog)

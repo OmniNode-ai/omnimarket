@@ -56,6 +56,19 @@ class ModelLaneRunReceiptRoute(BaseModel):
     directory_env: str = Field(min_length=1)
 
 
+class ModelLaneResultSweepSilenceClose(BaseModel):
+    """The silence close (OMN-27818): a CLAIM whose lane wrote no row for the limit gets a closing TERMINAL."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: A lane with no row of any type for longer than this is silent (the claim guard's release age).
+    silence_seconds: int = Field(ge=60)
+    #: How far back the pass reads CLAIM, TERMINAL and every other row type.
+    look_back_seconds: int = Field(ge=60)
+    #: The most closing TERMINAL rows one run appends.
+    cap: int = Field(ge=1)
+
+
 class ModelLaneResultSweepOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -69,6 +82,8 @@ class ModelLaneResultSweepOverlay(BaseModel):
     join_j12: ModelLaneResultSweepJoinJ12 | None = None
     #: Optional. Absent, the sweep closes no finished lane from a receipt.
     run_receipts: ModelLaneRunReceiptRoute | None = None
+    #: Optional. Absent, the sweep closes no CLAIM for silence.
+    silence_close: ModelLaneResultSweepSilenceClose | None = None
     #: The error event's source and producer, as the normalizer's adapter table names them.
     source: str = Field(min_length=1)
     producer: str = Field(min_length=1)
@@ -116,6 +131,7 @@ __all__ = [
     "ModelLaneResultSweepJoinJ12",
     "ModelLaneResultSweepOverlay",
     "ModelLaneResultSweepPublish",
+    "ModelLaneResultSweepSilenceClose",
     "ModelLaneRunReceiptRoute",
     "load_overlay",
 ]

@@ -3,9 +3,11 @@
 """The reopen-dev bump leaves nothing behind that a gate pins (OMN-26025).
 
 The reopen-dev job of ``release-cut.yml`` used to commit ``pyproject.toml`` and
-``uv.lock`` only. The work-contract corpus pins the sha256 of ``uv.lock`` in
-every contract that names it, so the bump pull request failed the pins test
-until a person repinned the contracts: dev stayed armed for hours.
+``uv.lock`` only. The work-contract corpus used to pin the sha256 of ``uv.lock``
+in every contract, so the bump pull request failed the pins test until a person
+repinned the contracts: dev stayed armed for hours. The contracts no longer pin
+the lock (OMN-27793), so the bump moves no contract file and only the version
+floors follow it.
 
 These tests run the job's own shell text on a COPY of the tree, with a ``uv``
 shim whose ``lock`` rewrites the self-version in ``uv.lock`` (the only thing
@@ -31,8 +33,6 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
-
-from omnimarket.handlers.work_contracts.loader import pin_digest
 
 pytestmark = pytest.mark.unit
 
@@ -246,34 +246,13 @@ def _release_identity(copy: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _uv_lock_pins(copy: Path) -> list[tuple[Path, str]]:
-    pins = []
-    for path in sorted((copy / CORPUS / POOL).glob("*.yaml")):
-        env = (
-            (yaml.safe_load(path.read_bytes()).get("acceptance") or {})
-            .get("spec", {})
-            .get("environment")
-        )
-        if isinstance(env, dict) and env.get("path") == "uv.lock":
-            pins.append((path, env["sha256"]))
-    return pins
-
-
-def test_reopen_dev_repin_moves_every_uv_lock_pin_in_the_commit(
-    copy: Path, tmp_path: Path
-) -> None:
-    before = _uv_lock_pins(copy)
-    assert len(before) >= 70, "the corpus pins uv.lock in 70 contracts today"
+def test_reopen_dev_bump_touches_no_work_contract(copy: Path, tmp_path: Path) -> None:
     reopen_dev(copy, tmp_path)
-    digest = pin_digest(copy / "uv.lock")
-    after = _uv_lock_pins(copy)
-    assert [p for p, _ in after] == [p for p, _ in before]
-    assert {sha for _, sha in after} == {digest}, (
-        "a contract still holds the previous uv.lock hash"
-    )
     staged = set(_git(copy, "diff", "--cached", "--name-only").split())
     assert {"pyproject.toml", "uv.lock"} <= staged
-    assert {str(p.relative_to(copy)) for p, _ in after} <= staged
+    assert not [p for p in staged if p.startswith(str(CORPUS))], (
+        "a lock change must not touch a corpus file"
+    )
     assert _git(copy, "diff", "--name-only").split() == [], (
         "the job changed files it does not stage; they would be left out of the bump commit"
     )
@@ -317,53 +296,13 @@ def test_bump_applied_to_copy_passes_the_pins_test_and_release_identity(
     assert identity.returncode == 0, identity.stdout + identity.stderr
 
 
-def test_bump_applied_to_copy_fails_when_the_bump_skips_the_repin(
+def test_bump_applied_to_copy_fails_when_the_environment_file_moves(
     copy: Path, tmp_path: Path
 ) -> None:
-    """Red control: the job's text without its repin line is today's defect."""
-    step = dict(_bump_step())
-    step["run"] = "\n".join(
-        line for line in step["run"].splitlines() if "repin" not in line
-    )
-    released = _git(copy, "tag", "--list", "v*").split()[-1]
-    _run_step(copy, tmp_path, step, {"RELEASED_VERSION": released})
-    pins = _pins_test(copy)
-    assert pins.returncode != 0, (
-        "a bump that skips the repin must fail the pins test on the copy"
-    )
-    assert (
-        "input_pin_mismatch" in pins.stdout + pins.stderr
-        or "environment pin" in pins.stdout
-    )
-
-
-def test_bump_applied_to_copy_fails_when_one_pin_is_left_behind(
-    copy: Path, tmp_path: Path
-) -> None:
+    """Known bad: the pinned environment file changing still fails the pins test."""
     reopen_dev(copy, tmp_path)
-    victim = sorted((copy / CORPUS / POOL).glob("*.yaml"))[0]
-    for path, sha in _uv_lock_pins(copy):
-        victim = path
-        text = path.read_text()
-        path.write_text(text.replace(sha, "0" * 64))
-        break
+    env_file = copy / CORPUS / "inputs" / "environment.txt"
+    env_file.write_text(env_file.read_text() + "changed\n")
     pins = _pins_test(copy)
-    assert pins.returncode != 0, (
-        f"one stale pin ({victim.name}) must fail the pins test"
-    )
-
-
-def test_repin_digest_is_the_loaders_pin_digest(pristine: Path) -> None:
-    """The stdlib repin and the loader must digest uv.lock the same way."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "runtime_work_contract_repin",
-        REPO_ROOT / "src/omnimarket/nodes/node_release/runtime_work_contract_repin.py",
-    )
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    assert module.lock_digest(pristine) == pin_digest(pristine / "uv.lock")
+    assert pins.returncode != 0
+    assert "input_pin_mismatch" in pins.stdout + pins.stderr

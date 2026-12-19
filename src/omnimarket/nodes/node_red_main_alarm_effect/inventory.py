@@ -25,6 +25,7 @@ from omnimarket.nodes.node_red_main_alarm_effect.models import (
     ModelAlarmFailure,
     ModelAlarmInventory,
     ModelAlarmTarget,
+    classify_cause,
 )
 
 _TIP_MAX_AGE = timedelta(minutes=20)
@@ -226,6 +227,7 @@ def read_inventory(
                     repo=repo,
                     branch=_default_branch(snapshot, name),
                     detail=str(exc),
+                    cause=classify_cause(exc),
                 )
             )
         else:
