@@ -202,6 +202,8 @@ _LAB_NAME = re.compile(
 _MAC_PATH = re.compile(
     r"/(?:Users|home)/[^\s/]+/|(?<![\w.])~/|\$HOME\b|/(?:[\w.-]+/)*[\w.-]*scratch[\w.-]*/|/var/folders/"
 )
+#: Host cells that name the launching machine itself: a path it holds is readable there, so no MAC-BOUND refusal.
+LAUNCHING_HOSTS = frozenset({"mac", "launching"})
 #: The fit lines of the placement door: a quoted label (``AC1:`` after an optional checkbox), ``proves:``, ``appends-criterion:``.
 _QUOTE_LABEL = re.compile(r"(?:[-*][ \t]*(?:\[.\][ \t]*)?)?(AC\d+)[ \t]*:")
 _PROVES_LINE = re.compile(
@@ -312,7 +314,17 @@ def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list[str]:
+def _whole_path(text: str, found: re.Match[str]) -> str:
+    """The whitespace-delimited token that holds the match, so the refusal names the whole path."""
+    start = text.rfind(" ", 0, found.start()) + 1
+    end = text.find(" ", found.end())
+    return text[start : end if end >= 0 else len(text)].strip("`'\"(),.")
+
+
+def _text_refusals(
+    brief: str, repo: str, public_repos: Collection[str], host: str = ""
+) -> list[str]:
+    on_launcher = host.strip().lower() in LAUNCHING_HOSTS
     out: list[str] = []
     for number, line in enumerate(brief.splitlines(), 1):
         text = line.strip()
@@ -324,9 +336,9 @@ def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list
                 f"PUBLIC-LAB: line {number} names a lab host or node ({found.group(0)}) in a public repository; "
                 "fix: say it in a fix-site, creates, Evidence or quote line, or leave it out"
             )
-        if found := _MAC_PATH.search(text):
+        if not on_launcher and (found := _MAC_PATH.search(text)):
             out.append(
-                f"MAC-BOUND: line {number} names a path on the launching machine ({found.group(0)}); "
+                f"MAC-BOUND: line {number} names a path on the launching machine ({_whole_path(text, found)}); "
                 "fix: inline the content into the brief"
             )
     return out
@@ -399,13 +411,14 @@ def row_verdict(
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    host: str = "",
 ) -> tuple[str, ...]:
     """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
     refusals = [
         *intake_problems(ticket, pr, brief, kept_out=kept_out, environ=environ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
-        *_text_refusals(brief, repo, public_repos),
+        *_text_refusals(brief, repo, public_repos, host),
         *reading_repeat_refusals(ticket, brief, last_partial_at, latest_roll_at),
     ]
     if refusals and _parked_within_window(parked, park_key(ticket, pr, brief), now):
@@ -442,7 +455,7 @@ def batch_verdicts(
         elif name in seen:
             out.append((name, (f"DUPLICATE {name}",)))
         else:
-            ticket, repo, _host, pr = (c.strip() for c in cells[1:5])
+            ticket, repo, host, pr = (c.strip() for c in cells[1:5])
             out.append(
                 (
                     name,
@@ -460,6 +473,7 @@ def batch_verdicts(
                         environ=environ,
                         last_partial_at=last_partial_at,
                         latest_roll_at=latest_roll_at,
+                        host=host,
                     ),
                 )
             )
