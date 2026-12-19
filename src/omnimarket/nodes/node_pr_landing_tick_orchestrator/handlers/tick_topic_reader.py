@@ -40,9 +40,8 @@ def _pin_member_identity(bus: Any, consumer_group: str) -> None:
         return
     identity = re.sub(r"[^A-Za-z0-9._-]", "-", consumer_group)
     # The bus config is frozen and the bus takes the identity from it at each subscribe.
-    bus._config = config.model_copy(  # noqa: SLF001
-        update={"group_instance_id": identity}
-    )
+    pinned = config.model_copy(update={"group_instance_id": identity})
+    object.__setattr__(bus, "_config", pinned)
 
 
 class BusTickTopicReader:
