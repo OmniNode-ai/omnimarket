@@ -20,7 +20,7 @@ baseline: .onex_ratchets/direct_model_call_baseline.yaml
 counts:
   files: 49
   real_direct_call: 9
-  declared_route: 25
+  declared_route: 24
   mention: 16
 rows:
 - path: src/omnimarket/cli/cli_ab_compare_suite.py
