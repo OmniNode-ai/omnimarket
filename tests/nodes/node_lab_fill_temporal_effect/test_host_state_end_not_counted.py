@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -38,29 +39,36 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
 )
 
 
+class _SpyQueue(HandlerFloorFillWorkQueue):
+    """The work queue, recording the reason of every reopen."""
+
+    reasons: list[str]
+
+    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+        self.reasons.append(reason)
+        return super().reopen(item, reason, counted=counted)
+
+
 class _Lab:
     def __init__(self) -> None:
         self.now = T0
-        self.reasons: list[str] = []
-        self.queue = HandlerFloorFillWorkQueue(
+        self.queue = _SpyQueue(
             store=InMemoryFloorStateStore(),
             now=lambda: self.now,
             lease_ttl_seconds=600,
         )
+        self.queue.reasons = []
         self.queue.enqueue_documents(lane_queue.read_lines(QUEUE))
-        real = self.queue.reopen
 
-        def spy(item: str, reason: str, **kw: bool) -> bool:
-            self.reasons.append(reason)
-            return real(item, reason, **kw)
-
-        self.queue.reopen = spy  # type: ignore[method-assign]
+    @property
+    def reasons(self) -> list[str]:
+        return self.queue.reasons
 
     def plan(
         self,
         run: str,
         room: int,
-        host_state: dict[str, tuple[datetime, str]] | None = None,
+        host_state: Mapping[str, tuple[datetime, str]] | None = None,
     ) -> lane_queue.ModelLaneQueuePlan:
         return lane_queue.plan_tick(
             self.queue,
