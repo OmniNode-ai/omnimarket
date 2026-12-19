@@ -52,6 +52,7 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
 input_subscriptions:
   - topic: "onex.intent.platform.runtime-tick.v1"
@@ -81,6 +82,25 @@ config:
     run_interval_seconds: 600
     grace_seconds: 120
     max_age_hours: 24
+  # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
+  # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
+  # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for
+  # hold_hours (at most max_hold_hours) so the scheduled roll leaves it; a lapsed pin rolls back to the newest merge build.
+  # Every host value (registry, images, namespace, commands, kubeconfigs) is the settings_store keys below.
+  lab_branch_deploy:
+    dockerfile: Dockerfile.runtime
+    base_image_build_arg: INFRA_RUNTIME_IMAGE
+    revision_build_arg: OMNIMARKET_VCS_REF
+    tag_infix: mkt
+    hold_hours: 4
+    max_hold_hours: 24
+    # A scheduled roll in progress holds the lock for up to its 3000 s unit bound.
+    lock_wait_seconds: 3000
+    # Bounds one command (the image build is the longest); the check's own rollout waits are its command's.
+    command_timeout_seconds: 2400
+    runtime_deployment: omninode-runtime
+    ready_port: 8085
+    ready_path: /ready
 
 # The settings-store key name of every value a port reads; the values (hosts, addresses, commands, credentials) are store rows.
 # deploy_kubeconfig is a write kubeconfig held apart from the read-only read_kubeconfig.
