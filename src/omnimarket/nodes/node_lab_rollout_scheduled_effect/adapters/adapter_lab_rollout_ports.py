@@ -4,9 +4,9 @@
 
 Every host, address, command and credential is a settings-store row read by a key name the node contract declares; none is
 spelled here. The applier runs the declared apply command with the four image arguments and never an in-place verb
-(set image, patch). Each image gets the roll's tag when its own repository lists it and that repository's newest
-stamped tag otherwise, because a merge build pushes the runtime, onex-api and infra-migrate under one tag and never
-the cloud-migrate bundle. A rollback is the same command with the references the namespace ran before the roll,
+(set image, patch). Each image gets the roll's tag, and a roll whose tag one of the four repositories does not list is
+refused before anything is applied, naming that repository and the tag: a merge build pushes all four under one tag
+(OMN-27930), and taking an older migrate bundle for a newer runtime is how the lab lost a column on 2026-12-19. A rollback is the same command with the references the namespace ran before the roll,
 read per image, never one tag applied to all four. The apply and the check run with the deploy credential, a write
 kubeconfig held under a key distinct from the read-only one; an unset deploy key is a ``LabRolloutConfigError`` that
 names it. The workload reader keeps only the four declared images, so a third-party image (the database, the broker,
@@ -27,7 +27,6 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelRoll,
     ModelWorkloadImage,
@@ -55,6 +54,15 @@ class LabRolloutConfigError(RuntimeError):
 
 class LabRolloutCommandError(RuntimeError):
     """A command a port ran exited non-zero."""
+
+
+class LabRolloutBundleMissingError(LabRolloutCommandError):
+    """A repository lists no image under the roll's tag; raised before anything is applied (OMN-27930)."""
+
+    def __init__(self, repository: str, tag: str) -> None:
+        super().__init__(f"{repository} lists no image tagged {tag}")
+        self.repository = repository
+        self.tag = tag
 
 
 class ModelCommandResult(BaseModel):
@@ -234,17 +242,11 @@ class DeclaredApplier:
         self._applied: dict[str, str] = {}
 
     def _resolve(self, logical: str, tag: str) -> str:
-        """``tag`` when the image's repository lists it, else that repository's newest stamped tag."""
+        """``tag`` when the image's repository lists it; otherwise the roll is refused naming the repository."""
         repository = repository_of(self._ctx.value(logical))
-        listed = self._tags.read_repository_tags(repository)
-        if tag in listed:
-            return tag
-        stamped = [(stamp, t) for t in listed if (stamp := build_time(t)) is not None]
-        if not stamped:
-            raise LabRolloutCommandError(
-                f"{repository} lists neither {tag} nor any stamped tag"
-            )
-        return max(stamped)[1]
+        if tag not in self._tags.read_repository_tags(repository):
+            raise LabRolloutBundleMissingError(repository, tag)
+        return tag
 
     def _running(self, namespace: str) -> dict[str, set[str]]:
         """Every tag each declared image runs in the namespace now."""
@@ -349,6 +351,7 @@ __all__: list[str] = [
     "DeclaredStatusWriter",
     "FileRollHold",
     "ImageTagReader",
+    "LabRolloutBundleMissingError",
     "LabRolloutCommandError",
     "LabRolloutConfigError",
     "LabRolloutContext",
