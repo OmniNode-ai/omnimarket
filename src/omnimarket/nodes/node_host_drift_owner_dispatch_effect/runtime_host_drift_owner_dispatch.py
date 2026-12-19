@@ -116,6 +116,7 @@ def _build_runtime(
             overlay.live_lanes.row_limit,
             overlay.live_lanes.timeout_seconds,
             clock,
+            read_budget_seconds=overlay.pass_budget_seconds / 2,
         ),
         record=FileDispatchRecord(root / overlay.dispatch_record_path),
         briefs=LaneBriefPreparer(

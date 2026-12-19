@@ -53,3 +53,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27916 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_pass_budget.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27916-live-read-budget"
+    description: "A per-cause ledger read that times out or has no time leaves that cause unread and held back, and the pass still ends; a failed point read stays unreadable."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_live_read_budget.py -q --no-cov -p no:randomly"
+        cwd: "."

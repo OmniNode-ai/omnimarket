@@ -374,7 +374,9 @@ class LedgerQueryLiveLanes:
         clock: Callable[[], datetime],
         run: Run = subprocess.run,
         new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+        read_budget_seconds: float = 0,
     ) -> None:
+        self._budget = read_budget_seconds
         self._command = query_command
         self._lookback = timedelta(hours=lookback_hours)
         self._limit = row_limit
@@ -483,6 +485,7 @@ class LedgerQueryLiveLanes:
         causes: list[str] = []
         lanes: list[str] = []
         stopped: dict[str, str] = {}
+        began = self._clock()
         open_claims = self._open_claims()
         for key in cause_keys:
             for line in open_claims:
@@ -491,26 +494,48 @@ class LedgerQueryLiveLanes:
                 if lane and cause and key in cause.group(1):
                     causes.append(key)
                     lanes.append(lane.group(1))
+        unread: list[str] = []
         for key in cause_keys:
             if key in causes:
                 continue
-            for row in self._rows("CLAIM", term=key):
-                if row["type"] != "CLAIM" or key not in row["text"] or not row["lane"]:
-                    continue
-                terminals = self._rows("TERMINAL", lane=row["lane"])
-                if terminals:
-                    # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
-                    blocker = _blocker_text(terminals)
-                    if blocker:
-                        stopped[key] = blocker
-                    continue
-                causes.append(key)
-                lanes.append(row["lane"])
+            # A cause read the pass has no time for, or one that already timed out, stays unread: the pass holds the
+            # cause back this tick and ends, instead of every later read timing out behind it (exit 3 / 143, OMN-27916).
+            if unread or self._out_of_time(began):
+                unread.append(key)
+                continue
+            try:
+                claims = self._rows("CLAIM", term=key)
+                for row in claims:
+                    if (
+                        row["type"] != "CLAIM"
+                        or key not in row["text"]
+                        or not row["lane"]
+                    ):
+                        continue
+                    terminals = self._rows("TERMINAL", lane=row["lane"])
+                    if terminals:
+                        # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
+                        blocker = _blocker_text(terminals)
+                        if blocker:
+                            stopped[key] = blocker
+                        continue
+                    causes.append(key)
+                    lanes.append(row["lane"])
+            except LiveLanesUnreadableError:
+                unread.append(key)
         return ModelLiveLanes(
             covered_causes=tuple(dict.fromkeys(causes)),
             covered_lanes=tuple(dict.fromkeys(lanes)),
             stopped_blockers=stopped,
+            unread_causes=tuple(unread),
         )
+
+    def _out_of_time(self, began: datetime) -> bool:
+        """True when the read budget (0 = none) has less than one read's bound left."""
+        if self._budget <= 0:
+            return False
+        spent = (self._clock() - began).total_seconds()
+        return spent + self._timeout > self._budget
 
 
 class CommandParkNotice:

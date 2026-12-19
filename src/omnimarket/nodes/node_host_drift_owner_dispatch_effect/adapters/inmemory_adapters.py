@@ -34,6 +34,7 @@ class InMemoryLiveLanes:
         self.covered_causes = covered_causes
         self.covered_lanes = covered_lanes
         self.stopped_blockers: dict[str, str] = {}
+        self.unread_causes: tuple[str, ...] = ()
         self.asked: list[tuple[str, ...]] = []
 
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
@@ -42,6 +43,7 @@ class InMemoryLiveLanes:
             covered_causes=self.covered_causes,
             covered_lanes=self.covered_lanes,
             stopped_blockers=dict(self.stopped_blockers),
+            unread_causes=self.unread_causes,
         )
 
 

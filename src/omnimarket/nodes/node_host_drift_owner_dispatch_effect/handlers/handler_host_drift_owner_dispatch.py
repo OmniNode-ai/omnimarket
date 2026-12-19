@@ -292,7 +292,9 @@ class HandlerHostDriftOwnerDispatch:
                 now=now,
                 policy=overlay.policy,
                 dispatched=dispatched,
-                covered_causes=live.covered_causes,
+                # A cause whose lane read timed out is held back, never dispatched blind: a second lane for a cause
+                # that may have one running is the worse miss (OMN-27916).
+                covered_causes=(*live.covered_causes, *live.unread_causes),
                 covered_lanes=live.covered_lanes,
             )
         )
