@@ -229,7 +229,9 @@ class HandlerWorkLedgerQuery:
         )
         after: RowsCursor | None = None
         cursor_error: WorkLedgerReadError | None = None
-        if page_request and request.cursor:
+        if (
+            page_request or request.query is EnumWorkLedgerQueryKind.REPO_ROWS
+        ) and request.cursor:
             try:
                 after = decode_rows_cursor(request.cursor)
             except WorkLedgerReadError as exc:
@@ -270,7 +272,9 @@ class HandlerWorkLedgerQuery:
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
         if request.query in WINDOW_POINT_KINDS:
-            return self._window_point(request, base, until, effective_since)
+            if cursor_error is not None:
+                return self._fail(base, str(cursor_error), page_size=request.page_size)
+            return self._window_point(request, base, until, effective_since, after)
         if request.query is EnumWorkLedgerQueryKind.OPEN_RULINGS and is_ruling_lookup(
             request
         ):
@@ -985,9 +989,12 @@ class HandlerWorkLedgerQuery:
         base: ModelWorkLedgerQueryResult,
         until: datetime,
         since: datetime | None,
+        after: RowsCursor | None,
     ) -> ModelWorkLedgerQueryResult:
-        """window-digest and repo-rows (OMN-27896): one answer from the store's narrowed rows of a window of
-        at most WINDOW_POINT_MAX_HOURS, never the whole window loaded and paged."""
+        """window-digest and repo-rows (OMN-27896): the store's narrowed rows of a window of at most
+        WINDOW_POINT_MAX_HOURS, never the whole window loaded and paged. A window-digest is one answer;
+        repo-rows is one keyset page of (row_ts, row_id), whose cursor pins the window's end, so a window
+        too large for one answer is read in pages that each pass the answer bound."""
         reader = self._reader
         if not isinstance(reader, ProtocolWorkLedgerFilteredRowReader):
             return self._fail(
@@ -1000,6 +1007,8 @@ class HandlerWorkLedgerQuery:
                 f"a {request.query.value} window is at most {WINDOW_POINT_MAX_HOURS} hours; "
                 "read a longer window as paged rows",
             )
+        page_size = request.page_size or DEFAULT_POINT_PAGE_SIZE
+        next_cursor: str | None = None
         try:
             newest_ts, newest_projected = self._reader.freshness(until=until)
             if request.query is EnumWorkLedgerQueryKind.REPO_ROWS:
@@ -1011,7 +1020,11 @@ class HandlerWorkLedgerQuery:
                     since=since, until=until, kinds=(), contains=None, term=request.repo
                 )
                 read = len(held) + len(named)
-                lines = repo_rows(held, named, request.repo)
+                ordered = repo_rows(held, named, request.repo)
+                _, page, more = page_of(ordered, page_size=page_size, after=after)
+                lines = tuple(r.text for r in page)
+                if more and page:
+                    next_cursor = encode_rows_cursor(page[-1], until)
             else:
                 rows = reader.read_rows_matching(
                     since=since, until=until, kinds=DIGEST_KINDS, contains=None
@@ -1046,11 +1059,11 @@ class HandlerWorkLedgerQuery:
             update={
                 "matched": len(lines),
                 "lines": lines,
-                "next_cursor": None,
+                "next_cursor": next_cursor,
                 # The point lane's own facts (the dev-lane client checks them on a point answer): the store's
                 # watermark and the page size, with the window's freshness as for a rows read.
                 "watermark": newest_projected or newest_ts,
-                "page_size": request.page_size or DEFAULT_POINT_PAGE_SIZE,
+                "page_size": page_size,
                 "freshness": ModelWorkLedgerFreshness(
                     newest_row_ts=newest_ts,
                     newest_projected_at=newest_projected,
