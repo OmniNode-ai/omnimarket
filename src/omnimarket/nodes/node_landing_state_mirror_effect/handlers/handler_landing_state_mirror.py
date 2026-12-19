@@ -12,7 +12,9 @@ the local copy of each append-only file as the lab holds it), then pulls:
 * ``ticks.jsonl``, ``decisions.jsonl`` and ``cost.jsonl`` are append-only: only the bytes past the local end are fetched
   (``rsync --append``). A lab file shorter than the local one, or whose bytes differ at the local end, is a diverged
   history: refused by name, never overwritten.
-* ``state.json`` is replaced whole when its bytes differ (rsync compares checksums, writes a temporary file and renames it).
+* ``state.json``, ``last-facts.json`` and ``sidecar.json`` are replaced whole when their bytes differ (rsync compares
+  checksums, writes a temporary file and renames it). The last two are what the snapshot cutover reads as the controller's
+  facts and memory; a copy the pull does not carry freezes at the tick the stopped Mac controller last wrote.
 * ``installed-revision.json`` is replaced whole when the lab has one. When the lab has none (a temporal install records its
   revision in ``landing_install.json``) the old local file is moved aside once, so a reader says "install unread" and never
   reports the stopped controller's old revision as behind main.
@@ -27,19 +29,25 @@ import shlex
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
     ModelLandingStateMirrorResult,
+    ProtocolLandingStateRunner,
 )
 
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
+# A Protocol is the container's service key; it is never instantiated here.
+RUNNER_PROTOCOL: type[Any] = ProtocolLandingStateRunner
+
 APPEND_FILES = ("ticks.jsonl", "decisions.jsonl", "cost.jsonl")
-REPLACE_FILES = ("state.json",)
+REPLACE_FILES = ("state.json", "last-facts.json", "sidecar.json")
 REVISION_FILE = "installed-revision.json"
 ANCHOR_BYTES = 4096
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
-READ_TIMEOUT_S = 60
-PULL_TIMEOUT_S = 240
 
 # The one ssh read. Arguments: the directory, then ``name size`` pairs of the local append files. It prints
 # ``name <present|absent> <size> <anchor>`` for every declared file; the anchor is the sha1 of the last whole 4096-byte
@@ -54,7 +62,7 @@ anchor() {
     head -c "$2" "$1" | sha1sum | cut -d' ' -f1
   fi
 }
-for f in state.json installed-revision.json; do
+for f in @REPLACED@ installed-revision.json; do
   if [ -f "$f" ]; then echo "$f present $(stat -c%s "$f") -"; else echo "$f absent 0 -"; fi
 done
 while [ $# -ge 2 ]; do
@@ -68,6 +76,8 @@ while [ $# -ge 2 ]; do
   fi
 done
 """
+
+REMOTE_READ = REMOTE_READ.replace("@REPLACED@", " ".join(REPLACE_FILES))
 
 Runner = Callable[[Sequence[str], int], subprocess.CompletedProcess[str]]
 Seen = dict[str, tuple[bool, int, str]]
@@ -100,10 +110,15 @@ def parse_source(raw: str) -> tuple[str, str] | None:
 
 
 class HandlerLandingStateMirror:
-    """One pull. The command runner is injected so a test needs no ssh."""
+    """One pull. The command runner is the container's service for ProtocolLandingStateRunner, so a test needs no ssh."""
 
-    def __init__(self, run: Runner = run_command) -> None:
-        self._run = run
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    @property
+    def _run(self) -> Runner:
+        runner: Runner = self._container.get_service(RUNNER_PROTOCOL)
+        return runner
 
     def handle(
         self, request: ModelLandingStateMirrorRequest
@@ -123,7 +138,7 @@ class HandlerLandingStateMirror:
         host, directory = parsed
         dest = Path(request.destination)
         dest.mkdir(parents=True, exist_ok=True)
-        read = self._read_remote(host, directory, dest)
+        read = self._read_remote(host, directory, dest, request.read_timeout_seconds)
         if isinstance(read, ModelLandingStateMirrorResult):
             return read
         bad = self._diverged(dest, read)
@@ -133,10 +148,10 @@ class HandlerLandingStateMirror:
                 reason=f"{', '.join(bad)} on the lab is shorter than the copy here or differs at its end: "
                 "a diverged history is never overwritten",
             )
-        return self._pull(host, directory, dest, read)
+        return self._pull(host, directory, dest, read, request.pull_timeout_seconds)
 
     def _read_remote(
-        self, host: str, directory: str, dest: Path
+        self, host: str, directory: str, dest: Path, timeout: int
     ) -> Seen | ModelLandingStateMirrorResult:
         sizes: list[str] = []
         for name in APPEND_FILES:
@@ -153,11 +168,11 @@ class HandlerLandingStateMirror:
             directory,
             *sizes,
         ]
-        result = self._run(argv, READ_TIMEOUT_S)
+        result = self._run(argv, timeout)
         if result.returncode != 0:
             return ModelLandingStateMirrorResult(
                 exit_code=1,
-                reason=f"the one ssh read of {host}:{directory} exited {result.returncode}: "
+                reason=f"the one remote read of {host}:{directory} exited {result.returncode}: "
                 f"{result.stderr.strip()[:200]}",
             )
         seen: Seen = {}
@@ -181,7 +196,7 @@ class HandlerLandingStateMirror:
         return names
 
     def _pull(
-        self, host: str, directory: str, dest: Path, seen: Seen
+        self, host: str, directory: str, dest: Path, seen: Seen, timeout: int
     ) -> ModelLandingStateMirrorResult:
         done: dict[str, str] = {}
         rsh = "ssh " + " ".join(SSH_OPTIONS)
@@ -200,7 +215,7 @@ class HandlerLandingStateMirror:
                     f"{host}:{directory}/{name}",
                     f"{dest}/",
                 ],
-                PULL_TIMEOUT_S,
+                timeout,
             )
             if result.returncode != 0:
                 return ModelLandingStateMirrorResult(

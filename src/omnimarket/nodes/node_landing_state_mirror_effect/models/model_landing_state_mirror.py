@@ -4,7 +4,19 @@
 
 from __future__ import annotations
 
+import subprocess
+from collections.abc import Sequence
+from typing import Protocol
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ProtocolLandingStateRunner(Protocol):
+    """The service the container answers for the handler: run one command with a time bound."""
+
+    def __call__(
+        self, argv: Sequence[str], timeout: int
+    ) -> subprocess.CompletedProcess[str]: ...
 
 
 class ModelLandingStateMirrorRequest(BaseModel):
@@ -20,6 +32,12 @@ class ModelLandingStateMirrorRequest(BaseModel):
     )
     controller_loaded: bool = Field(
         description="A Mac landing controller agent is loaded."
+    )
+    read_timeout_seconds: int = Field(
+        default=60, ge=1, description="Bound of the one remote read."
+    )
+    pull_timeout_seconds: int = Field(
+        default=240, ge=1, description="Bound of one file pull."
     )
 
 
