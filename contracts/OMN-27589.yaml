@@ -5,8 +5,8 @@ ticket_id: "OMN-27589"
 title: "The lab Kubernetes namespace rolls to the newest registry tag on its own, with a check, a rollback and a staleness alarm"
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
-  k3s agent unit and the read-only kubectl in another repository, so this change binds only AC4, the two nodes.
-delivers: ["AC4", "AC5"]
+  k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
