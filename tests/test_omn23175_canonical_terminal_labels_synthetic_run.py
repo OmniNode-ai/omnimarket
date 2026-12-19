@@ -42,7 +42,7 @@ def canonical_completed(provenance: dict[str, str] | None) -> dict[str, Any]:
         "correlation_id": str(uuid4()),
         "tenant_id": PROJECTION_TENANT_SLUG,
         "task_type": "summarization",
-        "model_used": "Qwen3.8-27B",
+        "model_used": "served-model-y",
         "quality_passed": True,
         "operational_outcome": "completed",
         "content_verdict": "usable",

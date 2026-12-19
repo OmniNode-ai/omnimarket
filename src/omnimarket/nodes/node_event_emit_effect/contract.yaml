@@ -86,6 +86,8 @@ runtime_dispatch:
     failure: onex.evt.omnimarket.event-emit-failed.v1
   default_timeout_ms: 10000
   max_timeout_ms: 10000
+  callers:
+    - path: src/omnimarket/events/emit_effect_topic_publisher.py
 
 terminal_event: onex.evt.omnimarket.event-emit-completed.v1
 

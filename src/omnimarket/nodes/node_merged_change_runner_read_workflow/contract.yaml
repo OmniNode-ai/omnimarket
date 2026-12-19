@@ -144,6 +144,9 @@ runner_read:
     nodes_dir: src/omnimarket/nodes
     contract_file: contract.yaml
     tick_topic_mark: runtime-tick
+    # Result topics many scheduled nodes publish on: an event there reads a node as run only when it names that node.
+    shared_result_topics:
+      - onex.evt.omnimarket.schedule-run.v1
     hotload_overlay_id: runtime_contract_hotload
     hotload_file_env: RUNTIME_CONTRACT_HOTLOAD_OVERLAY_PATH
     hotload_lane: dev

@@ -246,6 +246,8 @@ def derived_evidence(
     record: ModelMcrRunRecord | None,
     lines: Sequence[ModelDerivedLine],
     contracts: Mapping[str, Mapping[str, Any]],
+    *,
+    shared_topics: frozenset[str] = frozenset(),
 ) -> dict[str, ModelDerivedRunEvidence]:
     """Each derived line's run evidence: the build fact of its merge and the output events of its contract's topics.
 
@@ -268,6 +270,7 @@ def derived_evidence(
             if unread
             else in_build.get((line.repo, line.number)),
             result_topics=tuple(topics),
+            shared_topics=tuple(t for t in topics if t in shared_topics),
             published=record.published,
             published_unread=record.published_unread,
         )
@@ -336,7 +339,12 @@ def derived_selected_lines(
         if line.source == "derived" and line.kind != "library" and not line.verdict
     ]
     evidence = (
-        derived_evidence(read_record(readable), readable, contracts)
+        derived_evidence(
+            read_record(readable),
+            readable,
+            contracts,
+            shared_topics=frozenset(derived_cfg["shared_result_topics"]),
+        )
         if read_record is not None and readable
         else {}
     )

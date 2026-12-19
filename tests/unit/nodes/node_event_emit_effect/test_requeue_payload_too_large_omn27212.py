@@ -99,7 +99,7 @@ def test_quarantined_oversized_record_is_requeued_when_adapter_limit_grows(
             event_type="tool.executed",
             topic=_BIG,
             quarantined_at=datetime.now(UTC),
-            queued_at=datetime.now(UTC),
+            queued_at=spool.read(big).queued_at,
         ),
     )
     assert spool.quarantined_count() == 1
@@ -133,7 +133,7 @@ def test_oversized_record_stays_quarantined_when_limit_too_small(
             event_type="tool.executed",
             topic=_BIG,
             quarantined_at=datetime.now(UTC),
-            queued_at=datetime.now(UTC),
+            queued_at=spool.read(big).queued_at,
         ),
     )
 

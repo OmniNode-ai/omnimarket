@@ -144,3 +144,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_ready_edge.py -k backlog -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25484-backlog-rotation-shared-topic
+  description: With fifty earlier merges that have no reader, six windows at the same cap visit the three later merges in the second window, because the backlog slice orders by least recently read. A schedule event on a topic that several nodes publish on reads a node as run only when it names that node as its source; an event from another node, or with no source, leaves the line NOT_RUNNING.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_backlog_rotation_and_shared_topic.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

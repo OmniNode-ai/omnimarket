@@ -283,5 +283,7 @@ async def test_k_on_a_local_server_says_it_needs_no_key() -> None:
         await settle(pilot)
         note = " ".join(str(one(the_app, "#note").render()).split())
         # Amended 2026-12-06 (operator: key names lowercase in sentences too).
-        assert note == "Local Model needs no key. Press enter to open its models.", note
+        assert note == "Local Provider needs no key. Press enter to open its models.", (
+            note
+        )
         assert type(the_app.screen).__name__ == "ProvidersScreen"

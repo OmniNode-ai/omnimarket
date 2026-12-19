@@ -65,7 +65,7 @@ def _cloud_doc(**fields: object) -> str:
             "status": "completed",
             "task_type": "summarization",
             "response": _CLOUD_ANSWER,
-            "model": "qwen3-coder",
+            "model": "cloud-model-q",
             "environment": "dev",
             "failure_code": None,
             "failure_reason": None,
@@ -89,7 +89,7 @@ class _Onex:
             return self.cloud
         document = {
             "run_id": "run-local",
-            "result": {"response": _LOCAL_ANSWER, "model_name": "Qwen4-35B-A3B"},
+            "result": {"response": _LOCAL_ANSWER, "model_name": "served-model-x"},
         }
         return ModelDelegateCliRun(
             state=EnumDelegateCliState.EXITED, exit_code=0, stdout=json.dumps(document)
@@ -183,7 +183,7 @@ def test_c9_cloud_off_by_default_runs_on_this_computer_as_before(
     said = _ask()
     assert onex.cloud_calls() == []
     assert len(onex.local_calls()) == 1
-    assert "Answered by onex with Qwen4-35B-A3B." in said
+    assert "Answered by onex with served-model-x." in said
     assert "Cloud" not in said
 
 
@@ -204,7 +204,7 @@ def test_c8_cloud_on_sends_the_prompt_to_the_cloud_and_says_so(
     assert "--json" in call
     assert _task_type(call) in task_types()
     assert _CLOUD_ANSWER in said
-    assert "Answered by onex in the cloud (DEV) with qwen3-coder." in said
+    assert "Answered by onex in the cloud (DEV) with cloud-model-q." in said
     assert _RUN in said
 
 
