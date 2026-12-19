@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Never
@@ -22,6 +23,9 @@ from typing import Never
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.bus_binding.declared_broker_publisher import (
+    DeclaredBrokerPublisher,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.tick_unit_arguments import write_tick_heartbeat
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
@@ -30,6 +34,11 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetentionRequest,
+)
+from omnimarket.nodes.node_host_retention_effect.runtime_host_retention import (
+    NODE,
+    ProtocolAlarmPublisher,
+    failure_topic,
 )
 
 EXIT_REFUSED = 2
@@ -188,7 +197,31 @@ def run_once(
     return code, line
 
 
-def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
+def raise_alarm(
+    host: str, code: int, line: dict[str, object], publisher: ProtocolAlarmPublisher
+) -> bool:
+    """Put a failed tick (any non-zero exit) on the contract's declared failure topic; a refused delivery is said on stderr."""
+    try:
+        delivered = publisher.publish(
+            topic=failure_topic(),
+            event_type="host_retention_failed",
+            payload={"exit_code": code, "host": host, **line},
+            event_id=str(uuid.uuid4()),
+            partition_key=host or None,
+        )
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        sys.stderr.write(f"ALARM-UNDELIVERED {type(exc).__name__}: {exc}\n")
+        return False
+    if not delivered:
+        sys.stderr.write("ALARM-UNDELIVERED the bus refused the failure event\n")
+    return delivered
+
+
+def main(
+    argv: list[str],
+    handler: HandlerHostRetention | None = None,
+    publisher: ProtocolAlarmPublisher | None = None,
+) -> int:
     parser = _parser()
     try:
         args = parser.parse_args(list(argv))
@@ -202,6 +235,9 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
     if not host:
         line: dict[str, object] = {"status": "host_unnamed"}
         write_tick_heartbeat(args.state_dir, code=EXIT_INDETERMINATE, line=line)
+        raise_alarm(
+            "", EXIT_INDETERMINATE, line, publisher or DeclaredBrokerPublisher(NODE)
+        )
         sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
         return EXIT_INDETERMINATE
     classes = tuple(args.classes) if args.classes else _DEFAULT_CLASSES
@@ -227,6 +263,8 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
         line = {"status": "indeterminate", "detail": f"{type(exc).__name__}: {exc}"}
     write_tick_heartbeat(args.state_dir, code=code, line=line)
     sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
+    if code != 0:
+        raise_alarm(host, code, line, publisher or DeclaredBrokerPublisher(NODE))
     return code
 
 
