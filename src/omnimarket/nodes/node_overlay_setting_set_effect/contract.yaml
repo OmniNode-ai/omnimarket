@@ -159,6 +159,13 @@ settable_settings:
     path: umbrella_tickets
     document_model: "omnimarket.models.overlay_documents.model_umbrella_ticket_overlay:ModelUmbrellaTicketOverlay"
     first_document: {}
+  # OMN-24901: the prove-running workflow's deployment overlay (the host names a change's target is matched against). The workflow reads
+  # it from the store; the overlay file only bootstraps. The hosts list has a required key, so a first set needs a record that holds it. A declared setting holds no secret.
+  - overlay_id: node_prove_running_workflow
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
   # OMN-27798: the four root lists the approved-folder write guard admits a Write, Edit or NotebookEdit under (RULING
   # 2026-12-10T14:20:16Z). The guard reads them at hook time through a cache a detached refresher fills from this record and refuses
   # every write outside a temp directory when the record cannot be read. The value is the whole document.
