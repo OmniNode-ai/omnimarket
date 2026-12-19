@@ -47,6 +47,10 @@ from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.inference.secret_store_resolver import resolve_api_key
+from omnimarket.models.repo_health_command import (
+    EnumRepoHealthRefusalReason,
+    ModelRepoHealthRefusal,
+)
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_repo_health_repair_effect.models.model_repair_command import (
     ModelRepoHealthRepairCommand,
@@ -341,7 +345,7 @@ class HandlerRepoHealthRepairEffect:
 
     async def handle(
         self, command: ModelRepoHealthRepairCommand
-    ) -> ModelRepoHealthRepairEmittedEvent:
+    ) -> ModelRepoHealthRepairEmittedEvent | ModelRepoHealthRefusal:
         """Emit (or idempotently reference) a durable Linear repair task.
 
         Args:
@@ -352,6 +356,13 @@ class HandlerRepoHealthRepairEffect:
             ticket ref (or None in dry_run mode).
         """
         cls = command.classification
+        if cls is None:
+            return ModelRepoHealthRefusal(
+                reason=EnumRepoHealthRefusalReason.MISSING_REQUIRED_FIELDS,
+                node="node_repo_health_repair_effect",
+                missing_fields=("classification",),
+                correlation_id=command.correlation_id,
+            )
         content_key = _derive_content_key(cls.failing_command, cls.matched_paths)
 
         logger.info(
