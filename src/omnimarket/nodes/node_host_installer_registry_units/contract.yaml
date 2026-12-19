@@ -2759,6 +2759,21 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
+    # OMN-23258: one declaration, two platforms. a Linux systemd user host installs this unit as a user service and timer from
+    # the fields below, which replace the launchd fields of the same name; the module, environment and state are shared.
+    systemd:
+      label: onex-work-ledger-parity-receipt
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 3600
+        run_timeout_s: 1020
+        run_at_load: true
+        description: every 3600 s and at load
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_work_ledger_parity_receipt_effect.runtime_parity_receipt
     entry_file: src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/runtime_parity_receipt.py
     project_path_override:
