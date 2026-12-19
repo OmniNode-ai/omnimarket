@@ -24,7 +24,7 @@ from omnimarket.handlers.lab_dev_build_decision import (
 )
 from omnimarket.handlers.lab_dev_build_reads import (
     Fetch,
-    HttpRegistryTags,
+    HttpImageTagSource,
     ProtocolRegistryReader,
     fetch_dev_head,
     make_fetch,
@@ -41,7 +41,7 @@ EXIT_HOLD = 3
 
 
 def _registry(url: str, fetch: Fetch) -> ProtocolRegistryReader:
-    return HttpRegistryTags(url, fetch)
+    return HttpImageTagSource(url, fetch)
 
 
 _OPEN_READ = argparse.FileType("r", encoding="utf-8")
