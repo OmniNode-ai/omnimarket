@@ -41,6 +41,8 @@ def test_contract_declares_topics_handler_and_entry_point() -> None:
     assert issubclass(node_package.NodeOperatorAskRegisterEffect, handler_type)
     assert binding["topic"] in contract["event_bus"]["subscribe_topics"]
     assert contract["terminal_event"] in contract["event_bus"]["publish_topics"]
+    # The written-ask output state the contract declares (state-coverage gate).
+    assert contract["terminal_event"] == "onex.evt.omnimarket.operator-ask-written.v1"
     names = {e.name for e in entry_points(group="onex.nodes")}
     assert "node_operator_ask_register_effect" in names
 

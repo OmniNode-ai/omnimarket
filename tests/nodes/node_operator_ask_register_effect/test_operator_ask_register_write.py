@@ -224,7 +224,7 @@ def test_operator_ask_owner_cell_never_says_no_live_owner() -> None:
         assert "no live owner" not in r.owner_cell
 
 
-class FailingAppender:
+class FailingAppender(FakeAppender):
     async def append(
         self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float
     ) -> ModelWorkLedgerAppendReceipt | None:
@@ -232,7 +232,7 @@ class FailingAppender:
 
 
 def test_operator_ask_failed_append_reports_error_not_silence() -> None:
-    result = _run(FailingAppender(), [_row("A1")])  # type: ignore[arg-type]
+    result = _run(FailingAppender(), [_row("A1")])
     assert result.rows[0].appended is False
     assert result.status == "error"
     assert "bus down" in result.message
