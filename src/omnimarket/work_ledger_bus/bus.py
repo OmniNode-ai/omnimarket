@@ -33,7 +33,6 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
     event_type_for,
 )
-from omnimarket.handlers.work_ledger_append_thread import run_on_append_thread
 from omnimarket.handlers.work_ledger_consume.writer_topics import (
     subscriber,
     take_together,
@@ -57,7 +56,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.handlers import terminal_re
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_support import (
     WRITE_PATH_FAILURES,
     error_receipt,
-    handle_waiting_out_retry,
+    handle_on_append_thread,
     log_terminal_refused,
 )
 from omnimarket.nodes.node_work_ledger_bus_mirror import (
@@ -574,8 +573,7 @@ class WorkLedgerAppendHost:
         writer_principal: str | None,
     ) -> None:
         try:
-            receipt = await run_on_append_thread(
-                handle_waiting_out_retry,
+            receipt = await handle_on_append_thread(
                 self._handler.handle,
                 request,
                 writer_principal,
