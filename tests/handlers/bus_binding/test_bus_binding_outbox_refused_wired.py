@@ -220,11 +220,17 @@ def test_the_lane_rows_come_from_the_named_reader_and_window_only(
     ports = local_guard_ports(tmp_path, env={}, ledger_reader=reader)
     assert ports is not None
     assert list(ports.lane_rows(WRITER)) == [CLAIM, FRICTION, TERMINAL]
+    assert list(ports.lane_rows(WRITER)) == [CLAIM, FRICTION, TERMINAL]
     assert list(ports.lane_rows("other")) == [
         "2026-11-02T15:00:00Z | STATUS | lane=other | x"
     ]
-    # One read answers every lane asked about.
-    assert reader.calls == [(LANE_ROWS_READER, LANE_ROWS_WINDOW_HOURS, ())]
+    # Each lane's rows are one read narrowed to that lane, read once (OMN-27896): the week of every lane's rows
+    # was about 150 pages of 1000 rows in the query node's window lane, for the rows of one or two lanes.
+    assert reader.calls == [
+        (LANE_ROWS_READER, LANE_ROWS_WINDOW_HOURS, ()),
+        (LANE_ROWS_READER, LANE_ROWS_WINDOW_HOURS, ()),
+    ]
+    assert reader.lanes_asked == [(WRITER,), ("other",)]
     assert LANE_ROWS_READER == "bus-binding-guard-lane-rows"
     assert LANE_ROWS_WINDOW_HOURS == 168
 
