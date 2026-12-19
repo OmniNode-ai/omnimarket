@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Scheduled Hosted Minutes Watch Effect (OMN-27659)
+#
+# Once a day one run reads the organization's billing usage, counts the private repositories' GitHub-hosted Actions
+# minutes against 50,000 and alerts at 80 percent. The five settings below are declared with defaults here and read
+# through the settings store (overlay id node_hosted_minutes_watch_scheduled_effect), so the node has no overlay file.
+name: node_hosted_minutes_watch_scheduled_effect
+contract_name: node_hosted_minutes_watch_scheduled_effect
+node_name: node_hosted_minutes_watch_scheduled_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Runs the private-repository hosted minutes watch on a schedule with the cloud owner's limit (50,000 minutes) and
+  alert fraction (0.8), reading job_id, run_interval_seconds, grace_seconds, org and state_dir from the settings
+  store with the defaults of this contract, and prints one run line per run.
+
+handler:
+  module: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.handlers.handler_hosted_minutes_watch_scheduled
+  class: HandlerHostedMinutesWatchScheduled
+  input_model: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_request.ModelHostedMinutesScheduledRequest
+
+# Not a runtime-dispatched handler: the handler takes its boundaries as constructor parameters, so the node runs
+# through its own module entry and the schedule below, not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [billing-read, ledger-append, alert, file-write]
+  timeout_ms: 300000
+
+input_model:
+  name: ModelHostedMinutesScheduledRequest
+  module: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_request
+  description: One scheduled run; the UTC day is yesterday when absent.
+output_model:
+  name: ModelHostedMinutesScheduledResult
+  module: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_result
+  description: The run line of the job and whether it alerted.
+
+runtime_dispatch:
+  external_trigger: true
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+# The settings the node reads: the settings store's document replaces these defaults key by key.
+settings:
+  module: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.settings
+  model: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_settings.ModelHostedMinutesScheduledSettings
+  store_overlay_id: node_hosted_minutes_watch_scheduled_effect
+  defaults:
+    job_id: hosted-minutes-watch
+    run_interval_seconds: 86400
+    grace_seconds: 3600
+    org: OmniNode-ai
+    state_dir: ~/.local/state/omni/hosted-minutes-watch
+
+# Daily at 06:00 UTC, after the complete previous UTC day is in the billing read.
+schedule:
+  unit_name: onex-hosted-minutes-watch
+  state_directory: .onex_state/hosted-minutes-watch
+  timeout_seconds: 300
+  cadence:
+    on_calendar: "*-*-* 06:00:00"
+    time_zone: UTC
+    randomized_delay: 0s
+    persistent: true
+    description: the hosted minutes watch of the cloud owner, once per UTC day
+
+metadata:
+  ticket: OMN-27659
+  transport_type: inmemory
