@@ -83,3 +83,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_host_tick.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27589-roll-converges"
+    description: >-
+      A Deployment scaled to zero takes no part in the decision, and a roll that leaves a workload on the old tag (one the
+      overlay does not carry) is a failed run that is held across processes and not applied again until the newest tag or the
+      running tags change. At the merge base the roll node re-applied the whole overlay every tick, restarting the sign-in
+      server and the API each time, while a parked Deployment on an old tag held the namespace behind. The new tests fail
+      at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k 'scaled_to_zero or hold or outside_the_overlay or converged_roll or running_deployment'"
+        cwd: "."

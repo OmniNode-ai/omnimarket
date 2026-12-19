@@ -19,10 +19,8 @@ beside it: ``stale`` (exit 0) while that age is under the limit, ``failed`` (exi
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
-import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -31,10 +29,12 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
+from omnimarket.nodes.node_linear_snapshot_effect import (
+    snapshot_publication as publication,
+)
 from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
+    ModelLinearPage,
     ModelLinearSnapshot,
     ModelLinearSnapshotRequest,
     ModelLinearSnapshotResult,
@@ -43,11 +43,10 @@ from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot i
     ModelSnapshotAttachment,
     ModelSnapshotIssue,
 )
+from omnimarket.nodes.node_linear_snapshot_effect.snapshot_publication import STATE_FILE
 
 KEY_ENV = "LINEAR_API_KEY"
 HTTP_TIMEOUT_S = 60.0
-STATE_FILE = "linear-snapshot-state.json"
-SNAPSHOT_FILE = re.compile(r"^linear-(\d{4}-\d{2}-\d{2})\.json$")
 CLOSED_STATE_TYPES = frozenset({"completed", "canceled"})
 #: The wait after a 429 that names no Retry-After: 30 s, doubling per refusal of one call, capped at 5 minutes.
 BACKOFF_BASE_S = 30.0
@@ -269,9 +268,8 @@ def _parts(
     return attachments, children
 
 
-def _issue(node: dict[str, Any], viewer: str) -> ModelSnapshotIssue:
+def _issue(node: dict[str, Any]) -> ModelSnapshotIssue:
     state = node.get("state") or {}
-    assignee = node.get("assignee") or {}
     labels = ((node.get("labels") or {}).get("nodes")) or []
     priority = node.get("priorityLabel") if node.get("priority") else None
     attachments, children = _parts(node)
@@ -280,7 +278,7 @@ def _issue(node: dict[str, Any], viewer: str) -> ModelSnapshotIssue:
         title=node.get("title") or "",
         status=state.get("name") or "",
         status_type=state.get("type") or "",
-        assignee=assignee.get("id") or viewer,
+        assignee=node["assignee"]["id"],
         labels=tuple(str(label["name"]) for label in labels if label.get("name")),
         project=(node.get("project") or {}).get("name") or "",
         project_id=(node.get("project") or {}).get("id") or "",
@@ -342,6 +340,35 @@ def reachable_ancestors(
     return tuple(sorted(kept.values(), key=lambda a: a.id))
 
 
+def _complete_page(
+    data: dict[str, Any],
+    previous: str,
+    seen: set[str],
+    number: int,
+    ids: set[str],
+    prior: dict[str, str] | None = None,
+) -> tuple[str, list[dict[str, Any]], str | None]:
+    """Only an explicit list and definitive pagination answer can prove an empty result."""
+    try:
+        page = ModelLinearPage.model_validate(data, strict=True)
+        page.check_rows(ids, prior, CLOSED_STATE_TYPES)
+        viewer = page.viewer.id
+        if previous and viewer != previous:
+            raise ValueError("viewer changed during pagination")
+        info = page.issues.page_info
+        cursor = info.end_cursor if info.has_next_page else None
+        if info.has_next_page:
+            if not cursor or not cursor.strip() or cursor in seen:
+                raise ValueError("missing or repeated page cursor")
+            seen.add(cursor)
+    except ValueError as exc:
+        raise SnapshotPageError(
+            number,
+            SnapshotReadError("incomplete page or inconsistent subject or cursor"),
+        ) from exc
+    return viewer, page.issues.nodes, cursor
+
+
 def read_snapshot_pages(
     post: Post,
     page_size: int,
@@ -357,6 +384,8 @@ def read_snapshot_pages(
     query = build_query(ancestor_depth)
     pages = 0
     complete = False
+    seen: set[str] = set()
+    ids: set[str] = set()
     while pages < max_pages:
         try:
             data = post(query, {"first": page_size, "after": cursor})
@@ -365,18 +394,13 @@ def read_snapshot_pages(
         except Exception as exc:  # the transport's own types (httpx)
             raise SnapshotPageError(pages + 1, exc) from exc
         pages += 1
-        viewer = str((data.get("viewer") or {}).get("id") or "")
-        if not viewer:
-            raise SnapshotReadError("Linear named no signed-in user")
-        page = data.get("issues") or {}
-        for n in page.get("nodes") or []:
-            issues.append(_issue(n, viewer))
+        viewer, rows, cursor = _complete_page(data, viewer, seen, pages, ids)
+        for n in rows:
+            issues.append(_issue(n))
             known.update({a.id: a for a in _ancestor_rows(n)})
-        info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
+        if cursor is None:
             complete = True
             break
-        cursor = info.get("endCursor")
     snapshot = ModelLinearSnapshot(
         operator=viewer,
         issues=tuple(issues),
@@ -441,23 +465,23 @@ def read_changes(
     page_size: int,
     max_pages: int,
     ancestor_depth: int = DEFAULT_ANCESTOR_DEPTH,
+    *,
+    base: ModelLinearSnapshot | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """The signed-in user's id and every team issue updated after ``since``, all pages."""
     viewer = ""
     nodes: list[dict[str, Any]] = []
     cursor: str | None = None
     query = build_changes_query(ancestor_depth)
-    for _ in range(max_pages):
+    prior = {i.id: i.updated_at for i in base.issues} if base else {}
+    seen: set[str] = set()
+    ids: set[str] = set()
+    for number in range(1, max_pages + 1):
         data = post(query, {"first": page_size, "after": cursor, "since": since})
-        viewer = str((data.get("viewer") or {}).get("id") or "")
-        if not viewer:
-            raise SnapshotReadError("Linear named no signed-in user")
-        page = data.get("issues") or {}
-        nodes.extend(page.get("nodes") or [])
-        info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
+        viewer, rows, cursor = _complete_page(data, viewer, seen, number, ids, prior)
+        nodes.extend(rows)
+        if cursor is None:
             return viewer, nodes
-        cursor = info.get("endCursor")
     raise SnapshotPageLimitError(
         f"the changes read still had a next page after {max_pages} pages of {page_size}"
     )
@@ -493,7 +517,7 @@ def merge_changes(
         ident = node.get("identifier") or ""
         known.update({a.id: a for a in _ancestor_rows(node)})
         if _still_open_and_mine(node, viewer):
-            by_id[ident] = _issue(node, viewer)
+            by_id[ident] = _issue(node)
             known.pop(ident, None)
         else:
             by_id.pop(ident, None)
@@ -526,52 +550,14 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def _iso(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _parse_iso(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
-
-
-def _load_state(out_dir: Path) -> ModelLinearSnapshotState | None:
-    try:
-        return ModelLinearSnapshotState.model_validate_json(
-            (out_dir / STATE_FILE).read_text(encoding="utf-8")
-        )
-    except (OSError, ValidationError):
-        return None
-
-
-def _has_ancestors(path: Path) -> bool:
-    """Whether the snapshot file carries the `ancestors` key (a file written before the key existed does not)."""
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(doc, dict) and "ancestors" in doc
-
-
-def _load_base(out_dir: Path, date: str) -> tuple[Path, ModelLinearSnapshot] | None:
-    """The newest snapshot file dated ``date`` or earlier, when it reads back as the typed model."""
-    try:
-        names = sorted(
-            (m.group(1), m.group(0))
-            for m in (SNAPSHOT_FILE.match(n.name) for n in out_dir.iterdir())
-            if m
-        )
-    except OSError:
-        return None
-    dated = [name for day, name in names if day <= date]
-    if not dated:
-        return None
-    path = out_dir / dated[-1]
-    try:
-        return path, ModelLinearSnapshot.model_validate_json(
-            path.read_text(encoding="utf-8")
-        )
-    except (OSError, ValidationError):
-        return None
+def _failed(path: Path, reason: str) -> ModelLinearSnapshotResult:
+    return ModelLinearSnapshotResult(
+        status="failed",
+        path=str(path),
+        issue_count=0,
+        with_description=0,
+        reason=reason,
+    )
 
 
 class HandlerLinearSnapshot:
@@ -587,138 +573,146 @@ class HandlerLinearSnapshot:
         self._sleep = sleep
         self._now = now
 
-    def _record(
+    def _fetch(
         self,
-        out_dir: Path,
-        state: ModelLinearSnapshotState | None,
+        request: ModelLinearSnapshotRequest,
         started: datetime,
-        unrecorded: datetime,
-        status: str,
-        reason: str,
-        *,
-        good_at: datetime | None = None,
-        full_at: datetime | None = None,
-    ) -> int:
-        """Write the sidecar; returns the snapshot's age in seconds. A sidecar that cannot be written is not the read's failure."""
-        good = good_at or (_parse_iso(state.last_good_read_at) if state else unrecorded)
-        full = full_at or (_parse_iso(state.last_full_read_at) if state else unrecorded)
-        age = max(0, int((started - good).total_seconds()))
-        sidecar = ModelLinearSnapshotState.model_validate(
-            {
-                "last_good_read_at": _iso(good),
-                "last_full_read_at": _iso(full),
-                "last_attempt_at": _iso(started),
-                "last_attempt_status": status,
-                "last_attempt_reason": reason,
-                "age_s": age,
-            }
-        )
-        with contextlib.suppress(OSError):
-            _write_atomic(
-                out_dir / STATE_FILE,
-                json.dumps(sidecar.model_dump(mode="json", by_alias=True), indent=1)
-                + "\n",
+        state: ModelLinearSnapshotState | None,
+        base: tuple[Path, ModelLinearSnapshot] | None,
+        complete_base: bool,
+    ) -> tuple[ModelLinearSnapshot, int, str, str]:
+        post = with_backoff(self._post, request.backoff_budget_s, self._sleep)
+        if (
+            state is not None
+            and base is not None
+            and publication.incremental(
+                complete=complete_base,
+                previous=state.last_attempt_status,
+                full=publication.parse_iso(state.last_full_read_at),
+                good=publication.parse_iso(state.last_good_read_at),
+                attempt=publication.parse_iso(state.last_attempt_at),
+                started=started,
+                interval=request.full_read_every_s,
             )
-        return age
+        ):
+            since = publication.parse_iso(state.last_good_read_at) - timedelta(
+                seconds=request.overlap_s
+            )
+            try:
+                viewer, nodes = read_changes(
+                    post,
+                    publication.iso(since),
+                    request.page_size,
+                    request.max_pages,
+                    request.ancestor_depth,
+                    base=base[1],
+                )
+            except SnapshotPageLimitError:
+                pass  # Too much changed. Fall through to a full read.
+            else:
+                if viewer == base[1].operator:
+                    return merge_changes(base[1], viewer, nodes), 0, "incremental", ""
+        snapshot, pages_read, complete = read_snapshot_pages(
+            post, request.page_size, request.max_pages, request.ancestor_depth
+        )
+        partial_reason = ""
+        if not complete:
+            limit = f"the read still had a next page after {request.max_pages} pages of {request.page_size}"
+            if base is not None:
+                raise SnapshotPageError(pages_read + 1, SnapshotPageLimitError(limit))
+            partial_reason = f"{limit}; the {len(snapshot.issues)} issues read are written as a partial snapshot"
+        return snapshot, pages_read, "full", partial_reason
 
     def handle(self, request: ModelLinearSnapshotRequest) -> ModelLinearSnapshotResult:
         started = self._now()
         date = request.date or started.strftime("%Y-%m-%d")
-        out_dir = Path(request.out_dir)
-        path = out_dir / f"linear-{date}.json"
-        state = _load_state(out_dir)
-        base = _load_base(out_dir, date)
-        # With no sidecar the last good read is unrecorded: a snapshot file's own mtime is the best age there is.
-        unrecorded = (
-            datetime.fromtimestamp(base[0].stat().st_mtime, UTC)
-            if base is not None
-            else started
-        )
-        post = with_backoff(self._post, request.backoff_budget_s, self._sleep)
-        mode = "full"
-        pages_read = 0
-        partial_reason = ""
+        path = Path(request.out_dir) / f"linear-{date}.json"
         try:
-            snapshot: ModelLinearSnapshot | None = None
-            # A base file from before the `ancestors` key, or before attachments and children, lacks a part: it is read in full, once.
-            if (
+            return self._attempt(request, started, date, path)
+        except (OSError, ValueError):
+            return _failed(path, "snapshot storage unavailable")
+
+    def _attempt(
+        self,
+        request: ModelLinearSnapshotRequest,
+        started: datetime,
+        date: str,
+        path: Path,
+    ) -> ModelLinearSnapshotResult:
+        out_dir = path.parent
+        with publication.lock(out_dir):
+            token = publication.generation(out_dir)
+            state = publication.load_state(out_dir)
+            base = publication.confirmed_base(out_dir, date, state)
+            unrecorded = (
+                datetime.fromtimestamp(base[0].stat().st_mtime, UTC)
+                if base is not None
+                else started
+            )
+            complete = (
                 base is not None
-                and state is not None
-                and _has_ancestors(base[0])
+                and publication.has_ancestors(base[0])
                 and not _lacks_parts(base[1])
+            )
+        # Fetch outside the lock. Both a success and a failure can lose the race.
+        failure: Exception | None = None
+        try:
+            snapshot, pages_read, mode, partial_reason = self._fetch(
+                request, started, state, base, complete
+            )
+        except Exception as exc:
+            failure = exc
+
+        with publication.lock(out_dir):
+            if token != publication.generation(out_dir) or (
+                state is not None
+                and started < publication.parse_iso(state.last_attempt_at)
             ):
-                full_age = (
-                    started - _parse_iso(state.last_full_read_at)
-                ).total_seconds()
-                if 0 <= full_age < request.full_read_every_s:
-                    since = _parse_iso(state.last_good_read_at) - timedelta(
-                        seconds=request.overlap_s
-                    )
-                    try:
-                        viewer, nodes = read_changes(
-                            post,
-                            _iso(since),
-                            request.page_size,
-                            request.max_pages,
-                            request.ancestor_depth,
-                        )
-                    except SnapshotPageLimitError:
-                        viewer, nodes = "", []  # too much changed: read in full
-                    if viewer and viewer == base[1].operator:
-                        snapshot = merge_changes(base[1], viewer, nodes)
-                        mode = "incremental"
-            if snapshot is None:
-                snapshot, pages_read, complete = read_snapshot_pages(
-                    post,
-                    request.page_size,
-                    request.max_pages,
-                    request.ancestor_depth,
+                return _failed(path, "superseded snapshot attempt")
+            if isinstance(failure, (SnapshotRateLimitedError, SnapshotPageError)):
+                return self._keep_last_good(
+                    request, path, base, state, started, unrecorded, failure
                 )
-                if not complete and base is not None:
-                    # A partial page set never replaces an earlier file: keep it and name the page not read.
-                    raise SnapshotPageError(
-                        pages_read + 1,
-                        SnapshotPageLimitError(
-                            f"the read still had a next page after {request.max_pages} pages of {request.page_size}"
-                        ),
-                    )
-                if not complete:
-                    partial_reason = (
-                        f"the read still had a next page after {request.max_pages} "
-                        f"pages of {request.page_size}; the {len(snapshot.issues)} issues "
-                        "read are written as a partial snapshot"
-                    )
-            _write_atomic(path, render(snapshot))
-        except (SnapshotRateLimitedError, SnapshotPageError) as refused:
-            return self._keep_last_good(
-                request, path, base, state, started, unrecorded, refused
-            )
-        except (
-            Exception
-        ) as exc:  # the transport's own types (httpx), the model's, the disk's
-            reason = " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
-            self._record(out_dir, state, started, unrecorded, "failed", reason)
-            return ModelLinearSnapshotResult(
-                status="failed",
-                path=str(path),
-                issue_count=0,
-                with_description=0,
-                reason=reason,
-            )
-        if partial_reason:
-            # A partial list is never the base of an incremental read: its full-read stamp is set back to the epoch.
-            self._record(
+            if failure is not None:
+                reason = " ".join(f"{type(failure).__name__}: {failure}".split())[:300]
+                publication.record(
+                    _write_atomic, out_dir, state, started, unrecorded, "failed", reason
+                )
+                return _failed(path, reason)
+            # A missing or untrusted base forbids incremental reads. It does not
+            # mean no payload exists. Only the first publication may be partial.
+            if partial_reason and any(
+                name <= path.name and publication.SNAPSHOT_FILE.fullmatch(name)
+                for name in token
+            ):
+                reason = "partial refresh cannot replace an unverified snapshot"
+                _write_atomic(
+                    out_dir / STATE_FILE,
+                    publication.failure_marker(state, started, reason),
+                )
+                return _failed(path, reason)
+            rendered = render(snapshot)
+            pending = publication.failure_marker(state, started, "publication pending")
+            _write_atomic(out_dir / STATE_FILE, pending)
+            _write_atomic(path, rendered)
+            if path.read_bytes() != rendered.encode():
+                return _failed(path, "snapshot payload confirmation failed")
+            status = "partial" if partial_reason else "written"
+            full_at = started if mode == "full" else None
+            publication.record(
+                _write_atomic,
                 out_dir,
                 state,
                 started,
                 unrecorded,
-                "partial",
+                status,
                 partial_reason,
                 good_at=started,
-                full_at=datetime.fromtimestamp(0, UTC),
+                full_at=datetime.fromtimestamp(0, UTC) if partial_reason else full_at,
+                payload=rendered.encode(),
             )
             return ModelLinearSnapshotResult(
-                status="partial",
+                status="partial" if partial_reason else "written",
                 path=str(path),
                 issue_count=len(snapshot.issues),
                 with_description=sum(bool(i.description) for i in snapshot.issues),
@@ -727,25 +721,6 @@ class HandlerLinearSnapshot:
                 age_s=0,
                 pages_read=pages_read,
             )
-        self._record(
-            out_dir,
-            state,
-            started,
-            unrecorded,
-            "written",
-            "",
-            good_at=started,
-            full_at=started if mode == "full" else None,
-        )
-        return ModelLinearSnapshotResult(
-            status="written",
-            path=str(path),
-            issue_count=len(snapshot.issues),
-            with_description=sum(bool(i.description) for i in snapshot.issues),
-            mode=mode,
-            age_s=0,
-            pages_read=pages_read,
-        )
 
     def _keep_last_good(
         self,
@@ -761,7 +736,9 @@ class HandlerLinearSnapshot:
         out_dir = Path(request.out_dir)
         reason = " ".join(f"{type(refused).__name__}: {refused}".split())[:300]
         if base is None:
-            self._record(out_dir, state, started, unrecorded, "failed", reason)
+            publication.record(
+                _write_atomic, out_dir, state, started, unrecorded, "failed", reason
+            )
             return ModelLinearSnapshotResult(
                 status="failed",
                 path=str(path),
@@ -769,7 +746,7 @@ class HandlerLinearSnapshot:
                 with_description=0,
                 reason=f"{reason}; no earlier snapshot to keep"[:300],
             )
-        good = _parse_iso(state.last_good_read_at) if state else unrecorded
+        good = publication.parse_iso(state.last_good_read_at) if state else unrecorded
         age = max(0, int((started - good).total_seconds()))
         limit = (
             request.max_stale_page_s
@@ -777,8 +754,15 @@ class HandlerLinearSnapshot:
             else request.max_stale_s
         )
         if age > limit:
-            self._record(
-                out_dir, state, started, unrecorded, "failed", reason, good_at=good
+            publication.record(
+                _write_atomic,
+                out_dir,
+                state,
+                started,
+                unrecorded,
+                "failed",
+                reason,
+                good_at=good,
             )
             return ModelLinearSnapshotResult(
                 status="failed",
@@ -792,7 +776,17 @@ class HandlerLinearSnapshot:
             )
         if not path.exists():
             _write_atomic(path, render(base[1]))
-        self._record(out_dir, state, started, unrecorded, "stale", reason, good_at=good)
+        publication.record(
+            _write_atomic,
+            out_dir,
+            state,
+            started,
+            unrecorded,
+            "stale",
+            reason,
+            good_at=good,
+            payload=path.read_bytes(),
+        )
         return ModelLinearSnapshotResult(
             status="stale",
             path=str(path),

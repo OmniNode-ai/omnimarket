@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.356"
+version = "0.4.357"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -548,6 +548,7 @@ node_commitment_check_runner_effect = "omnimarket.nodes.node_commitment_check_ru
 node_commitment_check_scheduled_effect = "omnimarket.nodes.node_commitment_check_scheduled_effect"
 node_commitment_ledger_compute = "omnimarket.nodes.node_commitment_ledger_compute"
 node_commitment_writer_effect = "omnimarket.nodes.node_commitment_writer_effect"
+node_compact_live_state_effect = "omnimarket.nodes.node_compact_live_state_effect"
 node_compact_package_read_effect = "omnimarket.nodes.node_compact_package_read_effect"
 node_compaction_action_score_compute = "omnimarket.nodes.node_compaction_action_score_compute"
 node_compaction_arm_assignment_compute = "omnimarket.nodes.node_compaction_arm_assignment_compute"
@@ -1355,6 +1356,7 @@ node_prod_promotion_grant_resolver_effect = "omnimarket.nodes.node_prod_promotio
 node_prod_runtime_argocd_sync_effect = "omnimarket.nodes.node_prod_runtime_argocd_sync_effect"
 node_product_floor_verdict_compute = "omnimarket.nodes.node_product_floor_verdict_compute"
 node_projection_agent_actions = "omnimarket.nodes.node_projection_agent_actions"
+node_projection_agent_message = "omnimarket.nodes.node_projection_agent_message"
 node_projection_alert_channel_liveness = "omnimarket.nodes.node_projection_alert_channel_liveness"
 node_projection_automation_liveness = "omnimarket.nodes.node_projection_automation_liveness"
 node_projection_baselines = "omnimarket.nodes.node_projection_baselines"
