@@ -23,7 +23,9 @@ M4_REPOSITORIES = frozenset(
 # Executables the verifier host (the hosted runner) provides for a command
 # check. The PR writer has no docker, and a container smoke runs only where the
 # check is verified, so authoring judges these names as commands (OMN-20910).
-VERIFIER_HOST_TOOLS = frozenset({"docker"})
+# ``onex`` is a shell alias on the operator Mac and on no lab host's PATH, while
+# the verifier resolves it itself (OMN-27806).
+VERIFIER_HOST_TOOLS = frozenset({"onex", "docker"})
 
 
 def cited_tickets(text: str) -> tuple[str, ...]:

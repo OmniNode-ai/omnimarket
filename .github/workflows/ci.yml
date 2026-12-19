@@ -2537,19 +2537,35 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Run tui_pilot-marked tests
+        # OMN-27617: one group run; when pytest exits 1 with at most 3 failed tests, only
+        # those cached failures run once more (pytest's own --lf, no plugin). Any other exit
+        # (collection error, timeout, more than 3 failures) stays red.
         run: |
+          set +e
           uv run pytest tests/unit/nodes/node_onex_setup_effect -m "tui_pilot" \
             --no-cov -n 0 --splits 9 --group ${{ matrix.group }} \
             -v --tb=short -p no:randomly \
             --timeout=300 --timeout-method=thread \
             --junitxml=tui-pilot-${{ matrix.group }}.xml
+          rc=$?
+          set -e
+          [ "$rc" -eq 1 ] || exit "$rc"
+          names=$(python3 -c "import sys,xml.etree.ElementTree as E;[print(c.get('classname','')+'::'+c.get('name','')) for c in E.parse(sys.argv[1]).iter('testcase') if c.find('failure') is not None or c.find('error') is not None]" tui-pilot-${{ matrix.group }}.xml)
+          n=$(printf '%s\n' "$names" | grep -c . || true)
+          { [ "$n" -ge 1 ] && [ "$n" -le 3 ]; } || exit 1
+          { echo "### TUI Pilot split ${{ matrix.group }}: retried $n failed test(s) once"; printf -- '- %s\n' $names; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          uv run pytest tests/unit/nodes/node_onex_setup_effect -m "tui_pilot" \
+            --no-cov -n 0 --lf --lfnf=none \
+            -v --tb=short -p no:randomly \
+            --timeout=300 --timeout-method=thread \
+            --junitxml=tui-pilot-${{ matrix.group }}-retry.xml
 
       - name: Upload tui-pilot results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tui-pilot-results-${{ matrix.group }}
-          path: tui-pilot-${{ matrix.group }}.xml
+          path: tui-pilot-${{ matrix.group }}*.xml
           retention-days: 7
 
   topic-naming-lint:

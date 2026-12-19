@@ -40,6 +40,13 @@ tools:
     probe: [crush, --version]
     repair: {kind: install}
     owner_fix: the host owner declares a crush installer argv for the host in the toolchain overlay, or installs crush
+  kubectl:
+    # A client that runs, not a link to a vanished app: Docker Desktop left /usr/local/bin/kubectl on the operator Mac pointing into a
+    # removed Caskroom path, so the hosted replay of pr-handoff (PATH /usr/local/bin:/usr/bin:/bin) refused kubernetes manifest changes for a
+    # tool that was not there (OMN-19998). The Mac installs it through its overlay's installer argv (Homebrew kubernetes-cli).
+    probe: [kubectl, version, --client]
+    repair: {kind: install}
+    owner_fix: the host owner declares a kubectl installer argv for the host in the toolchain overlay (Homebrew kubernetes-cli on a Mac), or installs kubectl
   pyright:
     probe: [uvx, pyright, --version]
     repair: {kind: clear-empty-tree, path: .cache/pyright-python/nodeenv}
@@ -52,5 +59,5 @@ hosts:
   h053: [onex, node, pnpm, make, jq, python, pyright]
   h101: [onex, node, pnpm, make, jq, python, crush, pyright]
   h105: [onex, node, pnpm, make, jq, python, pyright]
-  h200: [onex, node, pnpm, make, jq, python, pyright]
+  h200: [onex, node, pnpm, make, jq, python, kubectl, pyright]
   h201: [onex, node, pnpm, make, jq, python, crush, pyright]

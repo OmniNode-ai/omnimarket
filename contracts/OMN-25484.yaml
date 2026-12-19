@@ -19,11 +19,13 @@ requirements:
     statement: 'AC4: runner rows for every line whose step names the kind of reading are generated in one pull request to the repository that holds the runner overlay, with a test that fails when a generated row is removed -- falsifier: uv run pytest on the new overlay test at the pushed head and again with one generated row deleted'
   - id: AC5
     statement: 'AC5: the report states how many lines are read mechanically and the seconds per full read -- falsifier: rerun one full read on h201 and fail if the measured seconds differ from the report by more than the stated margin'
+  - id: AC6
+    statement: "AC6: the ready-edge sampler reads the dev runtime's boot time, readiness and build time from the Kubernetes dev deployment, and three consecutive unread samples raise the lab alarm naming the error type -- falsifier: uv run pytest tests/nodes/node_merged_change_runner_read_workflow/test_ready_edge.py -q -k 'kubernetes_sample or unread_streak_alarm', failing at the merge base"
 evidence_requirements:
 - kind: tests
   description: The runner read workflow's tests pass at the pushed head.
   command: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly
-delivers: [AC2]
+delivers: [AC2, AC6]
 emergency_bypass:
   enabled: false
   justification: ''
@@ -153,4 +155,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_backlog_rotation_and_shared_topic.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25484-kubernetes-sample
+  description: The ready-edge sampler reads boot, readiness and build time from one read-only kubectl pods read of the dev deployment, and the third consecutive unread sample delivers the lab alarm naming the error type, a good sample resetting the count. The tests fail at the merge base.
+  source: manual
+  binds_ac: [AC6]
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_ready_edge.py -k 'kubernetes_sample or unread_streak_alarm' -q --no-cov -n 0 -p no:randomly
     cwd: .
