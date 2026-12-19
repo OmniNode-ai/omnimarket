@@ -13,8 +13,8 @@ DRAINER_LABEL = "ai.omninode.hook-emit-drainer"
 class ModelDrainerWatchOptions(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    # The name the alarm row gives this host.
-    host: str
+    # The name the alarm row gives this host; the options loader sets this host's own id (OMN-27826).
+    host: str = ""
     # The drainer's state root: its status file and its journal live here.
     state_dir: Path
     # The installer that renders the job, builds its interpreter and loads it.

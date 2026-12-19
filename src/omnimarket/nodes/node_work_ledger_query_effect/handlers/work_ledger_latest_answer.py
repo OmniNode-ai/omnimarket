@@ -15,14 +15,15 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-import yaml
-
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerLatestSubject,
     ModelWorkLedgerLatestCursor,
     ModelWorkLedgerLatestEntry,
     ModelWorkLedgerLatestQuery,
     ModelWorkLedgerQueryRequest,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     WorkLedgerReadError,
@@ -33,8 +34,7 @@ _QUERY = "latest-state"
 
 def load_latest_default_page_size(contract_path: Path) -> int:
     """The contract's ``work_ledger_query.latest_default_page_size``; a missing or invalid value raises."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     value = (contract.get("work_ledger_query") or {}).get("latest_default_page_size")
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ValueError(

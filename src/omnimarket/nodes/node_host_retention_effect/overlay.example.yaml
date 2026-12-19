@@ -50,6 +50,26 @@ hosts:
             root: ~/.local/state/omni/remote-lanes
             glob: "{lane}/rlane-*.json"
             dead_after_days: 30
+      # The ended lanes' run folders (a repository copy and a virtual environment each): a folder goes within the hour of its lane's TERMINAL
+      # (a lane holding a CLAIM is never removed); the context folder beside it keeps its logs for 7 days.
+      - name: lab-run-runs
+        kind: lane_results
+        root: /data/lab-run/runs
+        keep_days: 1
+        terminal:
+          loader:
+            argv: [$OMNI_HOME/.onex-dispatch-venv/bin/python, -m, omnimarket.nodes.node_ledger_rows_loader_effect]
+            reader: host-retention
+            window_hours: 240
+            timeout_seconds: 120
+          terminal_keep_days: 0.04
+          terminal_keep_days_by_suffix: {".ctx": 7}
+          finished_ignores_age: true
+          lane_pattern: '(?P<run>(?:rlane-)?(?P<lane>.+?)-[0-9a-f]{6})(?:\.ctx)?'
+          receipt:
+            root: ~/.local/state/omni/remote-lanes
+            glob: "*/{run}.json"
+            dead_after_days: 30
       - name: delegation-receipts
         kind: lane_results
         root: $OMNI_HOME/.claude_scratch/delegation-receipts
@@ -144,7 +164,7 @@ hosts:
         # named by a live process, or is not a plain folder.
         cap:
           cap_gib: 40
-          buckets: [archive-v0, git-v0/checkouts]
+          buckets: [archive-v0, git-v0/checkouts, sdists-v9, sdists-v10, sdists-v11]
           keep_days: 7
   # macOS host with uv cache and pre-commit store
   # A launching host (a Mac): its receipt store and lab-run runs folder, archived, never plain deleted (node_retention_cleanup's contract keeps the

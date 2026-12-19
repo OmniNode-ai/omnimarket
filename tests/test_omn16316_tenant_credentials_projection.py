@@ -104,6 +104,9 @@ class TestContractShape:
             # OMN-19996: the delegation terminals, for each key's last use.
             "onex.evt.omnimarket.delegate-skill-completed.v1",
             "onex.evt.omnimarket.delegate-skill-failed.v1",
+            # OMN-27474: the canonical delegation terminals, where a cloud run's terminal lands.
+            "onex.evt.omnibase-infra.delegation-completed.v1",
+            "onex.evt.omnibase-infra.delegation-failed.v1",
         ]
 
     def test_known_table_guard_rejects_unlisted_table(self) -> None:
