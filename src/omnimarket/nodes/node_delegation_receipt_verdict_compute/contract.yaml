@@ -38,6 +38,10 @@ descriptor:
   timeout_ms: 500
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.delegation-receipt-verdict-requested.v1
+  external_trigger: The Claude Code client hook publishes the verdict request command after each delegated call and reads the decided event.
+  on_demand:
+    command: the client hook publishes onex.cmd.omnimarket.delegation-receipt-verdict-requested.v1 after a delegated call
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
   - onex.cmd.omnimarket.delegation-receipt-verdict-requested.v1
