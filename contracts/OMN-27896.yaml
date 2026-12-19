@@ -7,7 +7,7 @@ summary: >-
   The work ledger read node is what every reader asks once the file is gone, so it must answer a point query fast.
   A read process now parses the node contract once, skips the SPI protocol import and asks point pages for lines
   only. This change is part of AC1; the reader default flip and the end of the file write land in their own changes.
-delivers: ["AC1"]
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +19,13 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: every reader (inbox.sh, the inbox hook, the hold hook, open-claims, open-rulings, the handoff gate, the lane brief, ledger-ask) reads --source db by default -- falsifier: rename the file aside on a test host and run each reader; each answers from the database with no file open, uv run pytest tests -q -k source_db_default"
+  - id: "req-omn27896-loader-overlay-setting"
+    statement: >-
+      The rows loader overlay is a declared setting of the overlay setter, so a pod that holds no overlay file holds
+      it from the settings store.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the overlay setter accepts a set of the rows loader overlay as a whole-document setting -- falsifier: set the loader overlay with the setter at the merge base and it is refused as undeclared, uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -78,4 +85,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-rows-loader-overlay-setting"
+    description: >-
+      The overlay setter declares the rows loader overlay (node_ledger_rows_loader_effect, whole document) as a
+      settable setting, so a pod holds it from the store. The test file is absent at the merge base, so the check
+      fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q --no-cov -p no:randomly"
         cwd: "."
