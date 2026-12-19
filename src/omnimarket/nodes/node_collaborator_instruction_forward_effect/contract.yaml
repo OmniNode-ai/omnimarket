@@ -1,0 +1,92 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Collaborator Instruction Forward Effect (OMN-27769)
+#
+# Runs on the runtime tick (the dev runtime). Shape of node_dropped_work_audit_scheduled_effect: it subscribes to the runtime
+# scheduler's tick, gates on its own overlay and returns its terminal event for the runtime to publish. Its window, collaborator,
+# channel and ledger routes are overlay keys with no default: without the overlay it refuses to run and sends nothing.
+name: node_collaborator_instruction_forward_effect
+contract_name: node_collaborator_instruction_forward_effect
+node_name: node_collaborator_instruction_forward_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Runs on the runtime's tick, once per overlay interval. It reads the ledger rows of the overlay's collaborator-instruction kind, and
+  for each one with no operator answer after the overlay's window sends the instruction to the collaborator through the overlay's channel
+  and appends one ledger row naming the send. A row already sent, or answered by the operator, is never sent. It fails by name when the
+  ledger cannot be read or a route is not bound. It never answers an instruction for the operator.
+
+handler:
+  module: omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward
+  class: HandlerCollaboratorInstructionForward
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: collaborator_instruction_forward.scheduled_run
+      handler:
+        name: HandlerCollaboratorInstructionForward
+        module: omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward
+      handler_module: omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the overlay's run_interval_seconds, then forward the unanswered collaborator instructions and return the run event.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  side_effects:
+    - reads the ledger; sends one message to the collaborator's channel and appends one ledger row per unanswered instruction
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "collaborator_instruction_forward.scheduled_run"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled collaborator instruction forward run."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+runtime:
+  schedule_overlay: {overlay_id: node_collaborator_instruction_forward_effect, model: omnimarket.nodes.node_collaborator_instruction_forward_effect.models.model_collaborator_forward_overlay.ModelCollaboratorForwardOverlay}
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27769
+  transport_type: kafka

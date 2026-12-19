@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Example values of the node_collaborator_instruction_forward_effect overlay (the schema is
+# ModelCollaboratorForwardOverlay; no key has a default). The deployed values are the deployment's own.
+job_id: collaborator_instruction_forward
+run_interval_seconds: 900
+grace_seconds: 120
+instruction_row_type: MSG
+instruction_kind_cell: kind
+instruction_kind: collaborator-instruction
+# Seconds an instruction may wait for the operator before it goes to the collaborator.
+window_seconds: 3600
+lookback_seconds: 172800
+answer_row_types: [ACK, MSG]
+answer_from: [operator]
+collaborator: example-collaborator
+channel: example-channel
+channel_route:
+  command_env: ONEX_COLLABORATOR_CHANNEL_COMMAND
+  timeout_seconds: 60
+sent_lane: collaborator-instruction-forward
+sent_row_type: STATUS
+ledger_read:
+  route: command
+  command_env: ONEX_LEDGER_BUS_READ_COMMAND
+  timeout_seconds: 120
+  row_limit: 20000
+ledger_append:
+  command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  host_env: ONEX_LEDGER_HOST_NAME
+  timeout_seconds: 90
