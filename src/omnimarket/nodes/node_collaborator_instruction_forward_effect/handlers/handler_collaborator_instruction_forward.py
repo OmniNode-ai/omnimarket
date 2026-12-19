@@ -179,10 +179,10 @@ class HandlerCollaboratorInstructionForward:
     def __init__(
         self,
         *,
-        settings: ModelCollaboratorForwardOverlay | None,
-        ports: ForwardPorts | None,
-        ports_error: str,
-        clock: Callable[[], datetime],
+        settings: ModelCollaboratorForwardOverlay | None = None,
+        ports: ForwardPorts | None = None,
+        ports_error: str = "",
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
         self._gate = (

@@ -304,3 +304,16 @@ def test_contract_is_scheduled_on_the_runtime_tick() -> None:
     )
     assert contract["config"]["collaborator_forward"]["run_interval_seconds"] > 0
     assert set(contract["settings_store"]) >= set(FULL)
+
+
+def test_contract_terminal_event_is_the_schedule_run_topic() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text("utf-8"))
+    assert contract["terminal_event"] == "onex.evt.omnimarket.schedule-run.v1"
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.schedule-run.v1"
+    ]
+
+
+def test_handler_builds_with_no_arguments_and_is_unbound() -> None:
+    handler = HandlerCollaboratorInstructionForward()
+    assert handler.handle(tick(T0)) is None
