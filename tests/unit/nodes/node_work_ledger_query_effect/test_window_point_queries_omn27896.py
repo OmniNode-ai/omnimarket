@@ -25,6 +25,7 @@ import pytest
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
+    ModelWorkLedgerQueryResult,
     ModelWorkLedgerRowRecord,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
@@ -297,3 +298,123 @@ def test_a_window_over_the_point_bound_is_refused_not_read() -> None:
     assert result.error is not None
     assert "72 hours" in result.error
     assert reader.calls == []
+
+
+def _named(count: int, width: int = 0) -> tuple[ModelWorkLedgerRowRecord, ...]:
+    """``count`` STATUS rows naming omnimarket, one a minute from the window start, ``width`` bytes wide."""
+    pad = "x" * width
+    return tuple(
+        _row(30 + i, "STATUS", f"lane=lane-{i} | repo=omnimarket | {pad}")
+        for i in range(count)
+    )
+
+
+def _page(
+    reader: StoreReader,
+    *,
+    page_size: int,
+    cursor: str | None = None,
+    now: datetime = NOW,
+) -> ModelWorkLedgerQueryResult:
+    request = ModelWorkLedgerQueryRequest.model_validate(
+        {
+            "correlation_id": uuid4(),
+            "now": now,
+            "since": SINCE,
+            "query": EnumWorkLedgerQueryKind.REPO_ROWS,
+            "repo": "omnimarket",
+            "page_size": page_size,
+            "lines_only": True,
+            **({"cursor": cursor} if cursor else {}),
+        }
+    )
+    return HandlerWorkLedgerQuery(reader=reader, now=lambda: now).handle(request)
+
+
+def test_repo_rows_pages_by_the_rows_keyset_and_every_row_is_answered_once() -> None:
+    extra = _named(25)
+    reader = StoreReader(ROWS + extra)
+    expected = [
+        r.text
+        for r in sorted(
+            {
+                r.row_id: r
+                for r in ROWS + extra
+                if r.row_type in ("HOLD", "REVIEW_HOLD", "RELEASE")
+                or "omnimarket" in r.text.casefold()
+            }.values(),
+            key=lambda r: (r.row_ts, r.row_id),
+        )
+    ]
+    lines: list[str] = []
+    cursor: str | None = None
+    pages = 0
+    while True:
+        result = _page(reader, page_size=10, cursor=cursor)
+        assert result.error is None, result.error
+        assert result.status == "ok"
+        assert result.page_size == 10
+        assert len(result.lines) <= 10
+        assert result.matched == len(result.lines)
+        lines.extend(result.lines)
+        pages += 1
+        cursor = result.next_cursor
+        if cursor is None:
+            break
+    assert lines == expected
+    assert pages == -(-len(expected) // 10)
+
+
+def test_repo_rows_pages_read_to_the_window_end_the_first_page_named() -> None:
+    reader = StoreReader(ROWS + _named(25))
+    first = _page(reader, page_size=10)
+    assert first.next_cursor is not None
+    late = _row(600, "HOLD", "id=late | repo=omnimarket | placed after the first page")
+    later = NOW + timedelta(minutes=30)
+    second = _page(
+        StoreReader(ROWS + _named(25) + (late,)),
+        page_size=10,
+        cursor=first.next_cursor,
+        now=later,
+    )
+    assert second.window_until == NOW
+    assert all("id=late" not in line for line in second.lines)
+
+
+def test_a_repo_rows_window_over_the_answer_bound_is_answered_in_pages_under_it() -> (
+    None
+):
+    reader = StoreReader(ROWS + _named(600, width=2000))
+    whole = _page(reader, page_size=1000)
+    # the unpaged shape: the answer passes the contract's bound, so the node refuses it
+    assert whole.status == "refused"
+    cursor: str | None = None
+    answered = 0
+    while True:
+        page = _page(reader, page_size=100, cursor=cursor)
+        assert page.status == "ok", page.error
+        answered += len(page.lines)
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert answered > 600
+
+
+def test_repo_rows_refuses_a_cursor_of_another_query() -> None:
+    reader = StoreReader(ROWS)
+    result = _page(reader, page_size=10, cursor="not-a-cursor")
+    assert result.status == "error"
+    assert result.error is not None
+    assert "cursor" in result.error
+
+
+def test_window_digest_is_still_one_answer_without_a_cursor() -> None:
+    with pytest.raises(ValueError, match="window-digest read is one answer"):
+        ModelWorkLedgerQueryRequest.model_validate(
+            {
+                "correlation_id": uuid4(),
+                "query": EnumWorkLedgerQueryKind.WINDOW_DIGEST,
+                "since": SINCE,
+                "cursor": "abc",
+            }
+        )

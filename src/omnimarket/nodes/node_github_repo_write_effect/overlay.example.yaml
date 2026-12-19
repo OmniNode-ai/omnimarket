@@ -14,6 +14,12 @@ repo_variables:
       format: json_compact
       select: items
       source: example/docs/example.yaml
+    # An inline entry holds its value in the record itself (no source file): set in the settings store.
+    - repository: example/owner-repo
+      name: EXAMPLE_INLINE_ITEMS_VAR
+      format: json_compact
+      value:
+        - example-label
   refuse_name_markers:
     - SECRET
     - TOKEN
