@@ -5,8 +5,7 @@
 The label-record and eval-run nodes read ``delegation_events`` and
 ``delegation_eval_items`` through a reader bound to the command's tenant. The one
 deployment fact that reader needs, the name of the environment variable holding the read
-DSN, comes from the node overlay ``delegation_eval_sources`` (field ``read_dsn_env``)
-in the settings store; the DSN itself is read from that variable. There is no
+DSN, comes from the settings document ``delegation_eval_sources`` (field ``read_dsn_env``); the DSN itself is read from that variable. The document is read from the settings store alone (OMN-27465). There is no
 packaged default: with either absent the binding refuses with an error that names how to
 supply it, and never prints a value.
 """
@@ -49,7 +48,7 @@ def build_tenant_row_query(
 ) -> ProtocolTenantRowQuery:
     """Return a read-only reader bound to ``tenant_id`` over the DSN the settings document names.
 
-    The variable name is read from the injected settings store, else the process's declared one (OMN-23331); no overlay file is opened.
+    The variable name is read from the injected settings store, else the process's declared store (OMN-27465); no overlay file is read.
     A miss refuses naming the one key, ``delegation_eval_sources.read_dsn_env``.
     """
     env = os.environ if environ is None else environ
