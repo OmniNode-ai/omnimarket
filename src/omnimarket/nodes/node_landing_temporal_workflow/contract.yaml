@@ -15,6 +15,10 @@ description: >-
   command at most once per action (an intent mark before it, a done mark after), so a pass whose worker dies is taken
   up by the next worker and no merge runs twice. The workflow body orders the steps; it holds no landing logic. While
   act_enabled is false or act_argv is empty the pass only decides.
+
+  The landing shadow is a second workflow of this node: at least six ticks over one recorded snapshot, each tick the
+  shadow decision (the bus tick node's decider) compared with the live decide function, and a report of how many
+  decisions match and each one that differs. It has no act step and acts on nothing.
 input_model:
   name: ModelLandingPassActGuardRequest
   module: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal
@@ -45,6 +49,14 @@ handler_routing:
       handler:
         name: HandlerLandingPassActGuard
         module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard
+    - operation: shadow_compare
+      handler:
+        name: HandlerLandingShadowCompare
+        module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_shadow_compare
+    - operation: controller_tick_answer
+      handler:
+        name: HandlerLandingControllerTickAnswer
+        module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_controller_tick
 # The decide step's bus traffic is the bus tick node's own (its contract declares the topics); this node publishes none.
 event_bus:
   subscribe_topics: []
@@ -90,3 +102,17 @@ landing_temporal:
   decide_argv: []
   # Empty: no act command is declared, so every act step answers refused. ONEX_LANDING_PASS_ACT_ARGV replaces it.
   act_argv: []
+  # OMN-27594: the landing controller's tick as the decide step of a pass, on the lab host its installer put it on with
+  # --scheduler temporal. The schedule starts one pass every interval and skips a start while a pass runs; the pass
+  # tries the tick once (a failed tick is the next pass's to retry). The step outlives the controller's own 1500 s
+  # tick deadline, so the controller ends a stuck tick itself, and the run outlives the step.
+  controller_tick:
+    tick_command: .omninode/landing-controller/tick_command.json
+    schedule_id: landing-controller-every-5m
+    interval_seconds: 300
+    tick_timeout_seconds: 1620
+    before_timeout_seconds: 120
+    step_timeout_seconds: 1800
+    execution_timeout_seconds: 1900
+    steps:
+      decide: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "controller-tick"]

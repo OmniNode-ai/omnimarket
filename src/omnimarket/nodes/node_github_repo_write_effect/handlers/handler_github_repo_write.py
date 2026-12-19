@@ -90,7 +90,6 @@ Rules this handler enforces:
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import hashlib
@@ -114,11 +113,9 @@ from omnimarket.events.pr_landing_github.model_github_quota_reading import (
     ModelGithubQuotaHeadersMissingError,
     ModelGithubQuotaReading,
 )
-from omnimarket.github_api import GitHubApiError
 from omnimarket.github_app_auth import (
     GitHubAppCredentialMissingError,
     GitHubAppIdentityError,
-    mint_installation_token,
 )
 from omnimarket.github_landing.github_landing_requests import (
     LIST_PAGE_SIZE,
@@ -146,6 +143,11 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+    github_credential_async,
+)
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
 from omnimarket.handlers.handler_lane_write_identity import (
     ModelLaneWriteIdentity,
@@ -154,10 +156,6 @@ from omnimarket.handlers.handler_lane_write_identity import (
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     pinned_overlay_root,
-)
-from omnimarket.inference.secret_store_resolver import (
-    SecretStoreConfigurationError,
-    resolve_api_key_async,
 )
 from omnimarket.models.model_github_quota_floor import ModelGithubQuotaFloor
 from omnimarket.nodes.contract_topics import contract_secret_ref
@@ -183,9 +181,6 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteRequest,
     ModelRepoWriteRunner,
     ModelRepoWriteRunnerGroup,
-)
-from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_config import (
-    ModelRepoWriteCredentialChoice,
 )
 from omnimarket.nodes.node_github_repo_write_effect.overlay import (
     NODE_NAME,
@@ -275,27 +270,6 @@ _PLANNED_NODE_ID = "<node id read from the pull request>"
 Result = ModelRepoWriteCompleted | ModelRepoWriteFailed
 
 
-async def _credential_from_store(ref: str) -> SecretStr | None:
-    """Absence permits the next choice; a broken resolver refuses safely."""
-    try:
-        return await resolve_api_key_async(ref, env_var_fallback=ref, required=False)
-    except SecretStoreConfigurationError as exc:
-        # This error names only variables and logical names, never a value
-        # (OMN-16984), so its message is what tells the lane which bootstrap
-        # variable its host lacks. Folding it into the generic text below left
-        # a lane on the in-memory fallback with no way to see the host defect.
-        raise GitHubAppCredentialMissingError(
-            f"GitHub write: the secret store for declared ref {ref!r} cannot be "
-            f"built on this host: {exc}"
-        ) from None
-    except Exception:
-        # A store/SDK error may carry a secret. Do not expose its message or cause.
-        raise GitHubAppCredentialMissingError(
-            f"GitHub write: credential lookup failed for declared ref {ref!r}; "
-            "check the secret resolver configuration and read permission"
-        ) from None
-
-
 def idempotency_marker(key: str) -> str:
     """The hidden line a comment or review carries so a retry can find it."""
     return f"{IDEMPOTENCY_MARKER_PREFIX}{key} -->"
@@ -363,10 +337,15 @@ class _Run:
         handler: HandlerGithubRepoWriteEffect,
         command: ModelRepoWriteRequest,
         transport: ProtocolGithubRepoWriteTransport,
+        *,
+        identity: str | None = None,
     ) -> None:
         self._handler = handler
         self.command = command
         self._transport = transport
+        # The credential label the quota readings of this run are kept under
+        # (OMN-27927): the App's name, or the personal token's ref.
+        self.identity = handler.identity if identity is None else identity
         self.sent: list[ModelGithubHttpRequest] = []
         self.statuses: list[int] = []
         self.quota: ModelGithubQuotaReading | None = None
@@ -469,7 +448,7 @@ class _Run:
     ) -> ModelGithubHttpResponse:
         """Send one request; raise :class:`_RefusedError` with the typed failure."""
         resource = _resource_of(request)
-        floor_reading = self._handler.floor_refusal(resource)
+        floor_reading = self._handler.floor_refusal(resource, self.identity)
         if floor_reading is not None:
             raise self.refused(
                 EnumRepoWriteRefusal.QUOTA_FLOOR,
@@ -487,7 +466,7 @@ class _Run:
         self.statuses.append(response.status)
         try:
             reading = ModelGithubQuotaReading.from_response_headers(
-                response.headers, identity=self._handler.identity
+                response.headers, identity=self.identity
             )
         except ModelGithubQuotaHeadersMissingError:
             pass  # a response without quota headers keeps the last reading
@@ -547,7 +526,9 @@ class HandlerGithubRepoWriteEffect:
 
     ``transport``, ``claim_lookup`` and ``fence_port`` are injected in tests
     (a recorded fake and stubs). Without a transport the handler builds the
-    live urllib transport per call from the contract-declared ``GITHUB_TOKEN`` ref.
+    live urllib transport per call from the contract's ``github_identity`` choice:
+    the writer App's cached installation token, or ``GITHUB_TOKEN`` for an
+    operation the App has no permission for (OMN-27927).
     """
 
     def __init__(
@@ -909,9 +890,11 @@ class HandlerGithubRepoWriteEffect:
 
     # --- quota ----------------------------------------------------------------
 
-    def floor_refusal(self, resource: str) -> ModelGithubQuotaReading | None:
-        """The last reading for ``resource`` when it is under the floor, in its window."""
-        reading = self.quota_readings.last(resource)
+    def floor_refusal(
+        self, resource: str, identity: str
+    ) -> ModelGithubQuotaReading | None:
+        """The last reading of ``identity`` for ``resource`` when under the floor, in its window."""
+        reading = self.quota_readings.last(resource, identity)
         if reading is None or self._clock() >= reading.reset:
             return None
         if self._floor.refusal(reading) is None:
@@ -982,13 +965,32 @@ class HandlerGithubRepoWriteEffect:
                 pr_number=request.pr_number,
                 requests=planned_requests(request, secret_plan),
             )
-        try:
-            transport = self._transport or await self._live_transport(request.repo)
-        except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
-            return self._preflight_refusal(
-                request, EnumRepoWriteRefusal.CREDENTIAL_UNAVAILABLE, str(exc)
+        identity: str | None = None
+        if self._transport is not None:
+            transport: ProtocolGithubRepoWriteTransport = self._transport
+        else:
+            try:
+                credential = await self._credential(
+                    request.repo, request.operation.value
+                )
+            except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
+                return self._preflight_refusal(
+                    request, EnumRepoWriteRefusal.CREDENTIAL_UNAVAILABLE, str(exc)
+                )
+            transport = UrllibGithubLandingTransport(credential.token)
+            identity = (
+                credential.reason
+                if credential.identity is EnumGithubIdentity.APP
+                else self.identity
             )
-        run = _Run(self, request, transport)
+            _log.info(
+                "repo-write identity %s %s -> %s (%s)",
+                request.operation.value,
+                request.repo,
+                credential.identity.value,
+                credential.reason,
+            )
+        run = _Run(self, request, transport, identity=identity)
         run.variable_plan = variable_plan
         run.org_secret_plan = secret_plan
         try:
@@ -1136,75 +1138,23 @@ class HandlerGithubRepoWriteEffect:
             return f"no live claim on {request.pr_key}; pr_close needs one"
         return carried_claim_refusal(request.claim, request, now)
 
-    async def _live_transport(
-        self, repo: str | None = None
-    ) -> UrllibGithubLandingTransport:
-        choice = ModelRepoWriteCredentialChoice.from_contract(_CONTRACT_PATH)
-        ref = contract_secret_ref(_CONTRACT_PATH, choice.token_secret)
-        secret = await _credential_from_store(ref)
-        if secret is None:
-            secret = await self._app_token(choice, repo)
+    async def _credential(self, repo: str, operation: str) -> GithubCredential:
+        """The credential one write is sent with (OMN-27927).
+
+        The writer App's installation token for ``repo``, unless the contract's
+        ``github_identity.personal_operations`` names ``operation`` or the App's
+        refs are absent; see :mod:`omnimarket.handlers.github_app_installation_token`.
+        """
+        credential = await github_credential_async(_CONTRACT_PATH, operation, repo=repo)
+        secret = credential.token
+        if credential.identity is EnumGithubIdentity.APP:
+            return credential
         # A resolved but refused token never changes identities by taking the App path.
         assert_github_token_is_actor(
             ModelLaneWriteIdentity.from_env(os.environ),
             token=secret.get_secret_value(),
         )
-        return UrllibGithubLandingTransport(secret)
-
-    async def _app_token(
-        self, choice: ModelRepoWriteCredentialChoice, repo: str | None
-    ) -> SecretStr:
-        app = choice.fallback_app
-        resolved: list[SecretStr | None] = []
-        for name in (
-            app.app_id_secret,
-            app.private_key_secret,
-            app.installation_id_secret,
-        ):
-            ref = contract_secret_ref(_CONTRACT_PATH, name)
-            value = await _credential_from_store(ref)
-            if value is None and name != app.installation_id_secret:
-                raise GitHubAppCredentialMissingError(
-                    f"GitHub write: {choice.token_secret} is absent and App ref "
-                    f"{ref!r} is unreadable or missing from the secret store/environment"
-                )
-            resolved.append(value)
-        app_id, private_key, installation = resolved
-        assert app_id is not None
-        assert private_key is not None
-        installation_id = None
-        if installation is not None:
-            try:
-                installation_id = int(installation.get_secret_value())
-                if installation_id < 1:
-                    raise ValueError
-            except ValueError:
-                raise GitHubAppIdentityError(
-                    f"GitHub write: {app.installation_id_secret} must be a positive integer"
-                ) from None
-        owner, _, name = (repo or "OmniNode-ai").partition("/")
-        try:
-            # The existing synchronous minter must not block the runtime event loop.
-            token = await asyncio.to_thread(
-                mint_installation_token,
-                app_id=app_id.get_secret_value(),
-                private_key_pem=private_key.get_secret_value(),
-                private_key_ref=app.private_key_secret,
-                installation_id=installation_id,
-                org=owner,
-                repositories=[name] if name else None,
-            )
-        except Exception as exc:
-            # SDK/HTTP exceptions can contain response bodies or credential values.
-            # Never forward their text or chained traceback to runtime logging.
-            status = exc.status_code if isinstance(exc, GitHubApiError) else None
-            detail = f" (HTTP {status})" if status is not None else ""
-            raise GitHubAppIdentityError(
-                f"GitHub write App token mint refused{detail}; check permissions and "
-                f"declared refs {app.app_id_secret}, {app.private_key_secret}, "
-                f"{app.installation_id_secret}"
-            ) from None
-        return SecretStr(token)
+        return credential
 
     async def _run(self, run: _Run) -> ModelRepoWriteCompleted:
         op = run.command.operation

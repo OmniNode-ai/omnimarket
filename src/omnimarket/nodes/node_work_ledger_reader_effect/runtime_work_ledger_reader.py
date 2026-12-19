@@ -5,13 +5,15 @@
 Prints the query node's verb lines on stdout and one ``READER`` summary line on stderr.
 Exit 0: answered within the freshness bound. Exit 1: answered, but stale (the lines are
 printed). Exit 3: the reader is not moved; the caller keeps its own read. Exit 69: unreadable;
-nothing was read, and the file is not read in its place.
+nothing was read, and the file is not read in its place; also an answer past the contract's
+stdout bound with no ``--out`` (reason=answer-over-stdout-bound, nothing printed on stdout).
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -30,11 +32,15 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers.detail_capture_bou
     bound_capture,
     load_detail_capture_settings,
 )
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers.inbox_rows import (
+    inbox_lines_as_rows,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderQuery,
     EnumReaderStatus,
     ModelReaderOverlay,
     ModelReaderRequest,
+    ModelReaderResult,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
@@ -64,16 +70,29 @@ def build_sink(
 
 def write_bounded_lines(
     lines: Sequence[str], settings: ModelDetailCaptureSettings
-) -> None:
-    """Print the verb lines on stdout through the contract's detail capture bound.
+) -> bool:
+    """Print the verb lines on stdout when they fit the contract's detail capture bound.
 
-    A read past ``max_bytes`` prints its first ``head_lines``, its last ``tail_lines`` and one
-    line stating the dropped line count; a smaller read prints unchanged.
+    An answer past ``max_bytes`` prints nothing and returns False: a caller never reads a clipped
+    head and tail as the whole answer (OMN-27273). ``--out`` is the way to take a long answer.
     """
     with tempfile.TemporaryDirectory(prefix="reader-detail-") as scratch:
         dest = Path(scratch) / "stdout.detail"
-        bound_capture((f"{line}\n".encode() for line in lines), dest, settings)
+        captured = bound_capture(
+            (f"{line}\n".encode() for line in lines), dest, settings
+        )
+        if captured.truncated:
+            return False
         sys.stdout.write(dest.read_text(encoding="utf-8"))
+        return True
+
+
+def write_rows_file(lines: Sequence[str], path: Path) -> None:
+    """Every row to ``path``, one per line; the file is never bounded."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as out:
+        for line in lines:
+            out.write(f"{line}\n")
 
 
 def utc_instant(text: str) -> datetime:
@@ -87,6 +106,38 @@ def utc_instant(text: str) -> datetime:
             f"an instant names its zone (for example 2026-11-01T00:00:00Z): {text!r}"
         )
     return instant.astimezone(UTC)
+
+
+#: The rows an inbox fold reads, and the window it reads them over when the read names none (OMN-17427).
+INBOX_ROW_KINDS = ("MSG", "ACK", "HOLD", "RELEASE")
+INBOX_ROWS_WINDOW_HOURS = 24
+#: The point answer's last line when a limit cut it (handler_work_ledger_query, OMN-17427).
+LIMIT_LINE = re.compile(r"^  limit \d+ reached: ")
+
+
+def _inbox_as_rows(
+    handler: HandlerWorkLedgerReader,
+    result: ModelReaderResult,
+    args: argparse.Namespace,
+) -> ModelReaderResult:
+    """The inbox answer as ledger rows (OMN-17427); the rows of the window when the node's lines carry no stamp."""
+    for line in result.lines:
+        if LIMIT_LINE.match(line):
+            sys.stderr.write(f"inbox-as-rows: {line.strip()}\n")
+    rows = inbox_lines_as_rows(result.lines, args.lane)
+    if rows is not None:
+        return result.model_copy(update={"lines": rows})
+    sys.stderr.write(
+        "inbox-as-rows: the query node's inbox lines carry no stamp cell; reading the rows of the window\n"
+    )
+    return handler.handle(
+        ModelReaderRequest(
+            reader=args.reader,
+            query=EnumReaderQuery.ROWS,
+            window_hours=args.window_hours or INBOX_ROWS_WINDOW_HOURS,
+            kinds=INBOX_ROW_KINDS,
+        )
+    )
 
 
 def main(
@@ -105,6 +156,19 @@ def main(
     parser.add_argument("--ticket")
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help="an inbox read only: list at most this many entries, as one page",
+    )
+    parser.add_argument(
+        "--as-rows",
+        action="store_true",
+        help=(
+            "an inbox read of one lane only: print each open entry as the ledger row an inbox fold reads; "
+            "a query node whose lines carry no stamp cell is answered by the rows of the window instead"
+        ),
+    )
     parser.add_argument(
         "--since",
         type=utc_instant,
@@ -140,7 +204,17 @@ def main(
         "--term",
         help="a rows read only: a case-insensitive text the row's first line holds",
     )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help=(
+            "write every row of the answer to this file and print only the row count and the path; "
+            "without it, an answer past the contract's stdout bound exits 69"
+        ),
+    )
     args = parser.parse_args(argv)
+    if args.as_rows and (args.query != EnumReaderQuery.INBOX.value or not args.lane):
+        parser.error("--as-rows is for an inbox read of one lane")
     env = os.environ if environ is None else environ
     overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
@@ -156,6 +230,7 @@ def main(
             ticket=args.ticket,
             read_parity=args.parity,
             window_hours=args.window_hours,
+            limit=args.limit,
             since=args.since,
             until=args.until,
             at=args.at,
@@ -164,11 +239,31 @@ def main(
             term=args.term,
         )
     )
-    write_bounded_lines(
+    answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)
+    if args.as_rows and answered:
+        result = _inbox_as_rows(handler, result, args)
+        answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)
+    if args.out is not None:
+        if answered:
+            write_rows_file(result.lines, args.out)
+            sys.stdout.write(f"rows={len(result.lines)} path={args.out}\n")
+        sys.stderr.write(result.summary() + "\n")
+        return EXIT[result.status]
+    fits = write_bounded_lines(
         result.lines,
         detail_settings
         if detail_settings is not None
         else load_detail_capture_settings(),
     )
+    if not fits:
+        sys.stderr.write(
+            result.summary().replace(
+                f"reason={result.reason}", "reason=answer-over-stdout-bound"
+            )
+            + " rows="
+            + str(len(result.lines))
+            + " hint=use --out PATH\n"
+        )
+        return EXIT[EnumReaderStatus.UNREADABLE]
     sys.stderr.write(result.summary() + "\n")
     return EXIT[result.status]

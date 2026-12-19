@@ -8,6 +8,7 @@ summary: >-
   omnibase-core, omnibase-infra, omnibase-spi, omnimarket and omninode-memory with ==. A customer runs uv tool install
   omninode-onex, which links only the named package's launchers, so exactly onex
   lands on PATH; omni-agent is not a customer command (operator ruling, 2026-11-25).
+delivers: [AC42]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -227,6 +228,10 @@ context:
       - label: AC34
         criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
         proposed_by: claude-a96f41d7
+    dod-omn25070-ac42-retirement:
+      - label: AC34
+        criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
+        proposed_by: claude-a96f41d7
     dod-omn25070-ac35-recording:
       - label: AC35
         criterion_hash: 76e9051d7187fbd948c66eca25c88119d6dcce663441324c8bea5eae0cf2b2f8
@@ -275,6 +280,19 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-prrp-snapshot-store
+    description: >-
+      The runner-placement variables snapshot reaches the settings store and back (AC42): the publisher's tick writes the trimmed schema-1 record (runner
+      label variables only) under the declared overlay prrp_variables_snapshot, and the fetch step replaces a stale or
+      missing local file with a fresh store record and refuses a stale one. Fails on dev, where the overlay, the
+      model and the fetch step do not exist.
+    source: manual
+    binds_ac: [AC42]
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_prrp_snapshot_publish_effect -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-only-launcher
     description: The customer package declares only onex, and a re-added omni-agent launcher is refused. Both
@@ -559,6 +577,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/e2e/test_setup_packaged_journey.py -k "test_ac3_"
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac42-retirement
+    description: The contract retires its AC42 claim, which the live ticket does not carry, and keeps AC34 pinned to
+      its live text. The check runs the AC34 pin test, which also imports the snapshot overlay model this branch adds, so it fails at the merge base.
+    source: manual
+    binds_ac: [AC34]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_ac34_pin.py
+        cwd: ${OMNI_HOME}/omnimarket
+    supersedes_ac_binding:
+      - item: dod-omn25070-prrp-snapshot-store
+        label: AC42
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 does not carry AC42; the item still runs its own checks.
+        retired_by: q-gprecpt7761-1905cprxy
+        retired_at: "2026-12-14T23:40:00Z"
   - id: dod-omn25070-a8-sign-in-every-command
     description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
       (AC36 to AC40, and the real-process case that stops a signed-out onex delegate, the behaviour AC41 shows with
@@ -645,3 +679,20 @@ dod_evidence:
         reason: The live ticket OMN-25070 no longer carries AC15; the item still runs its own checks.
         retired_by: q-p0c17drift-2000c
         retired_at: "2026-12-03T20:25:13Z"
+  - id: dod-omn25070-pin-claims-follow-the-package
+    description: >-
+      Every omninode-onex pin the contract still claims is the package's pin. It supersedes the 0.0.5 pins
+      item, whose fixed text (omnibase-infra 0.38.99, version 0.0.5, omnimarket 0.4.345) cannot match
+      again after the 0.0.6 bump in omnimarket#7660 and #7703, and keeps that item's package test, which
+      names every pin exactly. The first bound test fails at the merge base, where the 0.0.5 item is live.
+    source: manual
+    evidence_artifact: "supersedes_dod_evidence:dod-omn25070-onex-005-pins-latest-releases"
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/contracts/test_omn25070_contract_pins_follow_package.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly
+          or carries_the_onex_005_code or carries_the_store_read_fix"
+        cwd: ${OMNI_HOME}/omnimarket

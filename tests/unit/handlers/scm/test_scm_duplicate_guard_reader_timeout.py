@@ -48,6 +48,7 @@ from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.ledger_claims_r
     read_claims_text,
 )
 from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
+from tests.helpers.fake_ledger_rows import render_open_claims
 from tests.unit.handlers.scm.test_scm_duplicate_guard import (
     CAUSE,
     CREATE_ARGS,
@@ -70,7 +71,8 @@ RECORDS: list[dict[str, Any]] = RECORDED["recorded"]
 CONTRACT = (
     Path(snapshot_module.__file__).resolve().parents[1] / "contract.yaml"
 )  # the guard's declared bounds
-INTERPRETER = "/lab/venv/bin/python"
+# A real executable: the adapter skips an interpreter that is not one; the subprocess itself is replayed.
+INTERPRETER = sys.executable
 #: Rows one reply page carries, and the measured rows of the 168 hour window (all types, and the CLAIM, TERMINAL and RELEASE rows).
 PAGE_ROWS = 1000
 WINDOW_ROWS = 84_000
@@ -99,8 +101,8 @@ class Broker:
 
     A read of N matching rows takes ``ceil(N / PAGE_ROWS)`` pages of ``PAGE_LATENCY_S`` each. When that is more than the wait the
     caller passed, the caller's own timeout fires (``subprocess.TimeoutExpired``); otherwise the reader answers with its rows.
-    ``refuse_all`` answers every read with the host's recorded exit 69 instead, ``refuse_lanes`` only a read that names lanes
-    (a reader older than the lane filter). ``window_rows`` is the whole window's size, small for a test of the fallback.
+    ``refuse_all`` answers every read with the host's recorded exit 69 instead. ``window_rows`` is the whole window's size. The
+    ``open-claims`` point query answers from the state table in one page, whatever the window holds.
     """
 
     def __init__(
@@ -109,7 +111,6 @@ class Broker:
         host: str,
         *,
         refuse_all: bool = False,
-        refuse_lanes: bool = False,
         window_rows: int = WINDOW_ROWS,
         hour_lanes: int = HOUR_LANES,
         late_first_reads: int = 0,
@@ -122,7 +123,6 @@ class Broker:
         self.rows = [*rows, *busy]
         self.recorded = record(host)
         self.refuse_all = refuse_all
-        self.refuse_lanes = refuse_lanes
         self.window_rows = window_rows
         # The first reads of the run the answerer answers after the caller's wait (the stall of 2026-11-24).
         self.late_first_reads = late_first_reads
@@ -140,11 +140,25 @@ class Broker:
         lanes = [argv[i + 1] for i, word in enumerate(argv) if word == "--row-lane"]
         if len(self.argvs) <= self.late_first_reads:
             raise subprocess.TimeoutExpired(argv, timeout)
-        if self.refuse_all or (self.refuse_lanes and lanes):
+        if self.refuse_all:
             return subprocess.CompletedProcess(
                 argv, self.recorded["exit"], "", self.recorded["stderr"]
             )
         now = datetime.now(UTC)
+        if argv[argv.index("--query") + 1] == "open-claims":
+            if timeout < PAGE_LATENCY_S:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            in_window = [
+                row
+                for row in self.rows
+                if (now - stamp_of(row)).total_seconds() <= hours * 3600
+            ]
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                "\n".join(render_open_claims(in_window)),
+                "READER status=ok source=node",
+            )
         kept = [
             row
             for row in self.rows
@@ -277,35 +291,13 @@ def test_the_narrowed_read_holds_the_same_live_claims_as_the_whole_window(
     assert result.exit_code == EXIT_CLEAR, result.output
 
 
-def is_whole_window_read(argv: Sequence[str]) -> bool:
-    """The 168 hour read of every row of every lane: no kind filter, no lane filter, a window over the heartbeat hour."""
-    return (
-        "--kind" not in argv
-        and "--row-lane" not in argv
-        and int(argv[argv.index("--window-hours") + 1]) > 1
-    )
-
-
-def test_a_reader_that_refuses_the_lane_scoped_read_leaves_the_guard_unchecked_and_the_window_unread(
-    world: World,
-    monkeypatch: pytest.MonkeyPatch,
-    sent: list[object],
-) -> None:
-    """The whole-window read is no fallback: a reader that refuses the lane filter makes the guard refuse, never clear."""
-    broker = use_broker(
-        monkeypatch,
-        Broker(other_lane_claim_rows(), "h201", refuse_lanes=True, window_rows=2000),
-    )
-
-    result = invoke(world.check_args())
-
-    assert result.exit_code == EXIT_UNCHECKED, f"{result.output}; reads {broker.argvs}"
-    assert not any(is_whole_window_read(argv) for argv in broker.argvs)
-    assert sent == []
+def is_rows_read(argv: Sequence[str]) -> bool:
+    """Any ``rows`` read: it waits in the answerer's shared window-read queue, which the guard no longer uses (OMN-26387)."""
+    return argv[argv.index("--query") + 1] == "rows"
 
 
 @pytest.mark.parametrize("host", HOSTS)
-def test_a_late_first_answer_is_retried_as_the_bounded_read_and_never_as_the_whole_window(
+def test_a_late_first_answer_is_retried_as_the_bounded_read_and_never_as_a_rows_read(
     world: World,
     monkeypatch: pytest.MonkeyPatch,
     host: str,
@@ -321,7 +313,7 @@ def test_a_late_first_answer_is_retried_as_the_bounded_read_and_never_as_the_who
         f"{host}: exit {result.exit_code}; {result.stderr}; reads {broker.argvs}"
     )
     assert json.loads(result.stdout)["adopt_lane"] == "cause-core-0010"
-    assert not any(is_whole_window_read(argv) for argv in broker.argvs), (
+    assert not any(is_rows_read(argv) for argv in broker.argvs), (
         f"a whole-window read was made: {broker.argvs}"
     )
     first, retry = broker.argvs[0], broker.argvs[1]
@@ -339,7 +331,7 @@ def test_two_late_answers_leave_the_guard_unchecked_after_one_retry_and_no_wider
 
     assert result.exit_code == EXIT_UNCHECKED, result.output
     assert len(broker.argvs) == 2, f"one read and one retry, not {broker.argvs}"
-    assert not any(is_whole_window_read(argv) for argv in broker.argvs)
+    assert not any(is_rows_read(argv) for argv in broker.argvs)
     assert sent == []
 
 
@@ -366,13 +358,15 @@ class StubReader:
         assert isinstance(step, tuple)
         return step
 
+    def open_claims(self, *, reader: str, window_hours: int) -> tuple[str, ...]:
+        """The point query: the scripted rows, rendered as its answer."""
+        return render_open_claims(self.rows(reader=reader, window_hours=window_hours))
+
 
 def stub_config(**changes: float) -> ModelLedgerClaimsReadConfig:
     declared: dict[str, Any] = {
         "reader": "pr-duplicate-guard-claims",
         "window_hours": 168,
-        "heartbeat_window_hours": 1,
-        "claim_kinds": ["CLAIM"],
         "primary_timeout_s": 10,
         "retry_timeout_s": 10,
         "total_budget_s": 40,
@@ -394,7 +388,8 @@ def test_the_retry_waits_only_what_is_left_of_the_declared_budget() -> None:
 
     text = read_claims_text(reader_for, stub_config(), clock=lambda: now[0])
 
-    assert row in text
+    assert f"lane={LANE}" in text
+    assert CAUSE in text
     assert log[0] == 10, log
     assert log[1] == pytest.approx(5.0), log
 
@@ -425,9 +420,13 @@ def test_the_node_contract_declares_one_retry_wait_and_no_whole_window_fallback(
     assert "fallback_timeout_s" not in declared
     assert declared["retry_timeout_s"] > 0
     assert (
-        2 * (declared["primary_timeout_s"] + declared["retry_timeout_s"])
+        declared["primary_timeout_s"] + declared["retry_timeout_s"]
         <= declared["total_budget_s"]
     )
+    assert "heartbeat_window_hours" not in declared
+    assert "claim_kinds" not in declared
+    assert declared["reader"] == "pr-duplicate-guard-claims"
+    assert declared["window_hours"] == 168
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -480,85 +479,5 @@ def test_the_bounds_of_the_claims_read_are_declared_in_the_node_contract_and_use
     invoke(world.check_args())
     assert broker.timeouts
     primary = declared["primary_timeout_s"]
-    assert broker.timeouts == [primary, primary]
-    assert 2 * (primary + declared["retry_timeout_s"]) <= declared["total_budget_s"]
-    assert declared["heartbeat_window_hours"] * 3600 >= 0.75 * 3600, (
-        "the heartbeat read must cover a CLAIM's live hours"
-    )
-
-
-def test_the_declared_claim_row_types_hold_every_row_that_opens_or_closes_a_claim() -> (
-    None
-):
-    declared = ledger_read_contract()
-    assert declared is not None, (
-        "the guard node contract declares no config.ledger_read"
-    )
-    assert {"CLAIM", "TERMINAL", "RELEASE"} <= set(declared["claim_kinds"])
-    assert declared["reader"] == "pr-duplicate-guard-claims"
-    assert declared["window_hours"] == 168
-
-
-def test_the_claims_read_names_the_lanes_the_last_hour_holds_and_no_other(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The second read is scoped to the heartbeat hour's lanes: a lane quiet for three hours is not asked for."""
-    rows = [
-        *other_lane_claim_rows(),
-        _row(180, "CLAIM", "quiet-0100", CAUSE, "old"),
-        _row(180, "STATUS", "quiet-0100", "last word"),
-    ]
-    broker = use_broker(monkeypatch, Broker(rows, "h053"))
-
-    invoke(world.check_args())
-
-    claims_argv = broker.argvs[1]
-    named = [claims_argv[i + 1] for i, w in enumerate(claims_argv) if w == "--row-lane"]
-    assert "quiet-0100" not in named
-    assert {"cause-core-0010", LANE} <= set(named)
-    assert len(named) == len(set(named)) == HOUR_LANES + 2
-
-
-class LaneRecordingReader:
-    """Answers the one hour read with the rows given and records the lanes the claims read names."""
-
-    def __init__(self, hour_rows: tuple[str, ...], named: list[Sequence[str]]) -> None:
-        self.hour_rows = hour_rows
-        self.named = named
-
-    def rows(
-        self,
-        *,
-        reader: str,
-        window_hours: int,
-        kinds: Sequence[str] = (),
-        lanes: Sequence[str] = (),
-    ) -> tuple[str, ...]:
-        if not kinds:
-            return self.hour_rows
-        self.named.append(tuple(lanes))
-        return ()
-
-
-def test_a_heartbeat_row_whose_lane_is_no_lane_token_is_not_asked_for_in_the_claims_read() -> (
-    None
-):
-    """OMN-24562: from 2026-11-26T21:20Z a hook's FRICTION row named ``wt:<repo>/<worktree>`` as its lane.
-
-    The work-ledger query refuses a request whose ``lanes`` hold anything that is not a lane token (envelope validation:
-    ``lanes.N: String should match pattern``), so one such row in the last hour made every claims read exit 69 and every
-    ``onex scm pr-create`` refuse ``unchecked``. A cell that is no lane token cannot be the lane of a CLAIM (the ledger grammar's
-    lane is that token), so it is left out of the lane list; the real lanes are still asked for, and a read that fails still
-    refuses.
-    """
-    named: list[Sequence[str]] = []
-    odd = "2026-11-26T21:20:36Z | FRICTION | lane=wt:macleak/some-repo | actor=hook | class=refusal"
-    mine = _row(5, "STATUS", LANE, "working")
-
-    text = read_claims_text(
-        lambda _wait: LaneRecordingReader((odd, mine), named), stub_config()
-    )
-
-    assert named == [(LANE,)], named
-    assert odd in text
-    assert mine in text
+    assert broker.timeouts == [primary]
+    assert primary + declared["retry_timeout_s"] <= declared["total_budget_s"]

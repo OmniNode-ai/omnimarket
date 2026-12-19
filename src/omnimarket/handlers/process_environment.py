@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The process environment, taken once at a process edge and handed to a node as an injected mapping.
+"""The process environment, read and written in one place outside the node packages.
 
-A node never reads the process environment itself (RULING 2026-12-11T22:33:08Z: settings are read through the injected
-settings store). An entry point calls ``process_environment()`` and passes the mapping down, so a test passes its own.
+A node takes the environment as an argument; the entry point that has none binds it here.
 """
 
 from __future__ import annotations
@@ -13,8 +12,10 @@ from collections.abc import Mapping
 
 
 def process_environment() -> Mapping[str, str]:
-    """A snapshot of this process's environment."""
-    return dict(os.environ)
+    """The environment of this process."""
+    return os.environ
 
 
-__all__ = ["process_environment"]
+def export_to_process_environment(name: str, value: str) -> None:
+    """Set one variable for the readers in this process that take theirs from it."""
+    os.environ[name] = value

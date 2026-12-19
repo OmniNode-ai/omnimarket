@@ -41,6 +41,10 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 
 COMPOSE_FILE = Path(__file__).parent / "stack" / "compose.yaml"
+#: compose.yaml's own project name: its containers are the stack, not "other" ones.
+STACK_PROJECT = "onex-self-hosted"
+#: How many other containers the quit question names before it counts the rest.
+_NAMES_SHOWN = 5
 
 #: The services by the names `onex stack logs` takes (amendment 24, AC162).
 SERVICES = {"database": "postgres", "events": "redpanda"}
@@ -274,12 +278,14 @@ def status_command(json_output: bool) -> None:
     """Each service's state in the self-hosted stack."""
     code, err, out = asyncio.run(_compose_ps())
     problem: str | None = None
+    missing = False
     if code:
         # compose's own words are not the judge of whether Docker answers: ask the
         # engine. A daemon that answers is never "unreadable" (OMN-27473, AC1).
         state, said = _engine_answer()
         if state is not None:
             problem = "permission" if state == "permission" else "unavailable"
+            missing = state == "missing"
             _log("status", said or err)
         else:
             code, err, out = asyncio.run(_compose_ps())
@@ -296,6 +302,8 @@ def status_command(json_output: bool) -> None:
         report: dict[str, object] = {"stack": services}
         if problem:
             report["problem"] = problem
+            if missing:  # scripts keep problem=unavailable; /docker says not installed
+                report["docker"] = "missing"
         else:
             # Compose ps has no start time; the container's creation time it
             # reports is the honest stand-in (a compose up creates and starts together).
@@ -385,6 +393,37 @@ def _engine_answer(timeout: int = 30) -> tuple[str | None, str]:
 def engine_state() -> str | None:
     """None when Docker answers; else missing, permission or unavailable."""
     return _engine_answer()[0]
+
+
+def other_containers() -> list[str] | None:
+    """The running containers that are not the stack's own, A-Z, or None when
+    Docker cannot list them. Quitting Docker stops these too (AC160)."""
+    code, err, out = _engine("running_containers")
+    if code:
+        _log("stop", err or out)
+        return None
+    names = set()
+    for line in out.splitlines():
+        name, _, project = line.partition("\t")
+        if name.strip() and project.strip() != STACK_PROJECT:
+            names.add(name.strip())
+    return sorted(names)
+
+
+def quit_warning(others: list[str] | None, *, question: bool) -> str:
+    """What quitting Docker stops, naming the other containers when Docker can
+    list them: the CLI's question, or the onex TUI stop window's note (AC160)."""
+    key = "stack_docker_quit_question" if question else "docker_quit_note"
+    if others is None:
+        return _words(key)
+    if not others:
+        return _words(f"{key}_none")
+    shown = ", ".join(others[:_NAMES_SHOWN])
+    if len(others) > _NAMES_SHOWN:
+        shown += _words("stack_docker_quit_more").format(
+            count=len(others) - _NAMES_SHOWN
+        )
+    return _words(f"{key}_names").format(names=shown)
 
 
 def docker_can_quit() -> bool:
@@ -568,7 +607,9 @@ def stop_command(quit_docker: bool, yes: bool, json_output: bool) -> None:
         and not yes
         and (
             json_output
-            or not click.confirm(_words("stack_docker_quit_question"), default=False)
+            or not click.confirm(
+                quit_warning(other_containers(), question=True), default=False
+            )
         )
     ):
         _declined(json_output, _words("stack_docker_quit_kept"))

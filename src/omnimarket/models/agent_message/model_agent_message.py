@@ -4,11 +4,21 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
-from omnimarket.enums.enum_agent_message_kind import EnumAgentMessageKind
+from omnimarket.enums.enum_agent_message_kind import (
+    TARGETED_KINDS,
+    EnumAgentMessageKind,
+)
 from omnimarket.enums.enum_agent_message_platform import EnumAgentMessagePlatform
 from omnimarket.models.agent_message.model_agent_sender_proof import (
     ModelAgentSenderProof,
@@ -47,6 +57,10 @@ class ModelAgentMessage(BaseModel):
         ..., description="When the sender sent it; carries a UTC offset."
     )
     platform: EnumAgentMessagePlatform
+    target_message_id: _Name | None = Field(
+        default=None,
+        description="retract and upvote: the id of the message acted on; every other kind carries none.",
+    )
     message_id: _Name | None = Field(
         default=None,
         description="Chosen once by the sender and kept by every retry; the event id derives from it alone.",
@@ -58,6 +72,14 @@ class ModelAgentMessage(BaseModel):
         default=None,
         description="The signature of the sender's registered key over the typed fields.",
     )
+
+    @model_validator(mode="after")
+    def _target_matches_kind(self) -> Self:
+        if self.kind in TARGETED_KINDS and self.target_message_id is None:
+            raise ValueError(f"a {self.kind.value} names its target_message_id")
+        if self.kind not in TARGETED_KINDS and self.target_message_id is not None:
+            raise ValueError(f"a {self.kind.value} message takes no target_message_id")
+        return self
 
 
 __all__: list[str] = ["MAX_NAME_CHARS", "MAX_TEXT_CHARS", "ModelAgentMessage"]

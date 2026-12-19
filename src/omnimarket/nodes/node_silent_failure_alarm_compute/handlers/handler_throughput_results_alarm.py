@@ -14,13 +14,16 @@ zero turns that measure off.
 
 from __future__ import annotations
 
+from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
+
 from ..models.model_throughput_results_alarm import (
     ModelThroughputResultsRequest,
     ModelThroughputResultsResult,
 )
 
 LANE = "silent-failure-alarm"
-TICKET = "OMN-19998"
+# No ticket is decided for this class: its rows say no ticket owns it, never an umbrella.
+TICKET: str | None = None
 FIX = (
     "read /omni:queue-status for the stopped repositories and the landing controller's "
     "escalations, and the throughput tick's own log for its floor escalation"
@@ -63,7 +66,7 @@ class HandlerThroughputResultsAlarm:
             return ModelThroughputResultsResult(alarm=False, state="PRODUCING")
         finding = "; ".join(short)
         cells = (
-            f"FRICTION | lane={LANE} | ticket={TICKET} | actor=launchd:{LANE} | "
+            f"FRICTION | lane={LANE} | {ticket_cell(TICKET)} | actor=launchd:{LANE} | "
             f"class=throughput-results | short={len(short)} | "
             f"cost=est ~60 minutes of factory output short of its bound | {finding}; fix: {FIX}"
         )

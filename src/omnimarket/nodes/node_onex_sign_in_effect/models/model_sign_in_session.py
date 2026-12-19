@@ -34,3 +34,5 @@ class ModelSignInSession(BaseModel):
     access_token: SecretStr
     refresh_token: SecretStr
     access_expires_at: datetime
+    #: True when the refresh token is a long-lived (offline) token made by ``onex login --create-token`` (OMN-26044).
+    long_lived: bool = False

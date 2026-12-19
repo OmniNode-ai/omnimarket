@@ -203,7 +203,6 @@ src/omnimarket/nodes/node_projection_usage_by_model_day/handlers/handler_usage_b
 src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_write_guard.py
 src/omnimarket/nodes/node_projection_work_ledger/parity.py
 src/omnimarket/nodes/node_provider_model_catalogue_effect/handlers/handler_provider_model_catalogue.py
-src/omnimarket/nodes/node_prrp_snapshot_publish_effect/__main__.py
 src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_quality_scoring.py
 src/omnimarket/nodes/node_release/__main__.py
 src/omnimarket/nodes/node_remote_lane_effect/run_retention.py

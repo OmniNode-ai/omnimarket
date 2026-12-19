@@ -52,7 +52,6 @@ sys.path.insert(0, str(_REPO_ROOT / "src"))
 from omnimarket.nodes.node_contract_sweep.handlers.handler_contract_sweep import (  # noqa: E402
     ContractSweepRequest,
     EnumSweepStatus,
-    NodeContractSweep,
 )
 
 
@@ -109,6 +108,8 @@ def _independent_contract_count(repo_root: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from omnimarket.nodes.node_contract_sweep.container import container_contract_sweep
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--repo-root",
@@ -126,13 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()
-    repo_name = repo_root.name
-    omni_home = repo_root.parent
-
     expected_count = _independent_contract_count(repo_root)
 
-    os.environ["OMNI_HOME"] = str(omni_home)
-    result = NodeContractSweep().handle(ContractSweepRequest(repos=[repo_name]))
+    os.environ["OMNI_HOME"] = str(repo_root.parent)
+    sweep = container_contract_sweep.build_node_contract_sweep()
+    result = sweep.handle(ContractSweepRequest(repos=[repo_root.name]))
 
     print(json.dumps(result.model_dump(mode="json"), indent=2))
 

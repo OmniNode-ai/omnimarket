@@ -251,10 +251,16 @@ def test_calendar_bare_request_skips_number_grounding_without_a_phantom_pass(
     prompt = (_OMN19708_FIXTURES / "c29_calendar_source.txt").read_text()
     response = (_OMN19708_FIXTURES / response_file).read_text()
 
-    result = delta(_gate_input("document", prompt, response), grounding_source=prompt)
+    gate_input = _gate_input("document", prompt, response)
+    result = delta(gate_input, grounding_source=prompt)
 
     assert result.passed is True, result.failure_reasons
-    assert "numbers_grounded" in result.skipped_checks
+    # OMN-26044: a bare request is not a document drafted from an input, so the
+    # contract waives the rule from the band; either way it never passes.
+    assert (
+        "numbers_grounded" in result.skipped_checks
+        or "numbers_grounded" not in gate_input.dod_heuristic
+    )
     assert all(
         evaluation.rule != "numbers_grounded" for evaluation in result.rule_evaluations
     )

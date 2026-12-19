@@ -17,7 +17,7 @@ _SAVED_WORK_SUFFIXES = (".bundle", ".patch")
 
 
 def _closeout_files(ctx: Path, trees: list[Path]) -> set[Path]:
-    """Context result files plus every bundle and patch under the run trees.
+    """Context result files plus every result file, bundle and patch under the run trees.
 
     The walk stays inside each tree, follows no directory link, skips the git
     directory of a repository and skips a file that is itself a link.
@@ -31,6 +31,7 @@ def _closeout_files(ctx: Path, trees: list[Path]) -> set[Path]:
                 names.remove(".git")
             for name in files:
                 path = Path(directory, name)
-                if name.endswith(_SAVED_WORK_SUFFIXES) and not path.is_symlink():
+                kept = name in _CONTEXT_RESULTS or name.endswith(_SAVED_WORK_SUFFIXES)
+                if kept and not path.is_symlink():
                     found.add(path)
     return found

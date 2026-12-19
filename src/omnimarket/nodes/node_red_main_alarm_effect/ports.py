@@ -68,6 +68,7 @@ from omnimarket.nodes.node_red_main_alarm_effect.models import (
     ModelAlarmRepository,
     ModelAlarmSettings,
     ModelAlarmTarget,
+    classify_cause,
 )
 from omnimarket.work_ledger_bus.bus import WorkLedgerAppendCaller
 
@@ -278,6 +279,7 @@ class AlarmBusPorts:
                 repo=entry.repo,
                 branch=entry.branch,
                 detail=str(exc),
+                cause=classify_cause(exc),
             )
 
     async def check_runs(self, target: ModelAlarmTarget) -> ModelCommitCheckRunsResult:

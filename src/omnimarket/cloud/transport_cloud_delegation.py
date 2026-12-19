@@ -28,10 +28,9 @@ WHAT THIS DOES CLASSIFY -- and why, unlike ``gateway_transport_httpx``, it does
       because "not a real type" and "real type, deliberately not servable
       right now" call for different customer actions.
     * ``429`` -> back-pressure, raised as :class:`CloudDelegationThrottledError`.
-      On ``submit`` and ``receipt`` it stays what it always was: a refusal,
-      surfaced immediately, never retried, because retrying a quota denial
-      converts an instant, legible refusal into a timeout. On a STATUS POLL it
-      is not a verdict on the workflow at all -- see below.
+      On ``submit`` it is a refusal, surfaced immediately, never retried: a
+      retried quota denial becomes a timeout. On a STATUS POLL or a ``receipt``
+      read after a terminal status it is not a verdict -- see below (OMN-27740).
     * a connection failure -> distinguished from any refusal, because "your
       gateway refused you" and "your gateway is not there" have nothing in
       common operationally.
@@ -82,6 +81,13 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationReceipt,
     ModelCloudDelegationStatus,
 )
+from omnimarket.models.throttle_backoff import (
+    next_throttle_pause,
+    poll_budget_note,
+    poll_throttle_note,
+    receipt_budget,
+    receipt_refusal,
+)
 
 __all__ = [
     "CLOUD_DELEGATION_WORKFLOW_TYPE",
@@ -118,16 +124,6 @@ DEFAULT_MAX_POLL_INTERVAL_SECONDS: Final[float] = 10.0
 # How the interval grows between successive non-terminal polls. Geometric and
 # gentle: a delegation that answers in 5 s is still answered in 5 s.
 _POLL_BACKOFF_FACTOR: Final[float] = 1.5
-
-# How the wait grows after a 429 that carried no ``Retry-After``. Doubling,
-# capped below the gateway's own 60 s window: waiting longer than the window
-# that is refusing you buys nothing, because the window has already rolled.
-_THROTTLE_BACKOFF_FACTOR: Final[float] = 2.0
-_THROTTLE_MAX_WAIT_SECONDS: Final[float] = 30.0
-
-# Full-jitter band. Two clients throttled by the same window must not come back
-# in lockstep and refuse each other again.
-_JITTER_FLOOR: Final[float] = 0.5
 
 
 class CloudDelegationThrottledError(ModelOnexError):
@@ -192,6 +188,7 @@ class TransportCloudDelegation:
             else httpx.Client(timeout=timeout_seconds)  # no-contract-check: the seam
         )
         self._owns_client = http_client is None
+        self._poll_ends_at: float | None = None
         # OMN-18294. The gateway's declared ``prompt`` ceiling, learned over
         # the wire. Two fields rather than one because ``None`` is a real
         # answer ("this gateway does not advertise it") that must be cached
@@ -384,6 +381,7 @@ class TransportCloudDelegation:
                 are different facts and the message must not merge them.
         """
         started_at = monotonic_fn()
+        self._poll_ends_at = started_at + deadline_seconds
         last: ModelCloudDelegationStatus | None = None
         interval = interval_seconds
         throttle_base: float | None = None
@@ -394,12 +392,11 @@ class TransportCloudDelegation:
                 last = self.status(workflow_id)
             except CloudDelegationThrottledError as throttled:
                 throttled_polls += 1
-                throttle_base = self._next_throttle_base(
-                    previous=throttle_base, floor=interval
-                )
-                wait = self._throttle_wait(
+                throttle_base, wait = next_throttle_pause(
+                    previous=throttle_base,
                     retry_after_seconds=throttled.retry_after_seconds,
-                    base=throttle_base,
+                    floor=interval,
+                    minimum=DEFAULT_POLL_INTERVAL_SECONDS,
                     jitter_fn=jitter_fn,
                 )
             else:
@@ -416,24 +413,13 @@ class TransportCloudDelegation:
             sleep_fn(min(wait, remaining))
 
         observed = last.status if last is not None else "unknown"
-        throttle_note = (
-            f" {throttled_polls} poll(s) were refused by the gateway's rate "
-            f"limit and waited out, which is back-pressure on the polling, not "
-            f"a failure of the delegation."
-            if throttled_polls > 0
-            else ""
-        )
+        throttle_note = poll_throttle_note(throttled_polls)
         # A budget the caller chose and the platform's own declared bound are
         # different facts about the same elapsed time, and the customer's next
         # move differs: the first says wait longer, the second says the runtime
         # owed a terminal and did not deliver one. Say which this was.
-        budget_note = (
-            f" The {deadline_seconds:g}s budget is {deadline_source}, so a "
-            f"workflow still '{observed}' here should already have been closed "
-            f"out by the runtime; report it if it stays non-terminal."
-            if deadline_source
-            else " Retrieve it later with 'onex cloud receipt "
-            f"{workflow_id}' — it has NOT failed, it has not finished yet."
+        budget_note = poll_budget_note(
+            deadline_seconds, deadline_source, observed, workflow_id
         )
         raise ModelOnexError(
             f"delegation {workflow_id} was still '{observed}' after "
@@ -442,55 +428,58 @@ class TransportCloudDelegation:
             error_code=EnumCoreErrorCode.TIMEOUT_EXCEEDED,
         )
 
-    @staticmethod
-    def _next_throttle_base(*, previous: float | None, floor: float) -> float:
-        """Grow the throttle wait, starting from the current poll cadence.
-
-        Starting at the cadence rather than at a constant keeps a caller who
-        deliberately polls slowly from being backed off to something faster
-        than they asked for.
-        """
-        if previous is None:
-            return min(
-                max(floor, DEFAULT_POLL_INTERVAL_SECONDS), _THROTTLE_MAX_WAIT_SECONDS
-            )
-        return min(previous * _THROTTLE_BACKOFF_FACTOR, _THROTTLE_MAX_WAIT_SECONDS)
-
-    @staticmethod
-    def _throttle_wait(
-        *,
-        retry_after_seconds: float | None,
-        base: float,
-        jitter_fn: Callable[[], float],
-    ) -> float:
-        """The server's instruction if it gave one, a jittered backoff if not.
-
-        ``Retry-After`` is obeyed as sent, with no jitter: it is an instruction
-        about one window, not a guess, and spreading it would mean coming back
-        before the server said to.
-        """
-        if retry_after_seconds is not None:
-            return retry_after_seconds
-        return base * (_JITTER_FLOOR + (1.0 - _JITTER_FLOOR) * jitter_fn())
-
     def receipt(
-        self, workflow_id: str, *, runner_identity: str
+        self,
+        workflow_id: str,
+        *,
+        runner_identity: str,
+        budget_seconds: float | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        jitter_fn: Callable[[], float] = random.random,
     ) -> ModelCloudDelegationReceipt:
         """Fetch the signed receipt for a terminal workflow.
 
         ``runner_identity`` is required by the endpoint and lands in the
-        receipt's ``verifier`` field — who asked for this receipt is part of
-        the receipt, not an implicit server-side guess.
+        receipt's ``verifier`` field. A 429 is back-pressure, as on the status
+        poll (OMN-27696): wait ``Retry-After`` or the jittered backoff and ask
+        again, within ``budget_seconds``; past it the throttled error is raised.
         """
-        response = self._request(
-            "GET",
-            f"/v1/workflows/{workflow_id}/receipt",
-            json_body=None,
-            operation="fetch the delegation receipt",
-            params={"runner_identity": runner_identity},
-        )
-        self._raise_for_status(response, operation="fetch the delegation receipt")
-        return ModelCloudDelegationReceipt.model_validate(self._json(response))
+        started_at = monotonic_fn()
+        # OMN-27740: unset, the budget is what the poll left of its deadline.
+        budget_seconds = receipt_budget(budget_seconds, self._poll_ends_at, started_at)
+        base: float | None = None
+        refused = 0
+        while True:
+            response = self._request(
+                "GET",
+                f"/v1/workflows/{workflow_id}/receipt",
+                json_body=None,
+                operation="fetch the delegation receipt",
+                params={"runner_identity": runner_identity},
+            )
+            try:
+                self._raise_for_status(
+                    response, operation="fetch the delegation receipt"
+                )
+            except CloudDelegationThrottledError as throttled:
+                refused += 1
+                remaining = budget_seconds - (monotonic_fn() - started_at)
+                if remaining <= 0.0:
+                    raise CloudDelegationThrottledError(
+                        receipt_refusal(throttled.message, refused, budget_seconds),
+                        retry_after_seconds=throttled.retry_after_seconds,
+                    ) from throttled
+                base, wait = next_throttle_pause(
+                    previous=base,
+                    retry_after_seconds=throttled.retry_after_seconds,
+                    floor=DEFAULT_POLL_INTERVAL_SECONDS,
+                    minimum=DEFAULT_POLL_INTERVAL_SECONDS,
+                    jitter_fn=jitter_fn,
+                )
+                sleep_fn(min(wait, remaining))
+                continue
+            return ModelCloudDelegationReceipt.model_validate(self._json(response))
 
     # -- internals ---------------------------------------------------------
 

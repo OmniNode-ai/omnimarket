@@ -123,6 +123,9 @@ _APP_IDENTITY_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.ENQUEUE,
         EnumPrLandingGithubOperation.UPDATE_BRANCH,
         EnumPrLandingGithubOperation.DISARM,
+        EnumPrLandingGithubOperation.CLOSE,
+        EnumPrLandingGithubOperation.COMMENT,
+        EnumPrLandingGithubOperation.RETARGET,
     }
 )
 
@@ -191,7 +194,7 @@ class _Exchange:
     async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
         """Send one request; raise :class:`_RefusedError` with the typed failure."""
         resource = _resource_of(request)
-        floor_reading = self._handler.floor_refusal(resource)
+        floor_reading = self._handler.floor_refusal(resource, self._identity)
         if floor_reading is not None:
             raise self.failed(
                 EnumPrLandingGithubFailureReason.QUOTA_FLOOR,
@@ -299,9 +302,11 @@ class HandlerPrLandingGithubEffect:
 
     # --- quota ----------------------------------------------------------------
 
-    def floor_refusal(self, resource: str) -> ModelGithubQuotaReading | None:
-        """The last reading for ``resource`` when it is under the floor, in its window."""
-        reading = self.quota_readings.last(resource)
+    def floor_refusal(
+        self, resource: str, identity: str
+    ) -> ModelGithubQuotaReading | None:
+        """The last reading of ``identity`` for ``resource`` when under the floor, in its window."""
+        reading = self.quota_readings.last(resource, identity)
         if reading is None or self._clock() >= reading.reset:
             return None
         if self._floor.refusal(reading) is None:
@@ -404,7 +409,8 @@ class HandlerPrLandingGithubEffect:
             EnumPrLandingGithubOperation.ENQUEUE,
         ):
             return await self._arm_or_enqueue(exchange)
-        # update_branch and disarm: one planned request, no follow-up.
+        # update_branch, disarm and the post-decision writes (close with its comment,
+        # comment, retarget, the job and check-copy re-runs): the planned requests in order.
         for planned in exchange.command.to_http_requests():
             await exchange.send(planned)
         return exchange.completed()

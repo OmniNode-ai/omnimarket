@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24028
 title: The settings store keeps the newest copy of every setting, not only the last one written
 summary: The overlay store projection published each snapshot record on a compacted topic with no message key, so compaction kept only the newest record of the whole topic and the host table read 3.1 days old. the projection handler gains get_keyed_publish_fn over the runner producer and publishes with the overlay id as key; the seam tests in tests/unit/nodes/node_overlay_store and the real-Postgres projection test hold the producer side and the reader side to one shape.
+delivers: ["AC13"]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -52,6 +53,11 @@ requirements:
   acceptance:
   - id: AC12
     statement: 'AC12: a set on an overlay the loader does not list succeeds on a record idle for hours, a set on a loader-asserted overlay is still refused past the bound, and the contract names which settings keep the bound -- falsifier: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_store_owned_age.py -q -n 0 --no-cov -p no:cacheprovider fails when the age bound refuses a store-owned overlay'
+- id: req-omn24028-settings-get-reads-to-end
+  statement: onex settings get and list read the snapshot topic to its end, and set can refuse a value computed from an older revision.
+  acceptance:
+  - id: AC13
+    statement: 'AC13: onex settings get reads the replay to its end and answers the newest revision, a quiet spell does not end the read before a recent record arrives, and set --expect-revision refuses a stale base without publishing -- falsifier: uv run --frozen pytest tests/unit/handlers/settings/test_settings_get_reads_newest_revision.py -q -n 0 --no-cov -p no:cacheprovider fails when get answers an older revision'
 evidence_requirements:
 - kind: tests
   description: The projection key tests and the overlay store golden and error chain tests pass at the pushed head.
@@ -192,4 +198,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_store_owned_age.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24028-settings-get-reads-to-end
+  description: 'onex settings get reads the snapshot topic to its end and answers the newest revision, a pause part way through the replay is not taken for its end, a record time with no offset is read as UTC, and set --expect-revision refuses a stale base without publishing; the positive-control tests show the fixed window answers the older revision'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/settings/test_settings_get_reads_newest_revision.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

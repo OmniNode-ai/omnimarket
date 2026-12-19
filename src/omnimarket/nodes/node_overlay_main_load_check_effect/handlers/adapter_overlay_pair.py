@@ -55,28 +55,38 @@ def _show(checkout: Path, ref: str, path: str) -> str | None:
 
 
 def open_pair_refusal(
-    checkout: Path, documents_dir: str, pr: int, overlay_id: str, head_sha: str
+    checkout: Path,
+    documents_dir: str,
+    pr: int,
+    overlay_id: str,
+    head_sha: str,
+    *,
+    ref: str | None = None,
 ) -> str | None:
-    """Why the open pull request ``pr`` does not satisfy ``overlay_id``, or ``None`` when it does."""
-    ref = f"{PAIR_REF_PREFIX}/{pr}"
+    """Why the open pull request ``pr`` does not satisfy ``overlay_id``, or ``None`` when it does.
+
+    ``ref`` names a prepared overlay-repo branch instead (a first-push pair: no pull request exists yet); the same reads apply.
+    """
+    label = f"branch {ref}" if ref is not None else f"PR {pr}"
+    ref = ref if ref is not None else f"{PAIR_REF_PREFIX}/{pr}"
     pins_text = _show(checkout, ref, PINS_FILE_NAME)
     if pins_text is None:
-        return f"overlay-repo PR {pr} was not fetched into the checkout ({ref}), so it was not read"
+        return f"overlay-repo {label} was not fetched into the checkout ({ref}), so it was not read"
     document = _show(checkout, ref, f"{documents_dir}/{overlay_id}/overlay.yaml")
     if document is None:
         return (
-            f"overlay-repo PR {pr} holds no {documents_dir}/{overlay_id}/overlay.yaml"
+            f"overlay-repo {label} holds no {documents_dir}/{overlay_id}/overlay.yaml"
         )
     try:
         pins = [p for p in parse_pins(pins_text) if p.overlay_id == overlay_id]
     except OverlayHomeError as exc:
-        return f"overlay-repo PR {pr} has a malformed pins file: {exc}"
+        return f"overlay-repo {label} has a malformed pins file: {exc}"
     if not pins:
-        return f"overlay-repo PR {pr} has no {PINS_FILE_NAME} line for {overlay_id}"
+        return f"overlay-repo {label} has no {PINS_FILE_NAME} line for {overlay_id}"
     pin = pins[-1]
     if pin.revision != head_sha:
         return (
-            f"overlay-repo PR {pr} pins {overlay_id} at {pin.revision[:12]}, not at this pull request's head "
+            f"overlay-repo {label} pins {overlay_id} at {pin.revision[:12]}, not at this pull request's head "
             f"{head_sha[:12]}, so it does not name this pull request as its pair"
         )
     try:
@@ -90,5 +100,5 @@ def open_pair_refusal(
     )
     if verdict["verdict"] != "accepted":
         fields = ", ".join(verdict["fields"]) or verdict["error_class"]
-        return f"this tree's {spec.partition(':')[2]} refused the document of overlay-repo PR {pr}; fields: {fields}"
+        return f"this tree's {spec.partition(':')[2]} refused the document of overlay-repo {label}; fields: {fields}"
     return None

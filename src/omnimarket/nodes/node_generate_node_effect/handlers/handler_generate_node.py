@@ -151,6 +151,13 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.{topic}-completed.v1
 
+# Replace with what really runs this node. The command topic above is started by whoever publishes to it; the
+# node trigger declaration check wants the command and the owner who answers for it named here.
+runtime_dispatch:
+  on_demand:
+    command: onex node {command.node_name}
+    owner: OmniNode Platform Team
+
 metadata:
   transport_type: kafka
   generated_by: node_generate_node_effect

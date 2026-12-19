@@ -9,13 +9,17 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
 
+from omnimarket.handlers.cleanup_unit_liveness import (
+    check_cleanup_units,
+    status_line,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -55,6 +59,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
     ModelClassScanSkip,
+    ModelDeadCleanupUnit,
     ModelHostDiskReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
@@ -223,6 +228,8 @@ class HandlerLabDiskWatermark:
         environ: Mapping[str, str] | None = None,
         inodes: Callable[[str], InodeUsage] | None = None,
         inode_appender: ProtocolReadingAppender | None = None,
+        cleanup_units: Callable[[], Sequence[tuple[str, tuple[str, ...]]]]
+        | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -233,6 +240,12 @@ class HandlerLabDiskWatermark:
         self.environ = environ if environ is not None else os.environ
         self.inodes = inodes if inodes is not None else inode_usage
         self.inode_appender = inode_appender
+        # The dead cleanup units of this host's user manager and the system manager (OMN-26097).
+        self.cleanup_units = (
+            cleanup_units
+            if cleanup_units is not None
+            else (lambda: (*check_cleanup_units(), *check_cleanup_units(user=True)))
+        )
 
     def handle(
         self, request: ModelLabDiskWatermarkRequest
@@ -292,6 +305,7 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.inode-alarm.json"),
             persist=not request.dry_run,
         )
+        dead_units = tuple(self.cleanup_units())
         reading = ModelLabDiskWatermarkGrowthReading(
             host_name=row.name,
             read_at=self.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -305,6 +319,11 @@ class HandlerLabDiskWatermark:
             inodes=inode_readings,
             inode_alarms=inode_alarms,
             inodes_unread=inodes_unread,
+            dead_cleanup_units=tuple(
+                ModelDeadCleanupUnit(unit=name, reasons=tuple(why))
+                for name, why in dead_units
+            ),
+            cleanup_units_status=status_line(dead_units),
         )
         if not request.dry_run:
             self._write(reading_file, reading)
@@ -529,6 +548,8 @@ class HandlerLabDiskWatermark:
                     "inode_alarms",
                     "inodes_unread",
                     "scan_skipped",
+                    "dead_cleanup_units",
+                    "cleanup_units_status",
                 }
             ),
             indent=2,

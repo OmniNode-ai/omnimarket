@@ -17,6 +17,7 @@ import hashlib
 import json
 import threading
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -48,11 +49,22 @@ class FakeRealm:
     expires_in: int = 300
     calls: dict[str, int] = field(default_factory=dict)
     issued: list[str] = field(default_factory=list)
+    #: OMN-26044: the scope of each device request, and whether the realm allows an offline token.
+    device_scopes: list[str] = field(default_factory=list)
+    offline_allowed: bool = True
+    offline_issued: set[str] = field(default_factory=set)
+    _device_offline: bool = False
     answers: list[httpx.Response] = field(default_factory=list)
     _challenge: str = ""
     _device_challenge: str = ""
     _nonce: str = ""
     _serial: int = 0
+    #: OMN-27629 AC15: Keycloak refuses a short (online) refresh token left unused past the SSO idle
+    #: limit; an offline one has none. None keeps the old behaviour: no limit.
+    idle_limit_seconds: int | None = None
+    #: The realm's clock, which a test moves forward; when each refresh token was last used.
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    last_used: dict[str, datetime] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -94,6 +106,11 @@ class FakeRealm:
                         "error_description": "Missing parameter: code_challenge_method",
                     },
                 )
+            scope = form.get("scope", "")
+            self.device_scopes.append(scope)
+            self._device_offline = "offline_access" in scope.split()
+            if self._device_offline and not self.offline_allowed:
+                return httpx.Response(400, json={"error": "invalid_scope"})
             self._device_challenge = form["code_challenge"]
             return httpx.Response(
                 200,
@@ -138,17 +155,39 @@ class FakeRealm:
         if grant == "refresh_token":
             if self.refresh_refused or form.get("refresh_token") not in self.issued:
                 return httpx.Response(400, json={"error": "invalid_grant"})
-            return httpx.Response(200, json=self._tokens(nonce=None))
+            if self._idle_too_long(form.get("refresh_token", "")):
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            return httpx.Response(
+                200,
+                json=self._grant_tokens(
+                    offline=form.get("refresh_token") in self.offline_issued
+                ),
+            )
         if grant == "urn:ietf:params:oauth:grant-type:device_code":
             if _challenge_of(form.get("code_verifier", "")) != self._device_challenge:
                 return httpx.Response(400, json={"error": "invalid_grant"})
             answer = self.device_answers.pop(0) if self.device_answers else "ok"
             if answer != "ok":
                 return httpx.Response(400, json={"error": answer})
-            return httpx.Response(200, json=self._tokens(nonce=None))
+            return httpx.Response(
+                200, json=self._grant_tokens(offline=self._device_offline)
+            )
         return httpx.Response(400, json={"error": "unsupported_grant_type"})
 
-    def _tokens(self, *, nonce: str | None) -> dict[str, object]:
+    def _idle_too_long(self, refresh: str) -> bool:
+        """Whether a short refresh token sat unused past the idle limit (an offline one never does)."""
+        if self.idle_limit_seconds is None or refresh in self.offline_issued:
+            return False
+        idle = self.clock() - self.last_used.get(refresh, self.clock())
+        return idle > timedelta(seconds=self.idle_limit_seconds)
+
+    def _grant_tokens(self, *, offline: bool) -> dict[str, object]:
+        """Tokens for a refresh or device grant; the offline marker is passed only when it is set."""
+        if offline:
+            return self._tokens(nonce=None, offline=True)
+        return self._tokens(nonce=None)
+
+    def _tokens(self, *, nonce: str | None, offline: bool = False) -> dict[str, object]:
         self._serial += 1
         now = datetime.now(UTC)
         base = {
@@ -164,6 +203,9 @@ class FakeRealm:
         )
         refresh = f"refresh-token-{self._serial}"
         self.issued.append(refresh)
+        self.last_used[refresh] = self.clock()
+        if offline:
+            self.offline_issued.add(refresh)
         id_claims = {**base, "iss": self.token_issuer, "aud": CLIENT_ID, "email": EMAIL}
         if nonce:
             id_claims["nonce"] = nonce
@@ -175,6 +217,8 @@ class FakeRealm:
             "refresh_token": refresh,
             "id_token": id_token,
             "expires_in": self.expires_in,
+            # As Keycloak answers: an offline token's lifetime is 0.
+            "refresh_expires_in": 0 if offline else 1800,
             "token_type": "Bearer",
         }
 

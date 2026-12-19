@@ -75,8 +75,11 @@ class ModelReaderRequest(BaseModel):
     # range (since, with an optional until, both inclusive): the history range reads rows older
     # than the 30 day window, page by page, from the projection that holds the archive rolls.
     # window_hours is also allowed (optional) for an open-claims read, where it means "claims
-    # opened within the last window_hours"; refused for every other query.
+    # opened within the last window_hours", and for an inbox read, where it means "entries opened
+    # within the last window_hours" (OMN-17427); refused for every other query.
     window_hours: int | None = Field(default=None, ge=1, le=24 * 30)
+    # An inbox read may name the most entries it lists; the read is one page of that size (OMN-17427).
+    limit: int | None = Field(default=None, ge=1, le=5000)
     since: AwareDatetime | None = None
     until: AwareDatetime | None = None
     # A row-at read names the row's timestamp (``at``) and exactly one ``kinds`` entry.
@@ -115,11 +118,11 @@ class ModelReaderRequest(BaseModel):
             if self.since is not None or self.until is not None:
                 raise ValueError("since and until are only for a rows read")
             if (
-                self.query is not EnumReaderQuery.OPEN_CLAIMS
+                self.query not in (EnumReaderQuery.OPEN_CLAIMS, EnumReaderQuery.INBOX)
                 and self.window_hours is not None
             ):
                 raise ValueError(
-                    "window_hours is only for a rows or an open-claims read"
+                    "window_hours is only for a rows, an open-claims or an inbox read"
                 )
         if self.query is EnumReaderQuery.ROW_AT:
             if self.at is None:
@@ -138,6 +141,8 @@ class ModelReaderRequest(BaseModel):
         narrows = self.query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT)
         if not narrows and (self.kinds or self.term):
             raise ValueError("kinds and term are only for a rows read")
+        if self.limit is not None and self.query is not EnumReaderQuery.INBOX:
+            raise ValueError("limit is only for an inbox read")
         if self.query is not EnumReaderQuery.ROWS and self.lanes:
             raise ValueError("lanes are only for a rows read")
         if self.query is EnumReaderQuery.ROW_AT and self.term:

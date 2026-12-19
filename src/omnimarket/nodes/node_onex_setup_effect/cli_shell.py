@@ -31,9 +31,13 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
-#: The tabs, in order. Settings has no tab: /settings, the palette and ? name it
-#: (amendment 7).
-SECTIONS = ("config", "model", "delegation", "dashboard", "docker")
+
+def sections() -> tuple[str, ...]:
+    """The tabs, in order, from tui_design.yaml, the only list of them (OMN-26689
+    AC1). Settings has no tab: /settings, the palette and ? name it (amendment 7)."""
+    return tuple(spec.id for spec in tui_design().tabs)
+
+
 #: Below this width a page is narrow.
 FULL_WIDTH = 100
 #: Columns the tab row leaves the account before the tabs give up their
@@ -109,7 +113,7 @@ class TabBar(Horizontal):
         self._open = open_section
 
     def compose(self) -> ComposeResult:
-        for name in SECTIONS:
+        for name in sections():
             open_one = " -open" if name == self._current else ""
             yield Static(id=f"tab-{name}", classes=f"dp-tab{open_one}")
         yield Static(id="tab-who")
@@ -117,7 +121,7 @@ class TabBar(Horizontal):
     def on_click(self, event: events.Click) -> None:
         clicked = event.widget.id if event.widget else None
         name = (clicked or "").removeprefix("tab-")
-        if name in SECTIONS:
+        if name in sections():
             event.stop()
             self._open(name)
 
@@ -134,11 +138,11 @@ class TabBar(Horizontal):
         used = 0
         # Two spaces inside each tab where the row has room, else one: the
         # padding goes before an icon does (operator design 2026-12-06).
-        roomy = sum(cell_len(tab_label(name)) + 6 for name in SECTIONS)
-        roomy += self.GAP * (len(SECTIONS) + 1)
+        roomy = sum(cell_len(tab_label(name)) + 6 for name in sections())
+        roomy += self.GAP * (len(sections()) + 1)
         # Down to none: the padding gives way before the icon field does, so
         # the account keeps its dot at 80 columns (W7).
-        snug = roomy - 2 * len(SECTIONS)  # one space inside each side
+        snug = roomy - 2 * len(sections())  # one space inside each side
         width = self.app.size.width
         if roomy + ACCOUNT_ROOM <= width:
             pad = "  "
@@ -146,7 +150,7 @@ class TabBar(Horizontal):
             pad = " "
         else:
             pad = ""
-        for at, name in enumerate(SECTIONS):
+        for at, name in enumerate(sections()):
             label = tab_label(name)
             here = name == self._current
             edge = style("primary" if here else "border")

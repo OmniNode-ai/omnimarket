@@ -273,6 +273,20 @@ MOVED: Mapping[str, Home] = {
             "--all --repo omnimarket --repo-root .",
         ),
     ),
+    "check-direct-model-call": Home(
+        "ci.yml",
+        "direct-model-call-gate",
+        (
+            "omnibase_core.nodes.node_direct_model_call_check_effect.runtime_direct_model_call",
+            ".onex_ratchets/direct_model_call_baseline.yaml",
+        ),
+    ),
+    "effect-bypass-ratchet": Home(
+        "ci.yml",
+        "effect-bypass-ratchet",
+        ("tests/unit/nodes/node_effect_bypass_scan_effect",),
+    ),
+    "topic-naming-lint": Home("ci.yml", "topic-naming-lint", ("lint_topic_names.py",)),
     "validate-validator-requirements": Home(
         "validate-validator-requirements.yml",
         "validate-validator-requirements",

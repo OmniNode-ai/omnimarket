@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,7 +15,10 @@ from omnimarket.handlers.ledger_append_via_node import (
     append_row_via_bus,
     request_id_for,
 )
-from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_via_node
+from omnimarket.handlers.ledger_rows_via_node import (
+    read_ledger_rows_range_via_node,
+    read_ledger_rows_via_node,
+)
 
 CONTROLLER_STALE = timedelta(minutes=20)
 #: The reader name the rows loader answers this alarm's window under (the reader overlay lists it).
@@ -79,6 +83,11 @@ class BusAlarmLedger:
     def read_rows(self, window_hours: int) -> str:
         return "\n".join(read_ledger_rows_via_node(READER, window_hours))
 
+    def read_range(self, since: datetime, until: datetime, kind: str) -> str:
+        return "\n".join(
+            read_ledger_rows_range_via_node(READER, since, until, kinds=(kind,))
+        )
+
     def append(self, row: str) -> tuple[bool, str]:
         ok, detail = append_row_via_bus(
             row,
@@ -87,3 +96,80 @@ class BusAlarmLedger:
             command_env=LEDGER_COMMAND_ENV,
         )
         return ok, one_line(detail, "appended" if ok else "append failed")
+
+
+STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+#: A condition that ended is resolved only after its decision reads healthy on this many ticks in a row.
+HEALTHY_TICKS_TO_RESOLVE = 3
+
+
+def parse_stamp(text: str) -> datetime | None:
+    try:
+        return datetime.strptime(text, STAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def open_minutes(now: datetime, entry: dict[str, object]) -> int:
+    started = parse_stamp(str(entry.get("started") or ""))
+    return 0 if started is None else max(0, int((now - started).total_seconds() // 60))
+
+
+def entry_hosts(entry: dict[str, object] | None) -> set[str]:
+    raw = None if entry is None else entry.get("hosts")
+    return {str(item) for item in raw} if isinstance(raw, list) else set()
+
+
+def covered_hosts(
+    entry: dict[str, object] | None, newest_row: set[str] | None
+) -> set[str]:
+    """The hosts an open alarm already raised on: its recorded hosts that the newest row names.
+
+    The recorded set alone is not the record: it only ever grew over an episode that never ended, so
+    a host that recovered, or one the alarm could not attribute before, stayed "raised" for days
+    with no row naming it (OMN-22777). The newest row on the ledger is what was raised last; when
+    the ledger holds none (it rolled), the recorded set stands.
+    """
+    recorded = entry_hosts(entry)
+    return recorded if newest_row is None else recorded & newest_row
+
+
+def episode_id(name: str, entry: dict[str, object]) -> str:
+    started = parse_stamp(str(entry.get("started") or ""))
+    return f"al-{started.strftime('%Y%m%dT%H%MZ') if started else 'unknown'}-{name}"
+
+
+def escalation_cells(cells: str) -> str:
+    """The FRICTION cells with an escalation cell ahead of the closing text cell."""
+    parts = cells.split(" | ")
+    parts.insert(len(parts) - 1, "escalation=held-past-2h")
+    return " | ".join(parts)
+
+
+def count_healthy_tick(entry: dict[str, object], healthy: bool) -> int:
+    """Count one healthy tick on an open alarm's entry; an unhealthy or unknown read starts the count over."""
+    raw = entry.get("healthy_ticks")
+    seen = (raw if isinstance(raw, int) else 0) + 1 if healthy else 0
+    entry["healthy_ticks"] = seen
+    return seen
+
+
+def lab_wide_sends(
+    host: str | None,
+    declared: str | None,
+    hosts: Mapping[str, object],
+    unavailable: frozenset[str],
+) -> bool:
+    """Whether this host records and sends a lab-wide alarm.
+
+    A declared sender decides. With none declared and more than one available host in the host table, the
+    first sorted host id sends and the rest, a named host the table does not list included, report
+    not-sender; a lone host, a table with fewer than two available hosts, or a tick with no host id sends
+    (OMN-27751).
+    """
+    if declared is not None:
+        return host == declared
+    available = sorted(set(hosts) - unavailable)
+    if host is None or len(available) < 2:
+        return True
+    return host == available[0]

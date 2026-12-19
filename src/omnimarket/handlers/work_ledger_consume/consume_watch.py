@@ -63,12 +63,18 @@ class ProtocolResubscribingHost(Protocol):
     async def resubscribe(self) -> None: ...
 
 
-def readiness_probe(bus: object, topics: Callable[[], tuple[str, ...]]) -> ConsumeProbe:
+def readiness_probe(
+    bus: object, topics: Callable[[], tuple[str, ...]], *, shared_groups: bool = False
+) -> ConsumeProbe:
     """A probe over the bus client's readiness view: '' when consuming, else the reason it is not.
 
     A topic that never held an assignment is not counted (the dev broker withholds some writer topics from
     this login); the host is unhealthy when a topic that once held one has lost it or its consume task has
     ended, or when no topic holds one at all. A bus without a readiness view (in-memory) is consuming.
+
+    ``shared_groups``: another host serves the same groups, so a topic this host does not hold is normally that
+    host's (OMN-19609). It counts as served while its consume task runs and the bus client's own supervisor, which
+    asks the coordinator whether a peer holds the topic, reports no stall; retaking it would only take it back.
     """
     seen: set[str] = set()
 
@@ -84,6 +90,19 @@ def readiness_probe(bus: object, topics: Callable[[], tuple[str, ...]]) -> Consu
             if readiness.assignments.get(topic)
             and readiness.consume_tasks_alive.get(topic, False)
         }
+        if shared_groups:
+            read_statuses = getattr(bus, "consumer_sync_statuses", tuple)
+            stalled = {
+                status.topic
+                for status in read_statuses()
+                if status.stalled_seconds > 0 or status.last_rejoin_failed
+            }
+            held |= {
+                topic
+                for topic in wanted
+                if readiness.consume_tasks_alive.get(topic, False)
+                and topic not in stalled
+            }
         lost = sorted(seen - held)
         seen.update(held)
         if lost:

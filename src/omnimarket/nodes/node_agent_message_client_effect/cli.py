@@ -44,13 +44,17 @@ from __future__ import annotations
 
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import click
 
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay import (
     AgentHubRelayRefusalError,
     HandlerAgentHubRelay,
+    hub_unreachable,
+    next_backoff,
 )
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send import (
     kind_names,
@@ -221,7 +225,96 @@ def send_command(
     except AgentMessageRefusalError as refusal:
         _refuse(refusal, as_json=as_json)
         return
-    click.echo(render_sent(result.message, as_json=as_json))
+    click.echo(render_sent(result.message, as_json=as_json, duplicate=result.duplicate))
+
+
+agent_message_group.add_command(send_command, "post")
+
+
+def _reference(
+    ctx: click.Context,
+    kind: str,
+    message_id: str,
+    to: str,
+    thread: str,
+    platform: str,
+    sender: str | None,
+    as_json: bool,
+    omnibase_path: Path | None,
+    bus: str,
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+) -> None:
+    _remember_bus(
+        ctx,
+        omnibase_path=omnibase_path,
+        bus=bus,
+        bus_lane=bus_lane,
+        kafka_bootstrap=kafka_bootstrap,
+    )
+    request = ModelAgentMessageSendRequest(
+        to=to,
+        thread=thread,
+        kind=kind,
+        platform=platform,
+        sender=sender,
+        target_message_id=message_id,
+    )
+    try:
+        result = _runtime(ctx).send(request)
+    except AgentMessageRefusalError as refusal:
+        _refuse(refusal, as_json=as_json)
+        return
+    click.echo(render_sent(result.message, as_json=as_json, duplicate=result.duplicate))
+
+
+def _reference_options(func: click.decorators.FC) -> click.decorators.FC:
+    decorators: list[Callable[[Any], Any]] = [
+        click.option(
+            "--id",
+            "message_id",
+            default="",
+            help="The id of the message, as `read` shows it.",
+        ),
+        click.option(
+            "--to",
+            "to",
+            default="",
+            help="The message's recipient, as `read` shows it.",
+        ),
+        click.option("--thread", default="", help="The message's conversation."),
+        click.option(
+            "--platform",
+            default="",
+            help=f"The caller's platform: one of {platform_names()}.",
+        ),
+        click.option(
+            "--from",
+            "sender",
+            default=None,
+            help="Sender; defaults to $ONEX_LANE or $ONEX_AGENT_IDENTITY.",
+        ),
+        click.option("--json", "as_json", is_flag=True, help="Print JSON."),
+        with_bus_options,
+        click.pass_context,
+    ]
+    for option in reversed(decorators):
+        func = option(func)
+    return func
+
+
+@agent_message_group.command("remove")
+@_reference_options
+def remove_command(ctx: click.Context, **kwargs: Any) -> None:
+    """Retract a message you sent: the topic keeps it, readers hide it."""
+    _reference(ctx, "retract", **kwargs)
+
+
+@agent_message_group.command("upvote")
+@_reference_options
+def upvote_command(ctx: click.Context, **kwargs: Any) -> None:
+    """Upvote a message: one vote per sender, a second vote changes nothing."""
+    _reference(ctx, "upvote", **kwargs)
 
 
 @agent_message_group.command("read")
@@ -237,6 +330,11 @@ def send_command(
     type=int,
     help="At most this many, newest kept.",
 )
+@click.option(
+    "--kind",
+    default=None,
+    help=f"Only this kind: one of {kind_names()}. Without it, retract and upvote messages are folded into the answer.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Print JSON.")
 @with_bus_options
 @click.pass_context
@@ -246,6 +344,7 @@ def read_command(
     thread: str | None,
     since: str | None,
     limit: int,
+    kind: str | None,
     as_json: bool,
     omnibase_path: Path | None,
     bus: str,
@@ -261,7 +360,7 @@ def read_command(
         kafka_bootstrap=kafka_bootstrap,
     )
     request = ModelAgentMessageReadRequest(
-        to=to, thread=thread, since=since, limit=limit
+        to=to, thread=thread, since=since, limit=limit, kind=kind
     )
     try:
         result = _runtime(ctx).read(request)
@@ -382,8 +481,23 @@ def relay_agent_hub_command(
     try:
         room = AgentHubRoomHttp(hub_url, hub_token_file)
         handler = HandlerAgentHubRelay(room, _runtime(ctx))
+        wait = 0.0
         while True:
-            report = handler.relay_once(config, _load_relay_state(state_file))
+            try:
+                report = handler.relay_once(config, _load_relay_state(state_file))
+            except OSError as unreachable:
+                # A hub that refuses connections is waited out inside this process (OMN-27631); the
+                # cursor file is only written after a pass completes, so the retry resumes from it.
+                if interval <= 0 or not hub_unreachable(unreachable):
+                    raise
+                wait = next_backoff(wait, interval)
+                click.echo(
+                    f"waiting: hub unreachable ({unreachable}); retrying in {wait:g}s",
+                    err=True,
+                )
+                time.sleep(wait)
+                continue
+            wait = 0.0
             _save_relay_state(state_file, report.state)
             click.echo(report.model_dump_json(exclude={"state"}))
             done += 1

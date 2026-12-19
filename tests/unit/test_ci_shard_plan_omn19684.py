@@ -295,7 +295,8 @@ def test_typecheck_job_proves_the_plan_partitions_the_collected_tree() -> None:
     )
     assert collect < verify
     assert (
-        'tests/ --collect-only -q -m "not kafka and not release_proof"' in runs[collect]
+        'tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot"'
+        in runs[collect]
     )
     assert "--collected collected.txt" in runs[verify]
     # An empty verify would pass a plan against nothing: it reads the collect output.

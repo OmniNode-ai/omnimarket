@@ -156,7 +156,11 @@ class HandlerLinearTicketWriteEffect:
         )
         cacheable = (
             request.operation
-            not in (EnumTicketOperation.READ, EnumTicketOperation.LIST_OPEN)
+            not in (
+                EnumTicketOperation.READ,
+                EnumTicketOperation.READ_BATCH,
+                EnumTicketOperation.LIST_OPEN,
+            )
             and not request.dry_run
             and request.draft is None
         )
@@ -202,6 +206,8 @@ class HandlerLinearTicketWriteEffect:
                     "linear_error" if request.draft is not None else "operation_failed",
                     [f"exception:{type(exc).__name__}"],
                 )
+            if result.status == "refused":
+                return failed(result.refusal or "refused", result.finding_codes)
             if result.status == "error":
                 return failed("invalid_request", result.finding_codes)
             completed = ModelTicketWriteCompleted(**identity, result=result)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
@@ -90,7 +91,12 @@ def _plant_deployment(
     (tmp_path / "github_job_logs").mkdir()
     (tmp_path / "github_job_logs" / "overlay.yaml").write_text(f"root: {root}\n")
     state = tmp_path / "pr-watcher-state.json"
-    state.write_text(json.dumps(watcher_state()))
+    # The overlay below omits max_state_age_seconds (its default bound is 3600 s), so the state is fresh.
+    fresh = {
+        **watcher_state(),
+        "last_tick": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    state.write_text(json.dumps(fresh))
     overlay_file = tmp_path / "filler-overlay.yaml"
     overlay_file.write_text(
         yaml.safe_dump(

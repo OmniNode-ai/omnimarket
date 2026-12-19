@@ -102,3 +102,12 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26424 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/test_undeclared_read_check.py -q --no-cov -n 0
     cwd: .
+- id: dod-omn26424-ac7-register-from-store
+  description: 'AC7: the undeclared read check reads the declared_settings register through the settings store read node when --register-from-store is given (a declared read passes, an undeclared one is counted, an unreadable store or an empty document is INDETERMINATE with exit 3 and never a pass or a fall back to a file register), and the ceiling is lowered by the one read node_plans_today_effect now declares in its contract.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_undeclared_read_register_from_store.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

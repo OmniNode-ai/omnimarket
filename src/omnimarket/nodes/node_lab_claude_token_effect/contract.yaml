@@ -55,6 +55,9 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: The onex lab claude-token CLI invokes the typed handler locally.
+  on_demand:
+    command: onex lab claude-token rotate-limited
+    owner: OmniNode Platform Team
 
 metadata:
   transport_type: local

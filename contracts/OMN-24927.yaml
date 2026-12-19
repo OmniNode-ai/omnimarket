@@ -35,6 +35,21 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: with pressure low and load high a host is admitted, with pressure high it is refused, with pressure unread and load high it is refused, and with pressure unread and load low it is admitted -- falsifier: `uv run pytest -m unit tests/nodes/node_host_capacity_compute/test_pressure_judgement.py` fails when the judgement ignores pressure'
+- id: req-omn24927-claim-liveness
+  statement: The fill counts a lane as running only while its lane is live, so a CLAIM left open by a dead lane does not hold the pool's room.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: an open CLAIM counts as a running lane only while its lane wrote a ledger row within 45 minutes, so the recorded 04:45Z reading of 48 open claims counts 26 -- falsifier: `uv run pytest -m unit tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -k a_claim_with_no_row_in_45_minutes` fails when dead claims are counted'
+- id: req-omn24927-queue-refusal-carries-cause
+  statement: A queue line refused by the runner with NOT-PLACED exit 70 keeps the runner's own cause in its refusal reason.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: a queue line the runner refuses with NOT-PLACED exit 70 keeps the runner''s own cause (pr-head-unreadable or repo-unresolved) in its refusal reason -- falsifier: `uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k not_placed_exit_70`'
+- id: req-omn24927-fill-starts-ten-lines
+  statement: A lab fill run starts at least ten placements before its cutoff at the measured plan and placement times.
+  acceptance:
+  - id: AC11
+    statement: 'AC11: with the measured plan step end (192 s), the longest placement (128 s) and the cutoff (320 s), the fill''s max_parallel starts at least ten lines before the cutoff -- falsifier: `uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k the_workers_start_ten_lines_before_the_cutoff` fails at max_parallel 6'
 evidence_requirements:
 - kind: tests
   description: The workflow tests against Temporal's time-skipping test server and the SDK's local dev server.
@@ -43,7 +58,7 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
-delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11]
 dod_evidence:
 - id: dod-omn24927-ac1
   description: a Temporal Schedule fires at the contract's interval (900 s; 300 s is tested too) with overlap policy skip and a run still in progress at the next fire is skipped, not queued
@@ -172,4 +187,49 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py -q --no-cov -p no:randomly -k 'contract_binds_the_work_queue_handler'
+    cwd: .
+- id: dod-omn24927-claim-liveness
+  binds_ac:
+  - AC9
+  description: 'The pool snapshot counts an open CLAIM as a running lane only while its lane wrote a ledger row within 45 minutes: the recorded 2026-12-16T04:45Z reading (48 open claims with a host, 26 live, 22 dead) counts 26, and a row exactly 45 minutes old counts while 46 minutes does not.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov -p no:randomly -k 'a_claim_with_no_row_in_45_minutes or recorded_open_claims or 45_minutes_old or no_newest_row'
+    cwd: .
+- id: dod-omn24927-queue-refusal-carries-runner-cause
+  description: 'A queue line the runner refuses with NOT-PLACED exit 70 keeps the runner''s own cause (pr-head-unreadable, repo-unresolved) in its refusal reason instead of only the generic NOT-PLACED line.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'not_placed_exit_70'
+    cwd: .
+- id: dod-omn24927-fill-starts-ten-lines
+  description: 'With the plan step ending 192 s into the run, the longest placement 128 s and the cutoff 320 s (the measured 2026-12-16 02:00Z to 03:00Z runs), the fill''s max_parallel starts at least ten lines before the cutoff; at max_parallel 6 one wave of 6 started and runs placed 5 to 12 of the 14 to 25 lines they leased.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'the_workers_start_ten_lines_before_the_cutoff'
+    cwd: .
+- id: dod-omn24927-queue-plan-bounded-ledger-read
+  description: 'The queue plan''s ledger lookback is read in the clock''s own hours; a closed hour is read once and its digest kept in the shared store, the next plan reads only the open hour (4 reads cold, 1 warm), and a refused hour leaves the others kept.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'closed_hour or hours_that_were or plan_run_again'
+    cwd: .
+- id: dod-omn24927-queue-plan-one-reading
+  description: 'The queue plan reads the ledger lookback in 10 minute slots with at most max_parallel_reads in flight, and sweeps the queue once per plan (722 keys took 24 s a sweep and the plan swept four times).'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'never_has_more_bus_reads or reads_each_queued_key_once'
     cwd: .

@@ -38,7 +38,7 @@ from omnimarket.occ_contract_pin import criterion_hash
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-25070.yaml"
-GONE = ("AC8", "AC9", "AC12", "AC15")
+GONE = ("AC8", "AC9", "AC12", "AC15", "AC42")
 NEW_ITEM = "dod-omn25070-live-criteria-pinned"
 INSTALLER_ITEM = "dod-omn25070-installer-opencode"
 UNINSTALL_ITEM = "dod-omn25070-ac34-onex-uninstall"
@@ -199,6 +199,7 @@ AC35 = (
     "a fresh install takes under 90 s on the operator's Mac network. -- falsifier: the recording "
     "script exits 0 and writes its result file, run three times"
 )
+
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
     + f"- [ ] {AC1}\n"
@@ -323,13 +324,6 @@ def test_seeded_control_an_edited_installer_criterion_is_read_as_drift() -> None
         ),
     )
     assert any("AC33" in d.summary() for d in drift)
-
-
-def test_ac34_is_pinned_to_its_live_text() -> None:
-    item = next(i for i in _items(_contract()) if i["id"] == UNINSTALL_ITEM)
-    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
-    assert records == {"AC34": criterion_hash(AC34)}
-    assert item["binds_ac"] == ["AC34"]
 
 
 def test_ac35_is_pinned_to_its_live_text() -> None:

@@ -70,13 +70,15 @@ def test_the_recorded_malformed_command_terminal_is_skipped_not_dead_lettered(
     assert db.calls == []
 
 
-def test_a_failed_terminal_with_no_task_type_and_no_refusal_class_is_still_refused(
+def test_a_failed_terminal_with_no_task_type_and_no_failure_code_is_still_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # OMN-27557: a failure_code with no task_type is now acknowledged too, so the
+    # malformed control names neither a failure code nor a refusal class.
     payload = {
         k: v
         for k, v in RECORDED_PAYLOAD.items()
-        if k not in {"failure_class", "origin_topic"}
+        if k not in {"failure_class", "origin_topic", "failure_code"}
     }
     with pytest.raises(ValueError, match="task_type"):
         _writer(_Db(), monkeypatch).handle(_kernel_seam_delivery(payload))

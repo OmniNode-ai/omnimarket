@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
@@ -39,7 +40,9 @@ def build_ports_from_overlay() -> tuple[
     return (
         PostgresGatewayTerminalStore(pool),
         KafkaDeadLetterPublisher(
-            bootstrap_servers_env=overlay.broker_bootstrap_servers_env,
+            bus_provider=LazyKafkaBusProvider(
+                bootstrap_servers_env=overlay.broker_bootstrap_servers_env
+            ),
             timeout_seconds=overlay.publish_timeout_seconds,
         ),
     )

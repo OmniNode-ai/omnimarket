@@ -84,6 +84,7 @@ from ..protocols import (
 )
 from .handler_lab_fill_launch import HandlerLabFillLaunch
 from .helpers_lab_fill_effect import default_clock
+from .helpers_lab_fill_mac_step import appender_or_unwired
 
 _RANK: dict[PriorityClass, int] = {"mvp-landing": 0, "process-fix": 1, "other": 2}
 # Reasons that say the tick, not the candidate, cannot go on.
@@ -399,7 +400,9 @@ class HandlerLabFillTick:
         )
         self._clock = default_clock(clock)
         self._launch = (
-            launch if launch is not None else HandlerLabFillLaunch(clock=self._clock)
+            launch
+            if launch is not None
+            else HandlerLabFillLaunch(clock=self._clock, appender=appender_or_unwired())
         )
 
     def handle(self, request: ModelLabFillTickRequest) -> ModelLabFillTickResult:
@@ -825,6 +828,7 @@ class HandlerLabFillTick:
                 lanes_left=max(1, lanes_left),
                 fact_hosts=request.fact_hosts,
                 host_reach=request.host_reach,
+                frozen_repos=request.frozen_repos,
             )
         )
 

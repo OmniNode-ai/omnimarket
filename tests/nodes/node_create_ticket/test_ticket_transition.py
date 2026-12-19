@@ -52,6 +52,11 @@ class _FakeTracker:
         self.closed = False
         self.updates: list[tuple[str, dict[str, str]]] = []
 
+    async def get_issue(self, issue_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            identifier=issue_id, description="", assignee="", state="Backlog"
+        )
+
     async def update_issue(
         self, issue_id: str, updates: dict[str, str]
     ) -> SimpleNamespace:

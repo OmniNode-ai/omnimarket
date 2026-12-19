@@ -569,6 +569,7 @@ def test_contract_and_models() -> None:
         "OMN-20348",
         "OMN-22174",
         "OMN-24128",
+        "OMN-27502",
     ]
     metadata = yaml.safe_load(
         NodeLabHostKeyDistributionEffect.contract_path.with_name(

@@ -8,7 +8,12 @@ started as a child, ``python -m <module> <args>`` run in the environment of the 
 ``$<worker.project_environment>`` (``uv run --frozen --project``), against the address in the contract
 (``ONEX_TEMPORAL_ADDRESS`` and ``ONEX_TEMPORAL_NAMESPACE`` override it). When any child ends, the others are ended and
 this process exits non-zero, so the unit's ``Restart=on-failure`` starts every queue again; a worker that cannot reach the
-server ends the same way. A declared worker whose module the checkout does not carry (the
+server ends the same way. One exit is not a failure of the unit: a child that ends with ``EXIT_UNCONFIGURED`` (78, its
+setting is not declared on this host) is named on one ``unconfigured`` line and tried again every
+``worker.unconfigured_retry_s`` while the other queues keep their workers, so a module nobody configured never takes the
+rest down. ``--queues a,b`` serves only those declared task queues and names the left-out ones
+on the start line, so a worker can move to another runtime one queue at a time; a queue the contract does not declare is
+refused with ``UnknownQueueError`` (exit 64) before any child starts. With none given every declared queue is served. A declared worker whose module the checkout does not carry (the
 primary included: dev does not carry workflow 1) is left out and named in the start line; a checkout carrying none is
 refused. ``--probe`` checks that the checkout carries a declared module and names what would be served, without a
 connection.
@@ -30,12 +35,57 @@ from typing import Any
 import yaml
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+EXIT_UNKNOWN_QUEUE = 64
+"""The exit when a requested queue is not declared (sysexits EX_USAGE); no child has started."""
+EXIT_UNCONFIGURED = 78
+"""A worker's exit when its setting is not declared on this host (sysexits EX_CONFIG, as the lab fill tick uses it)."""
+
+
+class UnknownQueueError(ValueError):
+    """A requested task queue the contract's worker block does not declare."""
+
+    def __init__(self, unknown: list[str], declared: list[str]) -> None:
+        self.unknown = unknown
+        self.declared = declared
+        super().__init__(
+            f"task queue(s) {', '.join(unknown)} are not declared; declared: {', '.join(declared)}"
+        )
+
+
+def declared_queues(settings: dict[str, Any]) -> dict[str, str]:
+    """Each declared task queue and the module that serves it (the primary first)."""
+    queues: dict[str, str] = {}
+    primary = str(settings.get("task_queue", "")).strip()
+    if primary:
+        queues[primary] = str(settings["module"])
+    for entry in settings.get("also_serves") or []:
+        queues[str(entry["task_queue"])] = str(entry["module"])
+    return queues
+
+
+def parse_queues(raw: str) -> list[str]:
+    return [name.strip() for name in raw.split(",") if name.strip()]
+
+
+def select_queues(settings: dict[str, Any], requested: list[str]) -> list[str]:
+    """The requested queues in declared order; a queue the contract does not declare is refused."""
+    declared = list(declared_queues(settings))
+    unknown = [name for name in requested if name not in declared]
+    if unknown:
+        raise UnknownQueueError(unknown, declared)
+    return [name for name in declared if name in requested]
 
 
 def worker_settings() -> dict[str, Any]:
     document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     settings = dict(document.get("worker") or {})
-    for key in ("module", "project_environment", "address", "namespace"):
+    for key in (
+        "module",
+        "project_environment",
+        "address",
+        "namespace",
+        "unconfigured_retry_s",
+    ):
         if not str(settings.get(key, "")).strip():
             raise ValueError(f"the worker block of {CONTRACT.name} lacks {key}")
     if os.environ.get("ONEX_TEMPORAL_ADDRESS"):
@@ -88,9 +138,21 @@ def worker_argv(
 
 
 def worker_commands(
-    settings: dict[str, Any], project: Path, uv: str, registry_root: str
+    settings: dict[str, Any],
+    project: Path,
+    uv: str,
+    registry_root: str,
+    queues: list[str] | None = None,
 ) -> tuple[list[list[str]], list[str]]:
-    """One command per worker the checkout carries (the primary first), and the modules it lacks."""
+    """One command per worker the checkout carries (the primary first), and the modules it lacks.
+
+    ``queues`` limits the workers to those task queues; ``None`` serves every declared one.
+    """
+    by_module = {module: queue for queue, module in declared_queues(settings).items()}
+
+    def wanted(module: str) -> bool:
+        return queues is None or by_module.get(module) in queues
+
     values = {
         "address": str(settings["address"]),
         "namespace": str(settings["namespace"]),
@@ -105,7 +167,9 @@ def worker_commands(
     ]
     commands: list[list[str]] = []
     skipped: list[str] = []
-    if module_present(project, str(settings["module"])):
+    if not wanted(str(settings["module"])):
+        pass
+    elif module_present(project, str(settings["module"])):
         commands.append(
             worker_argv(project, uv, str(settings["module"]), primary_args, values)
         )
@@ -113,6 +177,8 @@ def worker_commands(
         skipped.append(str(settings["module"]))
     for entry in settings.get("also_serves") or []:
         module = str(entry["module"])
+        if not wanted(module):
+            continue
         if module_present(project, module):
             commands.append(
                 worker_argv(project, uv, module, list(entry.get("args") or []), values)
@@ -135,19 +201,31 @@ def _end(children: list[subprocess.Popen[bytes]], grace: float) -> None:
             child.wait()
 
 
+def _module_of(command: list[str]) -> str:
+    """The module a child runs, for the line that names it."""
+    return command[command.index("-m") + 1] if "-m" in command else command[0]
+
+
 def supervise(
     commands: list[list[str]],
     environ: dict[str, str],
     *,
+    unconfigured_retry_s: float = 600.0,
     poll_interval: float = 1.0,
     grace: float = 15.0,
 ) -> int:
     """Run every command as a child until any one ends; end the rest and return that one's code (never 0).
 
     A worker is never meant to end, so a clean exit is a failure too: ``Restart=on-failure`` then starts the unit again.
-    A SIGTERM (the unit's stop) ends every child and returns 0.
+    A child that ends with ``EXIT_UNCONFIGURED`` is named, left out and started again after ``unconfigured_retry_s``; the
+    others keep running. With no child left running the unit ends with that code. A SIGTERM (the unit's stop) ends every
+    child and returns 0.
     """
-    children = [subprocess.Popen(command, env=environ) for command in commands]
+    running = {
+        index: subprocess.Popen(command, env=environ)
+        for index, command in enumerate(commands)
+    }
+    retry_at: dict[int, float] = {}
     stopped: list[bool] = []
 
     def on_term(_signum: int, _frame: object) -> None:
@@ -156,17 +234,36 @@ def supervise(
     previous = signal.signal(signal.SIGTERM, on_term)
     try:
         while not stopped:
-            for child in children:
+            for index, child in list(running.items()):
                 code = child.poll()
-                if code is not None:
-                    _end(children, grace)
+                if code is None:
+                    continue
+                if code != EXIT_UNCONFIGURED:
                     return code or 1
+                del running[index]
+                retry_at[index] = time.monotonic() + unconfigured_retry_s
+                sys.stdout.write(
+                    json.dumps(
+                        {
+                            "unconfigured": _module_of(commands[index]),
+                            "exit_code": code,
+                            "retry_in_s": unconfigured_retry_s,
+                        }
+                    )
+                    + "\n"
+                )
+                sys.stdout.flush()
+            if not running:
+                return EXIT_UNCONFIGURED
+            for index, due in list(retry_at.items()):
+                if time.monotonic() >= due:
+                    del retry_at[index]
+                    running[index] = subprocess.Popen(commands[index], env=environ)
             time.sleep(poll_interval)
-        _end(children, grace)
         return 0
     finally:
         signal.signal(signal.SIGTERM, previous)
-        _end(children, grace)
+        _end(list(running.values()), grace)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -174,14 +271,45 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--omni-home", dest="registry_root", default="")
     parser.add_argument("--state-dir", default="")
+    parser.add_argument(
+        "--queues",
+        default=None,
+        help="comma-separated task queues to serve (default: every declared queue)",
+    )
     args = parser.parse_args(argv)
     settings = worker_settings()
+    requested = parse_queues(args.queues or "")
+    selected: list[str] | None = None
+    if requested:
+        try:
+            selected = select_queues(settings, requested)
+        except UnknownQueueError as error:
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        "error": "UnknownQueueError",
+                        "unknown": error.unknown,
+                        "declared": error.declared,
+                    }
+                )
+                + "\n"
+            )
+            return EXIT_UNKNOWN_QUEUE
     project = worker_project(settings)
     uv = shutil.which("uv")
     if uv is None:
         raise ValueError("uv is not on PATH")
-    commands, skipped = worker_commands(settings, project, uv, args.registry_root)
+    commands, skipped = worker_commands(
+        settings, project, uv, args.registry_root, selected
+    )
     served = [command[command.index("-m") + 1] for command in commands]
+    subset: dict[str, Any] = {}
+    if selected is not None:
+        declared = list(declared_queues(settings))
+        subset = {
+            "served": selected,
+            "left_out": [name for name in declared if name not in selected],
+        }
     if args.probe:
         sys.stdout.write(
             json.dumps(
@@ -190,15 +318,22 @@ def main(argv: list[str] | None = None) -> int:
                     "project": str(project),
                     "serves": served,
                     "skipped": skipped,
+                    **subset,
                 }
             )
             + "\n"
         )
         return 0
     environ = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    sys.stdout.write(json.dumps({"start": commands, "skipped": skipped}) + "\n")
+    sys.stdout.write(
+        json.dumps({"start": commands, "skipped": skipped, **subset}) + "\n"
+    )
     sys.stdout.flush()
-    return supervise(commands, environ)
+    return supervise(
+        commands,
+        environ,
+        unconfigured_retry_s=float(settings["unconfigured_retry_s"]),
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_cleanup_unit_liveness_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles:
+- effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Read the systemd cleanup units and name every one that is dead - a drop-in Condition older than 48 hours, an ExecStart path that does not exist, three failed runs in a row, or an activation past its start timeout. Reads systemctl list-unit-files, show and cat only and changes no unit.
+input_model:
+  name: ModelCleanupUnitLivenessRequest
+  module: omnimarket.nodes.node_cleanup_unit_liveness_effect.models.model_cleanup_unit_liveness
+output_model:
+  name: ModelCleanupUnitLivenessResult
+  module: omnimarket.nodes.node_cleanup_unit_liveness_effect.models.model_cleanup_unit_liveness
+handler:
+  module: omnimarket.nodes.node_cleanup_unit_liveness_effect.handlers.handler_cleanup_unit_liveness
+  class: HandlerCleanupUnitLiveness
+  input_model: omnimarket.nodes.node_cleanup_unit_liveness_effect.models.model_cleanup_unit_liveness.ModelCleanupUnitLivenessRequest
+  output_model: omnimarket.nodes.node_cleanup_unit_liveness_effect.models.model_cleanup_unit_liveness.ModelCleanupUnitLivenessResult
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+  - handler:
+      name: HandlerCleanupUnitLiveness
+      module: omnimarket.nodes.node_cleanup_unit_liveness_effect.handlers.handler_cleanup_unit_liveness
+    event_model:
+      name: ModelCleanupUnitLivenessRequest
+      module: omnimarket.nodes.node_cleanup_unit_liveness_effect.models.model_cleanup_unit_liveness
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.cleanup-unit-liveness-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.cleanup-unit-liveness-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.cleanup-unit-liveness-requested.v1
+  external_trigger: A demand on the command topic, and the disk watermark tick, which runs the same check for its status line and alarm.
+  on_demand:
+    command: uv run onex node node_cleanup_unit_liveness_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
+terminal_event: onex.evt.omnimarket.cleanup-unit-liveness-completed.v1
+published_events:
+- topic: onex.evt.omnimarket.cleanup-unit-liveness-completed.v1
+  event_type: ModelCleanupUnitLivenessResult
+externally_consumed_topics:
+- onex.evt.omnimarket.cleanup-unit-liveness-completed.v1
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.cleanup-unit-liveness-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.cleanup-unit-liveness-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.cleanup-unit-liveness-completed.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.cleanup-unit-liveness-completed.v1, operation: DESCRIBE}
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+  - effects
+  idempotent: true
+  timeout_ms: 30000
+metadata:
+  transport_type: kafka
+  created: '2026-12-15'
+  tags:
+  - effect
+  - cleanup-unit-liveness
+  related_tickets:
+  - OMN-26097

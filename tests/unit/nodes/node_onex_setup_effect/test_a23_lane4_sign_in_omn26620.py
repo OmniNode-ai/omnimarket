@@ -29,8 +29,9 @@ __all__ = ["disk"]
 
 pytestmark = pytest.mark.unit
 
-ASK = "Sign in with your OmniNode account. Your browser opens to finish."
-NO_ACCOUNT = "No account yet? Create one on the same page."
+# OMN-27629 (ruling 2026-12-15): sign-in is for the cloud; local work needs none.
+ASK = "Sign in to use the OmniNode cloud and your dashboard."
+NO_ACCOUNT = "Just working on this computer? You don't need an account."
 KEYS = "↑↓ move · enter choose · ctrl+c quit"
 
 

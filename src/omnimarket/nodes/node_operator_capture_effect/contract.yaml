@@ -59,7 +59,7 @@ runtime_dispatch:
   subscribe_topic: "onex.cmd.omniintelligence.content-captured.v1"
   # The work-ledger serve command attaches this node to the content-captured topic; nothing else starts it.
   callers:
-    - path: src/omnimarket/work_ledger_bus/cli.py
+    - path: src/omnimarket/nodes/node_work_ledger_append_effect/serve_ledger.py
   terminal_events:
     success: "onex.evt.omnimarket.operator-capture-recorded.v1"
 consumed_events:
