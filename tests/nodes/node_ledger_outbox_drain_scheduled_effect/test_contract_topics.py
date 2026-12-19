@@ -29,6 +29,10 @@ def test_subscription_and_terminal_event() -> None:
         ("onex.intent.platform.runtime-tick.v1", "ledger_outbox_drain.scheduled_tick")
     ]
     assert loaded["terminal_event"] in loaded["event_bus"]["publish_topics"]
+    assert loaded["terminal_event"] == "onex.evt.omnimarket.schedule-run.v1"
+    assert [e["topic"] for e in loaded["published_events"]] == [
+        "onex.evt.omnimarket.schedule-run.v1"
+    ]
 
 
 def test_schedule_overlay_uses_the_shared_document_model() -> None:
