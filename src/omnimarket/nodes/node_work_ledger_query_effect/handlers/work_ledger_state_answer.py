@@ -220,6 +220,18 @@ def stale_hold_row(
     )
 
 
+def _inbox_line(row: replay.LedgerRow, mark: str) -> str:
+    """One open inbox entry: the cells the ledger-msg inbox reader prints (OMN-17427), its stamp, its
+    sender, its id and the ``receipt`` cell when the row has one, then the free text."""
+    receipt = row.token("receipt")
+    return (
+        f"  {mark}{row.row_type} id={row.token('id')} "
+        f"from={row.token('from') or row.token('lane')} at={row.stamp}"
+        f"{f' receipt={receipt}' if receipt else ''} db:{row.record.row_id}: "
+        f"{_free_text(row)[:_FREE_TEXT_WIDTH]}"
+    )
+
+
 def inbox_answer(
     every: Sequence[replay.LedgerRow],
     lanes: Sequence[str],
@@ -242,12 +254,9 @@ def inbox_answer(
             f"(HOLD:{holds} ask:{len(action) - holds}), "
             f"{len(opened) - len(action)} FYI, newest={newest}"
         )
-        lines += [
-            f"  {r.row_type} id={r.token('id')} "
-            f"from={r.token('from') or r.token('lane')} db:{r.record.row_id}: "
-            f"{_free_text(r)[:_FREE_TEXT_WIDTH]}"
-            for r in action
-        ]
+        fyi = [by_id[e.row.row_id] for e in box.entries if not e.needs_action]
+        lines += [_inbox_line(r, "") for r in action]
+        lines += [_inbox_line(r, "FYI ") for r in fyi]
         if stale_count:
             lines.append("  " + _stale_heading(stale_count, stale_after))
     return {

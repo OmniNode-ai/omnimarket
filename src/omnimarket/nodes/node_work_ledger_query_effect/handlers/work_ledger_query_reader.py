@@ -382,6 +382,9 @@ def _filters(query: ModelWorkLedgerStateQuery) -> tuple[str, list[object]]:
         params.append(query.now)
         sql.append(" AND string_to_array(s.scope_to, ',') && %s::text[]")
         params.append([*query.lanes, "all"])
+        if query.since is not None:
+            sql.append(" AND s.opened_at >= %s")
+            params.append(query.since)
     elif point is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
         if query.lane:
             sql.append(" AND s.lane = %s")
