@@ -53,6 +53,12 @@ class ModelLlmDelegationCallResult(BaseModel):
     success: bool
     file_tool_calls: tuple[dict[str, Any], ...] = ()
     """OMN-19998: every read-only file tool call the model made, with its result."""
+    inference_posts: int = Field(default=0, ge=0)
+    """OMN-26043: chat-completion POSTs this call sent, tool rounds included.
+
+    0 on a result that never reached the POST (a refusal before the call, an
+    unhealthy endpoint), which is "none sent", not a count to compare against.
+    """
 
     # Populated on success
     content: str | None = None
