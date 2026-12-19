@@ -285,6 +285,10 @@ class ModelRepoWriteRunner(BaseModel):
         description="GitHub's registration status: online, offline, ...",
     )
     busy: bool = Field(description="True while the runner is running a job.")
+    labels: tuple[str, ...] = Field(
+        default=(),
+        description="The label names the runner carries (runs-on matches against these).",
+    )
 
 
 class ModelRepoWriteRequest(BaseModel):
@@ -689,6 +693,7 @@ class ModelRepoWriteRunnerGroup(BaseModel):
     restricted_to_workflows: bool
     selected_workflows: tuple[str, ...]
     repositories: tuple[str, ...]
+    runner_ids: tuple[int, ...] = ()
 
 
 class ModelRepoWriteCompleted(_ModelRepoWriteResultBase):

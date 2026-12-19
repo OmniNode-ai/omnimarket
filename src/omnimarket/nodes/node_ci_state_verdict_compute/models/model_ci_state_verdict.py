@@ -47,6 +47,38 @@ class ModelCiStateCheckSuite(BaseModel):
     updated_at: str | None = None
 
 
+class ModelCiStateJobLabels(BaseModel):
+    """The runs-on label set of the job behind one required check-run, as the caller read the workflow."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_run_name: str
+    labels: list[str]
+
+
+class ModelCiStateRunner(BaseModel):
+    """One self-hosted runner of the organization (runner_list: id, name, status, busy, labels)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: int
+    name: str
+    status: str
+    busy: bool = False
+    labels: list[str] = Field(default_factory=list)
+
+
+class ModelCiStateRunnerGroup(BaseModel):
+    """One runner group (runner_group_get): its runners and the repositories it admits."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: int
+    name: str
+    runner_ids: list[int] = Field(default_factory=list)
+    repositories: list[str] = Field(default_factory=list)
+
+
 class ModelCiStateWatcherFacts(BaseModel):
     """The PR facts the PR watcher holds for one PR."""
 
@@ -144,6 +176,17 @@ class ModelCiStateVerdictRequest(BaseModel):
         default=False,
         description="True once the caller read the check suites after a needs_check_suites result.",
     )
+    job_runs_on: list[ModelCiStateJobLabels] = Field(
+        default_factory=list,
+        description="operation=live: runs-on labels of the jobs behind required check-runs queued 30 minutes.",
+    )
+    runners: list[ModelCiStateRunner] = Field(default_factory=list)
+    runner_groups: list[ModelCiStateRunnerGroup] = Field(default_factory=list)
+    runner_eligibility_read: bool = Field(
+        default=False,
+        description="True once the caller read job labels, runners and groups after a "
+        "result named queued_contexts.",
+    )
     log_text: str = Field(
         default="", description="operation=classify-log: the failing log."
     )
@@ -170,3 +213,8 @@ class ModelCiStateVerdictResult(BaseModel):
         description="action=read-github: why the watcher state was not used.",
     )
     verdict: str | None = None
+    queued_contexts: list[str] = Field(
+        default_factory=list,
+        description="operation=live: the required contexts queued 30 minutes. The caller reads each job's "
+        "runs-on labels, the runners and their groups, and asks again with runner_eligibility_read.",
+    )

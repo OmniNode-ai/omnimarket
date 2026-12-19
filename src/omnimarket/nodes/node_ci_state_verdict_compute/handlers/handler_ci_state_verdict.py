@@ -32,6 +32,8 @@ from omnimarket.nodes.node_ci_state_verdict_compute.models.model_ci_state_verdic
 PASSING = {"success", "neutral", "skipped"}
 # ci-watch class A1: a GitHub App check suite stuck QUEUED past this long, naming no required context.
 STUCK_QUEUED_AFTER = dt.timedelta(hours=1)
+# A required check-run blocks the merge, so it is named sooner than an umbrella suite.
+REQUIRED_QUEUED_AFTER = dt.timedelta(minutes=30)
 VERDICT_EXIT = {"GREEN": 0, "RED": 1, "PENDING": 2}
 READ_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -51,16 +53,94 @@ def stuck_check_suites(
     required: dict[str, str],
     now: dt.datetime,
 ) -> list[ModelCiStateCheckSuite]:
-    """Class A1: a suite still QUEUED past an hour that owns no required check-run."""
+    """A suite still QUEUED: past 30 minutes when it owns a required check-run, past an hour otherwise (A1)."""
     required_suite_ids = {c.suite for c in runs if c.name in required}
     found = []
     for suite in suites:
-        if suite.status != "queued" or suite.id in required_suite_ids:
+        if suite.status != "queued":
             continue
+        limit = (
+            REQUIRED_QUEUED_AFTER
+            if suite.id in required_suite_ids
+            else STUCK_QUEUED_AFTER
+        )
         created = parse_iso(suite.created_at)
-        if created is not None and now - created >= STUCK_QUEUED_AFTER:
+        if created is not None and now - created >= limit:
             found.append(suite)
     return found
+
+
+def queued_required_contexts(
+    runs: list[ModelCiStateCheckRun], required: dict[str, str], now: dt.datetime
+) -> dict[str, dt.timedelta]:
+    """Required contexts whose newest copy has been queued 30 minutes: context to its age."""
+    found: dict[str, dt.timedelta] = {}
+    for ctx in required:
+        copies = sorted(
+            (c for c in runs if c.name == ctx),
+            key=lambda c: (c.started_at or c.completed_at or "9999", c.id),
+        )
+        if not copies or copies[-1].status != "queued":
+            continue
+        started = parse_iso(copies[-1].started_at)
+        if started is not None and now - started >= REQUIRED_QUEUED_AFTER:
+            found[ctx] = now - started
+    return found
+
+
+def runner_eligibility_lines(
+    request: ModelCiStateVerdictRequest, queued: dict[str, dt.timedelta]
+) -> list[str]:
+    """Name why each required context queued 30 minutes is not running: no runner admits the repository
+    (QUEUED_NO_ELIGIBLE_RUNNER) or every admitting runner is busy (QUEUED_RUNNER_BUSY)."""
+    repo = request.full.lower()
+    lines = []
+    for ctx, age in queued.items():
+        job = next((j for j in request.job_runs_on if j.check_run_name == ctx), None)
+        head = f"   {ctx[:60]} age={age}"
+        if job is None or not job.labels:
+            lines.append(
+                f"   QUEUED_RUNNER_UNREAD context={ctx} age={age}: the job's runs-on labels were not read"
+            )
+            continue
+        wanted = {x.lower() for x in job.labels}
+        carrying = [
+            r for r in request.runners if wanted <= {x.lower() for x in r.labels}
+        ]
+        online = [r for r in carrying if r.status == "online"]
+        label_set = ",".join(job.labels)
+        admitting_ids: set[int] = set()
+        missing: list[str] = []
+        for group in request.runner_groups:
+            members = {r.id for r in online} & set(group.runner_ids)
+            if not members:
+                continue
+            if repo in {x.lower() for x in group.repositories}:
+                admitting_ids |= members
+            else:
+                missing.append(
+                    f"group={group.id} ({group.name}) missing_repository={request.full}"
+                )
+        online_idle = len([r for r in online if not r.busy])
+        counts = f"online={len(online)} idle={online_idle}"
+        admitting_idle = [r for r in online if r.id in admitting_ids and not r.busy]
+        if admitting_idle:
+            lines.append(
+                f"{head}: QUEUED_UNEXPLAINED labels={label_set} {counts}: an idle runner admits "
+                f"{request.full}; not a runner cause"
+            )
+        elif admitting_ids:
+            lines.append(
+                f"   QUEUED_RUNNER_BUSY context={ctx} age={age} labels={label_set} {counts}: every "
+                f"runner admitting {request.full} is busy; wait"
+            )
+        else:
+            where = "; ".join(missing) or "no runner group read for the online runners"
+            lines.append(
+                f"   QUEUED_NO_ELIGIBLE_RUNNER context={ctx} age={age} labels={label_set} {counts} "
+                f"{where}: add the repository to the group's allowlist; never rerun"
+            )
+    return lines
 
 
 def run_and_job(url: str | None) -> tuple[str, str]:
@@ -374,6 +454,9 @@ class HandlerCiStateVerdict:
                 state = "green"
             out.append(f"   {ctx[:60]:<60} {src:<19} {len(copies):>6}  {state}{note}")
         verdict = "RED" if any_red else ("PENDING" if any_pending else "GREEN")
+        queued = queued_required_contexts(runs, required, now_dt)
+        if request.runner_eligibility_read:
+            out.extend(runner_eligibility_lines(request, queued))
         n_opt_red = len([c for c in reds if c.name not in required])
         out.append(
             f"   non-green copies: {len(reds)} ({n_opt_red} on optional contexts); see reds.tsv"
@@ -386,7 +469,10 @@ class HandlerCiStateVerdict:
             out.append(
                 f"   MISMATCH: required contexts read green but GitHub says {mss}: read C5 (stale copies), R4/R5 (branch state) and reviews before reporting"
             )
+            required_suite_ids = {c.suite for c in runs if c.name in required}
             for s in stuck_check_suites(request.check_suites, runs, required, now_dt):
+                if s.id in required_suite_ids:
+                    continue
                 created = parse_iso(s.created_at)
                 assert created is not None
                 out.append(
@@ -410,5 +496,6 @@ class HandlerCiStateVerdict:
             exit_code=VERDICT_EXIT[verdict],
             stdout_lines=out,
             files=files,
+            queued_contexts=[] if request.runner_eligibility_read else list(queued),
             verdict=verdict,
         )
