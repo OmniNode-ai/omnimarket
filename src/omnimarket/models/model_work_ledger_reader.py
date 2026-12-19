@@ -34,6 +34,16 @@ class EnumReaderQuery(StrEnum):
     # ``since``), and the RULING at one stamp. Indexed lookups, never a window of rows.
     RULING_SINCE = "ruling-since"
     RULING_ON = "ruling-on"
+    # Two window reads the query node answers on its point lane from the store's narrowed rows (OMN-27896):
+    # catchup's digest lines of a window, and pause_check's pause rows plus the rows naming one repository.
+    WINDOW_DIGEST = "window-digest"
+    REPO_ROWS = "repo-rows"
+
+
+#: The reads that name a window (window_hours or since) and are answered in one point answer (OMN-27896).
+WINDOW_POINT_READS = frozenset(
+    {EnumReaderQuery.WINDOW_DIGEST, EnumReaderQuery.REPO_ROWS}
+)
 
 
 class EnumReaderStatus(StrEnum):
@@ -91,10 +101,23 @@ class ModelReaderRequest(BaseModel):
     term: str | None = Field(default=None, min_length=1)
     # Only a rows read may name lanes: keep the rows of these lanes (the query node's own lane filter).
     lanes: tuple[Annotated[str, Field(pattern=_LANE)], ...] = ()
+    # Only a repo-rows read names a repository: the rows naming it, with the window's pause rows (OMN-27896).
+    repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,100}$")
 
     @model_validator(mode="after")
     def _window_matches_query(self) -> ModelReaderRequest:
-        if self.query is EnumReaderQuery.ROWS:
+        if (self.query is EnumReaderQuery.REPO_ROWS) != (self.repo is not None):
+            raise ValueError(
+                "a repo-rows read, and only a repo-rows read, names its repo"
+            )
+        if self.query in WINDOW_POINT_READS:
+            if (self.window_hours is None) == (self.since is None):
+                raise ValueError(
+                    f"a {self.query.value} read names exactly one of window_hours or since"
+                )
+            if self.until is not None:
+                raise ValueError(f"a {self.query.value} read ends now")
+        elif self.query is EnumReaderQuery.ROWS:
             if (self.window_hours is None) == (self.since is None):
                 raise ValueError(
                     "a rows read names exactly one of window_hours or since"
@@ -141,8 +164,13 @@ class ModelReaderRequest(BaseModel):
         narrows = self.query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT)
         if not narrows and (self.kinds or self.term):
             raise ValueError("kinds and term are only for a rows read")
-        if self.limit is not None and self.query is not EnumReaderQuery.INBOX:
-            raise ValueError("limit is only for an inbox read")
+        if self.limit is not None and self.query not in (
+            EnumReaderQuery.INBOX,
+            EnumReaderQuery.WINDOW_DIGEST,
+        ):
+            raise ValueError(
+                "limit is only for an inbox read or a window-digest read (its rows per section)"
+            )
         if self.query is not EnumReaderQuery.ROWS and self.lanes:
             raise ValueError("lanes are only for a rows read")
         if self.query is EnumReaderQuery.ROW_AT and self.term:
