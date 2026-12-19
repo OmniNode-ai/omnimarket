@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
-from tests.delegation_golden.corpus_loader import load_corpus
+from tests.delegation_golden.corpus_loader import ModelCorpusCase, load_corpus
 from tests.delegation_golden.runner import _command_payload
 
 _CORPUS = load_corpus()
@@ -23,6 +23,8 @@ _CORPUS = load_corpus()
 
 @pytest.mark.unit
 @pytest.mark.parametrize("case", list(_CORPUS.integration_cases()), ids=lambda c: c.id)
-def test_every_integration_command_declares_the_house_tenant(case) -> None:  # type: ignore[no-untyped-def]
+def test_every_integration_command_declares_the_house_tenant(
+    case: ModelCorpusCase,
+) -> None:
     payload = _command_payload(case, "00000000-0000-4000-8000-000000000001")
     assert payload["tenant_id"] == HOUSE_TENANT_SLUG
