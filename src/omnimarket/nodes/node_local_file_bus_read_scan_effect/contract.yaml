@@ -53,6 +53,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.local-file-bus-read-scan-completed.v1"
     failure: "onex.evt.omnimarket.local-file-bus-read-scan-failed.v1"
+  # The pre-commit hook and the CI step run the check over the tree against ratchet.txt (OMN-24579).
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt
+    owner: OmniNode Platform Team
 event_bus:
   version:
     major: 1
