@@ -30,6 +30,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 )
 from omnimarket.models.delegation.wire.model_quality_gate_record import (
     ModelQualityGateRecord,
+    quality_gate_record_key,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
     _attempt_records,
@@ -40,9 +41,15 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.quality_gate_event_id import (
+    quality_gate_event_id,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.quality_gate_record_recorder import (
     publish_quality_gate_record,
     quality_gate_result_topic,
+)
+from omnimarket.nodes.node_event_emit_effect.models.model_emit_request import (
+    ModelEmitRequest,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
@@ -226,7 +233,8 @@ def test_port_gate_record_published(
     assert event["correlation_id"] == str(correlation_id)
     (record,) = _attempt_gate_records(result)
     assert ModelQualityGateRecord.model_validate(event["payload"]) == record
-    assert event["event_id"] == f"delegate-skill-gate-record-{record.record_key}"
+    assert event["event_id"] == quality_gate_event_id(record.record_key)
+    assert ModelEmitRequest(event_type="x", event_id=str(event["event_id"]))
 
 
 def test_port_gate_record_published_inmemory_bus_carries_same_record(
@@ -380,3 +388,92 @@ def test_port_gate_record_survives_the_attempt_record_decode(
     (wire_record,) = _attempt_gate_records(result)
     (attempt,) = _attempt_records(result)
     assert attempt.gate_record == wire_record
+
+
+def _gate_record(correlation_id: UUID, attempt_index: int) -> ModelQualityGateRecord:
+    return ModelQualityGateRecord(
+        record_key=quality_gate_record_key(correlation_id, attempt_index),
+        correlation_id=correlation_id,
+        attempt_index=attempt_index,
+        task_type="code_generation",
+        passed=True,
+        fail_category="pass",
+        quality_score=1.0,
+        checks_skipped=("passes_existing_tests",),
+        deciding_rule="accepted",
+    )
+
+
+class _EmitBoundary(EmitEffectTopicPublisher):
+    """Builds the real emit request from what the producer passes, then records it."""
+
+    def __init__(self) -> None:
+        self.requests: list[ModelEmitRequest] = []
+
+    def publish(
+        self,
+        *,
+        topic: str,
+        event_type: str,
+        payload: Mapping[str, object],
+        event_id: str,
+        correlation_id: str | None = None,
+        partition_key: str | None = None,
+    ) -> bool:
+        self.requests.append(
+            ModelEmitRequest(
+                event_type=event_type,
+                payload=dict(payload),
+                correlation_id=correlation_id,
+                topic=topic,
+                partition_key=partition_key,
+                event_id=event_id,
+            )
+        )
+        return True
+
+
+@pytest.mark.parametrize("attempt_index", [0, 1, 7])
+def test_gate_record_event_id_accepted_by_emit_request(attempt_index: int) -> None:
+    """The real emit request takes the identifier; key and partition are kept."""
+    boundary = _EmitBoundary()
+    record = _gate_record(uuid4(), attempt_index)
+
+    assert publish_quality_gate_record(boundary, record) is True
+
+    (request,) = boundary.requests
+    assert request.payload["record_key"] == record.record_key  # type: ignore[index]
+    assert ":" in record.record_key
+    assert request.partition_key == str(record.correlation_id)
+    assert request.correlation_id == str(record.correlation_id)
+
+
+def test_gate_record_event_identity_stable_on_replay() -> None:
+    """Replaying one attempt repeats its identifier."""
+    correlation_id = uuid4()
+    first, replay = _EmitBoundary(), _EmitBoundary()
+    publish_quality_gate_record(first, _gate_record(correlation_id, 2))
+    publish_quality_gate_record(replay, _gate_record(correlation_id, 2))
+    assert first.requests[0].event_id == replay.requests[0].event_id
+
+
+def test_gate_record_event_identity_distinct_per_attempt_and_correlation() -> None:
+    """Distinct attempts and distinct correlations never share an identifier."""
+    a, b = uuid4(), uuid4()
+    boundary = _EmitBoundary()
+    for correlation_id in (a, b):
+        for attempt_index in (0, 1, 2):
+            publish_quality_gate_record(
+                boundary, _gate_record(correlation_id, attempt_index)
+            )
+    ids = [r.event_id for r in boundary.requests]
+    assert len(ids) == len(set(ids)) == 6
+
+
+def test_gate_record_event_identity_encoding_is_injective() -> None:
+    """Keys that differ only in an escaped character stay distinct."""
+    keys = ["a:0", "a_3a0", "a-0", "a.0", "a__0", "a_0"]
+    ids = [quality_gate_event_id(k) for k in keys]
+    assert len(set(ids)) == len(keys)
+    for event_id in ids:
+        assert ModelEmitRequest(event_type="x", event_id=event_id)
