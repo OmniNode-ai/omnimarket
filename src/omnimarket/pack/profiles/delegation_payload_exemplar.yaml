@@ -2,7 +2,7 @@
 # The exemplar factor only: one worked example of the task's lane kind from the exemplar tier, and
 # nothing else, so an eval can set it beside the task alone and beside the full delegation_payload_local
 # pack. Inline behind the bus like delegation_payload_local. Nothing is required, so a source outage
-# never blocks a delegation; the arm selector (node_code_eval_context_arm_compute) decides whether the
+# never blocks a delegation; the code-eval arms (ModelFactorArm, build_code_eval_context_arms) decide whether the
 # answer satisfies the arm. The 8000 budget is a ceiling: the selector lowers it per request to what
 # the routed backend has room for. The window data is delegation_payload_local's, unchanged.
 model_id: delegation-local-backend

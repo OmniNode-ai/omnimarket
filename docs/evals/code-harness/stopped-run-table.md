@@ -57,6 +57,11 @@ Per model, stopped runs only: Inkling-2-Mini 18 runs, 200,552 completion tokens 
 
 Causes counted over the 32: reading 30, editing 2 (one Inkling edit through bash that did not pass, one Qwen `edit_file` that passed at the turn cap), waiting for tokens 2 (the two Inkling wall_timeout runs, which were also reading: neither changed a file). Repeating: 0 shown. Tool error: 0 shown (0 invalid tool calls in all 1,042 calls of the 36 runs; no `request_error`, `length`, `empty_turn` or `context_budget` stop in any run; largest prompt in a stopped run 41,669 tokens against budgets of 200,000 and 100,000).
 
+## Causes the kept records cannot show
+- Repeating: the kept records hold tool names, token counts and the first 200 characters of assistant text, not commands. "Repeated sizes" is a weak sign only. Repeating can be neither shown nor excluded for any of the 32 runs.
+- Tool error: no invalid call and no request error is recorded, but a silent command and a timed-out `bash` call both leave a result of 15 tokens or less, and the partial output of a timeout was dropped. Tool error can be neither shown nor excluded for any of the 32 runs.
+- Both stay open until a rerun keeps the full message list per turn (AC5).
+
 ## What the readings support, and what they do not
 - 32 of 36 runs ended on the harness's 30-turn (30 runs) or 600 s (2 runs) limit. For those runs the readings support "ended by a limit, reading or generating at that moment", not "failed". The Inkling 0 of 18 and Qwen 5 of 18 are readings of this harness at these limits with prompts that name no file.
 - What each run was doing is known to the level of tool names and token counts only. Commands, tool outputs and reasoning were not kept, so "repeating" and "tool error" can be neither shown nor excluded per run, and AC1's falsifier ("a cause not shown by its transcript") fails for any cause beyond reading/editing/waiting; a rerun that keeps the full message list per turn is needed to close it.

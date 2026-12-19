@@ -51,7 +51,8 @@ CREATE TABLE public.gateway_workflows (
     completed_at timestamptz, result_content text, terminal_failure_class text,
     terminal_failure_code text, terminal_failure_reason text, terminal_remediation text,
     terminal_route text, terminal_provider text, terminal_credential_source text,
-    terminal_rule_evaluations jsonb
+    terminal_rule_evaluations jsonb,
+    terminal_prompt_tokens integer, terminal_completion_tokens integer
 );
 CREATE INDEX idx_gateway_workflows_correlation ON public.gateway_workflows (correlation_id);
 """
