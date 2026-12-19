@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18010"
 title: "Post-release dev version bump disarms the release-identity gate"
 summary: "After a release is tagged on dev, the automated bump PR moves pyproject.toml and uv.lock to the next patch so dev's version is ahead of every published release it descends from."
-delivers: ["AC24"]
+delivers: ["AC25"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -128,6 +128,11 @@ requirements:
     acceptance:
       - id: "AC24"
         statement: "The 0.4.355 bump leaves dev at version 0.4.355 or later with no release CHANGELOG.md in the tree, and the packaged work-contract uv.lock pins match the re-locked file."
+  - id: "req-post-release-0-4-357-bump"
+    statement: "The 0.4.356 release cut's CHANGELOG.md leaves with the 0.4.357 bump."
+    acceptance:
+      - id: "AC25"
+        statement: "The 0.4.357 bump leaves dev at version 0.4.357 or later with no release CHANGELOG.md in the tree, and the packaged work-contract uv.lock pins match the re-locked file."
 evidence_requirements:
   - kind: "tests"
     description: "Run the release-identity gate in strict mode against the tree and compare the uv.lock pin with pyproject.toml."
@@ -181,7 +186,11 @@ dod_evidence:
   - id: "dod-omn18010-pr4562-work-contract-deploy-probe"
     description: "Hosted-runner source-artifact deploy check at the exact checkout commit. Fetch the published lockfile and a packaged command contract; require the contract environment digest to match the lockfile bytes. The pre-fix artifact fails. This does not attest a running deployment."
     source: "manual"
+    binds_ac: ["AC25"]
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_work_contract_pins_current.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
       - check_type: "command"
         check_value: |-
           set -euo pipefail;
@@ -190,17 +199,18 @@ dod_evidence:
           artifact_base="https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)";
           curl --fail --silent --show-error --location --max-time 30 "$artifact_base/uv.lock" -o "$probe_dir/uv.lock";
           curl --fail --silent --show-error --location --max-time 30 "$artifact_base/src/omnimarket/configs/work_contracts/contracts/F01-01.yaml" -o "$probe_dir/contract.yaml";
+          curl --fail --silent --show-error --location --max-time 30 "$artifact_base/src/omnimarket/configs/work_contracts/inputs/environment.txt" -o "$probe_dir/environment.txt";
           uv run python - "$probe_dir" <<'PY'
           import pathlib, sys, tomllib, yaml
           from omnimarket.handlers.work_contracts.loader import pin_digest
           root = pathlib.Path(sys.argv[1])
           contract = yaml.safe_load((root / "contract.yaml").read_bytes())
           pin = contract["acceptance"]["spec"]["environment"]
-          assert pin["path"] == "uv.lock"
+          assert pin["path"] == "src/omnimarket/configs/work_contracts/inputs/environment.txt"
           lock = tomllib.loads((root / "uv.lock").read_text())
           version = next(p["version"] for p in lock["package"] if p["name"] == "omnimarket")
-          assert tuple(int(x) for x in version.split(".")) >= (0, 4, 355), "deployed lockfile predates the post-release re-lock"
-          assert pin["sha256"] == pin_digest(root / "uv.lock"), "deployed work-contract lockfile pin mismatch"
+          assert tuple(int(x) for x in version.split(".")) >= (0, 4, 357), "deployed lockfile predates the post-release re-lock"
+          assert pin["sha256"] == pin_digest(root / "environment.txt"), "deployed work-contract environment pin mismatch"
           print("work-contract source-artifact deploy probe: PASS")
           PY
         cwd: "${OMNI_HOME}/omnimarket"
@@ -363,6 +373,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/nodes/test_work_contract_pins_current.py -q -k '0_4_355 or pins'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18010-0-4-357-bump"
+    description: "The tree is at 0.4.357 or later with no release CHANGELOG.md, and every packaged work-contract input pin matches this tree; the tests fail when the version is below 0.4.357 or a pin differs from the lockfile."
+    source: "manual"
+    binds_ac: ["AC25"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/nodes/test_work_contract_pins_current.py -q -k '0_4_357 or pins'"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn18010-integration-proof"
     description: "Run the work-contract pin test on a lab host at the pushed head, after the 0.4.328 re-lock. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
