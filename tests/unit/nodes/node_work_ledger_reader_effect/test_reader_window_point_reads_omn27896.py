@@ -31,6 +31,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderStatus,
     ModelPointAnswer,
     ModelReaderRequest,
+    ModelReaderResult,
 )
 from tests.unit.nodes.node_work_ledger_query_effect.test_window_point_queries_omn27896 import (
     NOW,
@@ -63,7 +64,7 @@ class StoreNodeRead:
         return answer_from_json(json.loads(result.model_dump_json()), correlation)
 
 
-def _read(**fields: object) -> tuple[object, StoreNodeRead]:
+def _read(**fields: object) -> tuple[ModelReaderResult, StoreNodeRead]:
     read = StoreNodeRead()
     result = HandlerWorkLedgerReader(
         overlay(moved_readers=("ledger-catchup", "pause-check")),
@@ -78,12 +79,12 @@ def test_window_digest_sends_one_point_request_and_prints_the_digest() -> None:
     result, read = _read(
         reader="ledger-catchup", query="window-digest", window_hours=12, limit=4
     )
-    assert result.status is EnumReaderStatus.OK  # type: ignore[attr-defined]
+    assert result.status is EnumReaderStatus.OK
     [wire] = read.wire
     assert wire["query"] == "window-digest"
     assert wire["since"] == (NOW - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert wire["limit"] == 4
-    lines = result.lines  # type: ignore[attr-defined]
+    lines = result.lines
     assert lines[0].startswith("Window: 2026-12-18T14:00:00Z -> ")
     assert "6. FRICTION rows: 1" in lines
 
@@ -92,11 +93,11 @@ def test_repo_rows_sends_the_repo_and_prints_the_rows() -> None:
     result, read = _read(
         reader="pause-check", query="repo-rows", repo="omnimarket", window_hours=12
     )
-    assert result.status is EnumReaderStatus.OK  # type: ignore[attr-defined]
+    assert result.status is EnumReaderStatus.OK
     [wire] = read.wire
     assert wire["query"] == "repo-rows"
     assert wire["repo"] == "omnimarket"
-    assert result.lines == (  # type: ignore[attr-defined]
+    assert result.lines == (
         ROWS[3].text,
         ROWS[5].text,
         ROWS[6].text,
