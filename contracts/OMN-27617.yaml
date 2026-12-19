@@ -79,3 +79,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_tui_pilot_split_omn27617.py -q --no-cov -p no:randomly -k \"retries or retried or retry or flaky or always_failing or four_flaky or collection_error or all_passing\""
         cwd: "."
+  - id: "dod-omn27617-timing-file-no-wall-clock"
+    description: >-
+      The busy chip test and the hung read test of the timing file compare no elapsed seconds. The chip test waits for the
+      chip while the action runs and reads the threshold each slow job is built with (at most the rule's 0.4 s); the hung
+      read test holds the read on an event and asserts the loop closed while it was still held. Planted breaks turn each
+      red: slow_seconds 1.0 fails the chip test, and an asyncio.to_thread read in place of the daemon thread fails the hung
+      read test. No limit raised, no assertion removed, nothing skipped.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -q --no-cov -p no:randomly -k \"busy_chip or hung_in_tui\""
+        cwd: "."

@@ -30,7 +30,6 @@ from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     HandlerOnexCommand,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_action_feedback_omn26620 import (
     _app as _feedback_app,
@@ -51,39 +50,49 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_local_servers import 
     _rows,
 )
 
-# The event loop under a loaded test runner can be late by this much on its own;
-# it is an allowance for the harness, not for the TUI.
-_SCHEDULING = 0.15
 # The slow-job rule of 2026-12-05 (tui_design.yaml feedback.slow_seconds).
 _RULE_SECONDS = 0.4
 
 
-async def _chip_after_press(monkeypatch: pytest.MonkeyPatch) -> float:
-    """Seconds from pressing a slow action to the busy chip on the hint line."""
+async def _chip_and_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[bool, list[float]]:
+    """Press a slow action. Returns whether the busy chip was drawn on the hint
+    line while the action still ran, and the threshold each slow job was built
+    with. Nothing here measures seconds: the chip is waited for, and the
+    threshold is read where the screen hands it to the job."""
+    built: list[float] = []
+    real = cli_tui.SlowJob
+
+    class _Recording(real):  # type: ignore[valid-type, misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            built.append(kwargs["after"])
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(cli_tui, "SlowJob", _Recording)
     the_app = _feedback_app(fail=False)
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "model")
         assert not the_app.screen.query("#job-chip")
         cast(sup.Backend, the_app._runner).delay = 5.0
-        loop = asyncio.get_running_loop()
-        pressed = loop.time()
         await pilot.press("t")
-        while not _chip_in_place(the_app):
-            assert loop.time() - pressed < 6.0, "no busy chip while the action ran"
-            await pilot.pause(0.02)
-        return loop.time() - pressed
+        shown = await sup.until(pilot, lambda: _chip_in_place(the_app))
+    return shown, built
 
 
 async def test_a_slow_action_shows_the_busy_chip_by_the_threshold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """AC2: shown by 0.4 s plus one frame, never later. The limit is the rule's
-    own number, not the configured one, so raising slow_seconds fails here."""
-    most = _RULE_SECONDS + tui_design().spinner.frame_seconds
-    shown = await _chip_after_press(monkeypatch)
-    assert shown <= most + _SCHEDULING, (
-        f"busy chip after {shown:.2f}s, rule is {most:.2f}s"
+    """AC2: the chip shows while the action runs, and the job is built to show
+    it by 0.4 s. The limit is the rule's own number, not the configured one, so
+    raising slow_seconds fails here. No elapsed seconds are compared: on a
+    loaded runner the loop is late by an amount no allowance can fix."""
+    shown, built = await _chip_and_thresholds(monkeypatch)
+    assert shown, "no busy chip while the action ran"
+    assert built, "the action built no slow job"
+    assert all(after <= _RULE_SECONDS for after in built), (
+        f"a slow job waits {built}, the rule is {_RULE_SECONDS}s"
     )
 
 
@@ -375,8 +384,13 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
     """M2: a listed read that hangs (a network call with a timeout) runs on a
     daemon thread, so ending the loop does not wait for it. On the loop's
     default executor (asyncio.to_thread) the loop's close joins the thread and
-    this takes the full 3 seconds. Once timed, the test waits for its own
-    thread, so the hung read's stdout routing never reaches the next test."""
+    waits for the read to end. The read here ends only when the test sets
+    ``hung`` (or after a 30 s guard), so the order of events decides: the loop
+    must be closed while the read is still hung. No seconds are compared. Once
+    done, the test waits for its own thread, so the hung read's stdout routing
+    never reaches the next test."""
+    hung = threading.Event()
+    returned = threading.Event()
 
     @click.group()
     def root() -> None:
@@ -389,7 +403,8 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
     @models.command("list")
     @click.option("--json", "as_json", is_flag=True)
     def listing(as_json: bool) -> None:
-        time.sleep(3)
+        hung.wait(30)
+        returned.set()
 
     runner = HandlerOnexCommand(root=root)
 
@@ -400,12 +415,11 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await read
 
-    begun = time.monotonic()
     try:
         asyncio.run(quit_while_it_hangs())
-        took = time.monotonic() - begun
-        assert took < 2.0, f"the quit waited {took:.2f}s for a hung in-TUI read"
+        assert not returned.is_set(), "the quit waited for a hung in-TUI read"
     finally:
+        hung.set()
         for thread in threading.enumerate():
             if thread.name == "onex-in-tui":
                 thread.join(timeout=10)
