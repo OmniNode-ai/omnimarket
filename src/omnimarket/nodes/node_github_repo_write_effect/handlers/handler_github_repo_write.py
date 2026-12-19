@@ -971,7 +971,7 @@ class HandlerGithubRepoWriteEffect:
         else:
             try:
                 credential = await self._credential(
-                    request.repo, request.operation.value
+                    request.repo, request.credential_operation
                 )
             except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
                 return self._preflight_refusal(
