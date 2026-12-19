@@ -4,9 +4,6 @@ title: The dev deploy reading takes the running dev build from the dev namespace
 summary: Piece 11 reads the omninode-runtime deployment image tag of the dev namespace as the running omnibase_infra commit, decides containment by git ancestry, and no longer reads the Docker deploy agent. AC5 is delivered by the install on the lab host.
 delivers:
 - AC1
-- AC2
-- AC3
-- AC4
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
