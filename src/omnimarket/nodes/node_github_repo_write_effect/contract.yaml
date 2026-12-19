@@ -334,6 +334,10 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.github-repo-write-completed.v1
     failure: onex.evt.omnimarket.github-repo-write-failed.v1
+  # A write runs when a lane or an operator asks for one through onex scm (OMN-26490): one verb per operation, no timer.
+  on_demand:
+    command: onex scm variable-set <owner>/<repo> --lane <lane> --variable <name>
+    owner: OmniNode Platform Team
 
 # Both results leave the ONEX node graph here: the caller reads them.
 externally_consumed_topics:
