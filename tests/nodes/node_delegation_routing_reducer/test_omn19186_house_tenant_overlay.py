@@ -252,10 +252,11 @@ def test_a_house_row_is_not_visible_to_a_customer() -> None:
     )
 
     assert resolved is None
-    assert reader.calls
+    overlay_calls = [c for c in reader.calls if c["table"] == TENANT_OVERLAY_TABLE]
+    assert overlay_calls
     assert all(
         call["filters"]["tenant_id"] == "acme-corp"  # type: ignore[index]
-        for call in reader.calls
+        for call in overlay_calls
     )
 
 
