@@ -370,8 +370,10 @@ class ModelWorkLedgerProjectionStaleSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The rolling ledger file, relative to the registry root the run works from.
+    #: The rolling ledger file, relative to the registry root the run works from; read only when ``ledger_source`` is ``file``.
     ledger_path: str = Field(min_length=1)
+    #: Where the ledger's newest row is read: the file tail on a host, or the work-ledger query node over the bus in a pod.
+    ledger_source: Literal["file", "bus"] = "file"
     #: How much of the end of the file is read: the old script's 256 KiB.
     tail_bytes: int = Field(ge=1)
     #: The row types that count; a stamped row of any other type cannot make the projection look behind.

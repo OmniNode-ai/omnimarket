@@ -16,7 +16,12 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from pydantic import SecretStr
 
+from omnimarket.handlers.github_app_installation_token import (
+    EnumGithubIdentity,
+    GithubCredential,
+)
 from omnimarket.handlers.scm.scm_cli import scm_group
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
     handler_github_repo_gateway as gateway,
@@ -81,10 +86,12 @@ def _setup(
         ]
     )
 
-    async def token() -> str:
-        return "token-not-printed"
+    async def token(_operation: str, _repo: str) -> GithubCredential:
+        return GithubCredential(
+            SecretStr("token-not-printed"), EnumGithubIdentity.APP, "test"
+        )
 
-    monkeypatch.setattr(gateway, "resolve_github_token_async", token)
+    monkeypatch.setattr(gateway, "resolve_read_credential_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
     return transport
 

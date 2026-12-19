@@ -1159,7 +1159,7 @@ async def test_check_run_create_refuses_under_quota_before_post() -> None:
     handler = _handler(transport)
     handler.quota_readings.record(
         ModelGithubQuotaReading.from_response_headers(
-            _headers(remaining=499), identity="test"
+            _headers(remaining=499), identity=handler.identity
         )
     )
     result = await handler.handle(_check_command())
