@@ -15,7 +15,7 @@ from pydantic import SecretStr
 from omnimarket.models.agent_message.model_agent_signing_key import (
     ModelAgentSigningKey,
 )
-from omnimarket.nodes.node_delegation_receipt_verdict_compute.handlers.handler_receipt_chain import (
+from omnimarket.nodes.node_delegation_receipt_verdict_compute.handlers.receipt_chain import (
     export_chain,
     public_key_b64,
     sign_receipt,
