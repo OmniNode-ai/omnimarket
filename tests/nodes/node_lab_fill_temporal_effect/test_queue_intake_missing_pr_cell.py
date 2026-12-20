@@ -31,7 +31,7 @@ def _problems(brief: str, pr: str = "-", ticket: str = "OMN-9") -> tuple[str, ..
 
 
 def test_intake_refuses_missing_pr_cell() -> None:
-    (problem,) = _problems("fix it")
+    (problem,) = _problems("kind: analysis\nfix it")
     assert "omnimarket#8215" in problem
     assert FIX in problem
 
@@ -39,23 +39,27 @@ def test_intake_refuses_missing_pr_cell() -> None:
 @pytest.mark.parametrize("token", ["cites-pr", "continues-pr", "supersedes-pr"])
 def test_intake_passes_a_line_naming_the_change(token: str) -> None:
     pr = "omnimarket#8215" if token == "continues-pr" else "-"
-    assert _problems(f"fix it\n{token}=omnimarket#8215", pr=pr) == ()
+    assert _problems(f"kind: analysis\nfix it\n{token}=omnimarket#8215", pr=pr) == ()
 
 
 def test_intake_passes_a_ticket_with_no_open_change() -> None:
-    assert _problems("fix it", ticket="OMN-10") == ()
+    assert _problems("kind: analysis\nfix it", ticket="OMN-10") == ()
 
 
 def test_intake_passes_a_line_with_a_pr_cell() -> None:
-    assert _problems("fix it", pr="omnimarket#8215") == ()
+    assert _problems("kind: analysis\nfix it", pr="omnimarket#8215") == ()
 
 
 def test_intake_without_a_reader_refuses_nothing() -> None:
-    assert intake_problems("OMN-9", "-", "fix it", repo="omnimarket") == ()
+    assert (
+        intake_problems("OMN-9", "-", "kind: analysis\nfix it", repo="omnimarket") == ()
+    )
 
 
 def test_queue_load_refuses_before_a_lane_is_built() -> None:
-    row = "\t".join(["lane-a", "OMN-9", "omnimarket", "-", "-", "fix it", "sonnet"])
+    row = "\t".join(
+        ["lane-a", "OMN-9", "omnimarket", "-", "-", "kind: analysis\nfix it", "sonnet"]
+    )
     lines, refused = split_lines(row, None, open_changes=_open)
     assert lines == {}
     assert FIX in refused[0].reason
