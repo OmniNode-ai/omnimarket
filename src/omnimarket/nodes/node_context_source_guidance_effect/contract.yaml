@@ -14,6 +14,8 @@ descriptor:
   runtime_profiles: [effects]
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.context-source-guidance-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_context_pack_orchestrator/handlers/handler_context_pack_orchestrator_runtime.py
   terminal_events:
     success: onex.evt.omnimarket.context-source-guidance-completed.v1
 input_model: omnibase_core.models.context.model_context_source_request.ModelContextSourceRequest

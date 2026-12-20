@@ -210,6 +210,8 @@ metadata:
 # activated receipt, the one static topic the node publishes (on install only).
 runtime_dispatch:
   command_topic: onex.cmd.omniintelligence.context-compaction-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_claude_code_hook_adapter_effect/contract.yaml
   terminal_events:
     success: onex.evt.omnimarket.context-compaction-activated.v1
 

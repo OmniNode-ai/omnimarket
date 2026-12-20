@@ -153,6 +153,8 @@ externally_consumed_topics:
 
 runtime_dispatch:
   command_topic: onex.cmd.omniintelligence.context-pack-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_context_compaction_orchestrator/contract.yaml
   terminal_events:
     success: onex.cmd.omniintelligence.context-pack-built.v1
     failure: onex.cmd.omniintelligence.context-pack-failed.v1
