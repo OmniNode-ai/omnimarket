@@ -59,7 +59,9 @@ class BusSessionPointRead:
         *,
         stamp_deadline: bool = False,
         clock: Callable[[], datetime] = _now,
+        sender: str | None = None,
     ) -> None:
+        self._sender = sender
         self._client_factory = client_factory
         self._timeout = timeout_seconds
         self._new_id = new_id
@@ -78,7 +80,9 @@ class BusSessionPointRead:
             if self._stamp_deadline
             else None
         )
-        request = _request(query, correlation_id, deadline=deadline)
+        request = _request(
+            query, correlation_id, deadline=deadline, sender=self._sender
+        )
         try:
             runner, client = self._session()
             answer = runner.run(client.query(request, timeout_s=self._timeout))
@@ -90,6 +94,11 @@ class BusSessionPointRead:
                 error=f"bus-session-failed:{type(exc).__name__}:{str(exc)[:160]}"
             )
         return answer_from_json(answer, correlation_id)
+
+    @property
+    def sender(self) -> str | None:
+        """The name each request carries for the member's counting line (OMN-27953)."""
+        return self._sender
 
     @property
     def stamps_deadline(self) -> bool:
