@@ -76,6 +76,7 @@ def parse_tracker_rows(text: str) -> tuple[ModelActiveWorkRow, ...]:
                 tickets=by_name.get("tickets", by_name.get("ticket", "")),
                 next_step=by_name.get("next step", ""),
                 pr=by_name.get("pr", ""),
+                owner=by_name.get("owner", ""),
             )
         )
     return tuple(rows)
