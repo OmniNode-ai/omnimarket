@@ -38,6 +38,8 @@ handler_routing:
         module: omnimarket.nodes.node_floor_fill_alarm_effect.handlers.handler_floor_fill_alarm_check
 terminal_event: onex.evt.omnimarket.floor-fill-alarm-completed.v1
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_floor_fill_orchestrator/runtime_floor_fill_orchestrator.py
   command_topic: onex.cmd.omnimarket.floor-fill-alarm-requested.v1
 descriptor:
   node_archetype: effect

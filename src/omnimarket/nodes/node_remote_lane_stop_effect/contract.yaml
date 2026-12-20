@@ -63,6 +63,9 @@ descriptor:
   idempotent: true
   timeout_ms: 120000
 runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_remote_lane_stop_effect < <request.json>
+    owner: OmniNode Platform Team
   command_topic: "onex.cmd.omnimarket.remote-lane-stop-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.remote-lane-stop-completed.v1"

@@ -52,6 +52,8 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_floor_fill_orchestrator/orchestration/core.py
   external_trigger: "Direct Python invocation by the fill orchestrator at pass step S6 with the request of the pass."
 descriptor:
   node_archetype: compute
