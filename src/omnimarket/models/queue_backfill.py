@@ -70,6 +70,8 @@ class ModelTrackerRow(BaseModel):
     prs_terminal: bool = False
     area: str = ""
     next_step: str = ""
+    # The owner cell of each reading of the row, oldest first.
+    owner_readings: list[str] = Field(default_factory=list)
 
 
 class ModelQueueBackfillRequest(BaseModel):

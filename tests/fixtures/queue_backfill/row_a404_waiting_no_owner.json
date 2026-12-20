@@ -1,0 +1,10 @@
+{
+  "note": "Row A404 (landing controller branch install lapse) as reported in the ticket text: state WAITING and owner cell 'no live owner' at three readings. Reconstructed from the ticket's own reading times; the active-work file itself was not readable on the lane host.",
+  "row_id": "A404",
+  "label": "WAITING",
+  "readings": [
+    {"at": "2026-12-19T23:57:00Z", "state": "WAITING", "owner": "no live owner"},
+    {"at": "2026-12-20T01:01:00Z", "state": "WAITING", "owner": "no live owner"},
+    {"at": "2026-12-20T01:51:00Z", "state": "WAITING", "owner": "no live owner"}
+  ]
+}

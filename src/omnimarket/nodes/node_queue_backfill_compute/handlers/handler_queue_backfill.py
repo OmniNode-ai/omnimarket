@@ -24,6 +24,9 @@ from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill im
 
 NO_TICKET = "NONE"
 TRACKER_LABELS = frozenset({"STALLED", "DROPPED"})
+WAITING_LABEL = "WAITING"
+NO_LIVE_OWNER = "no live owner"
+WAITING_NO_OWNER_REASON = "WAITING with no live owner in two readings"
 CLOSED_STATES = frozenset({"done", "canceled", "cancelled", "duplicate"})
 TICKET_FEED_SOURCES = frozenset({"ticket-feed", "sprint-feed"})
 
@@ -82,6 +85,14 @@ def _reading_brief(
         "as the reading owed on the running system. Answer it in the TERMINAL text. "
         "No fix-site and no pull request.",
     ]
+
+
+def waiting_no_live_owner(row: ModelTrackerRow) -> bool:
+    """A WAITING row (not WAITING-RELEASE or WAITING-ON-DEPLOY) unowned in its two newest readings."""
+    if row.label.strip().upper() != WAITING_LABEL:
+        return False
+    newest = row.owner_readings[-2:]
+    return len(newest) == 2 and all(_clean(o).lower() == NO_LIVE_OWNER for o in newest)
 
 
 class HandlerQueueBackfill:
@@ -144,7 +155,8 @@ class HandlerQueueBackfill:
         printed: list[str] = []
         printed_rows: set[str] = set()
         for row in request.tracker_rows:
-            if row.label.strip().upper() not in TRACKER_LABELS:
+            unowned_waiting = waiting_no_live_owner(row)
+            if row.label.strip().upper() not in TRACKER_LABELS and not unowned_waiting:
                 continue
             if row.has_open_pr or row.mac_only:
                 skipped.append(
@@ -179,9 +191,14 @@ class HandlerQueueBackfill:
                 )
                 continue
             if admit(row.ticket, row.row_id):
+                reads = (
+                    WAITING_NO_OWNER_REASON
+                    if unowned_waiting
+                    else (f"{row.label.strip().upper()} with no owner")
+                )
                 text = _clean(
-                    f"tracker row {row.row_id} reads {row.label.strip().upper()} "
-                    f"with no owner and no queue line: {row.next_step}"
+                    f"tracker row {row.row_id} reads {reads} "
+                    f"and no queue line: {row.next_step}"
                 )
                 if row.prs_terminal:
                     brief = _reading_brief(request, text, row)

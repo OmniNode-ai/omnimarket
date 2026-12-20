@@ -23,6 +23,7 @@ from omnimarket.nodes.node_active_work_binding_compute.handlers.handler_active_w
 )
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     TRACKER_LABELS,
+    waiting_no_live_owner,
 )
 from omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append import (
     HandlerQueueBackfillAppend,
@@ -66,6 +67,7 @@ def tracker_model_rows(
                 mac_only=bool(_MAC_ONLY.search(row.state)),
                 area=row.tickets,
                 next_step=row.next_step,
+                owner_readings=[row.owner] if row.owner else [],
             )
         )
     return out
@@ -95,7 +97,16 @@ def run(
         by_id = {t.id: t for t in facts.tickets}
         rows: list[ModelTrackerRow] = []
         for row in tracker_model_rows(Path(tracker).read_text(), by_id):
-            if row.label not in TRACKER_LABELS:
+            prior = [
+                r.owner_readings
+                for r in facts.tracker_rows
+                if r.row_id == row.row_id and r.owner_readings
+            ]
+            if prior:
+                row = row.model_copy(
+                    update={"owner_readings": [*prior[-1], *row.owner_readings]}
+                )
+            if row.label not in TRACKER_LABELS and not waiting_no_live_owner(row):
                 printed_skips.append(
                     _skip_line(row.row_id, row.ticket.id, f"label-{row.label.lower()}")
                 )

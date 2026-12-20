@@ -18,3 +18,5 @@ class ModelActiveWorkRow(BaseModel):
     next_step: str
     # The pull request cell, as written.
     pr: str = ""
+    # The owner cell, as written ("" when the table has none).
+    owner: str = ""
