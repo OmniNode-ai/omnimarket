@@ -769,12 +769,14 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
 # OMN-25070 AC1: the guide's install line builds nothing and never calls git.
 #
 # The line exactly as the install guide prints it on its /docs/install page.
-_AC1_GUIDE_LINE = "uv tool install --python 3.12 --no-build omninode-onex@latest"
+_AC1_GUIDE_LINE = "uv tool install --python 3.12 --no-build omninode-onex"
 # The published page the line is read from on the launch platforms; without it
 # the test falls back to _AC1_GUIDE_LINE, which a complete run refuses.
 _AC1_GUIDE_URL_ENV = "ONEX_TEST_GUIDE_URL"
 _AC1_GUIDE_PATTERN = re.compile(
-    r"uv tool install [^<>\"'\n\\]*--no-build[^<>\"'\n\\]*omninode-onex@latest"
+    # The package name, with or without "@latest" (OMN-21261 2026-12-20a: the
+    # page prints it without since 2026-12-13), and never a longer name or a pin.
+    r"uv tool install [^<>\"'\n\\]*--no-build[^<>\"'\n\\]*omninode-onex(?:@latest)?(?![\w.@=-])"
 )
 # A transitive dependency that nothing in the closure caps or pins (read on
 # omninode-onex 0.0.4: python-dateutil needs six, unbounded). If a release ever
@@ -818,6 +820,14 @@ def test_ac1_guide_line_is_read_from_the_page() -> None:
         _ac1_guide_line_in("<pre>uv tool install omninode-onex@latest</pre>")
     with pytest.raises(AssertionError):
         _ac1_guide_line_in(page.replace("--python 3.12", "--python 3.13", 1))
+    # The older "@latest" form is still one line, and a longer package name or a
+    # pinned version is not the guide's line at all.
+    latest = f"{_AC1_GUIDE_LINE}@latest"
+    assert _ac1_guide_line_in(f"<pre>{latest}</pre>") == latest
+    with pytest.raises(AssertionError):
+        _ac1_guide_line_in(f"<pre>{_AC1_GUIDE_LINE}-extra</pre>")
+    with pytest.raises(AssertionError):
+        _ac1_guide_line_in(f"<pre>{_AC1_GUIDE_LINE}==1.0</pre>")
 
 
 def _ac1_source_only_release(links: Path, name: str, sentinel: Path) -> None:
@@ -946,16 +956,15 @@ def test_no_git_install(tmp_path: Path) -> None:
         return done, home
 
     candidate_version = wheel.name.split("-")[1]
-    # The guide's line names omninode-onex@latest, and uv's "latest" is the
-    # newest release on PyPI or in --find-links alike, so a PyPI release newer
-    # than the candidate would be installed in its place. The tested line pins
-    # the candidate's version instead, and the files are compared with the
-    # candidate wheel below.
+    # The guide's line names omninode-onex, with or without @latest; either way
+    # uv installs the newest release on PyPI or in --find-links alike, so a PyPI
+    # release newer than the candidate would be installed in its place. The tested
+    # line pins the candidate's version instead, and the files are compared with
+    # the candidate wheel below.
     guide_line = _ac1_guide_line()
-    assert guide_line.endswith("omninode-onex@latest"), guide_line
-    tested_line = guide_line.replace(
-        "omninode-onex@latest", f"omninode-onex=={candidate_version}"
-    )
+    package = re.search(r"omninode-onex(?:@latest)?$", guide_line)
+    assert package, guide_line
+    tested_line = guide_line[: package.start()] + f"omninode-onex=={candidate_version}"
     guide, home = run_line(tested_line, "guide")
     assert not git_calls.exists(), git_calls.read_text()
     assert not built.exists(), "the guide's line built a source distribution"
