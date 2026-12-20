@@ -214,6 +214,12 @@ class FakeOwners:
             raise LabFillPortError(self.fail["watcher"])
         return self.merged or {}
 
+    def ended_lanes(self, ticket: str) -> Sequence[str]:
+        return ()
+
+    def ticket_state(self, ticket: str) -> str:
+        raise LabFillPortError("no ticket state in this fake")
+
     def work_state_owners(
         self, state_path: str, max_age_s: float
     ) -> Mapping[str, Sequence[str]] | None:
