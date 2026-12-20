@@ -887,6 +887,12 @@ class LocalOwnerReader:
                 )
         return {t: sorted(names) for t, names in merged.items()}
 
+    def ended_lanes(self, ticket: str) -> Sequence[str]:
+        return sorted({t.lane for t in LocalMergedWork().terminal_rows(ticket)})
+
+    def ticket_state(self, ticket: str) -> str:
+        return NodeTicketFactsReader().read(ticket).state_type
+
     def work_state_owners(
         self, state_path: str, max_age_s: float
     ) -> Mapping[str, Sequence[str]] | None:

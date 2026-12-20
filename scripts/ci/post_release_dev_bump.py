@@ -161,7 +161,6 @@ def rewrite_project_version(text: str, new_version: str) -> str:
     """Return ``text`` with ONLY ``[project].version`` set to ``new_version``."""
     lines = text.splitlines(keepends=True)
     current_table: str | None = None
-    replaced = False
 
     for index, line in enumerate(lines):
         header = _TABLE_HEADER.match(line)
@@ -178,10 +177,8 @@ def rewrite_project_version(text: str, new_version: str) -> str:
         lines[index] = (
             f"{prefix}{open_q}{new_version}{close_q}{suffix.rstrip()}{newline}"
         )
-        replaced = True
         break
-
-    if not replaced:
+    else:
         raise BumpConfigError(
             "no [project].version assignment found to rewrite — refusing to "
             "guess where the version lives"
@@ -204,22 +201,25 @@ CHANGELOG_PATH = "CHANGELOG.md"
 
 
 def remove_cut_changelog(root: Path, released: str, apply: bool) -> bool:
-    """Whether ``CHANGELOG.md`` is on the tree and the released tag's commit added it.
+    """Whether ``CHANGELOG.md`` is the cut's: the tag's commit added it, or a later
+    commit (the release squash) did and it opens on the tag's heading (OMN-26733).
 
     ``apply`` deletes it then. An unreadable tag, parent or repository answers
     ``False``: an unreadable cut never removes a file.
     """
-    changelog = root / CHANGELOG_PATH
-    tag = f"v{released}"
-    args = ["diff", "--name-only", "--diff-filter=A", "--no-renames"]
-    args += [f"{tag}^1", f"{tag}^{{commit}}", "--", CHANGELOG_PATH]
-    git = ["git", "-C", str(root), *args]
-    listing = subprocess.run(git, capture_output=True, text=True, timeout=60)
-    if not changelog.is_file() or listing.stdout.strip() != CHANGELOG_PATH:
+    changelog, tag = root / CHANGELOG_PATH, f"v{released}"
+    git = ["git", "-C", str(root), "log", "--diff-filter=A", "--no-renames"]
+    args = ["--format=@%D", f"{tag}^1..HEAD", "--", CHANGELOG_PATH]
+    adds = subprocess.run(
+        [*git, *args], capture_output=True, text=True, timeout=60
+    ).stdout.splitlines()
+    cut = any(f"tag: {tag}" in line[1:].split(", ") for line in adds)
+    if not (adds and changelog.is_file()):
         return False
-    if apply:
+    held = cut or changelog.read_text(encoding="utf-8").startswith(f"## {tag}")
+    if held and apply:
         changelog.unlink()
-    return True
+    return held
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -260,9 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    payload = asdict(decision)
-    payload["applied"] = applied
-    payload["remove_changelog"] = removal
+    payload = {**asdict(decision), "applied": applied, "remove_changelog": removal}
     print(json.dumps(payload, indent=2))
     return 0
 

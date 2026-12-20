@@ -69,6 +69,7 @@ from ..models import (
     ModelLabFillTickRequest,
     ModelLabFillTickResult,
     ModelLabFillTickSkip,
+    ModelLabFillTickWaiting,
     render_refusals,
 )
 from ..models.model_lab_fill_tick import PriorityClass
@@ -93,6 +94,10 @@ _STOP_REASONS = frozenset(
 )
 _TICKET = re.compile(r"^OMN-[0-9]+$")
 _ROW_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
+_HELD_BY = re.compile(
+    r"REMOTE-LANE-LIVE-CLAIM-REFUSED\b.*?held by live lane\s+(?P<lanes>[^\n]+)"
+)
+_STATE_ACK = re.compile(r"REMOTE-LANE-TICKET-STATE-REFUSED\b")
 _PR = re.compile(r"^[A-Za-z0-9_.-]+#[0-9]+$")
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -120,6 +125,8 @@ class _Memory:
     diagnose_lane: str = ""
     brief_refusals: dict[str, int] = field(default_factory=dict)
     parked: dict[str, dict[str, object]] = field(default_factory=dict)
+    # OMN-27768: ticket -> a typed brief refusal (kind, the state it waits on) kept until that state changes.
+    refusals: dict[str, dict[str, object]] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object] | None) -> _Memory:
@@ -132,7 +139,13 @@ class _Memory:
             raw.get("diagnose_lane"),
         )
         refusals, parked = raw.get("brief_refusals"), raw.get("parked")
+        typed = raw.get("refusals")
         return cls(
+            refusals={
+                str(k): dict(v)
+                for k, v in (typed if isinstance(typed, dict) else {}).items()
+                if isinstance(v, dict) and isinstance(v.get("kind"), str)
+            },
             idle_streak=streak if isinstance(streak, int) and streak > 0 else 0,
             diagnose_at=float(at) if isinstance(at, int | float) else 0.0,
             diagnose_lane=lane if isinstance(lane, str) else "",
@@ -156,6 +169,7 @@ class _Memory:
             "diagnose_lane": self.diagnose_lane,
             "brief_refusals": self.brief_refusals,
             "parked": self.parked,
+            "refusals": self.refusals,
         }
 
 
@@ -520,6 +534,10 @@ class HandlerLabFillTick:
             facts = f"{type(exc).__name__}:{exc}"
         now = self._clock.now_epoch_s()
         free: list[Mapping[str, object]] = []
+        waiting: list[ModelLabFillTickWaiting] = []
+        wanted = {str(r.get("ticket", "")) for r in rows}
+        for gone in [t for t in memory.refusals if t not in wanted]:
+            del memory.refusals[gone]
         for row in candidates:
             reason, detail = _owner(str(row["ticket"]), facts, now)
             if reason:
@@ -529,6 +547,25 @@ class HandlerLabFillTick:
                         row_id=str(row["id"]),
                         reason=reason,
                         detail=detail,
+                    )
+                )
+            elif (waits := self._remembered(memory, str(row["ticket"]))) is not None:
+                kind, awaits, routed_to = waits
+                skipped.append(
+                    ModelLabFillTickSkip(
+                        ticket=str(row["ticket"]),
+                        row_id=str(row["id"]),
+                        reason=f"refusal-memory:{kind}",
+                        detail=awaits,
+                    )
+                )
+                waiting.append(
+                    ModelLabFillTickWaiting(
+                        ticket=str(row["ticket"]),
+                        row_id=str(row["id"]),
+                        kind=kind,
+                        awaits=awaits,
+                        routed_to=routed_to,
                     )
                 )
             elif (
@@ -622,7 +659,19 @@ class HandlerLabFillTick:
                         detail=launched.detail,
                     )
                 )
-                if reason == "brief-check-refused" and self._park(
+                typed = self._typed_refusal(ticket, reason, launched)
+                if typed is not None:
+                    memory.refusals[ticket] = typed
+                    waiting.append(
+                        ModelLabFillTickWaiting(
+                            ticket=ticket,
+                            row_id=row_id,
+                            kind=typed["kind"],
+                            awaits=str(typed["awaits"]),
+                            routed_to=launched.routed_to,
+                        )
+                    )
+                elif reason == "brief-check-refused" and self._park(
                     request, memory, ticket, launched.detail, self._clock.now_epoch_s()
                 ):
                     parked_now.append(ticket)
@@ -650,6 +699,7 @@ class HandlerLabFillTick:
             outcome,
             dispatched=tuple(dispatched),
             skipped=tuple(skipped),
+            waiting=tuple(waiting),
             untried=tuple(str(r["ticket"]) for r in queue),
             stopped=stopped,
             refusals=tuple(refusals),
@@ -659,6 +709,72 @@ class HandlerLabFillTick:
             red_checks_unplaced=unplaced,
             red_check_report=red_report,
         )
+
+    def _typed_refusal(
+        self, ticket: str, reason: str, launched: ModelLabFillLaunchResult
+    ) -> dict[str, object] | None:
+        """A refusal that waits on a state, with the state it waits on; None for any other, an unread one included."""
+        if reason == "implementation-merged" and launched.merged_prs:
+            prs = list(launched.merged_prs)
+            return {
+                "kind": "merged-implementation",
+                "awaits": f"proof-close of the merged implementation in {', '.join(prs)}",
+                "prs": prs,
+                "routed_to": launched.routed_to,
+                "detail": launched.detail[:200],
+            }
+        if reason != "brief-check-refused":
+            return None
+        if held := _HELD_BY.search(launched.detail):
+            holders = [h.strip() for h in held.group("lanes").split(",") if h.strip()]
+            if holders:
+                return {
+                    "kind": "held-by-live-lane",
+                    "awaits": f"TERMINAL of {', '.join(holders)} on {ticket}",
+                    "holders": holders,
+                    "detail": launched.detail[:200],
+                }
+        if _STATE_ACK.search(launched.detail):
+            try:
+                state = self._owners.ticket_state(ticket)
+            except LabFillPortError:
+                return None  # the state it waits on cannot be read: the clock park keeps it
+            if state:
+                return {
+                    "kind": "stale-ack",
+                    "awaits": f"a change of the ticket state from {state}",
+                    "state": state,
+                    "detail": launched.detail[:200],
+                }
+        return None
+
+    def _remembered(self, memory: _Memory, ticket: str) -> tuple[str, str, str] | None:
+        """``(kind, awaits, routed_to)`` while the awaited state has not changed; a changed one drops the entry.
+
+        An awaited state that cannot be read keeps the entry: unread never means it changed.
+        """
+        entry = memory.refusals.get(ticket)
+        if entry is None:
+            return None
+        kind = str(entry["kind"])
+        if kind == "held-by-live-lane":
+            holders = entry.get("holders")
+            try:
+                ended = set(self._owners.ended_lanes(ticket))
+            except LabFillPortError:
+                ended = set()
+            if isinstance(holders, list) and any(h in ended for h in holders):
+                del memory.refusals[ticket]
+                return None
+        elif kind == "stale-ack":
+            try:
+                state = self._owners.ticket_state(ticket)
+            except LabFillPortError:
+                state = str(entry.get("state", ""))
+            if state != entry.get("state"):
+                del memory.refusals[ticket]
+                return None
+        return kind, str(entry.get("awaits", "")), str(entry.get("routed_to", ""))
 
     @staticmethod
     def _parked(
