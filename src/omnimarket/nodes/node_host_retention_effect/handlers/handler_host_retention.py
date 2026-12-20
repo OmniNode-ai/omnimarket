@@ -223,12 +223,18 @@ def _outside_lane_run_roots(
     )
 
 
+def _not_named(age: ModelAgeClass, age_class_names: Collection[str]) -> bool:
+    """True when the pass names age classes and this one is not among them."""
+    return bool(age_class_names) and age.name not in age_class_names
+
+
 def validate_declarations(
     row: ModelHostRetention,
     bounds: ModelRetentionBounds,
     consent_roots: Mapping[str, str] | None = None,
     classes: Collection[str] = (),
     lane_run_roots_only: bool = False,
+    age_class_names: Collection[str] = (),
 ) -> list[str]:
     """Every refusal text for a host row (empty when valid).
 
@@ -249,7 +255,11 @@ def validate_declarations(
         classes,
     )
     for age in row.age_classes:
-        if not runs(age.kind) or _outside_lane_run_roots(row, age, lane_run_roots_only):
+        if (
+            not runs(age.kind)
+            or _outside_lane_run_roots(row, age, lane_run_roots_only)
+            or _not_named(age, age_class_names)
+        ):
             continue
         try:
             _check_declared_path(
@@ -841,6 +851,7 @@ class HandlerHostRetention:
                 bounds,
                 classes=request.classes,
                 lane_run_roots_only=request.lane_run_roots_only,
+                age_class_names=request.age_class_names,
             )
         except (RefusalError, ValidationError, NodeOverlayError) as exc:
             return self._refused(request, str(exc)[:300])
@@ -865,6 +876,7 @@ class HandlerHostRetention:
             for age in row.age_classes
             if runs(age.kind)
             and not _outside_lane_run_roots(row, age, request.lane_run_roots_only)
+            and not _not_named(age, request.age_class_names)
         ]
         # The uv cache cap pass guards its evictions with the same process references the age
         # classes read, so it is read once for both (and not at all when neither needs it).

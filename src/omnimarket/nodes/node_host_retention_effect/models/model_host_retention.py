@@ -513,7 +513,7 @@ class ModelHostRetentionRequest(_Frozen):
 
     ``overlay_file`` pins the overlay document; when empty the node reads the environment
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
-    nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
+    nothing. ``classes`` restricts which classes run; empty runs all. ``age_class_names`` keeps only the age classes of those names (empty: every age class). ``lane_run_roots_only`` keeps, among the
     lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
     folders); every other class kind is unaffected. ``class_budget_seconds`` is the most one pass may
     spend (0 is no limit): an age class stops between entries once it is spent and says so in ``errors``,
@@ -535,6 +535,7 @@ class ModelHostRetentionRequest(_Frozen):
         ...,
     ] = ()
     lane_run_roots_only: bool = False
+    age_class_names: tuple[NonEmptyStr, ...] = ()
     class_budget_seconds: float = Field(default=0, ge=0)
 
 
