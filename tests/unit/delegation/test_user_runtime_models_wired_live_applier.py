@@ -36,22 +36,21 @@ from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
 
 
 class _Directory:
-    def __init__(self, held: set[tuple[str, str]]) -> None:
+    """A machine directory: the (tenant, machine) pairs held, each with the models its session event listed."""
+
+    def __init__(self, held: dict[tuple[str, str], frozenset[str]]) -> None:
         self._held = held
 
-    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
-        return (tenant_id, runtime_id) in self._held
+    async def runtimes_for(self, tenant_id: str) -> frozenset[str]:
+        return frozenset(r for (t, r) in self._held if t == tenant_id)
+
+    async def models_for(self, tenant_id: str, runtime_id: str) -> frozenset[str]:
+        return self._held.get((tenant_id, runtime_id), frozenset())
 
 
 def _models() -> TenantRuntimeModels:
     return TenantRuntimeModels(
-        _Directory({("tenant-a", "machine-2")}),
-        {
-            "tenant-a": {
-                "machine-1": frozenset({"gone-model"}),
-                "machine-2": frozenset({"my-local-model"}),
-            }
-        },
+        _Directory({("tenant-a", "machine-2"): frozenset({"my-local-model"})})
     )
 
 
