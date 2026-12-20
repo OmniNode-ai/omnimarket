@@ -192,7 +192,7 @@ published_events:
     description: "The outcome of one lab-fill effect operation, answered whatever happened."
   - event_type: ModelLabFillTickResult
     topic: onex.evt.omnimarket.lab-fill-effect-completed.v1
-    description: "One lab-fill tick: the lanes dispatched with host and receipt, each skipped row with its reason, the rows never tried and why the tick stopped, every lane made and not placed with its reason (refusals, refusals_cell), the tickets parked after a second brief-check refusal, and the zero-placement alarm (idle streak and the diagnose lane's dispatch) when free slots went unplaced."
+    description: "One lab-fill tick: the lanes dispatched with host and receipt, each skipped row with its reason, the rows never tried and why the tick stopped, every lane made and not placed with its reason (refusals, refusals_cell), the tickets parked after a second brief-check refusal, each ticket skipped on a remembered typed refusal (waiting: reason kind, the state it waits on, and for a merged implementation the proof-close node), and the zero-placement alarm (idle streak and the diagnose lane's dispatch) when free slots went unplaced."
 externally_consumed_topics:
   - onex.evt.omnimarket.lab-fill-effect-completed.v1
   - onex.evt.omnimarket.lab-fill-effect-failed.v1

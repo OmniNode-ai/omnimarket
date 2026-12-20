@@ -301,8 +301,10 @@ def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     class Transport:
         async def send(self, request):
             sent.append(request)
+            # This repository carries no caller of the hosted evidence gate.
+            not_gated = "call-repo-evidence-gate.yml" in request.path
             return ModelGithubHttpResponse(
-                status=200 if request.method == "GET" else 201,
+                status=404 if not_gated else 200 if request.method == "GET" else 201,
                 headers={
                     "x-ratelimit-limit": "15000",
                     "x-ratelimit-remaining": "14900",
@@ -347,7 +349,7 @@ def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     payload = json.loads(answer.output)
     assert payload["result"]["pr_number"] == 23
     assert payload["bus"]["terminal_topic"].endswith("github-repo-write-completed.v1")
-    assert [call.method for call in sent] == ["GET", "POST"]
+    assert [call.method for call in sent] == ["GET", "GET", "POST"]
     assert calls[0]["repositories"] == ["omnibase_spi"]
     for value in (
         _PERSONAL,

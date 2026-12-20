@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Cloud Forward Effect (OMN-27910)
+#
+# The local-to-cloud leg of a runtime's delegation terminals. A runtime publishes its delegation-completed and
+# delegation-failed events on its own broker; this node, beside that runtime, reads those topics with its own offsets
+# on disk, keeps the terminals of the one tenant its settings name in one disk outbox per topic, value unchanged, and
+# posts them in batches to the cloud batch ingest door with that tenant's token, deleting a record only on the door's
+# confirmation. The door writes tenant-<slug>.<topic> for the token's tenant, and node_delegation_tenant_fold_effect
+# folds those topics into the cloud delegation projection under that tenant. The broker reader, spool, door sender,
+# token reference and settings source are node_hook_cloud_forward_effect's; its settings are the
+# delegation_cloud_forward overlay in the settings store.
+name: node_delegation_cloud_forward_effect
+contract_name: node_delegation_cloud_forward_effect
+node_name: node_delegation_cloud_forward_effect
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  Reads a runtime's delegation terminal topics from offsets it keeps on disk, holds the terminals whose envelope and
+  payload name the settings' tenant (and no other) in one outbox per topic with each value unchanged, and drains each
+  outbox to the cloud batch ingest door under its own canonical topic with that tenant's token, keyed by the
+  envelope's id. A record leaves an outbox only on the door's confirmation; a network error, a 5xx or a refused token
+  keeps every record. A terminal of another tenant, or one that names no tenant, is never sent.
+runtime_dispatch:
+  # Every 60 s on the runtime's host, the host timer of node_host_installer_registry_units runs
+  # runtime_delegation_cloud_forward_tick.
+  host_unit:
+    unit: delegation-cloud-forward-systemd
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 200000
+  runtime_profiles: [effects]
+  side_effects: [kafka-read, http-post, file-write]
+input_model:
+  name: ModelDelegationCloudForwardOverlay
+  module: omnimarket.models.overlay_documents.model_delegation_cloud_forward_overlay
+  description: "The delegation_cloud_forward settings: the broker and topics, the tenant, the door and the token reference."
+output_model:
+  name: ModelDelegationCloudForwardOutcome
+  module: omnimarket.nodes.node_delegation_cloud_forward_effect.models.model_delegation_cloud_forward
+  description: "One tick: records read, kept and skipped by reason, records sent and parked, the outbox depth and the door's last status."
+handler:
+  module: omnimarket.nodes.node_delegation_cloud_forward_effect.handlers.handler_delegation_cloud_forward
+  class: HandlerDelegationCloudForward
+  input_model: omnimarket.models.overlay_documents.model_delegation_cloud_forward_overlay.ModelDelegationCloudForwardOverlay
+# The source topics are read by partition assignment with offsets on disk, not by a consumer group, and are named in
+# the settings, so they are not subscriptions of the runtime; the broker login needs READ on those topics only.
+secret_dependencies:
+  GATEWAY_INGEST_TOKEN:
+    required: true
+    description: "The door token of the runtime's tenant, named by the token_ref setting (aws-sm:, env: or file: reference); held in memory only."
+  RUNTIME_BROKER_LOGIN:
+    required: false
+    description: "The runtime broker login, read from the two environment variables the settings name; never in the settings document. A PLAINTEXT broker needs none."
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+    - "httpx"
+    - "aiokafka"
+metadata:
+  transport_type: https
+  description: "Delegation cloud forward effect"
+  author: "OmniNode Platform Team"
+  related_tickets:
+    - "OMN-27910"

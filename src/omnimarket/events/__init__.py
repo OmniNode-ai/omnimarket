@@ -33,10 +33,6 @@ _MODULE_NAMES: dict[str, str] = {
         "EnumDelegationJudgeVerdict ModelDelegationJudgeVerdictEvent "
         "build_delegation_judge_verdict_event sha256_json sha256_text "
     ),
-    "omnimarket.events.repo_health": (
-        "EnumFailureOrigin ModelRepoHealthClassification "
-        "ModelRepoHealthFailureEnvelope "
-    ),
     "omnimarket.events.generation": (
         "EnumGoldenChainGenerationStatus EnumTestGenerationStatus "
         "ModelDeferredChainWarning ModelGeneratedTestFile "

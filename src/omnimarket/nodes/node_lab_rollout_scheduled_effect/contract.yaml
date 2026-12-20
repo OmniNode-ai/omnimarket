@@ -92,6 +92,8 @@ config:
     base_image_build_arg: INFRA_RUNTIME_IMAGE
     revision_build_arg: OMNIMARKET_VCS_REF
     tag_infix: mkt
+    # The registry clone's ref of the dev tip the head is merged with in the build context (never pushed).
+    dev_ref: refs/remotes/origin/dev
     hold_hours: 4
     max_hold_hours: 24
     # A scheduled roll in progress holds the lock for up to its 3000 s unit bound.

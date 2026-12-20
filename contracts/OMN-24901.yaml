@@ -220,3 +220,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_prove_running_setting_omn24901.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24901-prove-running-first-document
+  description: The setting-set node declares the prove-running workflow's overlay as a whole-document setting, so one set against an empty store writes {hosts, merge_sha_cache} as the first record and the stored document validates with the hosts overlay model; the hosts and merge_sha_cache rows still set against a live record. At the merge base the same set is refused with the key not declared.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/unit/nodes/node_overlay_setting_set/test_setting_set_prove_running_first_document_omn24901.py -q --no-cov -p no:randomly -n 0
+    cwd: .
