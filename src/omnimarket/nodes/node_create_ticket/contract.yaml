@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open or append_criteria"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria or search"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "search"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -81,8 +81,21 @@ inputs:
     required: false
   state:
     type: str
-    description: "Target workflow state name, e.g. Canceled (transition)"
+    description: "Workflow state name, e.g. Canceled: the target of a transition, or the state a search is limited to"
     required: false
+  query:
+    type: str
+    description: "Text a search matches against ticket titles and descriptions (search)"
+    required: false
+  assignee:
+    type: str
+    description: "Assignee name a search is limited to, matched without regard to case (search)"
+    required: false
+  limit:
+    type: int
+    description: "Most tickets a search returns, 1 to 100 (search)"
+    required: false
+    default: 20
   repo:
     type: str
     description: "Repository label (e.g., omniclaude, omnibase_core)"
@@ -163,7 +176,7 @@ inputs:
 outputs:
   status:
     type: str
-    description: "created | read | commented | transitioned | project_cleared | project_repaired | listed | dry_run | error"
+    description: "created | read | searched | commented | transitioned | project_cleared | project_repaired | listed | dry_run | error"
   project_cleared:
     type: bool
     description: "clear_project: the independent readback showed an explicit null project"
@@ -179,6 +192,9 @@ outputs:
   skipped:
     type: list[str]
     description: "repair_project: id and reason for each listed ticket the recheck refused"
+  matches:
+    type: list[object]
+    description: "search: the matching tickets, best match first, each with id, title, state, assignee, parent id and url"
   ticket_id:
     type: str
     description: "Created, read or commented Linear ticket ID (e.g., OMN-5957)"

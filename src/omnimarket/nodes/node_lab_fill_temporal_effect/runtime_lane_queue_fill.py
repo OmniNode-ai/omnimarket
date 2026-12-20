@@ -208,7 +208,7 @@ _LANE_ERROR_TEXT = "ended status=lane-error"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 3
+_DIGEST_SHAPE = 4
 
 
 class ModelLaneRows(NamedTuple):
@@ -226,6 +226,8 @@ class ModelLaneRows(NamedTuple):
     notes: Mapping[str, Mapping[str, str]] = {}
     #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
     no_host: Mapping[str, str] = {}
+    #: For a lane whose newest STATUS row ended exit=75 on a status other than ``no-host``: that row's stamp and status.
+    host_state: Mapping[str, tuple[datetime, str]] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -313,6 +315,14 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for cells in [_cells(r)]
             for reason in [cells.get("reason", "")]
             if cells.get("status") == "no-host" and reason
+        ],
+        "host_state": [
+            [str(r["row_lane"]), _stamp_of(r), status]
+            for r in rows
+            if r["row_type"] == "STATUS"
+            for cells in [_cells(r)]
+            for status in [cells.get("status", "")]
+            if cells.get("exit") == "75" and status and status != "no-host"
         ],
     }
 
@@ -441,6 +451,17 @@ def lane_rows(
             for lane, stamp, reason in digests[start]["no_host"]
         )
     }
+    host_state = {
+        lane: (
+            datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
+            status,
+        )
+        for stamp, lane, status in sorted(
+            (stamp, lane, status)
+            for start in starts
+            for lane, stamp, status in digests[start]["host_state"]
+        )
+    }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     remote = {
         str(row["row_lane"])
@@ -458,6 +479,7 @@ def lane_rows(
             lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
         no_host=no_host,
+        host_state=host_state,
     )
 
 
@@ -685,6 +707,7 @@ def _answer(
             gone_pr=reader_from_config(config["pr_state"]),
             on_refused=refusal_appender(config, env, now),
             no_host=lanes.no_host,
+            host_state=lanes.host_state,
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())

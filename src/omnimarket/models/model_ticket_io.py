@@ -31,6 +31,7 @@ class EnumTicketOperation(StrEnum):
     REPAIR_PROJECT = "repair_project"
     LIST_OPEN = "list_open"
     APPEND_CRITERIA = "append_criteria"
+    SEARCH = "search"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -44,6 +45,8 @@ def _is_utc_day(value: str) -> bool:
 
 
 MAX_READ_BATCH = 200
+MAX_SEARCH_LIMIT = 100
+DEFAULT_SEARCH_LIMIT = 20
 
 
 class ModelTicketBatchEntry(BaseModel):
@@ -65,6 +68,21 @@ class ModelTicketBatchEntry(BaseModel):
     )
 
 
+class ModelTicketSearchEntry(BaseModel):
+    """One ticket a search matched (OMN-27958)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    title: str = ""
+    ticket_status: str = ""
+    assignee: str = ""
+    parent_id: str = Field(
+        default="", description="The parent's identifier, empty when none."
+    )
+    ticket_url: str = ""
+
+
 class ModelCreateTicketRequest(BaseModel):
     """Request to create, read or comment on a Linear ticket.
 
@@ -76,7 +94,7 @@ class ModelCreateTicketRequest(BaseModel):
 
     operation: EnumTicketOperation = Field(
         default=EnumTicketOperation.CREATE,
-        description="create (the default), read, comment, transition, list_open or append_criteria.",
+        description="create (the default), read, read_batch, comment, transition, list_open, append_criteria or search.",
     )
     title: str = Field(default="", description="Ticket title (create).")
     description: str = Field(
@@ -109,7 +127,24 @@ class ModelCreateTicketRequest(BaseModel):
     body: str = Field(default="", description="Comment body (comment).")
     state: str = Field(
         default="",
-        description="Target workflow state name, e.g. Canceled (transition).",
+        description=(
+            "Workflow state name, e.g. Canceled: the target of a transition, or the "
+            "state a search is limited to."
+        ),
+    )
+    query: str = Field(
+        default="",
+        description="Text a search matches against ticket titles and descriptions (search).",
+    )
+    assignee: str = Field(
+        default="",
+        description="Assignee name a search is limited to, matched without regard to case (search).",
+    )
+    limit: int = Field(
+        default=DEFAULT_SEARCH_LIMIT,
+        ge=1,
+        le=MAX_SEARCH_LIMIT,
+        description=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
     )
     repo: str | None = Field(default=None, description="Primary repo for scoping.")
     parent: str | None = Field(default=None, description="Parent ticket ID (OMN-XXXX).")
@@ -186,8 +221,13 @@ class ModelCreateTicketRequest(BaseModel):
                 "criterion_label and criterion_line are only valid with "
                 "operation=append_criteria"
             )
-        if self.state.strip() and op is not EnumTicketOperation.TRANSITION:
-            raise ValueError("state is only valid with operation=transition")
+        if self.state.strip() and op not in (
+            EnumTicketOperation.TRANSITION,
+            EnumTicketOperation.SEARCH,
+        ):
+            raise ValueError("state is only valid with operation=transition or search")
+        if (self.query or self.assignee) and op is not EnumTicketOperation.SEARCH:
+            raise ValueError("query and assignee are only valid with operation=search")
         if op is EnumTicketOperation.REPAIR_PROJECT:
             if not _is_utc_day(self.day):
                 raise ValueError(
@@ -214,6 +254,16 @@ class ModelCreateTicketRequest(BaseModel):
                 )
             if self.ticket_id:
                 raise ValueError("read_batch takes ticket_ids, not ticket_id")
+            return self
+        if op is EnumTicketOperation.SEARCH:
+            if not self.query.strip():
+                raise ValueError("operation=search requires a non-blank query")
+            if self.parent and not _TICKET_ID_RE.match(self.parent):
+                raise ValueError(
+                    f"operation=search requires parent like OMN-1234, got {self.parent!r}"
+                )
+            if self.ticket_id:
+                raise ValueError("search takes query, not ticket_id")
             return self
         if op is EnumTicketOperation.LIST_OPEN:
             if not self.project.strip():
@@ -334,4 +384,8 @@ class ModelCreateTicketResult(BaseModel):
     skipped: list[str] = Field(
         default_factory=list,
         description="repair_project: '<id>: <reason>' for each listed ticket the recheck refused.",
+    )
+    matches: list[ModelTicketSearchEntry] = Field(
+        default_factory=list,
+        description="search: the tickets that matched, best match first, at most the request's limit.",
     )

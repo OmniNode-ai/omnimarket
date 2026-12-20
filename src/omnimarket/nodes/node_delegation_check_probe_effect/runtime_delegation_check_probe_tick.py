@@ -93,6 +93,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation
     CheckId,
     EnumCheckVerdict,
     ModelChainSource,
+    ModelCheckPrecondition,
     ModelDelegationCheckProbeOverlay,
     ModelDelegationCheckRequest,
     ModelDelegationCheckResult,
@@ -116,6 +117,8 @@ from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read 
 
 ProtocolStoreDocumentReader = Callable[[str], dict[str, Any] | None]
 
+CLOUD_DEV_TARGET = "cloud_dev"
+CREDENTIAL_NOT_CLOUD_DEV = "credential-not-cloud-dev"
 EVIDENCE_FILE = "last-run.json"
 OVERLAY_FILE_ENV = "ONEX_DELEGATION_CHECK_PROBE_OVERLAY"
 RESPONDERS_OVERLAY_ID = "delegation_check_responders"
@@ -187,6 +190,9 @@ def evidence_for(result: ModelDelegationCheckResult) -> dict[str, Any]:
         "failed_clauses": [c.name for c in result.clauses if not c.ok],
         "failed_clause_details": {c.name: c.detail for c in result.clauses if not c.ok},
         "absent": [p.name for p in result.preconditions if not p.present],
+        "absent_details": {
+            p.name: p.detail for p in result.preconditions if not p.present
+        },
         "emitted": result.emitted,
         "error": result.error,
         "runner": result.runner,
@@ -282,6 +288,25 @@ def append_history(
         for r in results
     ]
     _write_atomically(path, "\n".join([*lines, *new][-keep:]) + "\n")
+
+
+def credential_refusal(gateway: ProtocolGatewayClient) -> ModelCheckPrecondition | None:
+    """credential-not-cloud-dev when the cloud dev gateway refuses the declared tenant key (OMN-27898).
+
+    One authenticated read before any check runs: a 401 means the key is not one the cloud dev gateway knows (a lab or stale key),
+    which is a credential precondition and never a cloud dev delegation failure. Any other answer, or none, leaves the checks to grade.
+    """
+    observed = gateway.call("GET", "/v1/workflows/contracts", auth="tenant")
+    if observed.status != 401:
+        return None
+    return ModelCheckPrecondition(
+        name=CREDENTIAL_NOT_CLOUD_DEV,
+        present=False,
+        detail=(
+            f"{gateway.gateway_url} refused the key declared for tenant {gateway.tenant_slug} with 401; "
+            "the key is not a cloud dev key, so no delegation was measured"
+        ),
+    )
 
 
 def _fall_through_setting(
@@ -396,6 +421,7 @@ def main(
         return EXIT_OVERLAY
     wanted = (args.check,) if args.check else overlay.checks
     chain_gateway: ProtocolGatewayClient | None = None
+    gateway_refusal: ModelCheckPrecondition | None = None
     if gateway is None and any(c in GATEWAY_CHECKS for c in wanted):
         # The gateway address and the test tenant are the settings store's row; with none served the gateway checks read
         # PRECONDITION-ABSENT. A row that is served but broken ends the tick like any other unreadable overlay.
@@ -419,6 +445,8 @@ def main(
                     status_timeout_s=overlay.status_timeout_s,
                     tenant_slug=gateway_row.chain_tenant_slug,
                 )
+            if args.check_target == CLOUD_DEV_TARGET:
+                gateway_refusal = credential_refusal(gateway)
         except NodeOverlayNotFoundError:
             gateway = None
         except (NodeOverlayError, ModelOnexError, ValueError, OSError) as exc:
@@ -448,6 +476,7 @@ def main(
         topic=overlay.result_topic,
         gateway=gateway,
         chain_gateway=chain_gateway,
+        gateway_refusal=gateway_refusal,
         chain_source=chain_source,
     )
     results: list[ModelDelegationCheckResult] = []

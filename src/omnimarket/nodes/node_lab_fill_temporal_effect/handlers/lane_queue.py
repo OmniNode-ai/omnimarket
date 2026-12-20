@@ -170,6 +170,8 @@ class ModelLaneQueueBounds(BaseModel):
     claim_grace_seconds: int = Field(ge=1)
     claim_lookback_seconds: int = Field(ge=1)
     max_restarts: int = Field(ge=0)
+    #: Starts the launching host's own state refused (exit 75) in a row before the line is refused with the last status.
+    max_host_state_ends: int = Field(default=6, ge=1)
 
 
 class ModelLaneQueueSettings(BaseModel):
@@ -438,6 +440,7 @@ def plan_tick(
     notes: Mapping[str, Mapping[str, str]] | None = None,
     on_queue_ended: Callable[[str, str, str], None] | None = None,
     no_host: Mapping[str, str] | None = None,
+    host_state: Mapping[str, tuple[datetime, str]] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -447,7 +450,8 @@ def plan_tick(
     and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
-    maximum sends carries it, not the bare phrase. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
+    maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
+    row; a never-started line with one newer than its send is reopened without spending a send, up to ``bounds.max_host_state_ends`` times. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
     why = why or {}
@@ -471,6 +475,13 @@ def plan_tick(
             else None
         )
         reason = why.get(lane, "crashed") if crash_age is not None else "never-started"
+        refused_by_host = (
+            (host_state or {}).get(lane) if crash_age is None and placed else None
+        )
+        if refused_by_host is not None and refused_by_host[0] > (placed or now):
+            reason = f"host-state: {refused_by_host[1]}"
+        else:
+            refused_by_host = None
         if (
             row.get("state") != STATE_DONE
             or age is None
@@ -482,7 +493,7 @@ def plan_tick(
             or lane in claimed
             or (lane in crashed and crash_age is None)
             or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
-            or not queue.reopen(lane, reason)
+            or not queue.reopen(lane, reason, counted=refused_by_host is None)
         ):
             continue
         changed.append(lane)
@@ -499,7 +510,17 @@ def plan_tick(
                     reason.removeprefix("ended-"),
                 )
             continue
-        if int(row.get("restarts", 0)) < bounds.max_restarts:
+        if (
+            refused_by_host is not None
+            and int(row.get("host_state_ends", 0)) + 1 >= bounds.max_host_state_ends
+        ):
+            reason = f"{reason} after {bounds.max_host_state_ends} host-state ends"
+            if queue.lease(lane, placer) and queue.refuse(lane, placer, reason):
+                _told(on_refused, queue, lane, reason)
+            gave_up.append(lane)
+        elif refused_by_host is not None or (
+            int(row.get("restarts", 0)) < bounds.max_restarts
+        ):
             if crash_age is not None and reason != "crashed":
                 # A line stored before today's intake rules stays reopened and the lease loop below refuses it.
                 with contextlib.suppress(LaneQueueError):
