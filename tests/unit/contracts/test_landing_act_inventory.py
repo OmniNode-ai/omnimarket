@@ -46,6 +46,12 @@ def _rows() -> list[dict[str, object]]:
     return rows
 
 
+def _nodes(row: dict[str, object]) -> list[str]:
+    nodes = row["nodes"]
+    assert isinstance(nodes, list)
+    return [str(n) for n in nodes]
+
+
 def _recorded_kinds(row: dict[str, object]) -> list[str]:
     kinds = row.get("recorded_kinds") or [row["kind"]]
     assert isinstance(kinds, list)
@@ -94,8 +100,8 @@ def test_landing_act_inventory_nodes_exist() -> None:
     missing = [
         f"{row['kind']}: {node}"
         for row in _rows()
-        for node in row["nodes"]  # type: ignore[attr-defined]
-        if not (NODES / str(node)).is_dir()
+        for node in _nodes(row)
+        if not (NODES / node).is_dir()
     ]
     assert missing == []
 
