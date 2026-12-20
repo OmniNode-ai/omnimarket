@@ -36,6 +36,6 @@ dod_evidence:
     source: "manual"
     binds_ac: ["AC3"]
     checks:
-      - check_type: "command"
-        check_value: "python3 -I -c \"import sys; fs=['release','release-cut','release-omninode-onex']; t={f:open('.github/workflows/'+f+'.yml').read() for f in fs}; sys.exit(0 if all('id-token: write' in v and 'PYPI_TOKEN' not in v and '--token' not in v for v in t.values()) else 1)\""
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_release_trusted_publishing_omn27992.py -q --no-cov -p no:randomly"
         cwd: "."
