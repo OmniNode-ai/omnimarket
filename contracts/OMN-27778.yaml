@@ -52,6 +52,14 @@ dod_evidence:
         check_value: |-
           uv run onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-aw27778red-1640c -- uv run --frozen pytest tests/unit/delegation -q --no-cov -k graded_span_preserved
         cwd: "."
+  - id: "dod-omn27778-local-port-rejects-nested"
+    description: "The real local dispatch port refuses a nested alternative and a duplicate key with the typed ambiguity refusal and keeps the parent span, at the checked-out commit."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_graded_span_preserved_omn27778.py -q -n 0 --no-cov -p no:cacheprovider -k local_port"
+        cwd: "."
   - id: "dod-omn27778-deploy-probe"
     description: "Deploy probe: the ambiguity-error model at the checked-out commit carries the typed ambiguity refusal, which the merge base does not."
     source: "manual"
