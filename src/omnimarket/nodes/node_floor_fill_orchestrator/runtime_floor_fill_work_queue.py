@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """``python -m omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue <verb>``.
 
-* ``import --file <path>``: move a queue file (one work key per line) into the shared store. Repeating it adds nothing.
+* ``import --file <path> [--not-before <time with a UTC offset>]``: move a queue file (one work key per line) into the shared store. Repeating it adds nothing.
 * ``pending``: print the keys queued and not yet placed.
 
 Each prints one JSON line. The store is the fill's own: the live profile's table, bound from the overlay roots exactly as
@@ -59,6 +59,14 @@ def live_store(declared: Mapping[str, str]) -> ProtocolFloorStateStore:
     return build_live_store(settings, dsn=dsn)
 
 
+def parse_not_before(text: str) -> datetime:
+    """Read ``--not-before``; the handler refuses a time with no UTC offset."""
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not_before-unreadable: {text!r}") from exc
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -68,7 +76,9 @@ def main(
     """Run one verb. ``declared`` is the settings the caller injects; the DSN env file the overlay names backs it."""
     parser = argparse.ArgumentParser(prog="floor-fill-work-queue")
     sub = parser.add_subparsers(dest="verb", required=True)
-    sub.add_parser("import").add_argument("--file", required=True)
+    importer = sub.add_parser("import")
+    importer.add_argument("--file", required=True)
+    importer.add_argument("--not-before", type=parse_not_before)
     sub.add_parser("pending")
     args = parser.parse_args(argv)
     try:
@@ -81,7 +91,7 @@ def main(
         if args.verb == "import":
             answer: dict[str, object] = {
                 "command": "import",
-                "added": queue.import_file(args.file),
+                "added": queue.import_file(args.file, not_before=args.not_before),
             }
         else:
             answer = {"command": "pending", "items": list(queue.pending())}

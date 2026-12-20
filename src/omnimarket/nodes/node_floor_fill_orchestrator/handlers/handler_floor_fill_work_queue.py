@@ -96,14 +96,23 @@ class HandlerFloorFillWorkQueue:
                 return len(new)
         raise RuntimeError("queue-index-contended")
 
-    def import_file(self, path: str) -> int:
-        """Move a queue file (one key per line; blank lines and ``#`` lines skipped) into the shared store."""
+    def import_file(self, path: str, *, not_before: datetime | None = None) -> int:
+        """Move a queue file (one key per line; blank lines and ``#`` lines skipped) into the shared store.
+
+        ``not_before`` (a time with a UTC offset; a naive one raises ``NotBeforeError``) gates each key as in
+        ``enqueue_documents``."""
+        gate = None if not_before is None else _utc(not_before)
         lines = Path(path).read_text(encoding="utf-8").splitlines()
-        return self.enqueue(
+        keys = [
             line.strip()
             for line in lines
             if line.strip() and not line.strip().startswith("#")
-        )
+        ]
+        added = self.enqueue(keys)
+        if gate is not None:
+            for key in keys:
+                self._gate(key, gate)
+        return added
 
     def row(self, item: str) -> dict[str, Any] | None:
         """The item's row as stored, or None while it was never leased, held or settled."""

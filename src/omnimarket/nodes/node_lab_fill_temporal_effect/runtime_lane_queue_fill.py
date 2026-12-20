@@ -5,7 +5,8 @@
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
-                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                the load time; ``--held`` stores them without making them placeable;
+                ``--not-before <time with a UTC offset>`` stores them released but not placeable before that time (not with ``--held``). A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
@@ -47,6 +48,7 @@ from omnimarket.handlers.process_environment import (
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
+    NotBeforeError,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
@@ -641,6 +643,7 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--file", required=True)
     if verb == "queue-load":
         parser.add_argument("--held", action="store_true")
+        parser.add_argument("--not-before", default=None)
     if verb == "queue-activate":
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-read":
@@ -648,6 +651,16 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     if verb == "queue-retire-gone-prs":
         parser.add_argument("--dry-run", action="store_true")
         parser.add_argument("--state-file")
+
+
+def _not_before(text: str | None) -> datetime | None:
+    """The ``--not-before`` time; the handler refuses one with no UTC offset or one given with ``--held``."""
+    if text is None:
+        return None
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise NotBeforeError(f"not_before-unreadable: {text!r}") from exc
 
 
 def _file_text(path: str) -> str:
@@ -720,7 +733,9 @@ def _answer(
             controller_kept_out_reader(env),
             require_read_at=True,
         )
-        added = queue.enqueue_documents(lines, held=args.held)
+        added = queue.enqueue_documents(
+            lines, held=args.held, not_before=_not_before(args.not_before)
+        )
         loaded = _stamp(now())
         for lane in lines:
             queue.put_document(LOADED_AT_PREFIX + lane, loaded)
@@ -816,7 +831,7 @@ def run_verb(
     except (LaneQueueInputError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
-    except LaneQueueError as exc:
+    except (LaneQueueError, NotBeforeError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_LINE_REFUSED
     sys.stdout.write(answer + "\n")

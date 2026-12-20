@@ -66,3 +66,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27717 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_work_queue_not_before.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27717-verb-not-before-flag"
+    description: >-
+      Runs the verb-level tests: queue-load --not-before releases the row with that not_before and a lease is refused
+      before the time and granted at it, a naive time exits with the not_before-needs-utc-offset text, --held with
+      --not-before is refused, and the floor fill import verb takes the same flag. The tests fail at the merge base
+      because the flag does not exist.
+    source: "manual"
+    binds_ac: ["AC1", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_not_before.py -q --no-cov -p no:randomly"
+        cwd: "."
