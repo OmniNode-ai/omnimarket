@@ -243,6 +243,17 @@ class ArchivePort(Protocol):
         """True when everything under ``source`` goes into the copy: no symlink and nothing the archive code leaves out."""
 
 
+def _is_gitlink_file(path: Path) -> bool:
+    """True for a worktree's ``.git`` pointer: a regular file whose first line is ``gitdir: <path>``."""
+    if path.name != ".git" or path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            return handle.read(8).startswith(b"gitdir: ")
+    except OSError:
+        return False
+
+
 class DockerCiHostState:
     """A runner is idle when no ``Runner.Worker`` process is running in the container."""
 
@@ -872,16 +883,20 @@ class RetentionCleanupArchive:
 
     def archivable(self, source: Path) -> bool:
         """The archive code copies regular files and leaves out symlinks and its own protected names (.git, memory,
-        the ledger); an entry holding any of them would lose them at removal, so it is not archivable."""
+        the ledger); an entry holding any of them would lose them at removal, so it is not archivable. A lane's
+        worktree holds a ``.git`` file that only points at the canonical clone's object store (``gitdir: <path>``):
+        the commits live there, so leaving the pointer out loses nothing, and the entry is archivable (OMN-27964: every
+        lane run folder holds one, so the pass kept all 4628 as not_archivable and freed nothing)."""
         if source.is_symlink() or _is_protected(source):
             return False
         if not source.is_dir():
             return True
         for current, dirs, files in os.walk(source, followlinks=False):
             for name in (*dirs, *files):
-                if _is_protected(Path(name)) or os.path.islink(
-                    os.path.join(current, name)
-                ):
+                path = os.path.join(current, name)
+                if os.path.islink(path):
+                    return False
+                if _is_protected(Path(name)) and not _is_gitlink_file(Path(path)):
                     return False
         return True
 
