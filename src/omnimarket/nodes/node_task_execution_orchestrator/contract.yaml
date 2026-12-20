@@ -152,6 +152,10 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.task-execute-start.v1
+  external_trigger: The CLI and skill dispatcher publishes a task-execute-start request, or an operator runs the node with one request file.
+  on_demand:
+    command: uv run onex node node_task_execution_orchestrator --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.
