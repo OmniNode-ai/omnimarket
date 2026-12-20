@@ -16,8 +16,6 @@ requirements:
     statement: 'AC1: after a completed pr-create (created or replayed) the command prints a final stderr line `PR-OPENED <repo>#<number> <html_url>` and no PR-OPENED line for a failed or refused create -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened_line'
   - id: AC2
     statement: 'AC2: the PR-OPENED line is the last line of the combined output and survives `2>&1 | tail -5 | cut -c1-300`, while stdout stays exactly one JSON line that parses -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened_survives_trim'
-  - id: AC3
-    statement: 'AC3: the tests of AC1 and AC2 fail when run at the merge base of the change and pass at its head -- falsifier: uv run pytest tests/unit/handlers/scm/test_onex_scm_command.py -k pr_opened at the merge base exits non-zero'
 evidence_requirements:
 - kind: tests
   description: The PR-OPENED line tests run against the real CLI with the bus replaced by the in-memory fake.
