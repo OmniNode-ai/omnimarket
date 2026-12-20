@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23393
 title: The landing controller's shell is ported onto the landing nodes, and the script shrinks to a shim and is deleted
 summary: The first pull request of rebuild piece 9 adds the inventory that maps each of the controller script's 218 functions to an existing node, a node to build, or dead code, and the landing workflow contract composed from the existing landing nodes. A test holds the inventory's counts and node names, each workflow step's node and command topic, and the replay of every recorded scenario tick (S1 to S20 and later) through the tick orchestrator.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
