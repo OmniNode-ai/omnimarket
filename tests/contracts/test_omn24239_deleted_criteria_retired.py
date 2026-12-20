@@ -46,4 +46,5 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
         for requirement in _document()["requirements"]
         for acceptance in requirement["acceptance"]
     }
-    assert labels == {"AC1", "AC2", "AC3", "AC4"}
+    # AC9 is the review gateway store-key criterion this ticket gained.
+    assert labels == {"AC1", "AC2", "AC3", "AC4", "AC9"}

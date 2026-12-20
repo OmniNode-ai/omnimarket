@@ -29,6 +29,8 @@ class EnumHostProbe(StrEnum):
     HOST_TABLE_COPIES = "host-table-copies"
     #: The dev runtime's /ready body: boot wired count, parse counts per contract, time to ready (OMN-21592).
     RUNTIME_READY = "runtime-ready"
+    #: The forwarder's workspace roots resolve from the host declaration with the environment variables unset (OMN-27791).
+    FORWARDER_ROOTS = "forwarder-roots"
 
 
 class EnumCanaryEnding(StrEnum):

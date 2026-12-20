@@ -29,8 +29,8 @@ pytestmark = pytest.mark.unit
 T0 = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 
 QUEUE = (
-    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\tsonnet\n"
-    "q-b\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue b\tsonnet\n"
+    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+    "q-b\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue b\\nticket-criteria: OMN-2\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
 )
 
 BOUNDS = lane_queue.ModelLaneQueueBounds(
@@ -135,8 +135,8 @@ def test_a_placement_judged_refuse_appends_exactly_one_status_row_naming_lane_ti
 def test_a_load_of_an_umbrella_line_and_a_child_line_stores_the_child_and_exits_65_naming_the_umbrella(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    umbrella_line = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers of the lane queue\tsonnet"
-    child_line = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\tsonnet"
+    umbrella_line = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers of the lane queue\\nticket-criteria: OMN-17427\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet"
+    child_line = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\\nticket-criteria: OMN-27001\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet"
     queue_file = tmp_path / "queue.tsv"
     queue_file.write_text(umbrella_line + "\n" + child_line + "\n", encoding="utf-8")
 
@@ -175,8 +175,8 @@ def test_a_refused_load_line_reaches_the_append_command_as_one_status_row(
     )
     queue_file = tmp_path / "queue.tsv"
     queue_file.write_text(
-        "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\tsonnet\n"
-        "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\tsonnet\n",
+        "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\\nticket-criteria: OMN-17427\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+        "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nticket-criteria: OMN-27001\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n",
         encoding="utf-8",
     )
     code = _run(
@@ -212,3 +212,118 @@ def test_a_stored_line_the_plan_finds_malformed_is_told_once_with_its_ticket() -
     )
     assert [(lane, ticket) for lane, ticket, _ in told] == [("q-bad", "OMN-9")]
     assert "columns" in told[0][2]
+
+
+_UMBRELLA = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers\\nticket-criteria: OMN-17427\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+_CHILD = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\\nticket-criteria: OMN-27001\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+
+
+def _append_script(tmp_path: Path) -> tuple[Path, Path]:
+    taken = tmp_path / "rows.txt"
+    command = tmp_path / "append.py"
+    command.write_text(
+        "import sys\n"
+        f"open({str(taken)!r}, 'a').write(sys.stdin.read())\n"
+        'print(\'{"status": "accepted", "message": "ok"}\')\n',
+        encoding="utf-8",
+    )
+    return command, taken
+
+
+def test_load_writes_refusal_row_without_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With no ledger variable in the process, the contract's step_environment carries the append command."""
+    command, taken = _append_script(tmp_path)
+    real = fill.load_queue_config
+
+    def config(registry_root: str) -> dict[str, object]:
+        loaded = real(registry_root)
+        env = dict(loaded["step_environment"])
+        env["ONEX_LEDGER_BUS_APPEND_COMMAND"] = f"{sys.executable} {command}"
+        return {**loaded, "step_environment": env}
+
+    monkeypatch.setattr(fill, "load_queue_config", config)
+    queue_file = tmp_path / "queue.tsv"
+    queue_file.write_text(_UMBRELLA + _CHILD, encoding="utf-8")
+    code = _run(
+        ["queue-load", "--file", str(queue_file), "--registry-root", str(tmp_path)],
+        InMemoryFloorStateStore(),
+        {},
+    )
+    assert code == 65
+    assert "LEDGER-ROW-LOST" not in capsys.readouterr().err
+    rows = taken.read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 1
+    assert " | STATUS | lane=q-umb | state=queue-refused | " in rows[0]
+
+
+def test_load_answer_names_stored(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    queue_file = tmp_path / "queue.tsv"
+    queue_file.write_text(_UMBRELLA + _CHILD, encoding="utf-8")
+    _run(
+        ["queue-load", "--file", str(queue_file), "--registry-root", str(tmp_path)],
+        InMemoryFloorStateStore(),
+        {},
+    )
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["stored_names"] == ["q-kid"]
+    assert answer["refused_names"] == ["q-umb"]
+    assert (answer["read"], answer["stored"]) == (1, 1)
+
+
+def test_never_started_reason_carries_no_host() -> None:
+    """After the maximum sends a never-started refusal carries the lane's newest no-host reason, not the bare phrase."""
+    lab = _Lab()
+    told: list[tuple[str, str, str]] = []
+    no_host = {"q-a": "no host passed admission (capability:terraform)"}
+
+    def plan(run: str, room: int) -> lane_queue.ModelLaneQueuePlan:
+        return lane_queue.plan_tick(
+            lab.queue,
+            placer=run,
+            room=room,
+            claimed=set(),
+            now=lab.now,
+            bounds=BOUNDS,
+            no_host=no_host,
+            on_refused=lambda lane, ticket, reason: told.append((lane, ticket, reason)),
+        )
+
+    lab.launch(plan("run-1", 1), lambda _line: (0, "PLACED"))
+    lab.now = T0 + timedelta(seconds=901)
+    lab.launch(plan("run-2", 1), lambda _line: (0, "PLACED"))
+    lab.now = T0 + timedelta(seconds=1900)
+    plan("run-3", 0)
+    reason = (lab.queue.row("q-a") or {})["reason"]
+    assert reason.startswith("never-started after 2 sends")
+    assert "capability:terraform" in reason
+    assert [r for lane, _t, r in told if lane == "q-a"] == [reason]
+
+
+def test_digest_keeps_the_newest_no_host_reason_per_lane() -> None:
+    """A STATUS row with ``status=no-host`` and a reason is kept in the window digest; other STATUS rows are not."""
+    rows = [
+        {
+            "row_type": "STATUS",
+            "row_lane": "q-a",
+            "raw_row": "2026-12-14T20:00:00Z | STATUS | lane=q-a | status=no-host | reason=no host passed admission (capability:terraform)",
+        },
+        {
+            "row_type": "STATUS",
+            "row_lane": "q-a",
+            "raw_row": "2026-12-14T20:01:00Z | STATUS | lane=q-a | state=queue-refused | reason=other",
+        },
+    ]
+    digest = fill._digest(rows, "marker")
+    assert digest["no_host"] == [
+        [
+            "q-a",
+            "2026-12-14T20:00:00Z",
+            "no host passed admission (capability:terraform)",
+        ]
+    ]

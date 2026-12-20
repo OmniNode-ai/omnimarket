@@ -347,8 +347,12 @@ def test_attempt_record_carrying_gate_record_still_parses() -> None:
         _OLD_ATTEMPT | {"gate_record": gate_record.model_dump(mode="json")}
     )
     assert record.quality_gate_passed is True
-    assert "gate_record" in model_delegate_skill_response._FORTHCOMING_ATTEMPT_KEYS
-    assert "gate_record" not in ModelDelegateSkillAttemptRecord.model_fields
+    assert "gate_record" not in model_delegate_skill_response._FORTHCOMING_ATTEMPT_KEYS
+    assert "gate_record" in ModelDelegateSkillAttemptRecord.model_fields
+    assert record.gate_record == gate_record
+    assert record.model_dump(mode="json")["gate_record"] == gate_record.model_dump(
+        mode="json"
+    )
 
 
 def test_attempt_record_with_another_unknown_key_is_still_refused() -> None:
@@ -365,3 +369,14 @@ def test_port_gate_record_rides_a_decodable_attempt_ladder(
 
     assert len(_attempt_gate_records(result)) == 1
     assert len(_attempt_records(result)) == 1
+
+
+def test_port_gate_record_survives_the_attempt_record_decode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The receipt is written from the decoded attempt: the record must survive it."""
+    result = _dispatch(_port(monkeypatch, tmp_path, _NoBus()), uuid4())
+
+    (wire_record,) = _attempt_gate_records(result)
+    (attempt,) = _attempt_records(result)
+    assert attempt.gate_record == wire_record

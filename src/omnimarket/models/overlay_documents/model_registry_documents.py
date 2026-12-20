@@ -116,6 +116,27 @@ class ModelVocabularyOverlay(BaseModel):
         return self
 
 
+class ModelScalarValueOverlay(BaseModel):
+    """A document that declares one string value, read by a repository-variable entry (``format: scalar``, ``select: value``).
+
+    A role ARN or a name is the kind of value it holds. The string is non-empty, carries no surrounding
+    whitespace or newline (a variable value is used as it is), and the document holds no other key.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: Literal[1]
+    value: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _value_is_trimmed(self) -> Self:
+        if self.value != self.value.strip() or "\n" in self.value:
+            raise ValueError(
+                "a scalar value carries no surrounding whitespace or newline"
+            )
+        return self
+
+
 __all__ = [
     "ModelLaneRulesOverlay",
     "ModelPillarOwner",
@@ -123,5 +144,6 @@ __all__ = [
     "ModelRegistryRepository",
     "ModelRegistryRepositoryLanding",
     "ModelRepositoryRegistryOverlay",
+    "ModelScalarValueOverlay",
     "ModelVocabularyOverlay",
 ]

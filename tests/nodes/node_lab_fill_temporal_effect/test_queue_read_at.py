@@ -29,7 +29,15 @@ READ = "2026-12-16T03:00:00Z"
 
 def _line(brief: str) -> str:
     return "\t".join(
-        ("q-age", "OMN-9", "omnimarket", "lab", "-", brief.replace("\n", "\\n"), "")
+        (
+            "q-age",
+            "OMN-9",
+            "omnimarket",
+            "lab",
+            "-",
+            (brief + "\nkind: analysis").replace("\n", "\\n"),
+            "",
+        )
     )
 
 

@@ -36,7 +36,14 @@ import re
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
@@ -67,18 +74,43 @@ class ModelRepoVariablesEntry(BaseModel):
     ``json_compact`` holds a YAML document that declares ``variable`` and
     ``repository`` and whose ``select`` key's value the variable carries,
     rendered as compact JSON.
+
+    An entry may instead carry the value inline in ``value`` (OMN-19998), so a record of
+    the settings store holds the whole entry and no file under the overlay root is read:
+    ``json_compact`` renders the JSON value as compact JSON, ``text`` takes a string as it
+    is. Exactly one of ``source`` and ``value`` is given, and an inline entry carries no
+    ``select``. The value rides in the audit row of the set and holds no secret.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
-    source: str
+    source: str | None = None
     format: Literal["text", "json_compact", "scalar"] = "text"
     select: str | None = None
+    value: JsonValue | None = None
 
     @model_validator(mode="after")
     def _shape(self) -> ModelRepoVariablesEntry:
+        if (self.source is None) == (self.value is None):
+            raise ValueError(
+                "a repository variable names exactly one of source and value"
+            )
+        if self.value is not None:
+            if self.select is not None:
+                raise ValueError("an inline repository variable must not carry select")
+            if self.format == "scalar":
+                raise ValueError(
+                    "an inline repository variable is text or json_compact"
+                )
+            if self.format == "text" and not isinstance(self.value, str):
+                raise ValueError("an inline text repository variable is a string")
+            if self.format == "json_compact" and (
+                isinstance(self.value, str | list | dict) and not self.value
+            ):
+                raise ValueError("an inline repository variable value is empty")
+            return self
         if self.format in ("json_compact", "scalar"):
             if self.select is None or not self.select.strip():
                 raise ValueError(
@@ -116,13 +148,14 @@ class ModelRepoVariablesOverlay(BaseModel):
                     f"{entry.repository} {entry.name}"
                 )
             seen.add(key)
-            if not entry.source.strip():
-                raise ValueError("a repository variable source is blank")
-            if entry.source.startswith("/") or ".." in entry.source.split("/"):
-                raise ValueError(
-                    "a repository variable source must be a relative path under "
-                    "the overlay root"
-                )
+            if entry.source is not None:
+                if not entry.source.strip():
+                    raise ValueError("a repository variable source is blank")
+                if entry.source.startswith("/") or ".." in entry.source.split("/"):
+                    raise ValueError(
+                        "a repository variable source must be a relative path under "
+                        "the overlay root"
+                    )
             lowered_name = entry.name.lower()
             if any(m.lower() in lowered_name for m in self.refuse_name_markers):
                 raise ValueError(

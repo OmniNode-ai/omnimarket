@@ -1,0 +1,104 @@
+schema_version: 1.0.0
+ticket_id: OMN-27843
+title: Declare the trigger for four merged omnimarket nodes nothing runs
+summary: The daily report tick sends today's report on the daily report check command topic its contract declares, the check node subscribes to that topic and names the tick as its caller, and a refused send never fails the tick. The runtime reading of one check line is not delivered by this change. onex mcp-adapter generate publishes one generate request on the command topic node_mcp_adapter_generate_compute subscribes to and reads the generated package from its terminal topic, both read from that node's contract, which names the CLI as its caller. The runtime reading of one generate run is not delivered by this change. onex work-ledger-runtime append publishes the append request on the command topic node_work_ledger_runtime_append_effect subscribes to, reading the receipt from the two topics that node publishes, all three read from its contract, which names the CLI as the producer.. The runtime reading of one append line is not delivered by this change.
+delivers:
+- AC2
+- AC4
+- AC3
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27843-daily-report-check-producer:
+    - label: AC2
+      criterion_hash: 42af14d07af79a90c0d127f5fb4d8c941cfebc9279fabdf6a3b2c7b8107f165f
+      proposed_by: lane=q-trig4-0735
+      accepted_by: lane=q-trig4-0735
+      accepted_at: '2026-12-18T06:15:27Z'
+    dod-omn27843-mcp-adapter-generate-sender:
+    - label: AC4
+      criterion_hash: 5c04b9af4c882ba0ba1a5d9719fbb98c3235e1c9facecbf9483508f80f3fb52e
+      proposed_by: lane=q-trig4-0735
+      accepted_by: lane=q-trig4-0735
+      accepted_at: '2026-12-18T06:46:08Z'
+    dod-omn27843-ledger-runtime-append-sender:
+    - label: AC3
+      criterion_hash: ee1351326d22c888691a19ac62f0068221ca904186ccfe47980a5bc58e4c5035
+      proposed_by: lane=q-trig4-0735
+      accepted_by: lane=q-trig4-0735
+      accepted_at: '2026-12-18T07:07:31Z'
+requirements:
+- id: req-omn27843-ac2
+  statement: 'One merged node has a declared trigger: a producer or a sender.'
+  acceptance:
+  - id: AC2
+    statement: 'AC2: integrated: omnimarket 7945 has a declared producer: node_daily_report_tick_effect emits onex.cmd.omnimarket.daily-report-check-requested.v1 and one daily report check line is read from the runtime -- falsifier: grep of the node_daily_report_check_compute name in the runtime log after the timer fires, and grep of that topic in the tick node contract'
+- id: req-omn27843-ac4
+  statement: 'One merged node has a declared trigger: a producer or a sender.'
+  acceptance:
+  - id: AC4
+    statement: 'AC4: integrated: omnimarket 7759 has a declared sender: the CLI or skill dispatcher route sends onex.cmd.omnimarket.mcp-adapter-generate-requested.v1 and one generate run is read from the runtime -- falsifier: grep of that topic in the dispatcher source and a node_mcp_adapter_generate_compute line in the runtime log'
+- id: req-omn27843-ac3
+  statement: 'One merged node has a declared trigger: a producer or a sender.'
+  acceptance:
+  - id: AC3
+    statement: 'AC3: integrated: omnimarket 7981 has a declared sender: one lane ledger CLI sends onex.cmd.omnimarket.work-ledger-runtime-append.v1 and one append line is read from the runtime -- falsifier: grep of that topic in the CLI source and a node_work_ledger_runtime_append_effect line in the runtime log'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27843-daily-report-check-producer
+  description: The daily report tick sends today's report on the daily report check command topic its contract declares, the check node subscribes to that topic and names the tick as its caller, and a refused send never fails the tick. The runtime reading of one check line is not delivered by this change.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_daily_report_tick_effect tests/nodes/node_host_installer_registry_units/test_daily_report_phase_unit.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27843-integration-proof-ac2
+  description: Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27843 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_daily_report_tick_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27843-mcp-adapter-generate-sender
+  description: onex mcp-adapter generate publishes one generate request on the command topic node_mcp_adapter_generate_compute subscribes to and reads the generated package from its terminal topic, both read from that node's contract, which names the CLI as its caller. The runtime reading of one generate run is not delivered by this change.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_mcp_adapter_cli_omn27843.py tests/unit/nodes/node_mcp_adapter_generate_compute -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27843-integration-proof-ac4
+  description: Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27843 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_mcp_adapter_cli_omn27843.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27843-ledger-runtime-append-sender
+  description: onex work-ledger-runtime append publishes the append request on the command topic node_work_ledger_runtime_append_effect subscribes to, reading the receipt from the two topics that node publishes, all three read from its contract, which names the CLI as the producer. The runtime reading of one append line is not delivered by this change.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/work_ledger_bus/test_runtime_append_sender_omn27843.py tests/unit/work_ledger_bus/test_work_ledger_append_cli.py tests/unit/nodes/test_golden_chain_work_ledger_runtime_append_effect.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27843-integration-proof-ac3
+  description: Run the focused tests of the change on a lab host at the pushed head; the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27843 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/work_ledger_bus/test_runtime_append_sender_omn27843.py -q --no-cov -p no:randomly
+    cwd: .

@@ -26,6 +26,7 @@ import time
 import pytest
 from pydantic import SecretStr
 
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
     ModelTuiSelection,
@@ -211,17 +212,28 @@ def _held_app(*, refused=False):
     return made, held
 
 
-async def _key_window(pilot, made):
+async def _key_window(pilot, made, *, gap_after=None):
+    """Open the key window and type the key. ``gap_after`` pauses after that many
+    characters for longer than the debounce, as a starved runner does between
+    two keys: the auto check then starts on a half-typed key."""
     await _enter(pilot, made, "anthropic")
     assert isinstance(made.screen, KeyScreen)
-    for key in _TYPED:
+    for count, key in enumerate(_TYPED, 1):
         await pilot.press(key)
+        if count == gap_after:
+            await pilot.pause(0.4)
 
 
-async def _save_while_checked(pilot, made, held, calls=1):
+async def _save_while_checked(pilot, made, held):
     await pilot.press("enter")
-    assert await until(pilot, lambda: held.entered >= calls)
-    assert held.ended == calls - 1
+    assert await until(pilot, lambda: held.entered > held.ended)
+
+
+async def _checks_ended(pilot, held):
+    """Every check that began has ended. A starved runner can begin a check on a
+    half-typed key as well as the Save's own, and the held checks end together,
+    so ``held.ended == 1`` can be stepped over; this does not count them."""
+    return await until(pilot, lambda: held.entered > 0 and held.ended == held.entered)
 
 
 async def _ctrl_c(pilot, made):
@@ -433,19 +445,25 @@ async def test_a_window_with_no_save_asked_quits_at_once(state):
         held.gate.set()
 
 
-async def test_a_refused_save_asks_only_while_checked_and_a_retry_asks_again():
+@pytest.mark.parametrize("starved", [False, True])
+async def test_a_refused_save_asks_only_while_checked_and_a_retry_asks_again(
+    starved, monkeypatch
+):
+    if starved:  # a typing gap longer than the debounce starts a check mid-key
+        quick = cli_tui.tui_design().model_copy(update={"auto_find_seconds": 0.05})
+        monkeypatch.setattr(cli_tui, "tui_design", lambda: quick)
     made, held = _held_app(refused=True)
     try:
         async with made.run_test(size=(120, 34)) as pilot:
-            await _key_window(pilot, made)
-            for calls in (1, 2):  # the first Save, then the retry
+            await _key_window(pilot, made, gap_after=10 if starved else None)
+            for _ in (1, 2):  # the first Save, then the retry
                 held.gate.clear()
-                await _save_while_checked(pilot, made, held, calls)
+                await _save_while_checked(pilot, made, held)
                 await _ctrl_c(pilot, made)
                 assert isinstance(made.screen, QuitWhileBusyScreen)
                 await pilot.press("escape")
                 held.gate.set()
-                assert await until(pilot, lambda c=calls: held.ended == c)
+                assert await _checks_ended(pilot, held)
                 await settle(pilot)
                 assert isinstance(made.screen, KeyScreen)
             await _ctrl_c(pilot, made)

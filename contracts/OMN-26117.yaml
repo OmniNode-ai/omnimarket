@@ -92,8 +92,8 @@ dod_evidence:
   binds_ac:
   - AC2
   checks:
-  - check_type: command
-    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_c11_credential_from_store.py -q --no-cov -n 0 -p no:randomly
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c11_credential_from_store.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26117-integration-proof-names-bus-lane
   description: The integration-proof item's command runs the C11 credential file directly, with no onex lab-work run (which exits 1 without a workspace root and overruns the per-check ceiling), no -k filter and a criterion bound. The test fails on the merge base, where the item places the unit through onex lab-work run.

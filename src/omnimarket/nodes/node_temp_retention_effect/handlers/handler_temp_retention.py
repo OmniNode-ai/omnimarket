@@ -9,7 +9,8 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * a fresh process read before removal finds no working directory, command, environment or open file
   that holds it,
 * nothing under it has a modification or change time inside the retention window,
-* it contains no declared lock name or kernel-locked inode, and
+* its own name is no declared lock name and it contains no kernel-locked inode (a lock name inside it is not a
+  lock, OMN-26097), and
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there.
 
 The filesystem enters the shorter retention window when either byte or inode use reaches the pressure mark.
@@ -307,7 +308,11 @@ def _scan(
 ) -> _Scan:
     """The newest of the times that apply anywhere under ``path`` (symlinks not followed), read until it
     passes ``stop_after``; ``special`` when a socket, pipe, device or other filesystem is inside;
-    ``locked`` when any inode under it holds a kernel lock or a name matches a lock pattern."""
+    ``locked`` when any inode under it holds a kernel lock, or when the entry's own name matches a lock pattern.
+
+    A lock name is matched on the entry itself only, never on a file inside it (OMN-26097): a repository copy left in
+    an ended lane's temp folder holds a ``uv.lock`` that is no lock, and matching it kept every such folder forever.
+    A file inside that a live process holds is still found through the kernel lock table."""
     try:
         info = path.lstat()
     except OSError:
@@ -333,9 +338,7 @@ def _scan(
                     newest = max(newest, child.st_mtime, child.st_ctime)
                     if child.st_dev != root_device or _is_special(child.st_mode):
                         special = True
-                    if (child.st_dev, child.st_ino) in locks or any(
-                        p.fullmatch(entry.name) for p in lock_patterns
-                    ):
+                    if (child.st_dev, child.st_ino) in locks:
                         locked = True
                     if stat.S_ISDIR(child.st_mode):
                         stack.append(Path(entry.path))
