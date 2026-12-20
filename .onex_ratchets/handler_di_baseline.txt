@@ -2084,7 +2084,6 @@ src/omnimarket/nodes/node_throughput_tick_record_effect/handlers/handler_through
 src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/bound_profile.py 1
 src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/contract_candidate_source.py 1
 src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/dod_verify_reading.py 2
-src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/gateway_open_prs.py 1
 src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/handler_ticket_closer_scheduled.py 6
 src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/lab_pass_receipts.py 1
 src/omnimarket/nodes/node_ticket_closer_scheduled_effect/handlers/ticket_bus_call.py 1
