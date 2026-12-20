@@ -18,6 +18,11 @@ import pytest
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     ModelIngestReply,
 )
+from omnimarket.models.model_hook_cloud_forward import (
+    ModelHookCloudForwardOutcome,
+    ModelSourceRead,
+    ModelSourceRecord,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     ModelHookCloudCaptureOverlay,
 )
@@ -33,11 +38,6 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_sour
 from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward import (
     HandlerHookCloudForward,
     lab_event_key,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ModelHookCloudForwardOutcome,
-    ModelSourceRead,
-    ModelSourceRecord,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.runtime_hook_cloud_forward_tick import (
     default_spool_dir,
