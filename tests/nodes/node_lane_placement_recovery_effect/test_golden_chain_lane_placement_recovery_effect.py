@@ -30,15 +30,9 @@ def test_contract_golden_chain(tmp_path: Path) -> None:
     assert contract["lifecycle"] == "experimental"
     # HandlerPlacementWait takes the host's runtime ports in its constructor and its
     # request carries the host's clock, sleep and liveness callables, so node.py
-    # calls it in process and the contract does not route it. It lives in the file the
-    # contract binds, so the file-shape ratchet finds it bound. The one routed handler
-    # is HandlerOpenPrOverlap: its request is a plain dataclass, and routing it is what
-    # binds its file for the ratchet (OMN-27766).
-    routed = [
-        (entry["operation"], entry["handler"]["name"])
-        for entry in contract["handler_routing"]["handlers"]
-    ]
-    assert routed == [("open_pr_overlap", "HandlerOpenPrOverlap")]
+    # calls it in process and the contract routes nothing. It lives in the file the
+    # contract binds, so the file-shape ratchet finds it bound.
+    assert "handler_routing" not in contract
     wait_module = importlib.import_module(
         "omnimarket.nodes.node_lane_placement_recovery_effect.handlers.handler_claude_account_limit"
     )
