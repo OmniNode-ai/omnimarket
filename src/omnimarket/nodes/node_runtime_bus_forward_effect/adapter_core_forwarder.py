@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
 from omnimarket.models.model_workspace_roots import (
     ModelWorkspaceRoots,

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,6 +17,9 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     ModelEvidenceCheckResult,
 )
 
+# Repositories whose pull requests are known to run the hosted gate; they open
+# the precondition with no caller-file read. Any other repository opens it only
+# when its base branch carries ``CALLER_WORKFLOW_PATH``.
 M4_REPOSITORIES = frozenset(
     {"omnibase_core", "omnibase_infra", "omnimarket", "omniclaude", "omnidash"}
 )
@@ -23,7 +27,9 @@ M4_REPOSITORIES = frozenset(
 # Executables the verifier host (the hosted runner) provides for a command
 # check. The PR writer has no docker, and a container smoke runs only where the
 # check is verified, so authoring judges these names as commands (OMN-20910).
-VERIFIER_HOST_TOOLS = frozenset({"docker"})
+# ``onex`` is a shell alias on the operator Mac and on no lab host's PATH, while
+# the verifier resolves it itself (OMN-27806).
+VERIFIER_HOST_TOOLS = frozenset({"onex", "docker"})
 
 
 def cited_tickets(text: str) -> tuple[str, ...]:
@@ -68,8 +74,30 @@ def contract_structure_failure(
     return None
 
 
-def contract_prerequisite(ticket: str, text: str | None) -> str | None:
-    """Presence and static verifier prerequisites; never run declared commands."""
+PARENT_TICKETS_FIELD = "parent_tickets"
+CALLER_WORKFLOW_PATH = ".github/workflows/call-repo-evidence-gate.yml"
+
+
+def parse_parent_tickets(value: str) -> tuple[str, ...]:
+    """The overlay's ``parent_tickets`` value: OMN ids separated by commas or spaces."""
+    return tuple(sorted(set(re.findall(r"OMN-[0-9]+", value))))
+
+
+def contract_prerequisite(
+    ticket: str,
+    text: str | None,
+    *,
+    base_text: str | None = None,
+    parent_tickets: Sequence[str] | None = None,
+    cited: Sequence[str] = (),
+) -> str | None:
+    """Presence and static verifier prerequisites; never run declared commands.
+
+    ``base_text`` is the same ticket's contract at the base branch (``None`` when
+    the base has none). ``parent_tickets`` is the declared umbrella list (``None``
+    when unreadable, which refuses nothing) and ``cited`` every ticket the pull
+    request cites.
+    """
     from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
         derive_falsifier_items,
     )
@@ -120,4 +148,36 @@ def contract_prerequisite(ticket: str, text: str | None) -> str | None:
     )
     if summary.unbound_criteria:
         return f"{path}: unbound acceptance criteria: {', '.join(summary.unbound_criteria)}"
+    if base_text is not None and not _binds_own_evidence(raw, base_text, path):
+        return (
+            f"{path}: every evidence item and acceptance criterion in {path} is "
+            "carried unchanged from the merge base's contract; this pull request "
+            "binds no evidence of its own"
+        )
+    if (
+        parent_tickets is not None
+        and ticket in parent_tickets
+        and set(cited) <= {ticket}
+    ):
+        return (
+            f"{path}: {ticket} is a parent ticket and the only ticket cited; "
+            "cite the child ticket that carries the evidence"
+        )
     return None
+
+
+def _binds_own_evidence(raw: dict[str, Any], base_text: str, path: Path) -> bool:
+    """True when some head evidence item is new or changed against the base contract."""
+    from omnimarket.nodes.node_dod_verify.services.occ_replay import (
+        carried_evidence_ids,
+    )
+
+    try:
+        base_raw = load_yaml_mapping_no_duplicates(base_text, source=str(path))
+    except (yaml.YAMLError, ValueError):
+        return True  # a base that does not parse carries nothing over.
+    carried = carried_evidence_ids(raw, base_raw)
+    return any(
+        not (isinstance(item, dict) and item.get("id") in carried)
+        for item in raw["dod_evidence"]
+    )

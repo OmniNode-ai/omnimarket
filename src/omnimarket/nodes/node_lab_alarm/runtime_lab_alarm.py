@@ -60,6 +60,7 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import (
     BusProjectionNewest,
     GatewayCanaryRunSource,
+    ledger_newest_reader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryCanaryRunSource,
@@ -85,7 +86,6 @@ from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     CommandLaneDispatcher,
     FileGrowthStreaks,
     FileHeldState,
-    FileLedgerNewest,
     FileManifestCache,
     FileRunRecords,
     FileSamples,
@@ -808,9 +808,7 @@ def _runtime_projection_handler(
 ) -> HandlerWorkLedgerProjectionStale:
     return HandlerWorkLedgerProjectionStale(
         settings=settings,
-        ledger=FileLedgerNewest(
-            Path(settings.ledger_path), settings.tail_bytes, settings.row_types
-        ),
+        ledger=ledger_newest_reader(overlay.bus.lane, settings, clock),
         projection=BusProjectionNewest(overlay.bus.lane, settings.timeout_seconds),
         streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
         delivery=_delivery_for(overlay),

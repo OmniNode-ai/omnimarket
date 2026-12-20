@@ -23,12 +23,12 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = REPO_ROOT / "uv.lock"
 INFRA_LOCK_URL = (
-    "omnibase_infra.git?tag=dev-20261218033649-18a0111798ee"
-    "#18a0111798eedfb4af18da558981f5efabade981"
+    "omnibase_infra.git?tag=dev-20261219180325-3048c8e13eb0"
+    "#3048c8e13eb058111ecb50b3dcf9e3cf2971fbd7"
 )
 
 
 def test_the_lock_names_the_pinned_infra_build() -> None:
-    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26706, then to 306a044050b5 by OMN-26781, then to e216c16caf18 by OMN-26961, then to 0f9a35bea049 by OMN-23172, then to babd0f1c186e by OMN-27064, then to cb6212b42602 by OMN-26992, then to 18a0111798ee by OMN-27474)."""
+    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26706, then to 306a044050b5 by OMN-26781, then to e216c16caf18 by OMN-26961, then to 0f9a35bea049 by OMN-23172, then to babd0f1c186e by OMN-27064, then to cb6212b42602 by OMN-26992, then to 18a0111798ee by OMN-27474, then to 26a61e838e29 by OMN-27896)."""
     lock_text = LOCK_PATH.read_text(encoding="utf-8")
     assert INFRA_LOCK_URL in lock_text

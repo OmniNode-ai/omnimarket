@@ -105,8 +105,9 @@ def test_point_query_inbox_prints_the_summary_and_the_action_lines() -> None:
     assert result.lines == (
         "inbox lane-x: 2 open, 2 need action (HOLD:1 ask:1), 0 FYI, "
         "newest=2026-11-01T11:00:00Z",
-        "  HOLD id=hold-a from=orch-1 db:row-hold-a: pause the surface",
-        "  MSG id=msg-a from=orch-1 db:row-msg-a: "
+        "  HOLD id=hold-a from=orch-1 at=2026-11-01T10:00:00Z db:row-hold-a: "
+        "pause the surface",
+        "  MSG id=msg-a from=orch-1 at=2026-11-01T11:00:00Z db:row-msg-a: "
         "please answer the question about the plan",
     )
     assert reader.queries[0].lanes == ("lane-x",)

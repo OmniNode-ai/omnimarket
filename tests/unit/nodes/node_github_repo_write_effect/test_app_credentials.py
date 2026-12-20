@@ -1,201 +1,283 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Ordered contract credentials at the live boundary, independent of the bus."""
+"""Which identity a write is sent as, at the live boundary (OMN-27927).
+
+A pull request write the writer App (onexbot-occ-writer) may make is sent with
+its installation token, minted for the one repository and cached; a write that
+needs a permission the App lacks keeps the personal token; the App's refs absent
+selects the personal token; a refused mint is a credential_unavailable failure
+and never switches identity. No secret value reaches a log or a failure.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
-from unittest.mock import Mock
+from typing import Any
+from uuid import uuid4
 
 import pytest
 import yaml
 from pydantic import SecretStr
 
+from omnimarket.github_api import GitHubApiError
+from omnimarket.handlers import github_app_installation_token as identity_module
+from omnimarket.handlers.github_app_installation_token import (
+    TOKEN_CACHE,
+    EnumGithubIdentity,
+    ModelGithubIdentityChoice,
+)
+from omnimarket.nodes.node_github_git_credential_effect.protocols.github_app_grant import (
+    InstallationTokenGrant,
+)
 from omnimarket.nodes.node_github_repo_write_effect.handlers import (
     handler_github_repo_write as module,
+)
+from omnimarket.nodes.node_github_repo_write_effect.models import (
+    EnumRepoWriteOperation,
+    ModelRepoWriteFailed,
+    ModelRepoWriteRequest,
 )
 
 pytestmark = pytest.mark.unit
 
+_REPO = "OmniNode-ai/omnimarket"
+_PERSONAL = "personal-token-value"
+_APP = {
+    "ONEXBOT_OCC_APP_ID": "test-app-id",
+    "ONEXBOT_OCC_PRIVATE_KEY": "test-private-key",
+    "ONEXBOT_OCC_INSTALLATION_ID": "148180820",
+}
 
-def _resolver(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> list[str]:
+
+@pytest.fixture(autouse=True)
+def _fresh_cache(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ONEX_AUTOMATION_ACTOR_ID", raising=False)
+    TOKEN_CACHE.clear()
+    yield
+    TOKEN_CACHE.clear()
+
+
+def _store(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> list[str]:
     seen: list[str] = []
 
     async def resolve(ref: str, *, env_var_fallback: str, required: bool = True):
         assert env_var_fallback == ref
+        assert required is False
         seen.append(ref)
         value = values.get(ref)
-        if value is None:
-            assert not required
-            return None
-        return SecretStr(value)
+        return None if value is None else SecretStr(value)
 
-    monkeypatch.setattr(module, "resolve_api_key_async", resolve)
+    monkeypatch.setattr(identity_module, "resolve_api_key_async", resolve)
     return seen
 
 
-async def test_resolved_github_token_never_takes_app_path(monkeypatch):
-    monkeypatch.delenv("ONEX_AUTOMATION_ACTOR_ID", raising=False)
-    seen = _resolver(monkeypatch, {"GITHUB_TOKEN": "ghs_test_primary"})
-    mint = Mock(side_effect=AssertionError("App path taken while token resolves"))
-    monkeypatch.setattr(module, "mint_installation_token", mint, raising=False)
-    transport = await module.HandlerGithubRepoWriteEffect()._live_transport()
-    assert transport._token == SecretStr("ghs_test_primary")
-    assert seen == ["GITHUB_TOKEN"]
-    mint.assert_not_called()
+def _mints(monkeypatch: pytest.MonkeyPatch, token: str = "ghs_test_writer") -> list:
+    calls: list[dict[str, Any]] = []
+
+    def mint(**kwargs: Any) -> InstallationTokenGrant:
+        calls.append(kwargs)
+        return InstallationTokenGrant(
+            token=token,
+            expires_at="2099-01-01T00:00:00Z",
+            permissions=dict(kwargs["permissions"]),
+            repositories=tuple(kwargs["repositories"] or ()),
+        )
+
+    monkeypatch.setattr(identity_module, "mint_installation_token_grant", mint)
+    return calls
 
 
-async def test_missing_token_mints_from_declared_store_refs(monkeypatch):
-    seen = _resolver(
-        monkeypatch,
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "pr_create",
+        "pr_edit",
+        "pr_ready",
+        "pr_close",
+        "pr_comment",
+        "pr_label",
+        "pr_review_post",
+        "pr_thread_reply",
+        "pr_thread_resolve",
+        "check_run_create",
+    ],
+)
+async def test_pr_writes_are_sent_as_the_writer_app(monkeypatch, operation):
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **_APP})
+    calls = _mints(monkeypatch)
+    credential = await module.HandlerGithubRepoWriteEffect()._credential(
+        _REPO, operation
+    )
+    assert credential.identity is EnumGithubIdentity.APP
+    assert credential.reason == "onexbot-occ-writer"
+    assert credential.token == SecretStr("ghs_test_writer")
+    assert calls == [
         {
-            "ONEXBOT_OCC_APP_ID": "test-app-id",
-            "ONEXBOT_OCC_PRIVATE_KEY": "test-private-key",
-            "ONEXBOT_OCC_INSTALLATION_ID": "123",
-        },
-    )
-    mint = Mock(return_value="ghs_test_minted")
-    monkeypatch.setattr(module, "mint_installation_token", mint, raising=False)
-    transport = await module.HandlerGithubRepoWriteEffect()._live_transport(
-        "OmniNode-ai/omnimarket"
-    )
-    assert transport._token == SecretStr("ghs_test_minted")
-    assert seen == [
-        "GITHUB_TOKEN",
-        "ONEXBOT_OCC_APP_ID",
-        "ONEXBOT_OCC_PRIVATE_KEY",
-        "ONEXBOT_OCC_INSTALLATION_ID",
+            "app_id": "test-app-id",
+            "private_key_pem": "test-private-key",
+            "org": "OmniNode-ai",
+            "repositories": ["omnimarket"],
+            "permissions": {
+                "metadata": "read",
+                "contents": "read",
+                "pull_requests": "write",
+                "checks": "write",
+            },
+            "private_key_ref": "ONEXBOT_OCC_PRIVATE_KEY",
+            "installation_id": 148180820,
+        }
     ]
-    mint.assert_called_once_with(
-        app_id="test-app-id",
-        private_key_pem="test-private-key",
-        private_key_ref="ONEXBOT_OCC_PRIVATE_KEY",
-        installation_id=123,
-        org="OmniNode-ai",
-        repositories=["omnimarket"],
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "repo_variable_set",
+        "repo_variable_get",
+        "runner_list",
+        "runner_remove",
+        "runner_group_get",
+        "org_secret_set",
+        "commit_status_create",
+        "required_context_apply",
+        "workflow_dispatch",
+    ],
+)
+async def test_writes_the_app_cannot_make_keep_the_personal_token(
+    monkeypatch, operation
+):
+    seen = _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **_APP})
+    calls = _mints(monkeypatch)
+    credential = await module.HandlerGithubRepoWriteEffect()._credential(
+        _REPO, operation
     )
+    assert credential.identity is EnumGithubIdentity.PERSONAL
+    assert credential.token == SecretStr(_PERSONAL)
+    assert credential.reason.startswith("needs ")
+    assert seen == ["GITHUB_TOKEN"]
+    assert calls == []
 
 
-async def test_missing_installation_ref_uses_existing_org_discovery(monkeypatch):
-    _resolver(
-        monkeypatch, {"ONEXBOT_OCC_APP_ID": "id", "ONEXBOT_OCC_PRIVATE_KEY": "key"}
+async def test_the_minted_token_is_reused_for_the_next_write(monkeypatch):
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **_APP})
+    calls = _mints(monkeypatch)
+    handler = module.HandlerGithubRepoWriteEffect()
+    await handler._credential(_REPO, "pr_comment")
+    await handler._credential(_REPO, "pr_edit")
+    assert len(calls) == 1
+
+
+async def test_absent_app_refs_use_the_personal_token(monkeypatch):
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL})
+    calls = _mints(monkeypatch)
+    credential = await module.HandlerGithubRepoWriteEffect()._credential(
+        _REPO, "pr_comment"
     )
-    mint = Mock(return_value="ghs_test_minted")
-    monkeypatch.setattr(module, "mint_installation_token", mint, raising=False)
-    await module.HandlerGithubRepoWriteEffect()._live_transport(
-        "OmniNode-ai/omnimarket"
-    )
-    assert mint.call_args.kwargs["installation_id"] is None
+    assert credential.identity is EnumGithubIdentity.PERSONAL
+    assert credential.reason == "app-refs-absent"
+    assert calls == []
 
 
-async def test_unreadable_key_refuses_without_minting(monkeypatch):
-    _resolver(monkeypatch, {"ONEXBOT_OCC_APP_ID": "id"})
-    mint = Mock()
-    monkeypatch.setattr(module, "mint_installation_token", mint, raising=False)
-    with pytest.raises(RuntimeError, match="ONEXBOT_OCC_PRIVATE_KEY"):
-        await module.HandlerGithubRepoWriteEffect()._live_transport()
-    mint.assert_not_called()
-
-
-async def test_secret_values_never_reach_logs_or_mint_failure(monkeypatch, caplog):
-    values = {
-        "ONEXBOT_OCC_APP_ID": "sensitive-app-id",
-        "ONEXBOT_OCC_PRIVATE_KEY": "sensitive-private-key",
-    }
-    _resolver(monkeypatch, values)
-    mint = Mock(
-        side_effect=RuntimeError("sensitive-private-key sensitive-minted-token")
-    )
-    monkeypatch.setattr(module, "mint_installation_token", mint, raising=False)
-    caplog.set_level(logging.DEBUG)
-    with pytest.raises(RuntimeError) as caught:
-        await module.HandlerGithubRepoWriteEffect()._live_transport()
-    for value in [*values.values(), "sensitive-minted-token"]:
-        assert value not in caplog.text
-        assert value not in str(caught.value)
-    assert caught.value.__suppress_context__
-
-
-def test_contract_declares_ordered_optional_credentials():
-    contract = yaml.safe_load(module._CONTRACT_PATH.read_text())
-    auth = contract["credential_choice"]
-    assert auth["token_secret"] == "GITHUB_TOKEN"
-    # The primary token stays the required declaration (OMN-21423); the
-    # handler still resolves it with required=False so absence selects the App.
-    assert contract["secrets"][auth["token_secret"]]["required"] is True
-    for name in auth["fallback_app"].values():
-        assert contract["secrets"][name]["required"] is False
-
-
-async def test_missing_app_credential_returns_a_failure_terminal(monkeypatch):
-    from uuid import uuid4
-
-    from omnimarket.nodes.node_github_repo_write_effect.models import (
-        ModelRepoWriteFailed,
-        ModelRepoWriteRequest,
-    )
-
-    _resolver(monkeypatch, {})
-    request = ModelRepoWriteRequest(
+def _request() -> ModelRepoWriteRequest:
+    return ModelRepoWriteRequest(
         correlation_id=uuid4(),
-        operation="pr_create",
-        repo="OmniNode-ai/omnimarket",
+        operation=EnumRepoWriteOperation.PR_COMMENT,
+        repo=_REPO,
         requested_by_lane="app-auth-test",
-        idempotency_key="missing-app",
-        title="probe",
-        head="probe",
-        base="dev",
+        idempotency_key="app-identity",
+        pr_number=1,
+        body="hello",
     )
-    result = await module.HandlerGithubRepoWriteEffect().handle(request)
+
+
+def _enforcing() -> module.HandlerGithubRepoWriteEffect:
+    from omnimarket.nodes.node_github_repo_write_effect.models import (
+        EnumRepoWriteMode,
+        ModelRepoWriteConfig,
+    )
+
+    return module.HandlerGithubRepoWriteEffect(
+        runtime_claims_dir="",
+        config=ModelRepoWriteConfig(github_mode=EnumRepoWriteMode.ENFORCE),
+    )
+
+
+async def test_a_refused_mint_is_credential_unavailable_and_never_personal(
+    monkeypatch, caplog
+):
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **_APP})
+
+    def refuse(**_kwargs: Any) -> InstallationTokenGrant:
+        raise GitHubApiError("test-private-key leaked body", status_code=401)
+
+    monkeypatch.setattr(identity_module, "mint_installation_token_grant", refuse)
+    built: list[SecretStr] = []
+    monkeypatch.setattr(module, "UrllibGithubLandingTransport", built.append)
+    caplog.set_level(logging.DEBUG)
+    result = await _enforcing().handle(_request())
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.reason.value == "credential_unavailable"
-    assert "ONEXBOT_OCC_APP_ID" in result.detail
+    assert "HTTP 401" in result.detail
+    assert built == []
+    for value in (_PERSONAL, "test-private-key", "test-app-id"):
+        assert value not in result.detail
+        assert value not in caplog.text
+
+
+async def test_no_credential_at_all_is_a_failure_terminal(monkeypatch):
+    _store(monkeypatch, {})
+    result = await _enforcing().handle(_request())
+    assert isinstance(result, ModelRepoWriteFailed)
+    assert result.reason.value == "credential_unavailable"
+    assert "GITHUB_TOKEN" in result.detail
     assert result.requests == ()
 
 
-async def test_resolver_error_does_not_take_app_path_or_expose_value(
-    monkeypatch, caplog
-):
-    async def resolve(*args, **kwargs):
-        raise RuntimeError("sensitive-store-exception")
+async def test_store_errors_name_the_ref_and_never_the_value(monkeypatch, caplog):
+    from omnimarket.inference.secret_store_resolver import (
+        SecretStoreConfigurationError,
+    )
 
-    monkeypatch.setattr(module, "resolve_api_key_async", resolve)
-    mint = Mock()
-    monkeypatch.setattr(module, "mint_installation_token", mint)
-    with pytest.raises(RuntimeError) as caught:
-        await module.HandlerGithubRepoWriteEffect()._live_transport()
-    assert "GITHUB_TOKEN" in str(caught.value)
-    assert "sensitive-store-exception" not in str(caught.value)
-    assert "sensitive-store-exception" not in caplog.text
-    assert caught.value.__suppress_context__
-    mint.assert_not_called()
-
-
-async def test_unbuildable_store_names_the_missing_bootstrap_variable(monkeypatch):
-    from omnimarket.inference.secret_store_resolver import SecretStoreConfigurationError
-
-    async def resolve(*args, **kwargs):
+    async def broken(*_args: Any, **_kwargs: Any):
         raise SecretStoreConfigurationError(
-            "Infisical machine identity is not fully configured. "
             "Missing or blank: ['INFISICAL_ENVIRONMENT_SLUG']."
         )
 
-    monkeypatch.setattr(module, "resolve_api_key_async", resolve)
-    mint = Mock()
-    monkeypatch.setattr(module, "mint_installation_token", mint)
+    monkeypatch.setattr(identity_module, "resolve_api_key_async", broken)
     with pytest.raises(module.GitHubAppCredentialMissingError) as caught:
-        await module.HandlerGithubRepoWriteEffect()._live_transport()
-    assert "GITHUB_TOKEN" in str(caught.value)
+        await module.HandlerGithubRepoWriteEffect()._credential(_REPO, "pr_comment")
+    assert "ONEXBOT_OCC_APP_ID" in str(caught.value)
     assert "INFISICAL_ENVIRONMENT_SLUG" in str(caught.value)
     assert caught.value.__suppress_context__
-    mint.assert_not_called()
+
+    async def leaky(*_args: Any, **_kwargs: Any):
+        raise RuntimeError("sensitive-store-exception")
+
+    monkeypatch.setattr(identity_module, "resolve_api_key_async", leaky)
+    with pytest.raises(module.GitHubAppCredentialMissingError) as caught:
+        await module.HandlerGithubRepoWriteEffect()._credential(_REPO, "pr_comment")
+    assert "sensitive-store-exception" not in str(caught.value)
+    assert "sensitive-store-exception" not in caplog.text
 
 
-def test_inmemory_cli_uses_the_same_store_resolver_for_app_credentials(
-    monkeypatch, caplog
-):
-    import json
+def test_contract_names_the_writer_app_and_only_real_operations():
+    choice = ModelGithubIdentityChoice.from_contract(module._CONTRACT_PATH)
+    assert choice.app.name == "onexbot-occ-writer"
+    assert choice.app.narrow_to_repository is True
+    operations = {op.value for op in EnumRepoWriteOperation}
+    assert set(choice.personal_operations) <= operations
+    contract = yaml.safe_load(module._CONTRACT_PATH.read_text())
+    assert contract["secrets"][choice.personal_secret]["required"] is True
+    for ref in (
+        choice.app.app_id_secret,
+        choice.app.private_key_secret,
+        choice.app.installation_id_secret,
+    ):
+        assert contract["secrets"][ref]["required"] is False
 
+
+def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     from click.testing import CliRunner
 
     from omnimarket.github_landing.model_github_http_exchange import (
@@ -204,25 +286,27 @@ def test_inmemory_cli_uses_the_same_store_resolver_for_app_credentials(
     from omnimarket.handlers.scm import scm_cli
     from omnimarket.handlers.scm.scm_cli import scm_group
 
-    seen = _resolver(
+    _store(
         monkeypatch,
         {
+            "GITHUB_TOKEN": _PERSONAL,
             "ONEXBOT_OCC_APP_ID": "synthetic-app",
             "ONEXBOT_OCC_PRIVATE_KEY": "synthetic-private-key",
         },
     )
-    mint = Mock(return_value="ghs_synthetic-minted-token")
-    monkeypatch.setattr(module, "mint_installation_token", mint)
+    calls = _mints(monkeypatch, token="ghs_synthetic-minted-token")
     sent = []
 
     class Transport:
         async def send(self, request):
             sent.append(request)
+            # This repository carries no caller of the hosted evidence gate.
+            not_gated = "call-repo-evidence-gate.yml" in request.path
             return ModelGithubHttpResponse(
-                status=200 if request.method == "GET" else 201,
+                status=404 if not_gated else 200 if request.method == "GET" else 201,
                 headers={
-                    "x-ratelimit-limit": "5000",
-                    "x-ratelimit-remaining": "4900",
+                    "x-ratelimit-limit": "15000",
+                    "x-ratelimit-remaining": "14900",
                     "x-ratelimit-used": "100",
                     "x-ratelimit-reset": "9999999999",
                     "x-ratelimit-resource": "core",
@@ -237,6 +321,7 @@ def test_inmemory_cli_uses_the_same_store_resolver_for_app_credentials(
     monkeypatch.setattr(module, "UrllibGithubLandingTransport", transport)
     # This test covers app credentials; the OMN-17427 duplicate guard has its own suite.
     monkeypatch.setattr(scm_cli, "refuse_or_continue", lambda **_: None)
+    caplog.set_level(logging.DEBUG)
     answer = CliRunner().invoke(
         scm_group,
         [
@@ -263,15 +348,10 @@ def test_inmemory_cli_uses_the_same_store_resolver_for_app_credentials(
     payload = json.loads(answer.output)
     assert payload["result"]["pr_number"] == 23
     assert payload["bus"]["terminal_topic"].endswith("github-repo-write-completed.v1")
-    assert [call.method for call in sent] == ["GET", "POST"]
-    assert seen == [
-        "GITHUB_TOKEN",
-        "ONEXBOT_OCC_APP_ID",
-        "ONEXBOT_OCC_PRIVATE_KEY",
-        "ONEXBOT_OCC_INSTALLATION_ID",
-    ]
-    assert mint.call_args.kwargs["repositories"] == ["omnibase_spi"]
+    assert [call.method for call in sent] == ["GET", "GET", "POST"]
+    assert calls[0]["repositories"] == ["omnibase_spi"]
     for value in (
+        _PERSONAL,
         "synthetic-app",
         "synthetic-private-key",
         "ghs_synthetic-minted-token",

@@ -103,6 +103,20 @@ def _headers(remaining: int = 4_900, resource: str = "core") -> dict[str, str]:
     }
 
 
+def _caller_file_request() -> ModelGithubHttpRequest:
+    """The base-branch read that decides whether the repository runs the hosted gate."""
+    return ModelGithubHttpRequest(
+        method="GET",
+        path=f"/repos/{_REPO}/contents/.github/workflows/call-repo-evidence-gate.yml?ref=dev",
+    )
+
+
+def _not_found() -> ModelGithubHttpResponse:
+    return ModelGithubHttpResponse(
+        status=404, headers=_headers(4_900, "core"), body={"message": "Not Found"}
+    )
+
+
 def _ok(
     body: dict[str, object] | list[object] | None,
     *,
@@ -198,6 +212,7 @@ async def test_pr_create_posts_when_no_open_pr_exists_for_the_head() -> None:
     transport = _Recorded(
         [
             (open_pulls_for_head_request(_REPO, "omn-20912-scratch"), _ok([])),
+            (_caller_file_request(), _not_found()),
             (create, _ok(_pr(draft=True), status=201)),
         ]
     )
@@ -247,6 +262,7 @@ async def test_same_idempotency_key_twice_sends_nothing_the_second_time() -> Non
     transport = _Recorded(
         [
             (open_pulls_for_head_request(_REPO, "h1"), _ok([])),
+            (_caller_file_request(), _not_found()),
             (create, _ok(_pr(), status=201)),
         ]
     )
@@ -258,7 +274,7 @@ async def test_same_idempotency_key_twice_sends_nothing_the_second_time() -> Non
     assert isinstance(second, ModelRepoWriteCompleted)
     assert (first.replayed, second.replayed) == (False, True)
     assert second.pr_number == first.pr_number
-    assert len(transport.sent) == 2
+    assert len(transport.sent) == 3
 
 
 async def test_pr_create_refuses_a_moved_branch_tip() -> None:
@@ -285,6 +301,7 @@ async def test_pr_create_github_refusal_is_typed() -> None:
     transport = _Recorded(
         [
             (open_pulls_for_head_request(_REPO, "h2"), _ok([])),
+            (_caller_file_request(), _not_found()),
             (create, _ok({"message": "Validation Failed"}, status=422)),
         ]
     )
@@ -1159,7 +1176,7 @@ async def test_check_run_create_refuses_under_quota_before_post() -> None:
     handler = _handler(transport)
     handler.quota_readings.record(
         ModelGithubQuotaReading.from_response_headers(
-            _headers(remaining=499), identity="test"
+            _headers(remaining=499), identity=handler.identity
         )
     )
     result = await handler.handle(_check_command())

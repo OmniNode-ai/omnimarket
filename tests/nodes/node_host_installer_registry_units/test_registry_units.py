@@ -586,6 +586,8 @@ def test_the_work_ledger_parity_receipt_unit_runs_its_node_module_hourly_with_th
 ) -> None:
     branch = tmp_path / "branch"
     revision = make_checkout(branch, entry=PARITY_ENTRY)
+    # OMN-23258: the unit also declares a systemd block; this test covers the Mac launchd install of it.
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
         "shutil.which", lambda name: "/usr/bin/uv" if name == "uv" else None
     )

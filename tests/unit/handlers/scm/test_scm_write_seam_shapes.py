@@ -126,6 +126,7 @@ _COMPLETED_FIELDS = frozenset(
         "runner_group",
         "runner_name",
         "runner_removed",
+        "notes",
         "runners",
         "secret_key_id",
         "secret_name",

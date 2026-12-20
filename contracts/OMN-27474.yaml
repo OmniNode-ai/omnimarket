@@ -28,6 +28,21 @@ requirements:
   acceptance:
   - id: AC15
     statement: 'AC15: a tenant-overlay run whose BYOK backend the catalogue or models.dev lists at $0, with a stored cost of 0.00 or none, is unpriced in priced_spend and in the shared metering refresh, as migration 103''s savings view leaves it; the same run on a free route is measured $0 -- falsifier: tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py (C1 fails before the fix) and the R5 case of tests/test_omn27474_savings_view_free_routes_real_postgres.py (view 1, refresh 0 before the fix).'
+- id: req-omn27474-r6-cloud-key-last-used
+  statement: 'Spec r6 G7: a cloud run on a customer key moves that key''s last-used time, as a local run does.'
+  acceptance:
+  - id: AC30
+    statement: 'AC30: the credentials writer reads the canonical delegation-completed and delegation-failed terminals a cloud run publishes and moves every customer key its attempts name, forward only and scoped to its tenant -- falsifier: tests/test_omn27474_cloud_key_last_used.py (K1-K5 fail before the fix) and tests/test_omn27474_cloud_key_last_used_postgres.py (last_used_at stays empty before the fix).'
+- id: req-omn27474-r6-cloud-required-bar
+  statement: 'Spec r6: a cloud run''s required quality bar reaches its delegation_events row.'
+  acceptance:
+  - id: AC27
+    statement: 'AC27 (required bar part): a canonical terminal carrying required_quality_bar stores it as delegation_events.required_bar; an explicit required_bar still wins; no bar stores NULL -- falsifier: tests/unit/delegation/test_canonical_required_bar_omn27474.py (B1 and B4 fail at the merge base) and tests/test_omn27474_canonical_required_bar_real_postgres.py (the 0.7 case fails at the merge base).'
+- id: req-omn27474-r6-gateway-run-steps
+  statement: 'Spec r6 G4: a run that enters through the gateway publishes its numbered steps.'
+  acceptance:
+  - id: AC28
+    statement: 'AC28 (orchestrator half): whichever orchestrator dispatcher publishes a delegation terminal also publishes the run''s steps on onex.evt.omnimarket.delegation-run-step.v1, numbered from that terminal by the code the client uses, under the delegation''s recorded tenant; no tenant publishes no steps, and a refused step never fails the terminal -- falsifier: tests/test_omn27474_gateway_run_steps.py, where a completed and a failed gateway run publish no steps at the merge base.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -98,4 +113,31 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/test_omn27474_savings_view_free_routes_real_postgres.py
+    cwd: .
+- id: dod-omn27474-r6-ac30-cloud-key-last-used
+  description: 'AC30: a cloud run''s canonical terminal moves its customer key''s last-used time, on mocks and on real Postgres.'
+  source: manual
+  binds_ac:
+  - AC30
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn27474_cloud_key_last_used.py tests/test_omn27474_cloud_key_last_used_postgres.py
+    cwd: .
+- id: dod-omn27474-r6-ac27-cloud-required-bar
+  description: 'AC27: a cloud terminal''s required_quality_bar lands in delegation_events.required_bar, unit and real Postgres.'
+  source: manual
+  binds_ac:
+  - AC27
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/delegation/test_canonical_required_bar_omn27474.py tests/test_omn27474_canonical_required_bar_real_postgres.py
+    cwd: .
+- id: dod-omn27474-r6-ac28-gateway-run-steps
+  description: 'AC28: a completed and a failed gateway run publish their numbered steps under the recorded tenant, the same steps the client numbers from that terminal; with no bus the steps return to the runtime on a declared topic.'
+  source: manual
+  binds_ac:
+  - AC28
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn27474_gateway_run_steps.py
     cwd: .
