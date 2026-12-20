@@ -68,6 +68,8 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.merge-sweep-effect-completed.v1"
     failure: "onex.evt.omnimarket.merge-sweep-effect-failed.v1"
+  callers:
+    - path: src/omnimarket/nodes/node_merge_sweep_orchestrator/handlers/handler_merge_sweep_stages_local.py
 published_events:
   - event_type: ModelMergeSweepLaneRunResult
     topic: onex.evt.omnimarket.merge-sweep-effect-completed.v1

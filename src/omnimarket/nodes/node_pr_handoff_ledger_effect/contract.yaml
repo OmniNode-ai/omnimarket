@@ -92,3 +92,7 @@ metadata:
     - "pr-handoff"
     - "work-ledger"
     - "OMN-20636"
+
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_handoff_orchestrator/contract.yaml

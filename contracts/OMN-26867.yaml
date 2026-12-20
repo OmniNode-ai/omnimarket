@@ -4,6 +4,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26867
 title: "A local model added by URL in setup is written where its test reads"
+delivers: [AC8]
 summary: Setup writes a local URL model to the overlay file the test's resolver reads (the BIFROST_OVERLAY_PATH binding, else the install overlay) and refuses, naming the path, when the resolver would read no overlay file.
 is_seam_ticket: false
 interface_change: false
@@ -14,6 +15,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a local model added by URL in setup is the one its test calls, with BIFROST_OVERLAY_PATH bound or not, and setup refuses with the path when the resolver would read no overlay -- falsifier: uv run pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py (red before the change with 'No delegation backend local-url ...', green after)"
+  - id: req-omn26867-merge-handoff-lifecycle-triggers
+    statement: Each node of the merge sweep, hand-off and pull request lifecycle group declares a trigger the node trigger declaration check accepts, or is listed in the pull request body as a dead candidate.
+    acceptance:
+      - id: AC8
+        statement: "AC8: each of the 12 nodes of the merge sweep, hand-off and pull request lifecycle group either declares a trigger the node trigger declaration check accepts or is listed in the pull request body as a dead candidate with the grep that found no caller -- falsifier: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_merge_handoff_lifecycle_triggers.py (16 fail at the merge base, pass at the head)"
 evidence_requirements:
   - kind: tests
     description: The local URL model setup tests pass at the pushed head.
@@ -38,4 +44,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26867 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26867-ac8-merge-handoff-lifecycle-triggers
+    description: "AC8: the 8 nodes of the group with a real caller name it in runtime_dispatch.callers and the check accepts them; the 4 dead candidates still print as refused."
+    source: manual
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_merge_handoff_lifecycle_triggers.py -q --no-cov -n 0 -p no:randomly
         cwd: .
