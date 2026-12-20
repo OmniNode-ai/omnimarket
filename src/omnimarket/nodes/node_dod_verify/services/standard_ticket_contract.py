@@ -35,6 +35,10 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
 from omnimarket.nodes.node_dod_verify.models.model_standard_ticket_cutover import (
     ModelStandardTicketCutover,
 )
+from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    PARENT_TICKETS_FIELD,
+    parse_parent_tickets,
+)
 
 NODE_NAME = "node_dod_verify"
 CUTOVER_DATE_FIELD = "standard_ticket_cutover_date"
@@ -65,9 +69,15 @@ def load_cutover(
     """
     fields = load_node_overlay(
         NODE_NAME,
-        fields=frozenset({CUTOVER_DATE_FIELD, CUTOVER_FIRST_TICKET_FIELD}),
+        fields=frozenset(
+            {CUTOVER_DATE_FIELD, CUTOVER_FIRST_TICKET_FIELD, PARENT_TICKETS_FIELD}
+        ),
         environ=environ,
     )
+    # The parent ticket list is the pr-create precondition's key, not a cutover value.
+    parents = fields.pop(PARENT_TICKETS_FIELD, None)
+    if not fields and parents is not None:
+        return None
     if not fields:
         present = find_node_overlay(NODE_NAME, environ)
         if present is None:
@@ -91,6 +101,32 @@ def load_cutover(
         raise NodeOverlayError(
             f"the {NODE_NAME} overlay cutover values do not parse: {exc}"
         ) from None
+
+
+def load_parent_tickets(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[tuple[str, ...] | None, str | None]:
+    """The declared parent tickets from the dod_verify overlay, and a note.
+
+    ``(list, None)`` when read (an absent overlay or key reads as an empty list);
+    ``(None, note)`` when the overlay is unreadable, so the caller refuses nothing
+    on it and reports the note.
+    """
+    try:
+        fields = load_node_overlay(
+            NODE_NAME,
+            fields=frozenset(
+                {
+                    PARENT_TICKETS_FIELD,
+                    CUTOVER_DATE_FIELD,
+                    CUTOVER_FIRST_TICKET_FIELD,
+                }
+            ),
+            environ=environ,
+        )
+    except NodeOverlayError as exc:
+        return None, f"parent ticket list unreadable, no parent check made: {exc}"
+    return parse_parent_tickets(fields.get(PARENT_TICKETS_FIELD, "")), None
 
 
 def is_grandfathered(ticket_id: str, cutover: ModelStandardTicketCutover) -> bool:
