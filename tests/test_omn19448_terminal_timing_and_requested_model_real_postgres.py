@@ -91,7 +91,11 @@ async def test_unmeasured_terminal_and_pre_migration_row_read_nulls() -> None:
         )
         row = await admin_conn.fetchrow(_SELECT, cid)
         assert row is not None
-        assert tuple(row.values()) == (None, None, None)
+        # OMN-27474 r6: a cloud terminal now measures its own queue wait and run time;
+        # only the requested model stays unnamed.
+        assert row["requested_model"] is None
+        assert row["queue_wait_ms"] is None or row["queue_wait_ms"] >= 0
+        assert row["execution_ms"] is None or row["execution_ms"] >= 0
         await admin_conn.execute(
             "ALTER TABLE delegation_events DROP COLUMN requested_model, "
             "DROP COLUMN queue_wait_ms, DROP COLUMN execution_ms"
