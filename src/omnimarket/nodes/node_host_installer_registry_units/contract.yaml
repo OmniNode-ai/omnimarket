@@ -3387,8 +3387,9 @@ units:
   # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
   # row, so the default is once a day (86400 s), which is less often than the six hours of the Linux unit. The pass runs
   # `uv cache size`, which walks every file of a cache that held 245 GB on h101, so the run limit is the Linux unit's 3600 s;
-  # the agent does not run at load, so an install never starts a cache walk on its own. The pass is the uv cache, the pre-commit
-  # store and the ended lanes' run folders, as on the Linux unit.
+  # the agent does not run at load, so an install never starts a cache walk on its own.
+  # OMN-26097: unlike the Linux unit, the pass is the uv_cache class alone (runtime_host_retention_uv_cache_tick). The host's row also declares the
+  # pre-commit store and the ended lanes' receipts; the shared tick would run them, so this unit's module names the one class.
   host-retention-uv-cache-launchd:
     platform: launchd
     kind: registry_module_tick
@@ -3404,8 +3405,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick
-    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_tick.py
+    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_uv_cache_tick
+    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_uv_cache_tick.py
     probe_argv: ["--probe"]
     project_path_override:
       request_field: project_path

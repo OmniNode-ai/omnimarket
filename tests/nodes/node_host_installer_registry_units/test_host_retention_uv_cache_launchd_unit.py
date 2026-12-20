@@ -27,8 +27,10 @@ pytestmark = pytest.mark.unit
 HANDLER = "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units"
 UNIT = "host-retention-uv-cache-launchd"
 SYSTEMD_UNIT = "host-retention-uv-cache-systemd"
-MODULE = "omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick"
-ENTRY = "src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_tick.py"
+MODULE = (
+    "omnimarket.nodes.node_host_retention_effect.runtime_host_retention_uv_cache_tick"
+)
+ENTRY = "src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_uv_cache_tick.py"
 ONE_DAY = 86400
 CREDENTIAL_NAME = re.compile(
     r"TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY|PRIVATE_KEY", re.I
@@ -45,15 +47,16 @@ def brew_python(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_golden_the_unit_declares_the_same_tick_as_the_systemd_unit_on_launchd() -> (
+def test_golden_the_unit_declares_the_uv_cache_only_tick_where_the_systemd_unit_runs_the_shared_one() -> (
     None
 ):
     units = load_units()
     unit = units[UNIT]
     systemd = units[SYSTEMD_UNIT]
     assert unit["platform"] == "launchd"
-    assert unit["module"] == systemd["module"] == MODULE
-    assert unit["entry_file"] == systemd["entry_file"] == ENTRY
+    assert unit["module"] == MODULE
+    assert unit["entry_file"] == ENTRY
+    assert systemd["module"].endswith(".runtime_host_retention_tick")
     assert (Path(__file__).parents[3] / ENTRY).is_file()
     assert unit["probe_argv"] == ["--probe"]
     for field in (
@@ -126,7 +129,7 @@ def test_a_checkout_without_the_tick_entry_file_is_refused(tmp_path: Path) -> No
         request(tmp_path, unit=UNIT, mode="install", project_path=str(branch))
     )
     assert result.status == "failure"
-    assert "runtime_host_retention_tick.py" in result.stderr
+    assert "runtime_host_retention_uv_cache_tick.py" in result.stderr
 
 
 def test_golden_the_job_and_its_logs_stand_under_the_home_not_the_registry_root(

@@ -173,6 +173,23 @@ class HandlerLabRolloutScheduled:
                 request, "completed", f"no roll; newest={decision.newest_tag}"
             )
         try:
+            readiness = ports.workloads.read_readiness(overlay.namespace)
+        except Exception as exc:
+            return self._failed_read(
+                request, overlay, "workloads' readiness", type(exc).__name__, now
+            )
+        unready = next((d for d in readiness if not d.is_ready), None)
+        if unready is not None:
+            # The apply waits on every Deployment and would exit 1 on this one; a rollback would run the same apply
+            # with the old tag. Nothing is applied and nothing is rolled back, so the namespace is left as it is.
+            detail = (
+                f"the roll to {roll.to_tag} was not applied: Deployment {unready.name}"
+                f" is not Ready ({unready.reason}); nothing was changed"
+            )
+            if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
+                detail += "; the STATUS row was not written"
+            return self._event(request, "failed", detail)
+        try:
             ports.applier.apply(roll)
         except LabRolloutBundleMissingError as exc:
             # Raised while the images are resolved, before the apply command runs: nothing changed, so

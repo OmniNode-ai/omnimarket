@@ -15,6 +15,7 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelDeploymentReadiness,
     ModelLabBranchPin,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
@@ -27,6 +28,10 @@ class ProtocolRegistryTagReader(Protocol):
 
 class ProtocolWorkloadReader(Protocol):
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]: ...
+
+    def read_readiness(
+        self, namespace: str
+    ) -> tuple[ModelDeploymentReadiness, ...]: ...
 
 
 class ProtocolRolloutApplier(Protocol):
