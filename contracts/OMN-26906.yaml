@@ -7,7 +7,6 @@ interface_change: false
 interfaces_touched: []
 delivers:
 - AC3
-- AC4
 requirements:
 - id: req-omn26906-receipts
   statement: Each proof request the closer builds for a merged ticket carries the passing lab-pass receipts of the running dev build.
@@ -126,3 +125,25 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_github_usage_log_omn26906.py -k recorded -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26906-ac4-retired
+  description: AC4 (every GitHub call through the runtime transports appends one usage row) is not a criterion of the live OMN-26906 ticket, which carries AC1 to AC3; the two items that bound it keep running their own checks and this item binds no criterion the ticket carries.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_github_usage_log_omn26906.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26906-gh-usage-rows
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: AC4 is absent from the live OMN-26906 ticket (read 2026-12-20T14:10:15Z), which carries AC1 to AC3; the item keeps running its own checks
+    retired_by: q-auto8232-1408
+    retired_at: '2026-12-20T14:45:00Z'
+  - item: dod-omn26906-gh-usage-recorded-wrapper
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: AC4 is absent from the live OMN-26906 ticket (read 2026-12-20T14:10:15Z), which carries AC1 to AC3; the item keeps running its own checks
+    retired_by: q-auto8232-1408
+    retired_at: '2026-12-20T14:45:00Z'
