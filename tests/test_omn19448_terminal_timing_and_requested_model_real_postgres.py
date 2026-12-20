@@ -101,7 +101,10 @@ async def test_unmeasured_terminal_and_pre_migration_row_read_nulls() -> None:
             "DROP COLUMN queue_wait_ms, DROP COLUMN execution_ms"
         )
         await admin_conn.execute(_MIGRATION.read_text())
-        assert await admin_conn.fetchrow(_SELECT, cid) == row
+        # The columns were dropped and re-added, so the pre-migration row reads nulls.
+        migrated = await admin_conn.fetchrow(_SELECT, cid)
+        assert migrated is not None
+        assert tuple(migrated.values()) == (None, None, None)
 
 
 @pytest.mark.integration
