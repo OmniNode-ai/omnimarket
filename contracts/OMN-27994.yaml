@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27994"
+title: "omnimarket main uv.lock disagrees with pyproject.toml, lint red on pull requests based on main"
+summary: >-
+  uv.lock is regenerated with the uv version CI pins so it agrees with pyproject.toml, and a repository test fails
+  whenever uv lock --check fails.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27994-lock-current"
+    statement: >-
+      uv.lock agrees with pyproject.toml, and a test over the repository fails when it does not.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: uv.lock on omnimarket main agrees with pyproject.toml, so uv lock --check exits 0 on main's head -- falsifier: uv lock --check run over origin/main's uv.lock and pyproject.toml after the fix lands"
+      - id: "AC2"
+        statement: "AC2: a test over the repository fails when uv.lock disagrees with pyproject.toml and passes after the fix -- falsifier: uv run pytest tests -k lockfile_current -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27994-lockfile-current"
+    description: >-
+      The lockfile_current test runs uv lock --check over the repository. It fails on main's uv.lock, which
+      pyproject.toml had outrun, and passes on the regenerated lock.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_lockfile_current_omn27994.py -k lockfile_current -q --no-cov -p no:randomly"
+        cwd: "."
