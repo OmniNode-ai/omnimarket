@@ -42,9 +42,8 @@ THE CUT'S CHANGELOG (OMN-26500)
 The train stages a ``CHANGELOG.md`` entry in the cut (the ticket-contract
 prerequisite admits a cut only with it); the removed-prose test forbids it on a
 tree. The decision reports ``remove_changelog``: true when ``CHANGELOG.md`` is on
-the tree and the released tag's commit added it, or a later commit (the release
-PR's squash on dev) added it and it opens on the tag's heading (OMN-26733), and
-``--apply`` deletes it. One the cut did not add stays; a rerun reports false.
+the tree and the released tag's commit added it, and ``--apply`` deletes it. One
+the cut did not add stays; a rerun reports false.
 
 Usage::
 
@@ -202,12 +201,11 @@ CHANGELOG_PATH = "CHANGELOG.md"
 
 
 def remove_cut_changelog(root: Path, released: str, apply: bool) -> bool:
-    """Whether ``CHANGELOG.md`` on the tree is the release cut's file.
+    """Whether ``CHANGELOG.md`` is the cut's: the tag's commit added it, or a later
+    commit (the release squash) did and it opens on the tag's heading (OMN-26733).
 
-    That is a file the tag's commit added, or one a later commit added that opens
-    on the tag's heading: the release PR's squash on dev adds the file after the
-    tag (OMN-26733). ``apply`` deletes it then. An unreadable tag, parent or
-    repository answers ``False``: an unreadable cut never removes a file.
+    ``apply`` deletes it then. An unreadable tag, parent or repository answers
+    ``False``: an unreadable cut never removes a file.
     """
     changelog, tag = root / CHANGELOG_PATH, f"v{released}"
     git = ["git", "-C", str(root), "log", "--diff-filter=A", "--no-renames"]
