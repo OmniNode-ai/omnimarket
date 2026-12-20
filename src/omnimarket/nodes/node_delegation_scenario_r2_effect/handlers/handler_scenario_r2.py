@@ -186,6 +186,10 @@ class HandlerSubprocessCommand:
                 text=True,
                 timeout=timeout_seconds,
                 check=False,
+                # The child runs in the scenario's fresh home: the unit's working directory is the registry root, and
+                # the delegate's read-only file tools read it, which pushed the pinned local-url request past the
+                # served model's context slot (OMN-23172).
+                cwd=home,
                 env={
                     "HOME": str(home),
                     "PATH": self._path,
