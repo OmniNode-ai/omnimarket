@@ -25,6 +25,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.events.hook_source import (
+    ProtocolHookSource,
+)
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     EnumHookCloudSendState,
     ProtocolIngestToken,
@@ -49,9 +52,6 @@ from omnimarket.nodes.node_delegation_cloud_forward_effect.models.model_delegati
 from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_source import (
     HookSourceError,
     KafkaHookSource,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ProtocolHookSource,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
     HttpsIngestTransport,
