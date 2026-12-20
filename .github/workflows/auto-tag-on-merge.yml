@@ -45,13 +45,13 @@ env:
   UV_VERSION: "0.8.3"
 
 jobs:
+  # OMN-27971: neither job carries a job-level `if`. A job that GitHub skips leaves a
+  # `skipped` check-run on the pull request head, and CI Summary's external sweep
+  # judges only `success`, so every closed pull request that is no release left a row
+  # the sweep read as red once its dated exclusion expired (2026-12-20). The release
+  # predicate is decided by the first step instead, every later step is gated on that
+  # decision, and a closed pull request that is no release ends with a green job.
   auto-tag:
-    if: >-
-      github.event.pull_request.merged == true &&
-      (contains(github.event.pull_request.labels.*.name, 'release') ||
-       startsWith(github.event.pull_request.title, 'release:') ||
-       startsWith(github.event.pull_request.title, 'chore: release') ||
-       startsWith(github.event.pull_request.title, 'chore(release)'))
     # OMNI_RUNNER_SELECTOR_V1 - trusted events default to ubuntu-latest; pull_request defaults to ubuntu-latest
     runs-on: >-
       ${{
@@ -64,18 +64,40 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.release.outputs.release }}
     steps:
+      # The release predicate: the pull request is merged and carries the release
+      # label or a release title. SYNC with the RELEASE_PR env of the release identity
+      # gate in ci.yml (tests/ci/test_release_identity_context_omn26770.py compares them).
+      - name: Decide whether this closed pull request is a release
+        id: release
+        env:
+          IS_RELEASE_PR: >-
+            ${{
+              github.event.pull_request.merged == true &&
+              (contains(github.event.pull_request.labels.*.name, 'release') ||
+               startsWith(github.event.pull_request.title, 'release:') ||
+               startsWith(github.event.pull_request.title, 'chore: release') ||
+               startsWith(github.event.pull_request.title, 'chore(release)'))
+            }}
+        run: |
+          set -euo pipefail
+          echo "release=${IS_RELEASE_PR}" >> "$GITHUB_OUTPUT"
+          echo "release pull request: ${IS_RELEASE_PR}"
+
       # Condition 1. `persist-credentials: false` is load-bearing, not hygiene:
       # with the default `true`, checkout v7 writes the workflow token into a
       # separate credential file and includes it through `includeIf.gitdir`, so
       # it overrides the App credential in the push URL below and the push
       # authenticates as github-actions[bot] again.
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - if: steps.release.outputs.release == 'true'
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
 
       - name: Extract version from pyproject.toml
         id: version
+        if: steps.release.outputs.release == 'true'
         run: |
           set -euo pipefail
           VERSION=$(grep -m1 '^version' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')
@@ -89,6 +111,7 @@ jobs:
 
       - name: Check if tag already exists
         id: check
+        if: steps.release.outputs.release == 'true'
         run: |
           set -euo pipefail
           # The LOCAL ref, which a shallow checkout of the merge commit does not
@@ -120,7 +143,7 @@ jobs:
       # without it.
       - name: Mint onexbot-occ-writer app token
         id: app-token
-        if: steps.check.outputs.exists == 'false'
+        if: steps.release.outputs.release == 'true' && steps.check.outputs.exists == 'false'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.ONEXBOT_OCC_APP_ID }}
@@ -131,7 +154,7 @@ jobs:
           permission-workflows: write
 
       - name: Create and push tag
-        if: steps.check.outputs.exists == 'false'
+        if: steps.release.outputs.release == 'true' && steps.check.outputs.exists == 'false'
         env:
           TAG: ${{ steps.version.outputs.tag }}
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -184,6 +207,7 @@ jobs:
     steps:
       - name: Mint onexbot-occ-writer app token (dev reopen identity)
         id: app-token
+        if: needs.auto-tag.outputs.release == 'true'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.ONEXBOT_OCC_APP_ID }}
@@ -195,18 +219,21 @@ jobs:
 
       # The App token reaches every push through checkout's `token:` input, the
       # only shape that survives checkout v7's persisted credential header.
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - if: needs.auto-tag.outputs.release == 'true'
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: dev
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+      - if: needs.auto-tag.outputs.release == 'true'
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
           version: ${{ env.UV_VERSION }}
           python-version: '3.12'
 
       - name: Decide, apply and push the dev reopen
+        if: needs.auto-tag.outputs.release == 'true'
         uses: ./.github/actions/reopen-dev
         with:
           released-version: ${{ needs.auto-tag.outputs.version }}
