@@ -1,0 +1,119 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Collaborator Instruction Forward Effect (OMN-27769)
+#
+# Runs on the runtime tick (the dev runtime). Shape of node_dropped_work_audit_scheduled_effect: it subscribes to the runtime
+# scheduler's tick, gates on its own settings and returns its terminal event for the runtime to publish. Its window, collaborator,
+# channel and ledger routes are overlay keys with no default: without the overlay it refuses to run and sends nothing.
+name: node_collaborator_instruction_forward_effect
+contract_name: node_collaborator_instruction_forward_effect
+node_name: node_collaborator_instruction_forward_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Runs on the runtime's tick, once per settings interval. It reads the ledger rows of the settings' collaborator-instruction kind, and
+  for each one with no operator answer after the settings' window sends the instruction to the collaborator through the settings' channel
+  and appends one ledger row naming the send. A row already sent, or answered by the operator, is never sent. It fails by name when the
+  ledger cannot be read or a route is not bound. It never answers an instruction for the operator.
+
+handler:
+  module: omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward
+  class: HandlerCollaboratorInstructionForward
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: collaborator_instruction_forward.scheduled_run
+      handler:
+        name: HandlerCollaboratorInstructionForward
+        module: omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward
+      handler_module: omnimarket.nodes.node_collaborator_instruction_forward_effect.handlers.handler_collaborator_instruction_forward
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the settings' run_interval_seconds, then forward the unanswered collaborator instructions and return the run event.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  side_effects:
+    - reads the ledger; sends one message to the collaborator's channel and appends one ledger row per unanswered instruction
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "collaborator_instruction_forward.scheduled_run"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled collaborator instruction forward run."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+# Structural defaults of the settings (default contract parameters). The instruction kind, the window, the lookback, the collaborator and
+# the channel have no default here or in code: they come from the settings store, and an unset one leaves the node unbound.
+config:
+  collaborator_forward:
+    job_id: collaborator_instruction_forward
+    run_interval_seconds: 900
+    grace_seconds: 120
+    instruction_row_type: MSG
+    instruction_kind_cell: kind
+    answer_row_types: [ACK, MSG]
+    answer_from: [operator]
+    sent_lane: collaborator-instruction-forward
+    sent_row_type: STATUS
+    channel_route: {command_env: COLLABORATOR_FORWARD_CHANNEL_COMMAND, timeout_seconds: 60}
+    ledger_read: {route: command, command_env: COLLABORATOR_FORWARD_LEDGER_READ_COMMAND, timeout_seconds: 120, row_limit: 20000}
+    ledger_append: {command_env: COLLABORATOR_FORWARD_LEDGER_APPEND_COMMAND, host_env: COLLABORATOR_FORWARD_LEDGER_HOST, timeout_seconds: 90}
+
+# The settings-store key name of every value the node reads; the values (the kind, the window, the collaborator, the channel and the
+# commands) are store rows.
+settings_store:
+  instruction_kind: COLLABORATOR_FORWARD_INSTRUCTION_KIND
+  window_seconds: COLLABORATOR_FORWARD_WINDOW_SECONDS
+  lookback_seconds: COLLABORATOR_FORWARD_LOOKBACK_SECONDS
+  collaborator: COLLABORATOR_FORWARD_COLLABORATOR
+  channel: COLLABORATOR_FORWARD_CHANNEL
+  channel_command: COLLABORATOR_FORWARD_CHANNEL_COMMAND
+  ledger_read_command: COLLABORATOR_FORWARD_LEDGER_READ_COMMAND
+  ledger_append_command: COLLABORATOR_FORWARD_LEDGER_APPEND_COMMAND
+  ledger_host: COLLABORATOR_FORWARD_LEDGER_HOST
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27769
+  transport_type: kafka

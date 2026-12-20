@@ -2806,6 +2806,17 @@ class HandlerDelegationWorkflow:
         """Expose workflows for testing/observability."""
         return self._workflows
 
+    def recorded_run_start(self, correlation_id: UUID) -> tuple[datetime, str] | None:
+        """When this delegation began and its task type, for numbering its steps.
+
+        OMN-27474 AC28. None for a correlation this process does not hold.
+        """
+        workflow = self._workflows.get(correlation_id)
+        if workflow is None or workflow.request is None:
+            return None
+        started_at = datetime.fromtimestamp(workflow.started_at_ns / 1e9, UTC)
+        return started_at, str(workflow.request.task_type)
+
     def recorded_tenant_id(self, correlation_id: UUID) -> str | None:
         """Return the tenant this delegation recorded, for the ENVELOPE stamp.
 
