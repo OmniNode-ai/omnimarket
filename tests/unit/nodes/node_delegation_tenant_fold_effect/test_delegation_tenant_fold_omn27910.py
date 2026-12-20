@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from importlib import resources
 from typing import Any
 
 import pytest
@@ -170,6 +171,26 @@ def test_the_contract_names_the_topics_and_the_refused_topic() -> None:
         config.refused_topic == "onex.evt.omnimarket.delegation-tenant-fold-refused.v1"
     )
     assert config.consumer_group
+
+
+def test_every_onex_string_in_the_contract_is_a_topic_the_architectural_lint_accepts() -> (
+    None
+):
+    """The arch lint reads any `onex.` text in a contract as a topic; a group id must not carry it."""
+    text = (
+        resources.files("omnimarket.nodes.node_delegation_tenant_fold_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    topic = re.compile(
+        r"onex\.(cmd|evt|dlq|intent|snapshot)\.[a-z0-9_-]+\.[a-z0-9_-]+\.v[0-9]+"
+    )
+    offenders = [
+        line
+        for line in text.splitlines()
+        if "onex." in line and "#" not in line and not topic.search(line)
+    ]
+    assert offenders == []
 
 
 async def test_fold_one_publishes_the_folded_record_or_the_named_refusal() -> None:

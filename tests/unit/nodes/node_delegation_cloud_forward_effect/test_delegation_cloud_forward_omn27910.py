@@ -13,6 +13,10 @@ from typing import Any
 import pytest
 
 from omnimarket.models.hook_cloud_send.model_hook_cloud_send import ModelIngestReply
+from omnimarket.models.model_hook_cloud_forward import (
+    ModelSourceRead,
+    ModelSourceRecord,
+)
 from omnimarket.models.overlay_documents.model_delegation_cloud_forward_overlay import (
     ModelDelegationCloudForwardOverlay,
 )
@@ -31,10 +35,6 @@ from omnimarket.nodes.node_delegation_cloud_forward_effect.runtime_delegation_cl
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_source import (
     HookSourceError,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ModelSourceRead,
-    ModelSourceRecord,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
     SettingsSource,
