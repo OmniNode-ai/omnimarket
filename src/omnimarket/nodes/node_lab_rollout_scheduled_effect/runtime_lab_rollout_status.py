@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from omnimarket.handlers.ledger_append_via_node import append_row_via_bus
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
@@ -50,6 +50,7 @@ def ledger_row(row: ModelRolloutStatusRow) -> str:
 def main(
     stdin_text: str | None = None,
     append: Callable[[str], tuple[bool, str]] | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> int:
     row = ModelRolloutStatusRow.model_validate_json(
         sys.stdin.read() if stdin_text is None else stdin_text
@@ -61,6 +62,8 @@ def main(
             lane=LANE,
             request_id=uuid.uuid5(uuid.NAMESPACE_URL, f"onex:{LANE}:{line}"),
             command_env=COMMAND_ENV,
+            environ=environ,
+            refuse_default=True,
         )
     )
     ok, detail = send(text)

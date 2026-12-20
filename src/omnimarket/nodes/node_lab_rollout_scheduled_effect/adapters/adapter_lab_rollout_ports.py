@@ -521,9 +521,11 @@ class DeclaredStatusWriter:
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
 
-    def write(self, row: ModelRolloutStatusRow) -> None:
+    def write(
+        self, row: ModelRolloutStatusRow, env: Mapping[str, str] | None = None
+    ) -> None:
         argv = tuple(shlex.split(self._ctx.value("status_command")))
-        self._ctx.run(argv, stdin=row.model_dump_json())
+        self._ctx.run(argv, env=env, stdin=row.model_dump_json())
 
 
 __all__: list[str] = [
