@@ -127,9 +127,12 @@ def test_a_refused_set_says_why_and_what_to_do_next(
     assert result.exit_code == code, result.output
     assert reason in result.output
     assert next_step in result.output
-    assert len(result.output.strip().splitlines()) == 1
-    assert RAW not in result.output
-    assert type(exc).__name__ not in result.output
+    # OMN-27741 AC5: the sentence is one line, and the typed refusal follows it on a second.
+    sentence, typed = result.output.strip().splitlines()
+    assert reason in sentence
+    assert RAW not in sentence
+    assert typed.startswith(f"{type(exc).__name__}: ")
+    assert "Traceback" not in result.output
     assert RAW in (home / ".onex" / "logs" / "onex.log").read_text(encoding="utf-8")
 
 
