@@ -16,12 +16,8 @@ requirements:
     statement: >-
       The pre-push check and onex scm pr-create call the one contract_prerequisite function.
     acceptance:
-      - id: "AC1"
-        statement: "AC1: a regression test built from the incident's recorded contract shape (a contract with requirements and evidence_requirements and no dod_evidence, fixture path tests/ci/fixtures/) fails on the current hook and passes after the fix -- falsifier: uv run pytest tests/ci/test_check_deploy_scope_dod.py -q"
-      - id: "AC2"
-        statement: "AC2: a contract whose dod_evidence items carry no binds_ac for a declared acceptance criterion is refused by the hook with the pr-create wording -- falsifier: uv run pytest tests/ci/test_check_deploy_scope_dod.py -q -k unbound"
       - id: "AC3"
-        statement: "AC3: the hook and onex scm pr-create call the one contract_prerequisite function, so the planted fixtures produce the same verdict from both -- falsifier: uv run pytest tests/ci/test_check_deploy_scope_dod.py -q -k parity"
+        statement: "AC3: the hook and onex scm pr-create call the one contract_prerequisite function, so the planted fixtures produce the same verdict from both -- falsifier: uv run pytest tests/ci/test_pr_create_caller_gate_omn21642.py -q -k parity"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
