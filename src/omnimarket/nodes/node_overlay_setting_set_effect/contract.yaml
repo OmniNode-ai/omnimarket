@@ -166,6 +166,15 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
+  # OMN-24901: the whole document, so one set writes {hosts, merge_sha_cache} as the overlay's first record (the model requires a
+  # non-empty hosts, so neither key row can make that record alone). The hosts and merge_sha_cache rows then set one key of it.
+  - overlay_id: node_prove_running_workflow
+    loader_asserted: false
+    key: prove_running
+    path: prove_running
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27798: the four root lists the approved-folder write guard admits a Write, Edit or NotebookEdit under (RULING
   # 2026-12-10T14:20:16Z). The guard reads them at hook time through a cache a detached refresher fills from this record and refuses
   # every write outside a temp directory when the record cannot be read. The value is the whole document.
@@ -770,6 +779,16 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.nodes.node_host_reading_effect.overlay:ModelHostReadingOverlay"
     first_document: {}
+  # OMN-27926: the merged-change reading's schedule hosts (the hosts that install its hourly timer, each with its venv and unit environment).
+  # The overlay has a required key with no default, so the value is the whole document; the first set creates the record. The loader does
+  # not list this overlay, so the record is as old as the last set.
+  - overlay_id: node_merged_change_reading_effect
+    loader_asserted: false
+    key: schedule_hosts
+    path: schedule_hosts
+    document_model: "omnimarket.nodes.node_merged_change_reading_effect.overlay:ModelMcrScheduleOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-23497: the secret reading's exposure surface lists. A surface list is an operational setting, set in the store and read
   # back, never an edit of a per-host overlay file. ``optional_surfaces`` names globs that may match nothing on a host; one that
   # does is named in the scan and does not fail the reading.

@@ -38,6 +38,9 @@ output_model:
 terminal_event: onex.evt.omnimarket.emit-daemon-lifecycle-completed.v1
 
 runtime_dispatch:
+  on_demand:
+    command: python -m omnimarket.nodes.node_emit_daemon start --event-registry <path>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.emit-daemon-lifecycle.v1
   terminal_events:
     success: onex.evt.omnimarket.emit-daemon-lifecycle-completed.v1

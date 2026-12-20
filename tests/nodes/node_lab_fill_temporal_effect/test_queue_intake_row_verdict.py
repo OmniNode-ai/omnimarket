@@ -233,3 +233,32 @@ def test_fit_recorded_six_lines() -> None:
     bare = batch_verdicts(rows(""), **kw)
     assert [sum(i.startswith("CRITERIA-FIT") for i in r) for _, r in bare] == [1] * 6
     assert all(r == () for _, r in batch_verdicts(rows("\nproves: AC1"), **kw))
+
+
+SCRATCH_PATH = "/scratch/work/reports/failure.md"
+
+
+def test_ac1_a_lab_bound_brief_citing_a_scratch_path_is_refused_naming_the_path() -> (
+    None
+):
+    result = row_verdict(
+        "OMN-1",
+        "pkg",
+        "-",
+        f"{SITE}\n{QUOTE}\nread {SCRATCH_PATH} first",
+        host="lab",
+        **_kw(),
+    )
+    assert _has(result, "MAC-BOUND")
+    assert any(SCRATCH_PATH in item for item in result)
+
+
+def test_ac2_a_lab_bound_brief_pasting_the_failure_lines_inline_is_sent() -> None:
+    brief = f"{SITE}\n{QUOTE}\nfailure lines:\nAssertionError: 1 != 2"
+    assert row_verdict("OMN-1", "pkg", "-", brief, host="lab", **_kw()) == ()
+
+
+@pytest.mark.parametrize("host", ["mac", "Mac", "launching"])
+def test_ac3_a_mac_bound_brief_citing_a_scratch_path_is_not_refused(host: str) -> None:
+    brief = f"{SITE}\n{QUOTE}\nread {SCRATCH_PATH} first"
+    assert row_verdict("OMN-1", "pkg", "-", brief, host=host, **_kw()) == ()
