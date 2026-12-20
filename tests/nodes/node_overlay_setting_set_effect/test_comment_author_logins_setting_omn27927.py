@@ -13,9 +13,6 @@ from typing import Any
 import pytest
 
 from omnimarket.models.overlay_store import ModelOverlayStoreRecord, document_digest
-from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
-    SettingNotDeclaredError,
-)
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
@@ -70,10 +67,7 @@ def test_comment_author_logins_row_is_declared() -> None:
 
 async def test_comment_author_logins_set_is_admitted() -> None:
     handler, bus, _ = build({OVERLAY: _record()})
-    try:
-        await handler.handle(_request())
-    except SettingNotDeclaredError as exc:  # pragma: no cover - red at the base
-        pytest.fail(f"comment_author_logins not declared: {exc}")
+    await handler.handle(_request())
     stored = [json.loads(v) for _topic, _key, v in bus.published]
     record = next(row for row in stored if row.get("overlay_id") == OVERLAY)
     assert record["document"]["comment_author_logins"] == [
