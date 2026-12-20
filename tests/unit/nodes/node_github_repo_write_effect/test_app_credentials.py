@@ -93,7 +93,6 @@ def _mints(monkeypatch: pytest.MonkeyPatch, token: str = "ghs_test_writer") -> l
     [
         "pr_create",
         "pr_edit",
-        "pr_ready",
         "pr_close",
         "pr_comment",
         "pr_label",
@@ -133,6 +132,8 @@ async def test_pr_writes_are_sent_as_the_writer_app(monkeypatch, operation):
 @pytest.mark.parametrize(
     "operation",
     [
+        "pr_ready",
+        "pr_edit_draft",
         "repo_variable_set",
         "repo_variable_get",
         "runner_list",
@@ -266,7 +267,7 @@ def test_contract_names_the_writer_app_and_only_real_operations():
     assert choice.app.name == "onexbot-occ-writer"
     assert choice.app.narrow_to_repository is True
     operations = {op.value for op in EnumRepoWriteOperation}
-    assert set(choice.personal_operations) <= operations
+    assert set(choice.personal_operations) <= operations | {"pr_edit_draft"}
     contract = yaml.safe_load(module._CONTRACT_PATH.read_text())
     assert contract["secrets"][choice.personal_secret]["required"] is True
     for ref in (
@@ -358,3 +359,101 @@ def test_inmemory_cli_pr_create_goes_out_as_the_writer_app(monkeypatch, caplog):
     ):
         assert value not in answer.output
         assert value not in caplog.text
+
+
+# OMN-27927 class fix: nothing is sent as the writer App until a live read-back
+# names it. The operations that reached the App before any live mutation was read
+# are frozen here; this set only shrinks, by moving an operation to app_proven
+# (with its proof) or to personal_operations. A new operation joins neither.
+_APP_UNPROVEN_AT_OMN_27927 = frozenset(
+    {
+        "pr_edit",
+        "pr_close",
+        "pr_review_post",
+        "pr_thread_reply",
+        "pr_thread_resolve",
+        "check_run_create",
+    }
+)
+
+
+def test_every_write_operation_is_personal_or_has_a_recorded_live_proof():
+    choice = ModelGithubIdentityChoice.from_contract(module._CONTRACT_PATH)
+    covered = (
+        set(choice.personal_operations)
+        | set(choice.app_proven)
+        | _APP_UNPROVEN_AT_OMN_27927
+    )
+    uncovered = {op.value for op in EnumRepoWriteOperation} - covered
+    assert not uncovered, (
+        f"{sorted(uncovered)} would be sent as the writer App with no live proof: "
+        "list each in github_identity.personal_operations, or in app_proven with "
+        "the live reading that shows GitHub accepts the mutation for the App"
+    )
+    assert not set(choice.app_proven) & set(choice.personal_operations)
+    assert not _APP_UNPROVEN_AT_OMN_27927 & set(choice.app_proven)
+    assert all(proof.strip() for proof in choice.app_proven.values())
+
+
+def test_ready_and_the_draft_toggle_are_not_sent_as_the_app():
+    choice = ModelGithubIdentityChoice.from_contract(module._CONTRACT_PATH)
+    assert not choice.uses_app("pr_ready")
+    assert not choice.uses_app("pr_edit_draft")
+    assert choice.uses_app("pr_edit")
+    for proven in ("pr_create", "pr_comment", "pr_label"):
+        assert proven in choice.app_proven
+
+
+def _pr_request(operation: str, **fields: Any) -> ModelRepoWriteRequest:
+    return ModelRepoWriteRequest(
+        correlation_id=uuid4(),
+        operation=EnumRepoWriteOperation(operation),
+        repo=_REPO,
+        requested_by_lane="app-auth-test",
+        idempotency_key=f"{operation}-identity",
+        pr_number=1,
+        expected_head_sha="a" * 40,
+        **fields,
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "fields", "expected"),
+    [
+        ("pr_ready", {}, "pr_ready"),
+        ("pr_edit", {"draft": False}, "pr_edit_draft"),
+        ("pr_edit", {"draft": True}, "pr_edit_draft"),
+        ("pr_edit", {"draft": False, "title": "t"}, "pr_edit_draft"),
+        ("pr_edit", {"title": "t"}, "pr_edit"),
+        ("pr_edit", {"body": "b", "base": "dev"}, "pr_edit"),
+    ],
+)
+def test_the_draft_toggle_names_its_own_credential_operation(
+    operation, fields, expected
+):
+    assert _pr_request(operation, **fields).credential_operation == expected
+
+
+@pytest.mark.parametrize(
+    ("operation", "fields", "token"),
+    [
+        ("pr_ready", {}, _PERSONAL),
+        ("pr_edit", {"draft": False}, _PERSONAL),
+        ("pr_edit", {"title": "t"}, "ghs_test_writer"),
+    ],
+)
+async def test_a_ready_flip_goes_out_on_the_personal_token(
+    monkeypatch, operation, fields, token
+):
+    _store(monkeypatch, {"GITHUB_TOKEN": _PERSONAL, **_APP})
+    _mints(monkeypatch)
+    built: list[SecretStr] = []
+
+    def transport(secret: SecretStr):
+        built.append(secret)
+        raise RuntimeError("stop before any call")
+
+    monkeypatch.setattr(module, "UrllibGithubLandingTransport", transport)
+    with pytest.raises(RuntimeError, match="stop before any call"):
+        await _enforcing().handle(_pr_request(operation, **fields))
+    assert built == [SecretStr(token)]
