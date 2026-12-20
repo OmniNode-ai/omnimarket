@@ -78,6 +78,7 @@ from omnimarket.models.model_ticket_io import (
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
     ModelTicketBatchEntry,
+    ModelTicketSearchEntry,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
@@ -158,6 +159,21 @@ query($id: String!, $after: String) {
     issues(first: 100, after: $after, filter: {state: {type: {nin: ["completed", "canceled"]}}}) {
       pageInfo { hasNextPage endCursor }
       nodes { identifier }
+    }
+  }
+}
+"""
+
+_SEARCH_ISSUES_QUERY = """
+query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
+  searchIssues(term: $term, first: $first, filter: $filter) {
+    nodes {
+      identifier
+      title
+      url
+      state { name }
+      assignee { name }
+      parent { identifier }
     }
   }
 }
@@ -426,6 +442,45 @@ class OpenIssueListerProtocol(Protocol):
     """Lists a project's open ticket identifiers (list_open)."""
 
     def open_issue_ids(self, project_id: str) -> list[str]: ...
+
+
+class TicketSearcherProtocol(Protocol):
+    """Searches tickets by text with optional filters."""
+
+    def search_issues(
+        self,
+        query: str,
+        *,
+        team: str,
+        state: str,
+        parent: str,
+        assignee: str,
+        limit: int,
+    ) -> list[ModelTicketSearchEntry]: ...
+
+
+def search_filter(
+    *, team: str, state: str, parent: str, assignee: str
+) -> dict[str, object]:
+    """The Linear issue filter for a search: the team always, the others when given."""
+    out: dict[str, object] = {"team": {"name": {"eq": team}}}
+    if state.strip():
+        out["state"] = {"name": {"eqIgnoreCase": state.strip()}}
+    if parent.strip():
+        key, _, number = parent.strip().rpartition("-")
+        out["parent"] = {
+            "team": {"key": {"eq": key}},
+            "number": {"eq": int(number)},
+        }
+    if assignee.strip():
+        needle = assignee.strip()
+        out["assignee"] = {
+            "or": [
+                {"name": {"containsIgnoreCase": needle}},
+                {"displayName": {"containsIgnoreCase": needle}},
+            ]
+        }
+    return out
 
 
 class TicketStateResolverProtocol(Protocol):
@@ -718,6 +773,40 @@ class LinearTicketHttpGateway:
                 return sorted(out)
             after = str(page["endCursor"])
 
+    def search_issues(
+        self,
+        query: str,
+        *,
+        team: str,
+        state: str,
+        parent: str,
+        assignee: str,
+        limit: int,
+    ) -> list[ModelTicketSearchEntry]:
+        """Tickets matching ``query`` in ``team``, any state unless ``state`` is given."""
+        data = self._post(
+            _SEARCH_ISSUES_QUERY,
+            {
+                "term": query.strip(),
+                "first": limit,
+                "filter": search_filter(
+                    team=team, state=state, parent=parent, assignee=assignee
+                ),
+            },
+        )
+        nodes = ((data.get("data") or {}).get("searchIssues") or {}).get("nodes") or []
+        return [
+            ModelTicketSearchEntry(
+                ticket_id=str(node["identifier"]),
+                title=str(node.get("title") or ""),
+                ticket_status=str((node.get("state") or {}).get("name") or ""),
+                assignee=str((node.get("assignee") or {}).get("name") or ""),
+                parent_id=str((node.get("parent") or {}).get("identifier") or ""),
+                ticket_url=str(node.get("url") or ""),
+            )
+            for node in nodes[:limit]
+        ]
+
     def resolve_state_id(self, ticket_id: str, state: str) -> str:
         """Return the id of workflow state ``state`` on ``ticket_id``'s own team."""
         data = self._post(
@@ -812,6 +901,13 @@ class HandlerCreateTicket:
             return cast(OpenIssueListerProtocol, self._injectable_client)
         return LinearTicketHttpGateway(self._linear_api_key())
 
+    def _get_searcher(self) -> TicketSearcherProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "search_issues"
+        ):
+            return cast(TicketSearcherProtocol, self._injectable_client)
+        return LinearTicketHttpGateway(self._linear_api_key())
+
     def _get_state_resolver(self) -> TicketStateResolverProtocol:
         if self._injectable_state_resolver is not None:
             return self._injectable_state_resolver
@@ -871,6 +967,8 @@ class HandlerCreateTicket:
             return self._comment(request)
         if request.operation is EnumTicketOperation.LIST_OPEN:
             return self._list_open(request)
+        if request.operation is EnumTicketOperation.SEARCH:
+            return self._search(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
         if request.operation is EnumTicketOperation.APPEND_CRITERIA:
@@ -1126,6 +1224,23 @@ class HandlerCreateTicket:
             operation=EnumTicketOperation.LIST_OPEN,
             team=request.team,
             candidate_ids=sorted(ids),
+        )
+
+    def _search(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        """Tickets whose text matches the query, in the request's team, with the filters applied."""
+        matches = self._get_searcher().search_issues(
+            request.query,
+            team=request.team,
+            state=request.state,
+            parent=request.parent or "",
+            assignee=request.assignee,
+            limit=request.limit,
+        )
+        return ModelCreateTicketResult(
+            status="searched",
+            operation=EnumTicketOperation.SEARCH,
+            team=request.team,
+            matches=matches,
         )
 
     def _comment(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:

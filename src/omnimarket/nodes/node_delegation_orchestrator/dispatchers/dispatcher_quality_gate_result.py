@@ -51,6 +51,10 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_termi
     ModelDelegationTerminalFailedRoutedV2,
     ModelDelegationTerminalFailedUnroutedV2,
 )
+from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+    publish_run_steps,
+    run_steps_for_terminal,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
     ModelQualityGateResult,
 )
@@ -114,8 +118,6 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
         is wired, all routable events are published here and output_events is
         returned empty to prevent double-publish.
         """
-        if self._event_bus is None:
-            return events
 
         # OMN-17228: same envelope-construction site, same omission, same carry
         # as DispatcherDelegationWorkflow. The terminals published here do name
@@ -125,6 +127,15 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
         # happens to read from, which is how this seam drifted in the first
         # place.
         tenant_id = self._handler.recorded_tenant_id(correlation_id)
+        # OMN-27474 AC28: a terminal in this batch also carries its run's steps.
+        steps = run_steps_for_terminal(
+            events,
+            handler=self._handler,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
+        if self._event_bus is None:
+            return [*events, *steps]
 
         unpublished: list[BaseModel] = []
         for idx, event in enumerate(events):
@@ -151,6 +162,12 @@ class DispatcherQualityGateResult(MixinAsyncCircuitBreaker):
                 topic,
                 str(correlation_id),
             )
+        await publish_run_steps(
+            self._event_bus,
+            steps,
+            correlation_id=correlation_id,
+            tenant_id=tenant_id,
+        )
         return unpublished
 
     @property
