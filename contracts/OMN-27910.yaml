@@ -61,6 +61,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_delegation_tenant_fold_effect -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn27910-fold-contract-lint
+  description: The fold contract carries no onex. text that is not a topic, so the architectural lint accepts it; the test failed red on the group id before the rename.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_delegation_tenant_fold_effect -q --no-cov -p no:randomly -k architectural_lint
+    cwd: .
 - id: dod-omn27910-integration-proof
   description: The pushed head, run on a lab host, passes the sender, door and fold tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
   source: manual
