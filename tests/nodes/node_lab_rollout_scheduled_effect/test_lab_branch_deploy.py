@@ -97,7 +97,7 @@ class FakeLab:
             "team/omninode-runtime": [OLDER, NEWEST],
             "team/onex-api": [OLDER, NEWEST],
             "team/infra-migrate": [OLDER, NEWEST],
-            "team/cloud-migrate": [OLDER],
+            "team/cloud-migrate": [OLDER, NEWEST],
         }
     )
     running: dict[str, str] = field(
@@ -246,7 +246,7 @@ def test_deploy_builds_on_the_newest_merge_build_pushes_pins_and_applies(
             "--runtime-image": tag,
             "--api-image": NEWEST,
             "--infra-migrate-image": NEWEST,
-            "--cloud-migrate-image": OLDER,
+            "--cloud-migrate-image": NEWEST,
         }
     ]
     assert not any(a in c for c in lab.calls for a in ("set", "patch"))
