@@ -45,9 +45,9 @@ __all__: list[str] = [
     "call_attribution",
     "endpoint_class",
     "graphql_label",
+    "open_recorded",
     "record_github_call",
     "recorded",
-    "urlopen_recorded",
 ]
 
 _NODE_MODULE = re.compile(r"^omnimarket\.nodes\.(node_[a-z0-9_]+)(?:\.|$)")
@@ -214,7 +214,7 @@ def record_github_call(
         return
 
 
-def urlopen_recorded(
+def open_recorded(
     req: urllib.request.Request,
     *,
     opener: Callable[..., Any],
@@ -272,7 +272,7 @@ def recorded(opener: Callable[..., Any], transport: Transport) -> Callable[..., 
             except (ValueError, AttributeError):
                 query = None
             label = graphql_label(query) if isinstance(query, str) else "query"
-        return urlopen_recorded(
+        return open_recorded(
             req,
             opener=opener,
             timeout=timeout,
