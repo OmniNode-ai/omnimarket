@@ -2322,7 +2322,23 @@ class TestSweepIsWiredIntoProductionPoller:
                 return observation
 
         monkeypatch.setattr(gate, "datetime", FixedClock)
-        rows = [*_healthy_check_runs(), _check_run("auto-tag", conclusion="skipped")]
+        # OMN-27971: the shipped registry is empty, so this test carries its own dated
+        # entry to prove that main() hands the gate a clock.
+        entry = {
+            "reason": "A dated exception that only this test reads.",
+            "ticket": "OMN-27971",
+            "added": "2026-10-17",
+            "expires": "2026-12-20",
+        }
+        monkeypatch.setattr(
+            gate,
+            "REGISTRY_FILE",
+            write_resolved(
+                tmp_path / "dated_registry.json",
+                shipped_request(sweep_exclusions={"Dated Gate": entry}),
+            ),
+        )
+        rows = [*_healthy_check_runs(), _check_run("Dated Gate", conclusion="skipped")]
         assert gate.evaluate_external_sweep(rows)[0] == EXIT_FAILURE
         assert self._main(tmp_path, rows, []) == EXIT_SUCCESS
         row = {
