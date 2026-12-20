@@ -42,6 +42,7 @@ class EnumProveRunningLineCase(StrEnum):
     ALREADY_STARTED = "already-started"
     UNRESOLVED = "merge-sha-unread"
     CHILD_FAILED = "child-failed"
+    PASS_BUDGET_SPENT = "pass-budget-spent"
 
 
 class ModelProveRunningChange(_Frozen):
@@ -247,6 +248,12 @@ class ModelProveRunningBatchPlan(_Frozen):
     steps: ModelProveRunningBatchSteps
     step_timeout_seconds: int = Field(gt=0)
     step_max_attempts: int = Field(gt=0, le=20)
+    # The pass ends itself 1/pass_reserve_divisor of its execution timeout early and closes with its row step, which is
+    # bounded by these (the contract declares them; a schedule created before they existed reads the defaults).
+    pass_reserve_divisor: int = Field(default=10, ge=2)
+    write_timeout_seconds: int = Field(default=120, gt=0)
+    write_timeout_floor_seconds: int = Field(default=30, gt=0)
+    write_max_attempts: int = Field(default=2, gt=0, le=20)
 
     @model_validator(mode="before")
     @classmethod

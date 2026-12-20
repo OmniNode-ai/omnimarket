@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 """The result row of a NOT RUNNING line that the batch answers itself. Pure: no clock, no I/O.
 
-A line normally ends in the one row its own workflow writes (``HandlerProveRunningRows``). Three cases have no such
+A line normally ends in the one row its own workflow writes (``HandlerProveRunningRows``). Four cases have no such
 workflow in this batch, and each still yields exactly one row, never a silent skip:
 
 * the change's workflow was started by an earlier batch (its id ``<repo>#<n>@<sha>`` is taken): the row says so and
   carries the earlier proof, owner or next step;
 * the merge sha of the line was unread, so no workflow could start: the row is blocked (its owner) or a next step;
-* the change's workflow ended in failure: the row is a next step naming it.
+* the change's workflow ended in failure: the row is a next step naming it;
+* the pass spent its budget before the change's workflow ended (or before the lines were read): the row is a next step
+  naming the step it was in.
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ def _default_next_step(request: ModelProveRunningLinePayload) -> str:
         return f"read the merge commit of {request.key} and start its proof at the next hourly run"
     if request.case is EnumProveRunningLineCase.CHILD_FAILED:
         return f"read why the workflow {request.workflow_id} failed and start its proof again"
+    if request.case is EnumProveRunningLineCase.PASS_BUDGET_SPENT:
+        return f"read why the hourly pass spent its budget and start {request.key} again at the next hourly run"
     return f"roll {request.target} to the merge of {request.key} and read it again at the next hourly run"
 
 

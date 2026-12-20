@@ -138,6 +138,19 @@ prove_running:
       write_line_result: ["{python}", "-m", "omnimarket.nodes.node_prove_running_workflow", "write-line-row"]
     step_timeout_seconds: 1800
     step_max_attempts: 3
+    # The read-not-running step stops asking for merge shas after this long: a line it did not reach is answered with its
+    # own row ("merge sha unread: read budget spent") and the shas it did read stay in the cache for the next pass. It is
+    # under step_timeout_seconds, so the step ends by itself; the 03:00Z pass of 2026-12-20 read for 54 minutes and the
+    # execution timeout ended it with no row. The whole pass is bounded too: the workflow ends itself a tenth of its
+    # execution timeout before that timeout and writes one row for every line it did not finish.
+    read_budget_seconds: 1200
+    # The pass ends itself 1/pass_reserve_divisor of its execution timeout early (324 s of 3240 s) and closes with the
+    # row step: one attempt takes at most write_timeout_seconds and at least write_timeout_floor_seconds, up to
+    # write_max_attempts attempts.
+    pass_reserve_divisor: 10
+    write_timeout_seconds: 120
+    write_timeout_floor_seconds: 30
+    write_max_attempts: 2
     # The rows of every line the pass answers itself go to the bus in one append. The bus request holds at most 65536
     # characters of rows (ModelWorkLedgerAppendRequest.rows), the stamp it adds to each row counted; a pass with more rows
     # than that goes in one append per run of rows that fits, in order.

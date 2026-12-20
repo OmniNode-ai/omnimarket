@@ -165,6 +165,10 @@ def build_batch_plan(cfg: dict[str, Any]) -> ModelProveRunningBatchPlan:
         steps=ModelProveRunningBatchSteps(**steps),
         step_timeout_seconds=int(batch["step_timeout_seconds"]),
         step_max_attempts=int(batch["step_max_attempts"]),
+        pass_reserve_divisor=int(batch["pass_reserve_divisor"]),
+        write_timeout_seconds=int(batch["write_timeout_seconds"]),
+        write_timeout_floor_seconds=int(batch["write_timeout_floor_seconds"]),
+        write_max_attempts=int(batch["write_max_attempts"]),
     )
 
 
@@ -476,7 +480,13 @@ def cmd_read_not_running(cfg: dict[str, Any]) -> int:
     if cache is not None:
         resolver = CachedMergeShaResolver(resolver, cache)
     selected = HandlerProveRunningStarter(
-        resolver, workers=int(cfg["batch"]["resolve_workers"])
+        resolver,
+        workers=int(cfg["batch"]["resolve_workers"]),
+        budget_seconds=float(
+            _declared_positive_int(
+                cfg["batch"], "read_budget_seconds", "batch.read_budget_seconds"
+            )
+        ),
     ).handle(ModelProveRunningStartRequest(batch=batch))
     sys.stdout.write(selected.model_dump_json() + "\n")
     return 0
