@@ -166,3 +166,16 @@ def test_the_arguments_the_registry_tick_template_passes_are_accepted_by_the_mod
     )
     assert parsed.registry_root == "/registry"
     assert parsed.state_dir == "/evidence"
+
+
+def test_the_collaborator_instruction_send_unit_is_a_declared_600_second_launchd_tick() -> (
+    None
+):
+    """OMN-27637: the timer is declared in the host installer contract; at the merge base no such unit exists."""
+    unit = load_units()["collaborator-instruction-send"]
+    assert unit["platform"] == "launchd"
+    assert unit["schedule"]["start_interval"] == 600
+    assert unit["run_timeout_s"] < 600
+    assert unit["module"].endswith("runtime_collaborator_instruction_send_tick")
+    assert unit["evidence_file"].endswith("collaborator-instruction-send/last-run.json")
+    assert unit["required_environment_inputs"] == ["ONEX_LEDGER_HOST_NAME"]
