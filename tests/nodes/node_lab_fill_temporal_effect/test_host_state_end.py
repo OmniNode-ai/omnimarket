@@ -38,27 +38,39 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
 )
 
 
+BRIEF = "fix a\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1"
+
+
+class _Recording(HandlerFloorFillWorkQueue):
+    """The work queue, noting the reason of every reopen."""
+
+    reasons: list[str]
+
+    def reopen(self, item: str, reason: str, *, spend: bool = True) -> bool:
+        self.reasons.append(reason)
+        return super().reopen(item, reason, spend=spend)
+
+
 class _Queue:
     def __init__(self, lane: str = "q-a") -> None:
         self.lane = lane
         self.now = T0
-        self.queue = HandlerFloorFillWorkQueue(
+        self.queue = _Recording(
             store=InMemoryFloorStateStore(),
             now=lambda: self.now,
             lease_ttl_seconds=600,
         )
+        self.queue.reasons = []
         self.queue.enqueue_documents(
-            lane_queue.read_lines(f"{lane}\tOMN-1\tomnimarket\tlab\t-\tfix a\tsonnet\n")
+            lane_queue.read_lines(
+                f"{lane}\tOMN-1\tomnimarket\tlab\t-\t{BRIEF}\tsonnet\n"
+            )
         )
         self.told: list[str] = []
-        self.reopened: list[str] = []
-        real = self.queue.reopen
 
-        def reopen(item: str, reason: str, *, spend: bool = True) -> bool:
-            self.reopened.append(reason)
-            return real(item, reason, spend=spend)
-
-        self.queue.reopen = reopen  # type: ignore[method-assign]
+    @property
+    def reopened(self) -> list[str]:
+        return self.queue.reasons
 
     def tick(self, host_state: dict[str, tuple[datetime, str]]) -> None:
         plan = lane_queue.plan_tick(
