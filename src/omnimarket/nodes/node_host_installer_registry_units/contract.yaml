@@ -3285,6 +3285,53 @@ units:
     directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
+  # The lane run folders of a pool host's second data volume (86 percent used on 2026-12-20): the one age class
+  # lab-run-runs-nvme2 of the host retention overlay, with its own hourly unit because the shared six-hour pass gave every
+  # lane_results class 500 s in all and removed none of the thousands of run folders ("time budget spent"). The class is
+  # declared here with its day count (keep_days, the overlay's own value) and its bound (bound_seconds, the most one pass
+  # may spend); a class with no bound is refused by the contract test and by the tick module.
+  host-retention-nvme2-lane-runs-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-host-retention-nvme2-lane-runs
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 3300
+      run_at_load: false
+      description: every hour
+    retention_class:
+      age_class: lab-run-runs-nvme2
+      keep_days: 3
+      bound_seconds: 3000
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_nvme2_tick
+    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_nvme2_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_prepend_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+      ONEX_RETENTION_ARCHIVE_ROOT: retention_archive_root
+    required_environment_inputs: [ONEX_HOST_NAME]
+    directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
+    evidence_file: .local/state/omni/host-retention-nvme2-lane-runs/last-run.json
+    state_directory: .onex_state/host-retention-nvme2-lane-runs
   # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
   # row, so the default is once a day (86400 s), which is less often than the six hours of the Linux unit. The pass runs
   # `uv cache size`, which walks every file of a cache that held 245 GB on h101, so the run limit is the Linux unit's 3600 s;
@@ -4393,6 +4440,9 @@ units:
           env: ONEX_ALARM_REMOTE_LANE_RUNNER
           default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
+        # The psql invocation on the runtime host that opens the hook-events database. It is host data (the overlay or the
+        # settings store sets it for the installing shell), never a contract literal: where the database runs is the host's.
+        hook_events_psql: {field: hook_events_psql, env: ONEX_ALARM_HOOK_EVENTS_PSQL}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
       # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
       # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
@@ -4425,7 +4475,7 @@ units:
           - ConnectTimeout=10
           - "{runtime_ssh_host}"
           - >-
-            docker exec omnibase-infra-postgres psql -U postgres -d omnidash_analytics -Atc
+            {hook_events_psql} -Atc
             "SELECT host || chr(124) || max(emitted_at) FROM omninode_internal.claude_hook_events
             WHERE emitted_at > now() - make_interval(days => 1) GROUP BY host"
         host_table: "{host_table_path}"

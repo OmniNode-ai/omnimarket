@@ -79,6 +79,19 @@ def _parser() -> argparse.ArgumentParser:
         choices=_CLASS_CHOICES,
         help="restrict which classes run",
     )
+    parser.add_argument(
+        "--age-class",
+        dest="age_classes",
+        action="append",
+        default=None,
+        help="restrict the age classes that run to those of this name",
+    )
+    parser.add_argument(
+        "--budget-seconds",
+        type=float,
+        default=None,
+        help="the most one named class may spend (default: the class's own budget, or none when --class names it)",
+    )
     return parser
 
 
@@ -111,6 +124,7 @@ def run_once(
     dry_run: bool,
     classes: tuple[str, ...],
     lane_run_roots_only: bool = False,
+    age_class_names: tuple[str, ...] = (),
     handler: HandlerHostRetention | None = None,
     budgets: Mapping[str, float] | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -134,6 +148,7 @@ def run_once(
                 dry_run=dry_run,
                 classes=(class_name,),
                 lane_run_roots_only=lane_run_roots_only,
+                age_class_names=age_class_names,
                 class_budget_seconds=budgets.get(class_name, 0.0),
             )
         )
@@ -213,8 +228,15 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
             dry_run=args.dry_run,
             classes=classes,
             lane_run_roots_only=lane_run_roots_only,
+            age_class_names=tuple(args.age_classes or ()),
             handler=handler,
-            budgets=_CLASS_BUDGET_SECONDS if not args.classes else None,
+            budgets=(
+                dict.fromkeys(classes, args.budget_seconds)
+                if args.budget_seconds is not None
+                else _CLASS_BUDGET_SECONDS
+                if not args.classes
+                else None
+            ),
         )
     except (
         NodeOverlayError,
