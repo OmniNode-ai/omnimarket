@@ -38,8 +38,12 @@ def append_row_via_bus(
     command_env: str,
     environ: Mapping[str, str] | None = None,
     timeout_s: int = DEFAULT_TIMEOUT_S,
+    refuse_default: bool = False,
 ) -> tuple[bool, str]:
-    """Send ``row`` to the ledger host as ``lane``; ``command_env`` may name a different command."""
+    """Send ``row`` to the ledger host as ``lane``; ``command_env`` may name a different command.
+
+    ``refuse_default`` refuses, naming the host variable, when neither command is set, instead of falling back to a bare ``onex``.
+    """
     values = os.environ if environ is None else environ
     # The host's bus append command already ends in ``append``: named by the caller it is still that command, once.
     if command_env in values and command_env != HOST_BUS_APPEND_COMMAND_ENV:
@@ -52,6 +56,12 @@ def append_row_via_bus(
         row = "\n".join(
             line if "| req=" in line else f"{line} | req={request_id}"
             for line in row.split("\n")
+        )
+    elif refuse_default:
+        # A caller whose host has no bare ``onex`` on its path wants the missing variable named, not a failed spawn.
+        return (
+            False,
+            f"{HOST_BUS_APPEND_COMMAND_ENV} is not set; start the verb with --unit <unit>",
         )
     else:
         command = [*shlex.split(DEFAULT_COMMAND), "append"]

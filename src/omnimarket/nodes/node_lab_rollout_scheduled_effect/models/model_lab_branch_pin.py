@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -68,6 +69,9 @@ class ModelLabBranchDeployResult(BaseModel):
     workloads: tuple[ModelLabBranchWorkload, ...] = ()
     ready_status: int | None = None
     detail: str = ""
+    # "written" when the STATUS row landed, "not-written" when it did not (the cause is in status_row_error).
+    status_row: Literal["written", "not-written"] = "not-written"
+    status_row_error: str = ""
 
 
 __all__: list[str] = [

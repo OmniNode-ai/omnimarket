@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import shutil
 import sys
 import tempfile
@@ -151,7 +152,9 @@ class BranchDeploy:
         scratch_root: Path | None = None,
         docker: Callable[[ModelDockerEngineRequest], ModelDockerEngineResult]
         | None = None,
+        unit: str | None = None,
     ) -> None:
+        self._unit = unit
         self._docker_call = docker or HandlerDockerEngine().handle
         self._ctx = ctx
         self._runner = runner
@@ -322,6 +325,16 @@ class BranchDeploy:
             problems.append(f"{self._settings['ready_path']} answered {status}")
         return workloads, status, problems
 
+    def _unit_environment(self) -> dict[str, str]:
+        """The environment the unit declares, so a hand run and the unit's tick write the same row."""
+        if self._unit is None:
+            return {}
+        declared = self._ctx.run(
+            ("systemctl", "--user", "show", "-p", "Environment", "--value", self._unit)
+        )
+        pairs = (token.partition("=") for token in shlex.split(declared))
+        return {name: value for name, sep, value in pairs if sep and name}
+
     def _row(
         self,
         namespace: str,
@@ -329,7 +342,8 @@ class BranchDeploy:
         to_tag: str,
         verdict: EnumRolloutVerdict,
         detail: str,
-    ) -> None:
+    ) -> dict[str, str]:
+        """Write the STATUS row; the result says whether it landed and, when not, ``<type>: <first line>``."""
         try:
             self._status.write(
                 ModelRolloutStatusRow(
@@ -339,10 +353,15 @@ class BranchDeploy:
                     verdict=verdict,
                     at=self._clock(),
                     detail=detail,
-                )
+                ),
+                env=self._unit_environment(),
             )
         except Exception as exc:
-            sys.stderr.write(f"the STATUS row was not written: {type(exc).__name__}\n")
+            lines = str(exc).strip().splitlines()
+            why = f"{type(exc).__name__}: {lines[0] if lines else ''}"
+            sys.stderr.write(f"the STATUS row was not written: {why}\n")
+            return {"status_row": "not-written", "status_row_error": why}
+        return {"status_row": "written", "status_row_error": ""}
 
     # -- the two verbs -----------------------------------------------------------------------------------------------
 
@@ -429,7 +448,7 @@ class BranchDeploy:
             detail = f"branch {sha[:12]} on {tag} until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}; {merge.facts()}"
             if outside:
                 detail += f"; outside the overlay, still on their own tag: {','.join(outside)}"
-            self._row(namespace, base_tag, tag, EnumRolloutVerdict.ROLLED, detail)
+            row = self._row(namespace, base_tag, tag, EnumRolloutVerdict.ROLLED, detail)
             return ModelLabBranchDeployResult(
                 verdict=EnumBranchDeployVerdict.DEPLOYED,
                 namespace=namespace,
@@ -441,6 +460,7 @@ class BranchDeploy:
                 workloads=workloads,
                 ready_status=status,
                 detail=detail,
+                **row,
             )
         detail = "; ".join(problems) + f"; {merge.facts()}"
         try:
@@ -453,7 +473,7 @@ class BranchDeploy:
             verdict = EnumBranchDeployVerdict.FAILED
             detail += f"; the rollback failed: {type(exc).__name__}"
             row_verdict = EnumRolloutVerdict.FAILED
-        self._row(namespace, base_tag, tag, row_verdict, detail)
+        row = self._row(namespace, base_tag, tag, row_verdict, detail)
         return ModelLabBranchDeployResult(
             verdict=verdict,
             namespace=namespace,
@@ -464,6 +484,7 @@ class BranchDeploy:
             workloads=workloads,
             ready_status=status,
             detail=detail,
+            **row,
         )
 
     def release(self) -> ModelLabBranchDeployResult:
@@ -500,7 +521,7 @@ class BranchDeploy:
         detail = (
             "; ".join(problems) or f"released {from_tag}; {namespace} on {base_tag}"
         )
-        self._row(
+        row = self._row(
             namespace,
             from_tag,
             base_tag,
@@ -515,6 +536,7 @@ class BranchDeploy:
             workloads=workloads,
             ready_status=status,
             detail=detail,
+            **row,
         )
 
 
@@ -529,6 +551,7 @@ def run(
     runner: ProtocolCommandRunner | None = None,
     scratch_root: Path | None = None,
     docker: Callable[[ModelDockerEngineRequest], ModelDockerEngineResult] | None = None,
+    unit: str | None = None,
 ) -> tuple[int, ModelLabBranchDeployResult | str]:
     """One verb under the roll lock: the exit code and the result (or the refusal's reason)."""
     settings = load_lab_branch_deploy_settings()
@@ -547,6 +570,7 @@ def run(
         state_dir=state_dir,
         scratch_root=scratch_root,
         docker=docker,
+        unit=unit,
     )
     hours = hold_hours if hold_hours is not None else int(settings["hold_hours"])
     if not 1 <= hours <= int(settings["max_hold_hours"]):
@@ -584,6 +608,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--registry-root", required=True, type=Path)
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--scratch-root", type=Path)
+    parser.add_argument(
+        "--unit",
+        help="the host unit whose declared Environment the status command takes, so a hand run writes the unit's row",
+    )
     args = parser.parse_args(argv)
     code, result = run(
         args.verb,
@@ -593,6 +621,7 @@ def main(argv: list[str] | None = None) -> int:
         sha=args.sha,
         hold_hours=args.hold_hours,
         scratch_root=args.scratch_root,
+        unit=args.unit,
     )
     if isinstance(result, str):
         sys.stdout.write(json.dumps({"verdict": "refused", "detail": result}) + "\n")
