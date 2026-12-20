@@ -33,6 +33,9 @@ from omnimarket.models.model_merged_change_reading import (
     ModelMcrRunRecord,
 )
 from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
+from omnimarket.nodes.node_dev_deploy_reading_effect.overlay import (
+    load_overlay as load_dev_deploy_overlay,
+)
 from omnimarket.nodes.node_merged_change_reading_effect.handlers.handler_merged_change_reading_effect import (
     HandlerMergedChangeReadingEffect,
 )
@@ -41,6 +44,7 @@ from omnimarket.nodes.node_merged_change_reading_effect.handlers.schedule import
     load_schedule,
 )
 from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_change_reading_run import (
+    ModelMcrKubernetesRead,
     ModelMcrLogLabels,
     ModelMcrRunnerOverlay,
     ModelMcrRunRequest,
@@ -141,6 +145,7 @@ def build_sources(
             unit_hosts=runners.unit_hosts,
             environ=environ,
             manifest_url=runners.manifest_url,
+            kubernetes=_kubernetes_read(environ),
         )
     return SourceMergedChangeReading(
         runners=runners,
@@ -149,6 +154,22 @@ def build_sources(
         runtime=runtime,
         labels=labels,
         home=registry,
+    )
+
+
+def _kubernetes_read(environ: Mapping[str, str]) -> ModelMcrKubernetesRead | None:
+    """The dev deployment read, from the dev deploy overlay's settings (the ready-edge sampler's); none when the overlay names no reader."""
+    try:
+        agent = load_dev_deploy_overlay(environ).deploy_agent
+    except NodeOverlayError:
+        return None
+    if not (agent.kubectl_command and agent.namespace and agent.deployment):
+        return None
+    return ModelMcrKubernetesRead(
+        kubectl_command=agent.kubectl_command,
+        namespace=agent.namespace,
+        deployment=agent.deployment,
+        timeout_seconds=agent.timeout_seconds,
     )
 
 

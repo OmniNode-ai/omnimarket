@@ -45,6 +45,10 @@ class EnumWorkLedgerQueryKind(StrEnum):
     RULINGS = "rulings"
     OPEN_RULINGS = "open-rulings"
     LATEST_STATE = "latest-state"
+    # Two window reads answered on the point lane from the store's narrowed rows (OMN-27896): catchup's
+    # digest lines of a window, and pause_check's pause rows plus the rows naming one repository.
+    WINDOW_DIGEST = "window-digest"
+    REPO_ROWS = "repo-rows"
 
 
 #: The queries answered from ``work_ledger_state`` (OMN-21948): a page of the
@@ -57,6 +61,12 @@ POINT_QUERY_KINDS = frozenset(
         EnumWorkLedgerQueryKind.OPEN_RULINGS,
     }
 )
+#: The window reads the point lane answers from the store's narrowed rows (OMN-27896): a window of at most
+#: WINDOW_POINT_MAX_HOURS. A window-digest is one answer; a repo-rows read is paged by the rows keyset cursor.
+WINDOW_POINT_KINDS = frozenset(
+    {EnumWorkLedgerQueryKind.WINDOW_DIGEST, EnumWorkLedgerQueryKind.REPO_ROWS}
+)
+WINDOW_POINT_MAX_HOURS = 72
 #: A point query page holds this many entities unless the request names a size.
 DEFAULT_POINT_PAGE_SIZE = 500
 MAX_POINT_PAGE_SIZE = 5000
@@ -146,7 +156,8 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # of requests whose callers timed out cannot become a backlog that every new read waits behind.
     # Absent means no deadline, and the request is worked whatever its age.
     deadline: AwareDatetime | None = None
-    # A paged rows answer carries lines and no typed rows; the reader prints lines only.
+    # A paged rows answer carries lines and no typed rows; a point answer carries lines and no typed
+    # entities (OMN-27756). The reader prints lines only.
     lines_only: bool = False
     # latest-state (OMN-23606): which kind of subject to read (a lane or a ticket), the tickets to read
     # (``tickets``; a lane filter is ``lanes``), and the row types (``kinds``) and the newest-at start
@@ -174,10 +185,29 @@ class ModelWorkLedgerQueryRequest(BaseModel):
                 raise ValueError(
                     "open-rulings names exactly one of a ticket, a lane or a row_ref"
                 )
+        if self.query in WINDOW_POINT_KINDS:
+            if self.since is None:
+                raise ValueError(f"a {self.query.value} read names its since")
+            if self.history is not None or (
+                self.cursor is not None
+                and self.query is not EnumWorkLedgerQueryKind.REPO_ROWS
+            ):
+                raise ValueError(f"a {self.query.value} read is one answer of a window")
+        if self.query is EnumWorkLedgerQueryKind.REPO_ROWS and not self.repo:
+            raise ValueError("a repo-rows read names its repo")
         if self.query is EnumWorkLedgerQueryKind.INBOX and not (
             self.lane or self.lanes
         ):
             raise ValueError("inbox requires a lane or lanes")
+        if (
+            self.query
+            in (EnumWorkLedgerQueryKind.HOLDS, EnumWorkLedgerQueryKind.OPEN_CLAIMS)
+            and self.since is not None
+        ):
+            raise ValueError(
+                "since narrows a rows, inbox, latest-state or open-rulings lane read; "
+                "an open-claims read names claims_since"
+            )
         if self.query is not EnumWorkLedgerQueryKind.LATEST_STATE and (
             self.subject_kind is not None or self.tickets
         ):
@@ -190,11 +220,18 @@ class ModelWorkLedgerQueryRequest(BaseModel):
         paged_rows = (
             self.query is EnumWorkLedgerQueryKind.ROWS and self.page_size is not None
         )
-        if self.lines_only and not paged_rows:
-            raise ValueError("lines_only applies to a paged rows query only")
+        if self.lines_only and not (
+            paged_rows
+            or self.query in POINT_QUERY_KINDS
+            or self.query in WINDOW_POINT_KINDS
+        ):
+            raise ValueError(
+                "lines_only applies to a paged rows query or a point query only"
+            )
         if (
             self.page_size is not None
             and self.query not in POINT_QUERY_KINDS
+            and self.query not in WINDOW_POINT_KINDS
             and self.query
             not in {EnumWorkLedgerQueryKind.ROWS, EnumWorkLedgerQueryKind.LATEST_STATE}
         ):
@@ -218,6 +255,7 @@ class ModelWorkLedgerQueryRequest(BaseModel):
             self.cursor is not None
             and self.query not in POINT_QUERY_KINDS
             and self.query is not EnumWorkLedgerQueryKind.LATEST_STATE
+            and self.query is not EnumWorkLedgerQueryKind.REPO_ROWS
             and not paged_rows
         ):
             raise ValueError("cursor requires a history range or a paged query")

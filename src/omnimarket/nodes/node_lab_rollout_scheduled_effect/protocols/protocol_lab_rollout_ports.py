@@ -15,6 +15,7 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelLabBranchPin,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -50,9 +51,17 @@ class ProtocolRollHold(Protocol):
     def write(self, roll: ModelRoll | None) -> None: ...
 
 
+class ProtocolBranchPin(Protocol):
+    """The branch a branch deploy pinned the namespace to, kept between runs; no pin is ``None``."""
+
+    def read(self) -> ModelLabBranchPin | None: ...
+
+    def write(self, pin: ModelLabBranchPin | None) -> None: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
-    """The five ports one run uses, and the hold a host that starts a fresh process per run keeps between them."""
+    """The five ports one run uses, and the hold and branch pin a host that starts a fresh process per run keeps between them."""
 
     registry: ProtocolRegistryTagReader
     workloads: ProtocolWorkloadReader
@@ -60,10 +69,12 @@ class LabRolloutPorts:
     check: ProtocolRolloutCheck
     status: ProtocolStatusWriter
     hold: ProtocolRollHold | None = None
+    pin: ProtocolBranchPin | None = None
 
 
 __all__: list[str] = [
     "LabRolloutPorts",
+    "ProtocolBranchPin",
     "ProtocolRegistryTagReader",
     "ProtocolRollHold",
     "ProtocolRolloutApplier",

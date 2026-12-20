@@ -564,3 +564,197 @@ def test_error_a_malformed_event_bus_block_declares_nothing_and_keeps_the_manife
         ("node_c", CENSUS_TOPIC)
     }
     assert facts.unread == ()
+
+
+# --- the runtime log from the dev Kubernetes deployment (kubectl get pods and kubectl logs, scrubbed) ---------
+
+
+def _pod(name: str, owner: str, started: str) -> dict[str, Any]:
+    return {
+        "metadata": {
+            "name": name,
+            "ownerReferences": [{"kind": "ReplicaSet", "name": owner}],
+        },
+        "spec": {
+            "containers": [
+                {"image": "registry.example/runtime:20261218T202539Z-2524bbed"}
+            ]
+        },
+        "status": {
+            "startTime": started,
+            "conditions": [{"type": "Ready", "status": "True"}],
+        },
+    }
+
+
+# `kubectl get pods -o json`, cut to the fields the reader uses: two generations of the runtime and a
+# sibling deployment whose name starts with the runtime's.
+PODS_JSON = json.dumps(
+    {
+        "items": [
+            _pod(
+                "omninode-runtime-6d9c7b5f4-old01",
+                "omninode-runtime-6d9c7b5f4",
+                "2026-11-14T07:30:00Z",
+            ),
+            _pod(
+                "omninode-runtime-7f8d9c6b5-new02",
+                "omninode-runtime-7f8d9c6b5",
+                "2026-11-14T08:56:40Z",
+            ),
+            _pod(
+                "omninode-runtime-effects-5c4b3a2d1-eff03",
+                "omninode-runtime-effects-5c4b3a2d1",
+                "2026-11-14T10:00:00Z",
+            ),
+        ]
+    }
+).encode()
+
+
+class _Kubectl:
+    """Records each argv and answers by its verb; ``fail_verb`` answers that verb with a refusal."""
+
+    def __init__(
+        self,
+        logs: bytes,
+        pods: bytes = PODS_JSON,
+        fail_verb: str = "",
+        timeout_verb: str = "",
+    ) -> None:
+        self.answers = {"get": pods, "logs": logs}
+        self.fail_verb = fail_verb
+        self.timeout_verb = timeout_verb
+        self.argvs: list[list[str]] = []
+
+    def __call__(
+        self, argv: Sequence[str], stdin: bytes | None, timeout: int
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.argvs.append(list(argv))
+        verb = argv[argv.index("-n") + 2]
+        if verb == self.timeout_verb:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        if verb == self.fail_verb:
+            return subprocess.CompletedProcess(argv, 1, b"", b"forbidden")
+        return subprocess.CompletedProcess(argv, 0, self.answers[verb], b"")
+
+
+def _kube_source(run: _Kubectl) -> SourceRuntimeFacts:
+    from omnimarket.nodes.node_merged_change_reading_effect.models.model_merged_change_reading_run import (
+        ModelMcrKubernetesRead,
+    )
+
+    return SourceRuntimeFacts(
+        overlay=OVERLAY,
+        labels=labels(),
+        unit_hosts=(),
+        environ={},
+        kubernetes=ModelMcrKubernetesRead(
+            kubectl_command=("readonly-kubectl",),
+            namespace="test-ns",
+            deployment="omninode-runtime",
+            timeout_seconds=30,
+        ),
+        run=run,
+    )
+
+
+def test_kubernetes_log_source() -> None:
+    run = _Kubectl(LOG_TEXT.encode())
+    facts, started = _kube_source(run).read([])
+    assert started == datetime(2026, 11, 14, 8, 56, 40, tzinfo=UTC)
+    assert facts.unread == ()
+    assert {n.node for n in facts.loaded_nodes} == {
+        "node_landing_canary_scheduled_effect",
+        "node_start_path_census_compute",
+    }
+    assert any(
+        s.node == "node_landing_canary_scheduled_effect" for s in facts.subscriptions
+    )
+    assert {p.topic for p in facts.published} == {
+        "onex.evt.omnimarket.schedule-run.v1",
+        "onex.evt.omnimarket.lab-alarm-checked.v1",
+    }
+    # the newest pod's own log is read, never the older generation's or the sibling deployment's
+    assert run.argvs[-1][-1] == "omninode-runtime-7f8d9c6b5-new02"
+    flat = {word for argv in run.argvs for word in argv}
+    assert not flat & {"ssh", "docker"}
+
+
+def test_log_window_in_reading() -> None:
+    facts, _ = _kube_source(_Kubectl(LOG_TEXT.encode())).read([])
+    assert facts.log_first_at == datetime(2026, 11, 14, 8, 57, 9, tzinfo=UTC)
+    assert facts.log_last_at == datetime(2026, 11, 14, 9, 11, 55, tzinfo=UTC)
+    # a log with a window and no run line is a NOT RUNNING reading whose text names the window
+    quiet = "\n".join(
+        [
+            "2026-11-14 09:00:00 [INFO] omnibase_infra.services.service_runtime_health_monitor: Runtime health check: status=HEALTHY contracts=1 errors=0 consumer_groups=1 empty=0",
+            "2026-11-14 09:20:00 [INFO] omnibase_infra.services.service_runtime_health_monitor: Runtime health check: status=HEALTHY contracts=1 errors=0 consumer_groups=1 empty=0",
+        ]
+    )
+    facts, _ = _kube_source(_Kubectl(quiet.encode())).read([])
+    assert (facts.log_first_at, facts.log_last_at) == (
+        datetime(2026, 11, 14, 9, 0, 0, tzinfo=UTC),
+        datetime(2026, 11, 14, 9, 20, 0, tzinfo=UTC),
+    )
+    from omnimarket.models.model_merged_change_reading import (
+        ModelMcrRequest,
+        ModelMcrRuntimeFacts,
+    )
+    from omnimarket.nodes.node_merged_change_reading_compute.handlers.handler_merged_change_reading import (
+        HandlerMergedChangeReading,
+    )
+
+    runner = ModelMcrRunner(
+        repo="omnimarket", number=1, kind="route", nodes=("node_x",)
+    )
+    request = ModelMcrRequest(
+        now=datetime(2026, 11, 14, 9, 30, tzinfo=UTC),
+        config=config(),
+        changes=(ModelMcrChange(repo="omnimarket", number=1, merge_sha="a" * 40),),
+        runners=(runner,),
+        build_facts=(
+            ModelMcrBuildFact(
+                repo="omnimarket", number=1, in_build=True, source="test"
+            ),
+        ),
+        runtime=ModelMcrRuntimeFacts(
+            log_first_at=facts.log_first_at, log_last_at=facts.log_last_at
+        ),
+    )
+    reading = HandlerMergedChangeReading().handle(request).readings[0]
+    assert reading.verdict == "NOT_RUNNING"
+    assert "2026-11-14T09:00:00" in reading.detail
+    assert "2026-11-14T09:20:00" in reading.detail
+
+
+@pytest.mark.parametrize(
+    "cause", ["forbidden", "timeout", "no_pod", "no_timestamp", "logs_forbidden"]
+)
+def test_kubernetes_unreadable_unread(cause: str) -> None:
+    run = {
+        "forbidden": _Kubectl(LOG_TEXT.encode(), fail_verb="get"),
+        "timeout": _Kubectl(LOG_TEXT.encode(), timeout_verb="logs"),
+        "no_pod": _Kubectl(LOG_TEXT.encode(), pods=b'{"items": []}'),
+        "no_timestamp": _Kubectl(b"Traceback: no stamp on this line\n"),
+        "logs_forbidden": _Kubectl(LOG_TEXT.encode(), fail_verb="logs"),
+    }[cause]
+    facts, started = _kube_source(run).read([])
+    assert {"loaded_nodes", "subscriptions", "published"} <= set(facts.unread)
+    assert facts.loaded_nodes == ()
+    assert facts.published == ()
+    assert started is None
+    assert facts.unread_cause  # the cause is named, never empty
+
+
+def test_kubernetes_reads_get_and_logs_only() -> None:
+    run = _Kubectl(LOG_TEXT.encode())
+    _kube_source(run).read([])
+    assert run.argvs
+    for argv in run.argvs:
+        assert argv[:3] == ["readonly-kubectl", "-n", "test-ns"]
+        assert argv[3] in ("get", "logs")
+        assert not {"exec", "port-forward", "proxy"} & set(argv)
+    # the check itself rejects an argv that holds exec (positive control)
+    bad = ["readonly-kubectl", "-n", "test-ns", "exec", "pod", "--", "sh"]
+    assert bad[3] not in ("get", "logs")

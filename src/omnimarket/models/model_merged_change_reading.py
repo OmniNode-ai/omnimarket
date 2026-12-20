@@ -205,6 +205,12 @@ class ModelMcrRuntimeFacts(BaseModel):
     published: tuple[ModelMcrPublished, ...] = ()
     unit_runs: tuple[ModelMcrUnitRun, ...] = ()
     unread: tuple[str, ...] = ()
+    # Why the runtime log groups are unread, when a reader could say (a refused or timed-out kubectl, no pod, a log with
+    # no timestamp); empty when nothing is unread or the reader gave no cause.
+    unread_cause: str = ""
+    # The first and last timestamp of the runtime log the read held: the window a "no run line" reading saw.
+    log_first_at: datetime | None = None
+    log_last_at: datetime | None = None
 
 
 class ModelMcrRequest(BaseModel):

@@ -1844,7 +1844,13 @@ def _canonical_result_to_task_delegated_payload(
         "tokens_output": payload.get("completion_tokens") or 0,
         "tokens_to_compliance": payload.get("tokens_to_compliance") or 0,
         "compliance_attempts": payload.get("compliance_attempts") or 1,
-        "required_bar": payload.get("required_bar"),
+        # OMN-27474 r6 AC27 (G3): the canonical ModelDelegationResult names the bar required_quality_bar; reading
+        # only required_bar dropped it on every cloud run. An explicit required_bar (a compat producer) still wins.
+        "required_bar": (
+            payload.get("required_bar")
+            if payload.get("required_bar") is not None
+            else payload.get("required_quality_bar")
+        ),
         "actual_score": (
             None
             if construction_failed

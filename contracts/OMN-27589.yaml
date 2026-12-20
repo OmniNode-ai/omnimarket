@@ -5,8 +5,8 @@ ticket_id: "OMN-27589"
 title: "The lab Kubernetes namespace rolls to the newest registry tag on its own, with a check, a rollback and a staleness alarm"
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
-  k3s agent unit and the read-only kubectl in another repository, so this change binds only AC4, the two nodes.
-delivers: ["AC4"]
+  k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: the lab rollout decision node picks the newest registry tag by build time and rolls the oldest running tag once, and the scheduled rollout effect node rolls the lab namespace to it, runs the check after the roll, rolls back on a failed check and alarms on an image older than 24 h or a tag absent from the registry -- falsifier: uv run pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q fails at the merge base, where neither node exists"
+  - id: "req-omn27589-ac5"
+    statement: "a failed or rolled-back lab roll says which step failed and why"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a failed or rolled-back lab roll writes a STATUS row that names the failing step and carries the check detail and the first line of the refused command message -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_rollout_row_names_failing_step.py -q fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -96,4 +101,50 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k 'scaled_to_zero or hold or outside_the_overlay or converged_roll or running_deployment'"
+        cwd: "."
+  - id: "dod-omn27589-rollback-target"
+    description: >-
+      A rollback goes back to the tag the apply replaced, never to the tag a workload outside the overlay kept, so the
+      runtime and onex-api come back as the pair they were and the apply script's version skew check passes. A roll
+      whose check failed is held and not applied again until a newer build lands. The status row carries the check's
+      own detail and the command a failed rollback ran. On 2026-12-19 the dev-bus delegation Deployment (not in the
+      overlay) kept the runtime's oldest tag 9f7f4a59, so the rollback of a roll to 7eb306d3 asked for runtime 9f7f4a59
+      with onex-api 1439b3c6, the apply script refused it for the skew of 0.4.356 against 0.4.357, and the next tick
+      rolled again. The first test fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly -k 'outside_the_overlay_kept or check_failed_is_not_applied or newer_build_lands or check_detail'"
+        cwd: "."
+  - id: "dod-omn27589-branch-deploy"
+    description: >-
+      One omnimarket head reaches the lab namespace before it merges through the rollout's own declared ports: the head's
+      composed runtime image is built on the newest merge build and pushed under a branch tag the decision never ranks,
+      the namespace is pinned to it, the overlay is applied through the declared apply command (no in-place verb), the
+      check and a ready read of every runtime Deployment and of /ready decide it, and any failure applies the merge build
+      again and removes the pin. The scheduled roll leaves a pinned namespace, removes a lapsed pin and rolls back, and
+      both hold one roll lock. The test file fails at the merge base, where the branch deploy, the pin and the lock do not
+      exist.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_branch_deploy.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-row-names-failing-step"
+    description: >-
+      A refused apply writes a STATUS row naming step apply with the first line of the command's message (the runner now
+      returns the command's standard error), a failed check writes the failing step (sign-in, answer) with the check's detail or
+      a statement that it gave none, and the sign-in check waits for the newest seed Job to complete before it submits the
+      smoke. Built from the two rows of 2026-12-19 that carried no cause (to-tags 20261219T121025Z-f98a6b54 and
+      20261219T123004Z-8abed81e). The test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_rollout_row_names_failing_step.py -q --no-cov -p no:randomly"
         cwd: "."

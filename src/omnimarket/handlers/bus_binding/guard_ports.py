@@ -55,22 +55,28 @@ class _LocalGuardPorts:
         self._state_dir = state_dir
         self._ledger_reader = ledger_reader
         self._worktree_root = worktree_root
-        self._lines: tuple[str, ...] | None = None
+        self._lines: dict[str, tuple[str, ...]] = {}
         self._bodies: dict[str, dict[str, object]] = {}
 
-    def _all_lines(self) -> tuple[str, ...]:
-        """The window's rows, read once; raises LedgerReadError, and an unread ledger is never cached as empty."""
-        if self._lines is None:
-            self._lines = self._ledger_reader.rows(
-                reader=LANE_ROWS_READER, window_hours=LANE_ROWS_WINDOW_HOURS
+    def _lane_lines(self, lane: str) -> tuple[str, ...]:
+        """The window's rows of one lane, narrowed by the query node and read once per lane (OMN-27896).
+
+        Reading every lane's rows of the week to keep one lane's was about 150 pages of 1000 rows in the query
+        node's window lane per settlement. Raises LedgerReadError; an unread ledger is never cached as empty.
+        """
+        if lane not in self._lines:
+            self._lines[lane] = self._ledger_reader.rows(
+                reader=LANE_ROWS_READER,
+                window_hours=LANE_ROWS_WINDOW_HOURS,
+                lanes=(lane,),
             )
-        return self._lines
+        return self._lines[lane]
 
     def lane_rows(self, lane: str) -> list[str]:
         cell = f"lane={lane}"
         return [
             line
-            for line in self._all_lines()
+            for line in self._lane_lines(lane)
             if any(part.strip() == cell for part in line.split(" | "))
         ]
 
