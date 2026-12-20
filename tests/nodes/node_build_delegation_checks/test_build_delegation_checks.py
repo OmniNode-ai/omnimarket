@@ -219,6 +219,19 @@ def test_owner_required_refuses_an_unowned_alarm() -> None:
         ]  # the reading is still recorded
 
 
+class _ServedStore:
+    """An injected settings store serving one document."""
+
+    def __init__(self, document: object) -> None:
+        self.document = document
+
+    async def write_version(self, record: object) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, object]:
+        return {"document": self.document}
+
+
 def test_the_overlay_example_holds_the_tested_defaults() -> None:
     example = yaml.safe_load(
         (NODE_DIR / "overlay.example.yaml").read_text(encoding="utf-8")
@@ -235,10 +248,8 @@ def test_the_overlay_example_holds_the_tested_defaults() -> None:
     assert bare.owner is None
     assert bare.model_copy(update={"owner": loaded.owner}) == loaded
     # The settings are read from the overlay the store serves.
-    pinned = load_overlay(
-        {"ONEX_BUILD_DELEGATION_CHECKS_OVERLAY": str(NODE_DIR / "overlay.example.yaml")}
-    )
-    assert pinned == loaded
+    served = load_overlay({}, store=_ServedStore(example))
+    assert served == loaded
 
 
 class _EventTopicRefused(RecordingSink):
