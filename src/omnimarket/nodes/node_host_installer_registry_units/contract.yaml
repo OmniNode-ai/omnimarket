@@ -4353,6 +4353,15 @@ units:
         - /usr/bin/python3.12
         - /usr/bin/python3.13
         - /usr/local/bin/python3.13
+      # The hook-event projection's address is read from the settings store at start, under the host prefix; no file holds it.
+      store_environment:
+        reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+        interpreter: /usr/bin/python3
+        identity_file: .omnibase/.env
+        folder: /shared/env
+        timeout_s: 10
+        names:
+          OMNINODE_INTERNAL_DB_URL: "{host_prefix}_OMNINODE_INTERNAL_DB_URL"
     module: omnimarket.nodes.node_silent_failure_alarm_effect.runtime_silent_failure_alarm
     entry_file: src/omnimarket/nodes/node_silent_failure_alarm_effect/runtime_silent_failure_alarm.py
     project_path_override:
@@ -4384,7 +4393,6 @@ units:
       environment: ONEX_SILENT_FAILURE_ALARM_CONFIG
       mode: "0600"
       inputs:
-        runtime_ssh_host: {field: runtime_ssh_host, env: ONEX_RUNTIME_SSH_HOST}
         appender_root: {field: appender_root, env: ONEX_ALARM_APPENDER_ROOT}
         host_table_path: {field: host_table_path, env: ONEX_ALARM_HOST_TABLE}
         # The stable marketplace path of the remote-lane runner; a request field or the shell variable still overrides it.
@@ -4416,18 +4424,10 @@ units:
           - "{appender_root}/.venv/bin/python"
           - "{remote_lane_runner}"
           - run
-        # Prints <hostname>|<newest hook event UTC stamp> for each host that sent one in the last day.
-        hook_events_command:
-          - ssh
-          - -o
-          - BatchMode=yes
-          - -o
-          - ConnectTimeout=10
-          - "{runtime_ssh_host}"
-          - >-
-            docker exec omnibase-infra-postgres psql -U postgres -d omnidash_analytics -Atc
-            "SELECT host || chr(124) || max(emitted_at) FROM omninode_internal.claude_hook_events
-            WHERE emitted_at > now() - make_interval(days => 1) GROUP BY host"
+        # Each host's newest hook event of the last day is read from the claude_hook_events projection through the read-only
+        # reader; the address comes from the unit's store_environment (OMNINODE_INTERNAL_DB_URL), never from a container or a file
+        # (OMN-27826). The summary names the source as hook_events=projection.
+        hook_events_source: projection
         host_table: "{host_table_path}"
         # Leave out of the quiet-host reading each host the lab host table declares unavailable (OMN-22778); the
         # alarm reads that table through the unit's ONEX_WORKSPACE_CONFIG_ROOT, the way every other consumer does.

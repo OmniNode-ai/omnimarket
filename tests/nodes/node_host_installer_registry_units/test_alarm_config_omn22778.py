@@ -60,7 +60,6 @@ def _host(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: "darwin",
     )
     for name in (
-        "ONEX_RUNTIME_SSH_HOST",
         "ONEX_ALARM_APPENDER_ROOT",
         "ONEX_ALARM_HOST_TABLE",
     ):
@@ -73,7 +72,6 @@ def _request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "home": str(tmp_path / "home"),
         "registry_root": str(tmp_path / "omni"),
         "workspace_config_root": str(tmp_path / "ws"),
-        "runtime_ssh_host": "lab-user@runtime.example.test",
         "appender_root": str(tmp_path / "appender"),
         "host_table_path": str(tmp_path / "hosts.yaml"),
         # The alarm reads the lab host table through the overlay roots, which the unit declares (OMN-23950).
@@ -103,15 +101,9 @@ def test_alarm_config_dry_run_renders_the_declared_document(tmp_path: Path) -> N
     assert "ledger_lock" not in document
     assert document["python"] == str(appender / ".venv/bin/python")
     assert document["host_table"] == str(tmp_path / "hosts.yaml")
-    assert document["hook_events_command"][:6] == [
-        "ssh",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "lab-user@runtime.example.test",
-    ]
-    assert "claude_hook_events" in document["hook_events_command"][6]
+    assert document["hook_events_source"] == "projection"
+    assert "hook_events_command" not in document
+    assert "docker" not in result.config
     assert document["drainer"]["home"] == str(tmp_path / "home")
     assert result.config_path == str(
         tmp_path / "home/.local/state/omni/silent-failure-alarm/config.json"
@@ -141,29 +133,28 @@ def test_alarm_config_control_declaration_without_a_document_renders_none(
 
 
 def test_alarm_config_unfilled_placeholder_is_refused(tmp_path: Path) -> None:
-    result = _handler().handle(_request(tmp_path, runtime_ssh_host=""))
+    result = _handler().handle(_request(tmp_path, appender_root=""))
     assert result.exit_code == 1
-    assert "{runtime_ssh_host}" in result.stderr
+    assert "{appender_root}" in result.stderr
     assert result.config == ""
 
 
 def test_alarm_config_inputs_fall_back_to_the_shell_then_the_last_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ONEX_RUNTIME_SSH_HOST", "env-user@env.example.test")
-    shell = _handler().handle(_request(tmp_path, runtime_ssh_host=""))
+    monkeypatch.setenv("ONEX_ALARM_APPENDER_ROOT", str(tmp_path / "env-appender"))
+    shell = _handler().handle(_request(tmp_path, appender_root=""))
     assert shell.exit_code == 0, shell.stderr
-    assert json.loads(shell.config)["hook_events_command"][5] == (
-        "env-user@env.example.test"
+    assert json.loads(shell.config)["python"] == str(
+        tmp_path / "env-appender/.venv/bin/python"
     )
-    monkeypatch.delenv("ONEX_RUNTIME_SSH_HOST")
+    monkeypatch.delenv("ONEX_ALARM_APPENDER_ROOT")
     installed = _handler().handle(_request(tmp_path, mode="install"))
     assert installed.exit_code == 0, installed.stderr
     # A reinstall that names none of the inputs reproduces the file from the last install's record.
     bare = _request(
         tmp_path,
         mode="install",
-        runtime_ssh_host="",
         appender_root="",
         host_table_path="",
     )
@@ -177,8 +168,8 @@ def test_alarm_config_loads_as_options(tmp_path: Path) -> None:
     result = _handler().handle(_request(tmp_path))
     options = ModelSilentFailureAlarmOptions.model_validate(json.loads(result.config))
     assert options.registry_root == tmp_path / "omni"
-    assert options.hook_events_command is not None
-    assert options.hook_events_command[0] == "ssh"
+    assert options.hook_events_source == "projection"
+    assert options.hook_events_command is None
     assert options.drainer is not None
     assert (
         options.drainer.host == ""
@@ -231,7 +222,7 @@ def test_alarm_config_install_writes_where_the_unit_reads_it(tmp_path: Path) -> 
 
 
 def test_alarm_config_install_refused_for_a_hole_writes_nothing(tmp_path: Path) -> None:
-    result = _handler().handle(_request(tmp_path, mode="install", runtime_ssh_host=""))
+    result = _handler().handle(_request(tmp_path, mode="install", appender_root=""))
     assert result.exit_code == 1
     target = tmp_path / "home/.local/state/omni/silent-failure-alarm/config.json"
     assert not target.exists()

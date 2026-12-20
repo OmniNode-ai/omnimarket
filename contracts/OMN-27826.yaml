@@ -54,3 +54,12 @@ dod_evidence:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_silent_failure_alarm_effect/host_table.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def own_host_id" > /dev/null'
     cwd: .
+- id: dod-omn27826-tick-sources-readable
+  description: The alarm tick reads hook events through the read-only projection reader (no container command) and delivers through the alarm sender of the alert library; a tick with both readable exits 0 and one with an unreadable source exits 3 naming it. The test also pins the installer's drainer block free of a literal host id (AC3). AC5 is read on the running hosts at the pushed head and pasted in the pull request body; its text names lab hosts, which the public boundary check refuses in this file.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_tick_sources_readable_omn27826.py -q --no-cov -p no:randomly
+    cwd: .

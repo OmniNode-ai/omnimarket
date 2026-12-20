@@ -74,7 +74,6 @@ from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerQuietHostAlarm,
     HandlerThroughputResultsAlarm,
     HandlerTickLivenessAlarm,
-    host_id,
 )
 
 from ..host_table import read_unavailable_hosts
@@ -83,7 +82,11 @@ from ..models import (
     ModelSilentFailureAlarmRequest,
     ModelSilentFailureAlarmResult,
 )
-from ..protocols import ProtocolAlarmLedger, ProtocolDrainerWatch
+from ..protocols import (
+    ProtocolAlarmLedger,
+    ProtocolDrainerWatch,
+    ProtocolHookEventsReader,
+)
 from .alarm_io import (
     CONTROLLER_STALE,
     HEALTHY_TICKS_TO_RESOLVE,
@@ -116,6 +119,7 @@ from .closer_record_reader import (
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
+from .hook_events_reader import PostgresHookEventsReader, read_hook_events
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
@@ -166,7 +170,13 @@ _NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 _RUN_KEY = re.compile(r"^\d{4}-(\d\d)-(\d\d)T(\d\d)(\d\d)Z$")
 _LANE_RUN_KEY = re.compile(r"^lab-fill-.+-(\d{8})$")
 _STATUS = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_ALERT_COMMAND = 'set -a; [ -r "$1" ] && . "$1" >/dev/null 2>&1; set +a; . "$2" && alert_channel_send "$3" "$4"'
+# A library that has ``alert_channel_alarm`` is sent through it: it resolves the Slack credentials from the environment, the env file and
+# then the settings store, and returns 1 (never 2) for one it cannot resolve. ``alert_channel_send`` alone answers 2, "not configured",
+# for a host whose credentials live only in the store (OMN-27826).
+_ALERT_COMMAND = (
+    'set -a; [ -r "$1" ] && . "$1" >/dev/null 2>&1; set +a; . "$2" && '
+    'if declare -F alert_channel_alarm >/dev/null; then alert_channel_alarm "$3" "$4"; else alert_channel_send "$3" "$4"; fi'
+)
 
 
 def _skip_none() -> tuple[frozenset[str], str]:
@@ -239,6 +249,8 @@ class HandlerSilentFailureAlarm:
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
+        # Hook events come from the projection reader the options name, or one a test supplies with ``use_hook_events_reader``.
+        self._events_reader: ProtocolHookEventsReader | None = None
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
@@ -282,6 +294,10 @@ class HandlerSilentFailureAlarm:
             cooldown_minutes=options.capture_repair_cooldown_minutes,
             max_repairs=options.capture_max_repairs,
         )
+
+    def use_hook_events_reader(self, reader: ProtocolHookEventsReader) -> None:
+        """Read hook events through ``reader`` instead of the source the options name."""
+        self._events_reader = reader
 
     def handle(
         self, request: ModelSilentFailureAlarmRequest
@@ -409,7 +425,11 @@ class HandlerSilentFailureAlarm:
         quiet = capture.decision
         warnings.extend(capture.warnings)
         quiet_state = (
-            "UNCONFIGURED" if self._options.hook_events_command is None else quiet.state
+            "UNCONFIGURED"
+            if self._options.hook_events_command is None
+            and self._events_reader is None
+            and not self._options.hook_events_source
+            else quiet.state
         )
         drainer_state, drainer_repair, drainer_decision = self._watch_drainer(
             now,
@@ -861,7 +881,7 @@ class HandlerSilentFailureAlarm:
         summary = (
             f"silent_failure_alarm: {_stamp(now)} placement={verdicts[PLACEMENT]} "
             f"reason={share.reason or 'none'} tick_liveness={verdicts[LIVENESS]} "
-            f"quiet_host={verdicts[QUIET]} results={verdicts[RESULTS]} "
+            f"quiet_host={verdicts[QUIET]} hook_events={self._events_source()} results={verdicts[RESULTS]} "
             f"controller_merges={verdicts[CONTROLLER_MERGES]} "
             f"controller_merged={controller_merged} "
             f"controller_enqueued={controller_enqueued} "
@@ -1538,60 +1558,20 @@ class HandlerSilentFailureAlarm:
             found.setdefault(host, []).append(stamp)
         return {host: tuple(sorted(stamps)) for host, stamps in found.items()}
 
-    def _read_hook_events(self) -> tuple[dict[str, datetime], str]:
-        """The newest hook event of each pool host, and why they could not be read ('' when read).
+    def _events_source(self) -> str:
+        """Where this tick reads hook events from, named in the summary (OMN-27826)."""
+        if self._events_reader is not None or self._options.hook_events_source:
+            return "projection"
+        return (
+            "unconfigured" if self._options.hook_events_command is None else "command"
+        )
 
-        The command prints ``<hostname>|<UTC stamp>`` for each host the table holds; a hostname
-        nobody declared is left out, and a line that does not parse is a failed read.
-        """
-        command = self._options.hook_events_command
-        if self._options.host_table_error:
-            return (
-                {},
-                f"host table unreadable, hook-event hosts cannot be attributed: "
-                f"{self._options.host_table_error}",
-            )
-        if not self._options.host_aliases:
-            return (
-                {},
-                "host aliases are not configured; hook-event hosts cannot be attributed",
-            )
-        if command is None:
-            return (
-                {},
-                "ONEX_HOOK_EVENTS_COMMAND is not set; the host timer has no way to read the table",
-            )
-        try:
-            done = subprocess.run(
-                list(command),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=self._options.hook_events_timeout_seconds,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return {}, one_line(exc, "the command could not run")
-        if done.returncode != 0:
-            tail = one_line(done.stderr.strip()[-200:], "no stderr")
-            return {}, f"the command exited {done.returncode}: {tail}"
-        newest: dict[str, datetime] = {}
-        for line in done.stdout.splitlines():
-            if not line.strip():
-                continue
-            name, _, text = line.partition("|")
-            try:
-                at = datetime.fromisoformat(text.strip())
-            except ValueError:
-                return {}, f"unparseable line {one_line(line, 'empty')[:80]!r}"
-            if at.tzinfo is None:
-                return (
-                    {},
-                    f"stamp without a zone in line {one_line(line, 'empty')[:80]!r}",
-                )
-            host = host_id(name, self._options.host_aliases)
-            if host is not None:
-                newest[host] = max(newest.get(host, at), at)
-        return newest, ""
+    def _read_hook_events(self) -> tuple[dict[str, datetime], str]:
+        """The newest hook event of each pool host, and why they could not be read ('' when read)."""
+        reader = self._events_reader
+        if reader is None and self._options.hook_events_source:
+            reader = self._events_reader = PostgresHookEventsReader()
+        return read_hook_events(self._options, reader)
 
     @staticmethod
     def _read_watcher_tick(path: Path) -> datetime | None:
