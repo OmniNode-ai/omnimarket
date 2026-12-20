@@ -62,7 +62,6 @@ src/omnimarket/nodes/node_context_pack_orchestrator/handlers/handler_context_pac
 src/omnimarket/nodes/node_contract_sweep/__main__.py
 src/omnimarket/nodes/node_contractor_integration_note_effect/cli.py
 src/omnimarket/nodes/node_coverage_sweep/__main__.py
-src/omnimarket/nodes/node_create_ticket/__main__.py
 src/omnimarket/nodes/node_cross_cli_originator/__main__.py
 src/omnimarket/nodes/node_dashboard_sweep/__main__.py
 src/omnimarket/nodes/node_data_flow_sweep/__main__.py
