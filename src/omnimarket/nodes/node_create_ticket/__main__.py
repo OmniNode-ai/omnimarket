@@ -13,6 +13,7 @@ Usage:
     python -m omnimarket.nodes.node_create_ticket --operation read --ticket-id OMN-1800
     python -m omnimarket.nodes.node_create_ticket --operation comment --ticket-id OMN-1800 --body "text"
     python -m omnimarket.nodes.node_create_ticket --operation transition --ticket-id OMN-1800 --state Canceled
+    python -m omnimarket.nodes.node_create_ticket --operation search --query "cloud readiness" [--state Backlog] [--parent OMN-1800] [--assignee name] [--limit 20]
     python -m omnimarket.nodes.node_create_ticket --operation clear_project --ticket-id OMN-1800
     python -m omnimarket.nodes.node_create_ticket --operation repair_project --day 2026-11-02 --from-project Ready [--dry-run]
     python -m omnimarket.nodes.node_create_ticket --title "Add rate limiting" --parent OMN-1800 --description-file body.md
@@ -28,6 +29,7 @@ import logging
 import sys
 from pathlib import Path
 
+from omnimarket.models.model_ticket_io import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
 from omnimarket.nodes.node_create_ticket.container import container_create_ticket
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     EnumTicketOperation,
@@ -52,7 +54,15 @@ _TEXT_ARGS = (
     ),
     ("--body", "Comment body (comment)."),
     ("--body-file", "Read the comment body from this file."),
-    ("--state", "Target workflow state, e.g. Canceled (transition)."),
+    (
+        "--state",
+        "Workflow state, e.g. Canceled: the target of a transition or the state a search is limited to.",
+    ),
+    (
+        "--query",
+        "Text a search matches against ticket titles and descriptions (search).",
+    ),
+    ("--assignee", "Assignee name a search is limited to (search)."),
     ("--day", "One UTC day, YYYY-MM-DD (repair_project)."),
     (
         "--from-project",
@@ -78,10 +88,16 @@ def main() -> None:
         "--operation",
         default=EnumTicketOperation.CREATE.value,
         choices=[op.value for op in EnumTicketOperation],
-        help="create (default), read, comment, transition, clear_project or repair_project.",
+        help="create (default), read, read_batch, search, comment, transition, clear_project, repair_project, list_open or append_criteria.",
     )
     for flag, help_text in _TEXT_ARGS:
         parser.add_argument(flag, default="", help=help_text)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=DEFAULT_SEARCH_LIMIT,
+        help=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
+    )
     parser.add_argument(
         "--team",
         default="Omninode",
@@ -121,6 +137,9 @@ def main() -> None:
             ticket_id=args.ticket_id or None,
             body=body,
             state=args.state,
+            query=args.query,
+            assignee=args.assignee,
+            limit=args.limit,
             day=args.day,
             from_project=args.from_project,
             repo=args.repo or None,

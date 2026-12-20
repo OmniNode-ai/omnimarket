@@ -247,3 +247,23 @@ def test_ticket_cli_search_refuses_a_limit_outside_one_to_one_hundred(
 
 def test_ticket_cli_lists_search_beside_the_other_operations() -> None:
     assert "search" in ticket_cli.ticket_group.commands
+
+
+def test_ticket_search_node_main_prints_the_matches(monkeypatch, capsys) -> None:
+    from omnimarket.nodes.node_create_ticket import __main__ as node_main
+    from omnimarket.nodes.node_create_ticket.container import container_create_ticket
+
+    gateway = _Gateway()
+    monkeypatch.setattr(
+        container_create_ticket,
+        "build_handler_create_ticket",
+        lambda: HandlerCreateTicket(linear_client=cast(Any, gateway)),
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        ["node_create_ticket", "--operation", "search", "--query", "cloud readiness"],
+    )
+    node_main.main()
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["status"] == "searched"
+    assert [m["ticket_id"] for m in printed["matches"]] == ["OMN-27955", "OMN-1"]
