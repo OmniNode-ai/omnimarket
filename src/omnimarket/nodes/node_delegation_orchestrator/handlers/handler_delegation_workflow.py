@@ -6838,11 +6838,27 @@ class HandlerDelegationWorkflow:
         deleted; a legitimate missing correlation must fail, not be papered over.
         """
         events = await self.handle(request)
+        # OMN-27474 AC28: the runtime routes every delegation event here (the
+        # contract's handler_routing), never through the orchestrator's dispatcher
+        # classes, and the kernel's result applier publishes what this returns by
+        # class name. So a terminal's run steps ride out beside it from here, as
+        # ModelDelegationRunStep (published_events: DelegationRunStep). The per-step
+        # ``handle`` the dispatchers call stays step-free, so nothing doubles.
+        from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+            run_steps_for_terminal,
+        )
+
+        steps = run_steps_for_terminal(
+            events,
+            handler=self,
+            correlation_id=request.correlation_id,
+            tenant_id=self.recorded_tenant_id(request.correlation_id),
+        )
         return ModelHandlerOutput.for_orchestrator(
             input_envelope_id=uuid4(),
             correlation_id=request.correlation_id,
             handler_id="node_delegation_orchestrator.workflow",
-            events=tuple(events),
+            events=(*events, *steps),
         )
 
     @staticmethod

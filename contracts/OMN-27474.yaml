@@ -42,7 +42,7 @@ requirements:
   statement: 'Spec r6 G4: a run that enters through the gateway publishes its numbered steps.'
   acceptance:
   - id: AC28
-    statement: 'AC28 (orchestrator half): whichever orchestrator dispatcher publishes a delegation terminal also publishes the run''s steps on onex.evt.omnimarket.delegation-run-step.v1, numbered from that terminal by the code the client uses, under the delegation''s recorded tenant; no tenant publishes no steps, and a refused step never fails the terminal -- falsifier: tests/test_omn27474_gateway_run_steps.py, where a completed and a failed gateway run publish no steps at the merge base.'
+    statement: 'AC28 (orchestrator half): HandlerDelegationWorkflow.handle_async, which the runtime''s handler_routing calls for every delegation event, returns a terminal''s run steps beside it so the kernel''s contract result applier publishes them; and whichever orchestrator dispatcher publishes a delegation terminal also publishes the run''s steps on onex.evt.omnimarket.delegation-run-step.v1, numbered from that terminal by the code the client uses, under the delegation''s recorded tenant; no tenant publishes no steps, and a refused step never fails the terminal -- falsifier: tests/test_omn27474_gateway_run_steps.py, where a completed and a failed gateway run publish no steps at the merge base, and tests/test_omn27474_runtime_seam_run_steps.py, where a gateway run driven through handle_async and the kernel''s applier publishes its terminal but no steps at the merge base (measured on dev 2026-12-20T07:34Z, workflow 7c258091-f451-474c-8b1d-67edcfd78866).'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -139,5 +139,5 @@ dod_evidence:
   - AC28
   checks:
   - check_type: test_passes
-    check_value: uv run pytest -q tests/test_omn27474_gateway_run_steps.py
+    check_value: uv run pytest -q tests/test_omn27474_gateway_run_steps.py tests/test_omn27474_runtime_seam_run_steps.py
     cwd: .
