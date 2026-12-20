@@ -281,6 +281,9 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     resolve_required_bar_authority,
     with_executed_check_verdict,
 )
+from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+    run_steps_for_terminal,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_input import (
     ModelQualityGateInput,
 )
@@ -6844,10 +6847,6 @@ class HandlerDelegationWorkflow:
         # class name. So a terminal's run steps ride out beside it from here, as
         # ModelDelegationRunStep (published_events: DelegationRunStep). The per-step
         # ``handle`` the dispatchers call stays step-free, so nothing doubles.
-        from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
-            run_steps_for_terminal,
-        )
-
         steps = run_steps_for_terminal(
             events,
             handler=self,

@@ -25,11 +25,16 @@ Failure modes, written before the change:
   R5 the dispatcher path (``handle`` / ``handle_gate_result``) also returns steps, so a
      dispatcher-driven runtime publishes each step twice.
   R6 a non-terminal step of the run (the routing decision) publishes steps early.
+  R7 the run-step module cannot be imported before the dispatcher package. The runtime
+     never imports the dispatchers, so handle_async's first terminal would raise an
+     ImportError (seen on CI for #8340: 'partially initialized module').
 """
 
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -292,3 +297,25 @@ class TestRuntimeSeamRunSteps:
         events = await run.to_routing()
         assert events, "control: the routing step emits its next request"
         assert not [e for e in events if isinstance(e, ModelDelegationRunStep)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "first",
+    [
+        "omnimarket.nodes.node_delegation_orchestrator.run_steps",
+        "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow",
+        "omnimarket.nodes.node_delegation_orchestrator.dispatchers",
+    ],
+)
+def test_each_module_imports_first_in_a_fresh_process(first: str) -> None:
+    """R7: the runtime loads the handler without the dispatchers; no order may cycle."""
+    code = (
+        f"import {first}\n"
+        "import omnimarket.nodes.node_delegation_orchestrator.run_steps as r\n"
+        "assert callable(r.run_steps_for_terminal)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr[-600:]
