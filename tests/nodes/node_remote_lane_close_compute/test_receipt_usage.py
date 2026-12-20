@@ -63,6 +63,7 @@ def test_receipt_carries_claude_usage() -> None:
         "tokens_cached": 5,
         "cache_read": 5,
         "cache_write": 3,
+        "tokens_total": 27,
         "turns": 2,
         "tool_calls": 4,
         "retries": "UNKNOWN",

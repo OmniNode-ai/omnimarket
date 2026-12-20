@@ -49,7 +49,7 @@ from omnimarket.nodes.node_lane_pr_open_effect.models import (
 )
 
 TICK_LANE = "lane-pr-open-tick"
-WINDOW_HOURS = 48
+WINDOW_HOURS = 168
 #: The ticket that owns the tick; a FRICTION row names an existing ticket and a cost.
 OWNER_TICKET = "OMN-27013"
 #: The append identity of this host; never the name the rows read is made under.
@@ -127,6 +127,16 @@ def _answer_row(
     ])  # fmt: skip
 
 
+def _listing_failure_row(now: datetime, repo: str, detail: str) -> str:
+    """The row that records one repository's failed pr-list; it names no ``re=``, so the next tick tries that row again."""
+    stamp = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _SEPARATOR.join([
+        stamp, "FRICTION", f"lane={TICK_LANE}", f"existing={OWNER_TICKET}",
+        "cost=~0.01 lane-hours of a lane that must be re-dispatched", f"repo={repo}",
+        f"pr-list failed for {repo}: {detail}",
+    ])  # fmt: skip
+
+
 def _free_text(raw: str) -> str:
     """The row's free text: the parts after the k=v cells."""
     parts = raw.strip().split(_SEPARATOR)[2:]
@@ -190,6 +200,7 @@ def run_tick(
             answered.add(cells["re"])
     opened = skipped = failed = 0
     seen: set[tuple[str, str]] = set()
+    unlisted: dict[str, str] = {}
     for raw in rows:
         kind, cells = row_cells(raw)
         if not _wants_pr(kind, cells):
@@ -206,7 +217,17 @@ def run_tick(
         results: list[ModelLanePrOpenResult] = []
         note = "" if named else "the row names no repo or branch"
         for repo, branch in targets:
-            if pr_exists(repo, branch):
+            if repo in unlisted:
+                continue
+            try:
+                exists = pr_exists(repo, branch)
+            except RuntimeError as exc:
+                unlisted[repo] = " ".join(str(exc).split())[:300]
+                if append(_listing_failure_row(now, repo, unlisted[repo])):
+                    failed += 1
+                failed += 1
+                continue
+            if exists:
                 note = "a PR for this repo and branch exists already"
                 continue
             body = cells.get("body", "")
@@ -214,6 +235,8 @@ def run_tick(
                 body = str(_generated_body(state_dir, raw, cells, repo, branch))
             one = {**cells, "repo": repo, "branch": branch, "body": body}
             results.append(open_pr(_as_msg(raw, kind, one)))
+        if not results and any(repo in unlisted for repo, _ in targets):
+            continue  # unanswered: the next tick lists that repository again
         # One answer per row: the first refusal or failure speaks for it, else the first result.
         bad = next((r for r in results if r.outcome not in _ANSWERED), None)
         result = bad or (results[0] if results else None)

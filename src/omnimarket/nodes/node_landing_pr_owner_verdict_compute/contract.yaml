@@ -39,8 +39,11 @@ descriptor:
   timeout_ms: 1000
 inputs:
   now: {type: str, required: true, description: ISO-Z time of the read.}
-  tick_at: {type: str, required: true, description: ISO-Z time the controller wrote the tick.}
-  pr_reasons: {type: object, required: true}
+  tick_at: {type: str, required: false, description: ISO-Z time the controller wrote the tick; read from tick_line when given.}
+  tick_line: {type: str, required: false, description: One ticks.jsonl line.}
+  copy_newest_at: {type: str, required: false}
+  controller_newest_at: {type: str, required: false}
+  pr_reasons: {type: object, required: false}
   worker_gated: {type: object, required: false}
   deferred: {type: list, required: false}
   leases: {type: object, required: false}

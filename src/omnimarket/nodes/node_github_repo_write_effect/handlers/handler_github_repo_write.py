@@ -160,9 +160,13 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.models.model_github_quota_floor import ModelGithubQuotaFloor
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    CALLER_WORKFLOW_PATH,
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
+)
+from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
+    load_parent_tickets,
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_pr_claim_lookup import (
     HandlerPrClaimLookup,
@@ -407,6 +411,7 @@ class _Run:
         runner_removed: bool | None = None,
         secret_name: str | None = None,
         secret_key_id: str | None = None,
+        notes: tuple[str, ...] = (),
     ) -> ModelRepoWriteCompleted:
         c = self.command
         return ModelRepoWriteCompleted(
@@ -438,6 +443,7 @@ class _Run:
             runner_removed=runner_removed,
             secret_name=secret_name,
             secret_key_id=secret_key_id,
+            notes=notes,
         )
 
     async def send(
@@ -979,7 +985,7 @@ class HandlerGithubRepoWriteEffect:
         else:
             try:
                 credential = await self._credential(
-                    request.repo, request.operation.value
+                    request.repo, request.credential_operation
                 )
             except (GitHubAppCredentialMissingError, GitHubAppIdentityError) as exc:
                 return self._preflight_refusal(
@@ -1222,8 +1228,9 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
             html_url=_str_at(pr, "html_url"),
             head_sha=_str_at(pr, "head", "sha"),
         )
-    if c.repo.rsplit("/", 1)[-1].lower() in M4_REPOSITORIES:
-        await _pr_create_contract_precondition(run)
+    notes: tuple[str, ...] = ()
+    if await _repo_runs_hosted_gate(run, base):
+        notes = await _pr_create_contract_precondition(run)
     created = (
         await run.send(
             create_pull_request_request(
@@ -1240,10 +1247,31 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
         pr_number=_int_at(created, "number"),
         html_url=_str_at(created, "html_url"),
         head_sha=_str_at(created, "head", "sha"),
+        notes=notes,
     )
 
 
-async def _pr_create_contract_precondition(run: _Run) -> None:
+async def _repo_runs_hosted_gate(run: _Run, base: str) -> bool:
+    """Whether the contract precondition applies to this repository.
+
+    The known gated repositories apply it with no read. Any other applies it when
+    its base branch carries the caller workflow of the hosted evidence gate: a 404
+    reads not gated, and a read that cannot be made refuses with its reason.
+    """
+    c = run.command
+    if c.repo.rsplit("/", 1)[-1].lower() in M4_REPOSITORIES:
+        return True
+    response = await run.send(
+        ModelGithubHttpRequest(
+            method="GET",
+            path=f"/repos/{c.repo}/contents/{CALLER_WORKFLOW_PATH}?ref={quote(base, safe='')}",
+        ),
+        allow_not_found=True,
+    )
+    return response.status != 404
+
+
+async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
     """Read each cited contract at one immutable head before sending POST."""
     c = run.command
     tickets = cited_tickets(c.title or "")
@@ -1263,37 +1291,28 @@ async def _pr_create_contract_precondition(run: _Run) -> None:
         raise run.refused(
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head is unreadable or moved"
         )
+    base = c.base or ""
+    gated = c.repo.rsplit("/", 1)[-1].lower() not in M4_REPOSITORIES
+    parents: tuple[str, ...] | None = ()
+    notes: tuple[str, ...] = ()
+    if gated:
+        parents, note = load_parent_tickets()
+        if note is not None:
+            notes = (note,)
     for ticket in tickets:
-        response = await run.send(
-            ModelGithubHttpRequest(
-                method="GET",
-                path=f"/repos/{c.repo}/contents/contracts/{ticket}.yaml?ref={quote(sha, safe='')}",
-            ),
-            allow_not_found=True,
+        text = await _read_contract(run, ticket, sha)
+        base_text = (
+            await _read_contract(run, ticket, base)
+            if gated and text is not None
+            else None
         )
-        text = None
-        if response.status != 404:
-            body = response.body or {}
-            content = _str_at(body, "content")
-            if (
-                body.get("type") != "file"
-                or body.get("encoding") != "base64"
-                or content is None
-            ):
-                raise run.refused(
-                    EnumRepoWriteRefusal.CONTRACT_REQUIRED,
-                    f"contracts/{ticket}.yaml: contract content is unreadable",
-                )
-            try:
-                text = base64.b64decode("".join(content.split()), validate=True).decode(
-                    "utf-8"
-                )
-            except (binascii.Error, UnicodeDecodeError, ValueError):
-                raise run.refused(
-                    EnumRepoWriteRefusal.CONTRACT_REQUIRED,
-                    f"contracts/{ticket}.yaml: contract content is unreadable",
-                ) from None
-        failure = contract_prerequisite(ticket, text)
+        failure = contract_prerequisite(
+            ticket,
+            text,
+            base_text=base_text,
+            parent_tickets=parents if gated else None,
+            cited=tickets,
+        )
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
     # A branch can move while the content reads run. Refuse before creation.
@@ -1302,6 +1321,38 @@ async def _pr_create_contract_precondition(run: _Run) -> None:
         raise run.refused(
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head moved during contract preflight"
         )
+    return notes
+
+
+async def _read_contract(run: _Run, ticket: str, ref: str) -> str | None:
+    """``contracts/<ticket>.yaml`` at ``ref``, or ``None`` when the path is absent."""
+    response = await run.send(
+        ModelGithubHttpRequest(
+            method="GET",
+            path=f"/repos/{run.command.repo}/contents/contracts/{ticket}.yaml?ref={quote(ref, safe='')}",
+        ),
+        allow_not_found=True,
+    )
+    if response.status == 404:
+        return None
+    body = response.body or {}
+    content = _str_at(body, "content")
+    if (
+        body.get("type") != "file"
+        or body.get("encoding") != "base64"
+        or content is None
+    ):
+        raise run.refused(
+            EnumRepoWriteRefusal.CONTRACT_REQUIRED,
+            f"contracts/{ticket}.yaml: contract content is unreadable",
+        )
+    try:
+        return base64.b64decode("".join(content.split()), validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        raise run.refused(
+            EnumRepoWriteRefusal.CONTRACT_REQUIRED,
+            f"contracts/{ticket}.yaml: contract content is unreadable",
+        ) from None
 
 
 async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:

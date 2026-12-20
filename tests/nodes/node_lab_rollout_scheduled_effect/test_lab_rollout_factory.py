@@ -332,8 +332,8 @@ def test_seconds_stamped_merge_build_tag_is_rolled_to() -> None:
     assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
 
 
-def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
-    """A merge build never pushes the cloud-migrate bundle: it keeps its own newest tag, never a tag it lacks."""
+def test_roll_whose_migrate_bundle_is_missing_is_refused_before_it_applies() -> None:
+    """OMN-27930: a tag with no cloud-migrate bundle is refused by name; the roll never takes an older bundle."""
     runner = FakeRunner(
         tags=(SECONDS_TAG, OLDER_TAG),
         tags_by_repository={"cloud-migrate": (CLOUD_ONLY_TAG, "latest")},
@@ -341,12 +341,25 @@ def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
     handler, runner = _build(runner=runner)
     event = handler.handle(tick(T0))
     assert event is not None, event
+    assert event.outcome == "failed", event
+    assert "cloud-migrate" in event.detail, event
+    assert SECONDS_TAG in event.detail, event
+    assert "nothing was changed" in event.detail, event
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_roll_whose_every_bundle_carries_the_tag_applies_it_to_all_four() -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        tags_by_repository={"cloud-migrate": (SECONDS_TAG, CLOUD_ONLY_TAG)},
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None, event
     assert event.outcome == "completed", event
     argv = _find_apply_calls(runner, EXE_APPLY)[0][0]
-    assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
-    assert _flag_value(argv, "--api-image").endswith(f":{SECONDS_TAG}")
     assert _flag_value(argv, "--cloud-migrate-image") == (
-        f"{IMAGES['image_cloud_migrate']}:{CLOUD_ONLY_TAG}"
+        f"{IMAGES['image_cloud_migrate']}:{SECONDS_TAG}"
     )
 
 

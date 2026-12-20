@@ -36,6 +36,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers.github_usage_log import call_attribution
 from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
     load_structured_overlay,
@@ -538,45 +539,53 @@ class HandlerGithubRepoGatewayEffect:
             )
         )
         result: GithubGatewayResult
-        if request.operation in _JOB_LOG_OPERATIONS:
-            # job_log_fill and an uncached job_log_tail share one path: a hit is served from
-            # the host-shared cache, and a miss downloads that one job's log (the transport
-            # above is None only for a cache_only tail, which refuses the miss instead).
-            miss_budget = (
-                MissFillBudget(
-                    policy.root,
-                    max_fills=policy.lane_miss_fill_max,
-                    window_seconds=policy.lane_miss_fill_window_seconds,
-                )
-                if request.fill_on_miss and policy.lane_miss_fill_max > 0
-                else None
-            )
-            cached_read = JobLogCacheTransport(
-                policy.root,
-                transport,
-                ttl_seconds=policy.ttl_seconds,
-                miss_budget=miss_budget,
-                lock_wait_seconds=policy.lock_wait_seconds,
-                download_deadline_seconds=policy.download_deadline_seconds,
-            ).handle
-            result = await asyncio.to_thread(cached_read, request)
-            if (
-                isinstance(result, ModelNotFoundResult)
-                and result.http_status == 404
-                and transport is not None
-            ):
-                jobs = await asyncio.to_thread(_run_jobs, transport, request)
-                failed_id = _sole_failed_job_id(jobs)
-                if failed_id is None:
-                    _refuse_run_id(jobs)
-                else:
-                    # A run id whose run has exactly one failed job reads that job.
-                    result = await asyncio.to_thread(
-                        cached_read, request.model_copy(update={"job_id": failed_id})
+        # OMN-26906: every GitHub call inside the block writes one usage row naming this
+        # operation and the request's correlation id (a to_thread worker inherits the context).
+        with call_attribution(
+            node="node_github_repo_gateway_effect",
+            operation=request.operation.value,
+            correlation_id=str(request.correlation_id),
+        ):
+            if request.operation in _JOB_LOG_OPERATIONS:
+                # job_log_fill and an uncached job_log_tail share one path: a hit is served from
+                # the host-shared cache, and a miss downloads that one job's log (the transport
+                # above is None only for a cache_only tail, which refuses the miss instead).
+                miss_budget = (
+                    MissFillBudget(
+                        policy.root,
+                        max_fills=policy.lane_miss_fill_max,
+                        window_seconds=policy.lane_miss_fill_window_seconds,
                     )
-        else:
-            assert transport is not None
-            result = await asyncio.to_thread(dispatch_typed, request, transport)
+                    if request.fill_on_miss and policy.lane_miss_fill_max > 0
+                    else None
+                )
+                cached_read = JobLogCacheTransport(
+                    policy.root,
+                    transport,
+                    ttl_seconds=policy.ttl_seconds,
+                    miss_budget=miss_budget,
+                    lock_wait_seconds=policy.lock_wait_seconds,
+                    download_deadline_seconds=policy.download_deadline_seconds,
+                ).handle
+                result = await asyncio.to_thread(cached_read, request)
+                if (
+                    isinstance(result, ModelNotFoundResult)
+                    and result.http_status == 404
+                    and transport is not None
+                ):
+                    jobs = await asyncio.to_thread(_run_jobs, transport, request)
+                    failed_id = _sole_failed_job_id(jobs)
+                    if failed_id is None:
+                        _refuse_run_id(jobs)
+                    else:
+                        # A run id whose run has exactly one failed job reads that job.
+                        result = await asyncio.to_thread(
+                            cached_read,
+                            request.model_copy(update={"job_id": failed_id}),
+                        )
+            else:
+                assert transport is not None
+                result = await asyncio.to_thread(dispatch_typed, request, transport)
 
         response = ModelGithubGatewayResponse(
             correlation_id=request.correlation_id,

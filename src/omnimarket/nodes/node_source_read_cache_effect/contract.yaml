@@ -46,6 +46,9 @@ output_model:
 
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: python -m omnimarket.nodes.node_beta_board_effect build, which reads its sources through this node
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
@@ -58,6 +61,11 @@ runtime:
   # Each step that reads through the cache writes what the cache did in its cycle (hits, misses, source reads, why the cache was
   # off) to <registry home>/<this directory>/<step name>.json, so a cycle's source reads are countable after it ends.
   receipt_dir_relpath: .onex_state/source-cache
+  # While a scheduled source's current-slot run is unfinished, a step serves the newest read it holds, marked pending, and goes back
+  # to the source at most once per this many seconds (OMN-26241).
+  pending_recheck_seconds: 900
+  # A step that stored nothing and read its source this many cycles in a row shows a red row in the publish status.
+  red_after_empty_cycles: 3
 
 metadata:
   ticket: OMN-19998
