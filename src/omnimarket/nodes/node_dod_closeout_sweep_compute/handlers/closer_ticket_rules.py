@@ -15,6 +15,10 @@ import json
 import re
 from typing import Any
 
+from omnimarket.handlers.ticket.acceptance_bindings import (
+    accepted_bindings,
+    binding_label,
+)
 from omnimarket.models.dod_closeout_sweep import (
     EnumTicketDecision,
     ModelAcceptanceState,
@@ -37,7 +41,6 @@ RUNTIME_MODEL = (
     "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary"
 )
 _TEXT_SHA = re.compile(r"[0-9a-f]{16}")
-_BINDING_LABEL = re.compile(r"(AC|DOD)[-_ .]?(\d+)([a-zA-Z]?)", re.IGNORECASE)
 _ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]+")
 # An unchecked task-list box, in the done-flip guard's own shape (OMN-20368): the
 # guard refuses Done while one remains. Group 1 ends just before the space the
@@ -118,17 +121,6 @@ def chunk_list(ids: list[str], size: int) -> list[list[str]]:
     return [ids[i : i + size] for i in range(0, len(ids), size)]
 
 
-def binding_label(raw: object) -> str:
-    if not isinstance(raw, str):
-        return ""
-    match = _BINDING_LABEL.fullmatch(raw.strip())
-    return (
-        f"{match.group(1).upper()}{int(match.group(2))}{match.group(3)}"
-        if match
-        else ""
-    )
-
-
 def read_dod_verify(receipt_json: str) -> dict[str, Any]:
     """The verifier's declared result arm, never a model-authored verdict map.
 
@@ -196,22 +188,7 @@ def ac_verdicts(dod_verify: dict[str, Any]) -> dict[str, Any]:
     for check in checks if isinstance(checks, list) else []:
         if not isinstance(check, dict):
             continue
-        evidence = check.get("evidence_id")
-        binds = check.get("binds_ac")
-        if (
-            not isinstance(evidence, str)
-            or not evidence.strip()
-            or not isinstance(binds, list)
-        ):
-            continue
-        # A malformed draft list cannot be interpreted as independent acceptance.
-        if "draft_binds_ac" in check and not isinstance(check["draft_binds_ac"], list):
-            continue
-        drafts = {binding_label(x) for x in check.get("draft_binds_ac") or []}
-        for raw in binds:
-            label = binding_label(raw)
-            if not label or label in drafts:
-                continue
+        for label in accepted_bindings(check):
             # One verified, accepted check can discharge a criterion; no other status is proof.
             if check.get("status") == "verified":
                 verdicts[label] = "verified"
@@ -227,20 +204,9 @@ def verified_evidence(dod_verify: dict[str, Any]) -> dict[str, list[str]]:
     for check in checks if isinstance(checks, list) else []:
         if not isinstance(check, dict) or check.get("status") != "verified":
             continue
-        evidence = check.get("evidence_id")
-        binds = check.get("binds_ac")
-        drafts_raw = check.get("draft_binds_ac") or []
-        if (
-            not isinstance(evidence, str)
-            or not evidence.strip()
-            or not isinstance(binds, list)
-            or not isinstance(drafts_raw, list)
-        ):
-            continue
-        drafts = {binding_label(x) for x in drafts_raw}
-        for raw in binds:
-            label = binding_label(raw)
-            if label and label not in drafts and evidence not in found.get(label, []):
+        for label in accepted_bindings(check):
+            evidence = check["evidence_id"]
+            if evidence not in found.get(label, []):
                 found.setdefault(label, []).append(evidence)
     return found
 

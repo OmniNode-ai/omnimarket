@@ -15,9 +15,15 @@ import re
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
+from omnimarket.handlers.ticket.closer_verification import verified_contract_refusal
 from omnimarket.models.model_dod_verify_start_command import ModelDodVerifyStartCommand
-from omnimarket.models.model_dod_verify_state import ModelDodVerifyState
-from omnimarket.models.ticket_closer import ModelCloserVerifyReading
+from omnimarket.models.model_dod_verify_state import (
+    EnumDodVerifyStatus,
+    ModelDodVerifyState,
+)
+from omnimarket.models.ticket_closer import (
+    ModelCloserVerifyReading,
+)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_ticket_rules import (
     ac_verdicts,
 )
@@ -46,6 +52,13 @@ def reading_from_state(
     ``contract`` check, judged nothing — the product repository's contract could not be resolved,
     so nothing was verified and nothing can flip.
     """
+    if state.ticket_id != ticket_id:
+        return ModelCloserVerifyReading(
+            ticket_id=ticket_id,
+            ran=False,
+            error_code="VERIFY_TICKET_MISMATCH",
+            error_detail="verifier state belongs to a different ticket",
+        )
     dod = {
         "verify_status": state.status.value,
         "error_code": _leading_code(state.error_message),
@@ -62,6 +75,15 @@ def reading_from_state(
             ran=False,
             error_code=_leading_code(state.error_message) or "VERIFY_COULD_NOT_RUN",
             error_detail=state.error_message or "",
+        )
+    if state.status is EnumDodVerifyStatus.VERIFIED and (
+        reason := verified_contract_refusal(state, publish_required=True)
+    ):
+        return ModelCloserVerifyReading(
+            ticket_id=ticket_id,
+            ran=False,
+            error_code="VERIFY_INVALID_PASS",
+            error_detail=reason,
         )
     return ModelCloserVerifyReading(
         ticket_id=ticket_id,
@@ -82,6 +104,8 @@ def reading_from_state(
                 label for label, verdict in verdicts.items() if verdict == "verified"
             )
         ),
+        contract_repository=state.contract_repository or "",
+        criteria_revision=state.criteria_revision or "",
         head_revision=state.contract_commit_sha or "",
         exercises_running_system=state.readback_proving_count > 0,
     )
@@ -115,4 +139,11 @@ class DodVerifyReader:
             )
         if not isinstance(state, ModelDodVerifyState):
             raise TypeError(f"dod_verify returned {type(state).__name__}")
+        if state.correlation_id != command.correlation_id:
+            return ModelCloserVerifyReading(
+                ticket_id=ticket_id,
+                ran=False,
+                error_code="VERIFY_CORRELATION_MISMATCH",
+                error_detail="verifier state belongs to a different run",
+            )
         return reading_from_state(ticket_id, state)

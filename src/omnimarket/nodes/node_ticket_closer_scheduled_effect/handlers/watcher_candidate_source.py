@@ -31,6 +31,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_rules i
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     read_watcher_state,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import criteria_revision
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.closer_protocols import (
     ProtocolCloserCandidateSource,
 )
@@ -136,11 +137,16 @@ class WatcherMergedCandidateSource:
             criteria = parse_criteria(description)
             if not criteria:
                 continue
-            clone, sha = located.get(ticket_id, ("", record_sha))
+            # A watcher record can nominate a ticket but cannot bind a Git clone.
+            # Without a matching clone, withhold the revision from runtime proof.
+            clone, sha = located.get(
+                ticket_id, ("", record_sha if self._merges is None else "")
+            )
             candidates.append(
                 ModelCloserCandidate(
                     ticket_id=ticket_id,
                     criteria=criteria,
+                    criteria_revision=criteria_revision(description),
                     all_prs_merged=True,
                     runtime_proof=ModelProofCloseRequest(
                         ticket_id=ticket_id,

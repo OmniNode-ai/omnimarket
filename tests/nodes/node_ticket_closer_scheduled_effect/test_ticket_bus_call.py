@@ -15,9 +15,9 @@ import omnimarket.delegated_test_loop.lane_bus as lane_bus
 import omnimarket.handlers.scm.handler_scm_dispatch as scm_dispatch
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_ticket_io import EnumTicketOperation
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal, ModelScmTopics
 from omnimarket.models.ticket_write_io import (
-    EnumTicketOperation,
     ModelTicketWriteRequest,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
@@ -74,7 +74,9 @@ class SeamCaller:
         request: ModelTicketWriteRequest,
         correlation_id: UUID,
         timeout_s: float,
+        require_consistent_identity: bool,
     ) -> ModelScmTerminal:
+        assert require_consistent_identity
         self.published.append(topics)
         self.requests.append(request)
         self.correlation_ids.append(correlation_id)
@@ -241,3 +243,52 @@ def test_no_root_declared_leaves_the_environment_alone(
     seen = patch_env_reading_opener(monkeypatch, SeamCaller(terminal()))
     bus_ticket_call(bus_lane=LANE, timeout_s=TIMEOUT_S)(request())
     assert seen == [None]
+
+
+@pytest.mark.parametrize("wrong", ["parent_envelope_id", "correlation_id", "payload"])
+def test_ticket_call_ignores_crossed_reply_before_matching_reply(
+    monkeypatch: pytest.MonkeyPatch, wrong: str
+) -> None:
+    """A stale parent or correlation cannot win the race against the real reply."""
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    receive = AsyncMock()
+
+    async def subscribe(topic: str, callback: object) -> AsyncMock:
+        if topic == TOPICS.success:
+            receive.side_effect = callback
+        return AsyncMock()
+
+    async def publish(topic: str, key: bytes, value: bytes) -> None:
+        assert topic == TOPICS.command
+        command = json.loads(value)
+        identity = command["correlation_id"]
+        body = {"correlation_id": identity, "source": "current"}
+        valid = {
+            "parent_envelope_id": command["envelope_id"],
+            "correlation_id": identity,
+            "payload": body,
+        }
+        stale = {**valid, "payload": {**body, "source": "stale"}}
+        if wrong == "payload":
+            stale["payload"]["correlation_id"] = str(uuid4())
+        else:
+            stale[wrong] = str(uuid4())
+        for row in (stale, valid):
+            await receive(SimpleNamespace(value=json.dumps(row).encode()))
+
+    handle = SimpleNamespace(
+        publish=publish, subscribe=AsyncMock(), subscribe_ungrouped=subscribe
+    )
+
+    @contextlib.asynccontextmanager
+    async def opener(
+        *, bus: str, lane: str, kafka_bootstrap: str | None, workspace: Path | None
+    ) -> AsyncIterator[object]:
+        yield handle
+
+    monkeypatch.setattr(lane_bus, "open_lab_run_bus", opener)
+    reply = bus_ticket_call(bus_lane=LANE, timeout_s=TIMEOUT_S)(request())
+    assert reply.payload["source"] == "current"

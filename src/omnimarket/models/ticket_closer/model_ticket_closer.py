@@ -109,6 +109,7 @@ class ModelCloserCandidate(BaseModel):
 
     ticket_id: str = Field(pattern=r"^OMN-\d+$")
     criteria: tuple[str, ...]
+    criteria_revision: str = ""
     all_prs_merged: bool
     runtime_proof: ModelProofCloseRequest | None = None
     prior_reversal: bool = False
@@ -130,6 +131,8 @@ class ModelCloserVerifyReading(BaseModel):
     non_probative_count: int = 0
     behavior_proving_count: int = 0
     bound_criteria: tuple[str, ...] = ()
+    contract_repository: str = ""
+    criteria_revision: str = ""
     head_revision: str = ""
     exercises_running_system: bool = False
 

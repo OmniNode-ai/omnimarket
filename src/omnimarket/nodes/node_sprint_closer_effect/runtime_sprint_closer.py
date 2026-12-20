@@ -26,11 +26,17 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    DEFAULT_GATEWAY_TIMEOUT_S,
+    read_over_bus,
+)
+from omnimarket.handlers.ticket.gateway_open_prs import GatewayOpenPullRequests
 from omnimarket.models.temporal_run_bounds import (
     DEFAULT_EXECUTION_TIMEOUT,
     schedule_execution_timeout,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LiveSprintCloserSources,
     live_sources_from_env,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
@@ -39,6 +45,16 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+
+
+def live_sources(home_root: Path) -> LiveSprintCloserSources:
+    """The worker and run-once use the same typed gateway over the event bus."""
+    return live_sources_from_env(
+        home_root,
+        open_prs=lambda scope: GatewayOpenPullRequests(
+            read_over_bus, scope, DEFAULT_GATEWAY_TIMEOUT_S
+        ),
+    )
 
 
 def load_config() -> dict[str, object]:
@@ -84,7 +100,7 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
         SprintCloserWorkflow,
     )
 
-    acts = SprintCloserActivities(live_sources_from_env(home_root))
+    acts = SprintCloserActivities(live_sources(home_root))
     client = await _client(target, namespace)
     with ThreadPoolExecutor(max_workers=2) as pool:
         await Worker(
@@ -277,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    sources = live_sources_from_env(_home_root(ap, args.home_root))
+    sources = live_sources(_home_root(ap, args.home_root))
     outcomes = []
     failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):

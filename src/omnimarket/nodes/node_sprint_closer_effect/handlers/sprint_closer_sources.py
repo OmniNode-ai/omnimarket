@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -22,25 +23,44 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
+from omnimarket.enums.enum_dod_contract_source import EnumDodContractSource
 from omnimarket.handlers.floor_projection.integration_rows import (
     newest_pass,
     read_integration_publications,
 )
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.ticket.acceptance_bindings import (
+    accepted_bindings,
+    binding_label,
+)
+from omnimarket.handlers.ticket.closer_verification import verified_contract_refusal
+from omnimarket.handlers.ticket.gateway_open_prs import GatewayOpenPullRequests
+from omnimarket.handlers.ticket.ticket_reply import completed_result
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
+from omnimarket.models.floor_projection import ModelFloorProjectionReadOverlay
+from omnimarket.models.model_dod_verify_state import (
+    EnumDodVerifyStatus,
+    EnumEvidenceCheckStatus,
+    ModelDodVerifyState,
+)
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
     merged_from_watcher,
     open_prs,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
+    clone_path,
     read_watcher_state,
     watcher_state_path,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import criteria_revision
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
     FINGERPRINT_PREFIX,
     SprintCloserDecision,
@@ -57,7 +77,7 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_ca
     TicketBusCallError,
     bus_ticket_call,
 )
-from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
+from omnimarket.protocols.protocol_ticket_write_call import (
     ProtocolTicketWriteCall,
 )
 
@@ -69,7 +89,8 @@ def parse_criteria(description: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """AC labels on checkbox lines, and those ticked. A label repeated in the text counts once."""
     labels: list[str] = []
     ticked: list[str] = []
-    for mark, label in _CRITERION.findall(description or ""):
+    for mark, raw in _CRITERION.findall(description or ""):
+        label = binding_label(raw)
         if label not in labels:
             labels.append(label)
         if mark.lower() == "x" and label not in ticked:
@@ -100,12 +121,11 @@ def map_dod_checks(
             status, EnumCheckStatus.NOT_RUN
         )
         detail = " ".join(str(item.get("message") or "").split())[:300]
-        binds = item.get("binds_ac")
         checks.append(
             ModelCheckResult(
                 evidence_id=str(item.get("evidence_id", "")),
                 status=mapped,
-                binds=tuple(str(b) for b in binds) if isinstance(binds, list) else (),
+                binds=accepted_bindings(item),
                 detail="" if mapped is EnumCheckStatus.PASS else detail,
             )
         )
@@ -120,7 +140,11 @@ def map_dod_checks(
 
 
 def read_seen_running(
-    ticket_id: str, publications: Sequence[bytes] | None
+    ticket_id: str,
+    publications: Sequence[bytes] | None,
+    *,
+    now: datetime,
+    max_age_s: int,
 ) -> tuple[str, ...]:
     """Rows of the newest integration pass that read ``running`` and whose title names the ticket.
 
@@ -128,7 +152,7 @@ def read_seen_running(
     closer sees no readings and leaves tickets open. No ledger file or host-declared reader feeds this.
     """
     newest = newest_pass(publications or ())
-    if newest is None:
+    if newest is None or not 0 <= (now - newest.as_of).total_seconds() <= max_age_s:
         return ()
     pattern = re.compile(rf"\b{re.escape(ticket_id)}\b(?!\d)")
     return tuple(
@@ -215,7 +239,12 @@ class BusTicketCall:
                 f"{NODE_ID} {payload.get('operation')} failed: {body.get('reason')} "
                 f"{body.get('finding_codes')}"
             )
-        return cast(dict[str, object], body["result"])
+        result = completed_result(request, terminal)
+        if result is None:
+            raise RuntimeError(
+                f"{NODE_ID} {request.operation.value}: incomplete or mismatched completion"
+            )
+        return result.model_dump(mode="json")
 
 
 @dataclass
@@ -235,6 +264,8 @@ class LinearTicketNode:
         digest = hashlib.sha256(
             json.dumps(fields, sort_keys=True).encode("utf-8")
         ).hexdigest()[:16]
+        if operation == "read":
+            digest = uuid.uuid4().hex
         return self.run(
             {
                 "operation": operation,
@@ -288,6 +319,16 @@ class LinearTicketNode:
 
     def set_done(self, ticket_id: str) -> None:
         self._request("transition", ticket_id, state="Done")
+        # A replayed transition may predate a reopen. Only a fresh read can
+        # confirm the current state. Leave an uncertain write for reconciliation.
+        current = self._request("read", ticket_id)
+        if (
+            current.get("ticket_id") != ticket_id
+            or current.get("ticket_status") != "Done"
+        ):
+            raise RuntimeError(
+                f"{NODE_ID} {ticket_id}: Done not confirmed by fresh read"
+            )
 
 
 @dataclass
@@ -298,11 +339,64 @@ class DodVerifyCall:
     python: str = sys.executable
     extra_pythonpath: str | None = None
     timeout_seconds: int = 900
+    scope: ModelCloseoutScopeOverlay | None = None
+
+    NO_CONTRACT = "no contract"
+
+    @staticmethod
+    def _missing_contract(state: ModelDodVerifyState) -> bool:
+        """Recognize only the two unbound CONTRACT_MISSING results emitted by dod_verify."""
+        if (
+            len(state.checks) != 1
+            or state.checks[0].evidence_id != "contract"
+            or state.contract_source not in (None, EnumDodContractSource.UNBOUND)
+            or any(
+                field is not None
+                for field in (
+                    state.contract_repository,
+                    state.contract_commit_sha,
+                    state.contract_repo_path,
+                    state.contract_revision,
+                )
+            )
+        ):
+            return False
+        check = state.checks[0]
+        if state.status is EnumDodVerifyStatus.SKIPPED:
+            return check.status is EnumEvidenceCheckStatus.SKIPPED and (
+                state.error_message or ""
+            ).startswith("CONTRACT_MISSING:")
+        message = check.message or ""
+        return (
+            state.status is EnumDodVerifyStatus.FAILED
+            and check.status is EnumEvidenceCheckStatus.FAILED
+            and message.startswith("CONTRACT_MISSING:")
+            and f"contracts/{state.ticket_id}.yaml" in message
+            and state.error_message == f"EVIDENCE_CHECK_FAILED: contract: {message}"
+        )
+
+    @staticmethod
+    def _verdict_error(state: ModelDodVerifyState, returncode: int) -> str | None:
+        if returncode == 1 and DodVerifyCall._missing_contract(state):
+            return DodVerifyCall.NO_CONTRACT
+        if state.status is EnumDodVerifyStatus.VERIFIED and returncode == 0:
+            # This caller uses --dry-run to suppress publication, not the checks.
+            # A second invocation cannot replace an unbound first verdict.
+            reason = verified_contract_refusal(state, publish_required=False)
+            return f"dod_verify contract mismatch: {reason}" if reason else None
+        if (
+            state.status is EnumDodVerifyStatus.FAILED
+            and returncode == 1
+            and any(c.status is EnumEvidenceCheckStatus.FAILED for c in state.checks)
+        ):
+            return None  # Keep actual failures for the evidence comment.
+        return f"dod_verify returned {state.status.value} with exit {returncode}"
 
     def _run(
         self, ticket_id: str, cwd: Path
-    ) -> tuple[int, dict[str, object] | None, str]:
+    ) -> tuple[ModelDodVerifyState | None, str | None]:
         env = dict(os.environ)
+        correlation_id = uuid.uuid4()
         # The hosted verifier refuses without the overlay's DOD_VERIFY_START_BUDGET_S
         # (no default); this copy of the runtime's environment carries it to the child.
         if self.extra_pythonpath:
@@ -314,6 +408,8 @@ class DodVerifyCall:
                 "omnimarket.nodes.node_dod_verify",
                 "--ticket-id",
                 ticket_id,
+                "--correlation-id",
+                str(correlation_id),
                 "--execution-audience",
                 "local_done_gate",
                 "--dry-run",
@@ -325,41 +421,73 @@ class DodVerifyCall:
             timeout=self.timeout_seconds,
             check=False,
         )
-        try:
-            state = cast(dict[str, object], json.loads(proc.stdout))
-        except json.JSONDecodeError:
-            state = None
-        return (
-            proc.returncode,
-            state,
-            (proc.stderr or "").strip().splitlines()[-1:][0]
-            if proc.stderr.strip()
-            else "",
+        # With an evidence root the CLI appends one receipt notice to the JSON.
+        output = re.sub(
+            rf"\nReceipt written to: [^\r\n]+/{re.escape(ticket_id)}/dod_report\.json\n?\Z",
+            "",
+            proc.stdout,
         )
+        try:
+            state = ModelDodVerifyState.model_validate_json(output)
+        except ValueError:
+            return None, f"dod_verify exited {proc.returncode} with no result"
+        if state.ticket_id != ticket_id or state.correlation_id != correlation_id:
+            return None, "dod_verify ticket or correlation mismatch"
+        if not state.checks:
+            return None, "dod_verify reported no checks"
+        error = self._verdict_error(state, proc.returncode)
+        return (None, error) if error else (state, None)
 
     def run(
-        self, ticket_id: str
+        self, ticket_id: str, *, description: str = ""
     ) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
         try:
-            rc, state, err = self._run(ticket_id, self.home_root)
+            state, error = self._run(ticket_id, self.home_root)
+            if state is None:
+                return None, error, ()
+            # Never turn a basename from the returned contract into a checkout.
+            # The scope owns both the qualified repository and its location.
+            repo = state.contract_repository
+            clone = None
+            if repo:
+                scope = self.scope or load_scope_overlay()
+                matches = [
+                    clone_path(self.home_root, item)
+                    for item in scope.pr_repositories
+                    if f"{scope.github_owner}/{item.name}".casefold() == repo.casefold()
+                ]
+                if len(matches) != 1:
+                    return None, "dod_verify repository outside the declared scope", ()
+                clone = matches[0]
+            if clone is not None and clone.is_dir():
+                original = state
+                state, error = self._run(ticket_id, clone)
+                if state is None:
+                    return None, f"dod_verify in {clone.name}: {error}", ()
+                subject = {
+                    "contract_source",
+                    "contract_repository",
+                    "contract_commit_sha",
+                    "contract_repo_path",
+                    "contract_revision",
+                    "criteria_revision",
+                }
+                if state.model_dump(include=subject) != original.model_dump(
+                    include=subject
+                ):
+                    return None, "dod_verify contract identity mismatch", ()
         except subprocess.TimeoutExpired:
             return None, f"dod_verify timed out after {self.timeout_seconds}s", ()
-        if state is None:
-            return None, (err or f"dod_verify exited {rc} with no result")[:300], ()
-        repo = str(state.get("contract_repository") or "")
-        clone = self.home_root / repo.split("/")[-1] if repo else None
-        if clone is not None and clone.is_dir():
-            try:
-                _rc2, state2, _ = self._run(ticket_id, clone)
-            except subprocess.TimeoutExpired:
-                return (
-                    None,
-                    f"dod_verify timed out after {self.timeout_seconds}s in {clone.name}",
-                    (),
-                )
-            if state2 is not None:
-                state = state2
-        return map_dod_checks(state)
+        except (OSError, UnicodeError) as exc:
+            return None, f"dod_verify unreadable: {type(exc).__name__}", ()
+        if (
+            state.status is EnumDodVerifyStatus.VERIFIED
+            and state.criteria_revision
+            and state.criteria_revision != criteria_revision(description)
+        ):
+            return None, "dod_verify acceptance criteria mismatch", ()
+        ref, _, checks = map_dod_checks(state.model_dump(mode="json"))
+        return ref, None, checks
 
 
 @dataclass
@@ -368,11 +496,25 @@ class LiveSprintCloserSources:
 
     linear: LinearTicketNode
     dod: DodVerifyCall
+    open_prs: GatewayOpenPullRequests
+    ticket_timeout_s: float = BusTicketCall.timeout_seconds
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
     integration_rows: Callable[[], Sequence[bytes]] | None = None
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
+    integration_max_age_s: int | None = None
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+
+    def _running_rows(self, ticket_id: str) -> tuple[str, ...]:
+        if self.integration_rows is None or self.integration_max_age_s is None:
+            return ()
+        return read_seen_running(
+            ticket_id,
+            self.integration_rows(),
+            now=self.clock(),
+            max_age_s=self.integration_max_age_s,
+        )
 
     def _pr_facts(
         self, ticket_id: str
@@ -393,6 +535,7 @@ class LiveSprintCloserSources:
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
+        deadline = time.monotonic() + plan.activity_timeout_seconds
         issue = self.linear.read_issue(ticket_id)
         name = issue.assignee
         criteria, ticked = parse_criteria(issue.description)
@@ -406,25 +549,32 @@ class LiveSprintCloserSources:
                 missing=(f"already {issue.state}",),
                 dry_run=plan.dry_run,
             )
-        contract_ref, contract_error, checks = self.dod.run(ticket_id)
-        if not checks and contract_error is None:
-            contract_error = "dod_verify reported no checks"
+        contract_ref, contract_error, checks = self.dod.run(
+            ticket_id, description=issue.description
+        )
+        if not checks and contract_error != DodVerifyCall.NO_CONTRACT:
+            return ModelTicketOutcome(
+                ticket_id=ticket_id,
+                assignee=name,
+                verdict="leave",
+                action=EnumCloserAction.NO_CHANGE,
+                missing=(contract_error or "dod_verify reported no checks",),
+                dry_run=plan.dry_run,
+            )
         merged_prs, open_pr_ids = self._pr_facts(ticket_id)
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
             title=issue.title,
             state=issue.state,
             assignee=name,
-            is_collaborator=name is not None and name not in plan.owner_assignees,
+            is_collaborator=not plan.owner_assignees
+            or (name is not None and name not in plan.owner_assignees),
             criteria=criteria,
             criteria_ticked=ticked,
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
-            seen_running=read_seen_running(
-                ticket_id,
-                self.integration_rows() if self.integration_rows else None,
-            ),
+            seen_running=() if checks else self._running_rows(ticket_id),
             merged_prs=merged_prs,
             open_prs=open_pr_ids,
             child_count=issue.child_count,
@@ -432,6 +582,22 @@ class LiveSprintCloserSources:
         decision = SprintCloserDecision(plan.actor, last_fingerprint(bodies)).handle(
             evidence
         )
+        if not plan.dry_run and decision.action is EnumCloserAction.SET_DONE:
+            # Reserve the transition and independent read, and the evidence
+            # comment when present. Never start a partial write on a held ticket.
+            reserve = self.ticket_timeout_s * (2 + int(bool(decision.comment)))
+            hold = self.open_prs.hold_before_done(
+                ticket_id, lambda: deadline - time.monotonic() - reserve
+            )
+            if hold:
+                return ModelTicketOutcome(
+                    ticket_id=ticket_id,
+                    assignee=name,
+                    verdict="leave",
+                    action=EnumCloserAction.NO_CHANGE,
+                    missing=(hold,),
+                    dry_run=plan.dry_run,
+                )
         commented = False
         state_set: str | None = None
         if not plan.dry_run and decision.comment:
@@ -453,18 +619,40 @@ class LiveSprintCloserSources:
         )
 
 
-def _contract_default(name: str) -> str:
-    """The default the node's own contract.yaml declares for one of its env settings."""
+def _integration_max_age(
+    declared: Mapping[str, str], store: ProtocolOverlayStore | None
+) -> int | None:
+    """Use the floor reader's stored age policy. No policy means no running evidence."""
+    try:
+        floor = load_store_setting(
+            declared["overlay_id"],
+            ModelFloorProjectionReadOverlay,
+            store=store,
+        )
+    except NodeOverlayError:
+        return None
+    spec = floor.projections.get(declared["projection_id"])
+    return spec.max_age_s if spec is not None else None
+
+
+def live_sources_from_env(
+    home_root: Path,
+    *,
+    open_prs: Callable[[ModelCloseoutScopeOverlay], GatewayOpenPullRequests],
+    settings_store: ProtocolOverlayStore | None = None,
+) -> LiveSprintCloserSources:
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    entry = yaml.safe_load(text)["env_dependencies"][name]
-    return str(entry["default"])
+    contract = yaml.safe_load(text)
 
+    def _contract_default(name: str) -> str:
+        """The default declared by this node for an existing environment dependency."""
+        entry = contract["env_dependencies"][name]
+        return str(entry["default"])
 
-def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
 
@@ -496,14 +684,21 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
         state, _why = read_watcher_state(watcher_path, datetime.now(UTC), overlay)
         return state
 
+    ticket_call = BusTicketCall()
     return LiveSprintCloserSources(
-        linear=LinearTicketNode(BusTicketCall(), state_dir),
+        linear=LinearTicketNode(ticket_call, state_dir),
+        open_prs=open_prs(overlay),
+        ticket_timeout_s=ticket_call.timeout_seconds,
         dod=DodVerifyCall(
             home_root=home_root,
+            scope=overlay,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
         ),
         integration_rows=read_rows,
+        integration_max_age_s=_integration_max_age(
+            contract["sprint_closer"]["integration_freshness"], settings_store
+        ),
         pr_state=read_pr_state,
         overlay=overlay,
     )

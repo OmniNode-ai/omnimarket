@@ -296,6 +296,34 @@ async def test_control_no_runtime_proof_says_merged_not_proven_running(
     assert "merged, not yet proven running" in result.outcomes[0].reason
 
 
+async def test_a_foreign_verifier_reading_cannot_authorize_a_write(repo: Repo) -> None:
+    result, writer = await run_one(repo, candidate(repo), passing(repo, "OMN-2"))
+    assert result.flipped == 0
+    assert result.outcomes[0].ticket_id == "OMN-1"
+    assert result.outcomes[0].action is EnumCloserAction.VERIFY_NOT_RUN
+    assert "ticket" in result.outcomes[0].reason
+    assert writer.calls == []
+
+
+async def test_a_foreign_runtime_proof_holds_only_its_candidate(repo: Repo) -> None:
+    crossed = candidate(repo).model_copy(
+        update={"runtime_proof": candidate(repo, ticket_id="OMN-2").runtime_proof}
+    )
+    valid = candidate(repo, ticket_id="OMN-3")
+    writer = Writer()
+    result = await handler(
+        Source([crossed, valid]),
+        Verifier({"OMN-1": passing(repo), "OMN-3": passing(repo, "OMN-3")}),
+        writer,
+    ).handle(tick(T0))
+    assert result is not None
+    assert result.flipped == 1
+    assert result.outcomes[0].ticket_id == "OMN-1"
+    assert result.outcomes[0].action is EnumCloserAction.HELD
+    assert "proof" in result.outcomes[0].reason
+    assert [call["ticket_id"] for call in writer.calls] == ["OMN-3"]
+
+
 async def test_control_a_loosened_rule_flips_the_unproven_ticket(
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:

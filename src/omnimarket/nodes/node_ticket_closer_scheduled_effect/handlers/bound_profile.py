@@ -10,10 +10,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.handlers.scm.handler_gateway_read_client import (
+    DEFAULT_GATEWAY_TIMEOUT_S,
     HandlerGatewayReadClient,
+)
+from omnimarket.handlers.ticket.gateway_open_prs import (
+    GatewayOpenPullRequests,
 )
 from omnimarket.models.ticket_closer import ModelTicketCloserScheduleOverlay
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
+    clone_path,
     watcher_state_path,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
@@ -30,9 +35,6 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_cand
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.dod_verify_reading import (
     DodVerifyReader,
-)
-from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.gateway_open_prs import (
-    GatewayOpenPullRequests,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
@@ -61,11 +63,13 @@ class BoundProfileRefusedError(Exception):
 
 @dataclass(frozen=True)
 class CloserParts:
-    """The three real adapters the scheduled closer drives when a bound profile is named."""
+    """The bound closer checks the same PR scope at discovery and before each write."""
 
     source: ProtocolCloserCandidateSource
     verifier: ProtocolCloserVerifier
     writer: ProtocolTicketDoneWriter
+    open_prs: GatewayOpenPullRequests
+    repositories: Mapping[str, str]
 
 
 def bound_closer_parts(
@@ -97,10 +101,13 @@ def bound_closer_parts(
         ) from exc
     now_clock = clock if clock is not None else (lambda: datetime.now(UTC))
     root = Path(home)
-    if not any(
-        (root / repository.name).is_dir() and (root / repository.name / ".git").exists()
-        for repository in scope.pr_repositories
-    ):
+    repositories = {
+        str(clone_path(root, repo)): f"{scope.github_owner}/{repo.name}"
+        for repo in scope.pr_repositories
+    }
+    if len(repositories) != len(scope.pr_repositories):
+        raise BoundProfileRefusedError("ambiguous repository for a scope clone")
+    if not any((Path(path) / ".git").exists() for path in repositories):
         raise BoundProfileRefusedError(
             f"no clone of any scope repository under {schedule.home_env}"
         )
@@ -113,11 +120,14 @@ def bound_closer_parts(
     merges = GitCloneMergeReader(root, scope)
     tickets = BusTicketReader(call, schedule.lane)
     receipts = build_runtime_receipts(environ)
+    open_prs = GatewayOpenPullRequests(
+        HandlerGatewayReadClient().read, scope, DEFAULT_GATEWAY_TIMEOUT_S
+    )
     contract_source = ContractCandidateSource(
         contracts=WatcherMergeIndex(state_path, scope, now_clock),
         merges=merges,
         tickets=tickets,
-        open_prs=GatewayOpenPullRequests(HandlerGatewayReadClient(), scope),
+        open_prs=open_prs,
         eligible_states=frozenset(scope.eligible_states),
         scan_limit=schedule.scan_limit,
         receipts=receipts,
@@ -134,4 +144,10 @@ def bound_closer_parts(
     source = UnionCandidateSource(contract_source, watcher_source)
     verifier = DodVerifyReader()
     writer = BusTicketDoneWriter(call)
-    return CloserParts(source=source, verifier=verifier, writer=writer)
+    return CloserParts(
+        source=source,
+        verifier=verifier,
+        writer=writer,
+        open_prs=open_prs,
+        repositories=repositories,
+    )

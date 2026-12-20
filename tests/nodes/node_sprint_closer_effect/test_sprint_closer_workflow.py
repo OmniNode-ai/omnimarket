@@ -22,7 +22,9 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    BusTicketCall,
     LinearIssue,
+    LinearTicketNode,
     LiveSprintCloserSources,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
@@ -39,6 +41,11 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from tests.nodes.node_sprint_closer_effect.test_sprint_done_readback import TicketCall
+from tests.nodes.node_ticket_closer_scheduled_effect import (
+    test_gateway_open_prs as gateway,
+)
+from tests.nodes.node_ticket_closer_scheduled_effect.test_done_readback import TICKET
 
 pytestmark = pytest.mark.unit
 
@@ -96,7 +103,7 @@ class FakeDod:
         self.gated: set[str] = set()
 
     def run(
-        self, ticket_id: str
+        self, ticket_id: str, *, description: str
     ) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
         self.calls[ticket_id] += 1
         if ticket_id in self.fail_first and self.calls[ticket_id] == 1:
@@ -168,7 +175,11 @@ async def test_one_activity_per_ticket_retry_and_collaborator(
         {"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS, "OMN-4": FAIL},
         fail_first={"OMN-2"},
     )
-    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
+    sources = LiveSprintCloserSources(
+        linear=cast(Any, linear),
+        dod=cast(Any, dod),
+        open_prs=gateway.source(gateway.FakeGateway()),
+    )
     wf_id = f"closer-{uuid.uuid4()}"
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
@@ -198,7 +209,11 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     linear = FakeLinear({"OMN-1": "Owner", "OMN-2": "Owner", "OMN-3": "Owner"})
     dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
     dod.gated = {"OMN-2"}
-    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
+    sources = LiveSprintCloserSources(
+        linear=cast(Any, linear),
+        dod=cast(Any, dod),
+        open_prs=gateway.source(gateway.FakeGateway()),
+    )
     wf_id = f"closer-{uuid.uuid4()}"
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
@@ -229,7 +244,11 @@ async def test_ticket_that_exhausts_its_retries_is_recorded_and_the_run_complete
     linear = FakeLinear({"OMN-1": "Owner", "OMN-2": "Owner", "OMN-3": "Owner"})
     dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
     dod.gated = {"OMN-2"}  # the gate is never opened: OMN-2 fails on every attempt
-    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
+    sources = LiveSprintCloserSources(
+        linear=cast(Any, linear),
+        dod=cast(Any, dod),
+        open_prs=gateway.source(gateway.FakeGateway()),
+    )
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
             raw = await env.client.execute_workflow(
@@ -252,11 +271,56 @@ async def test_ticket_that_exhausts_its_retries_is_recorded_and_the_run_complete
     assert sorted(linear.states) == ["OMN-1", "OMN-3"]
 
 
+async def test_reopened_ticket_is_not_closed_by_a_cached_transition(
+    env: WorkflowEnvironment, tmp_path: Path
+) -> None:
+    call = TicketCall()
+    call.tracker.description = DESC
+    dod = FakeDod({TICKET: PASS})
+    sources = LiveSprintCloserSources(
+        open_prs=gateway.source(gateway.FakeGateway()),
+        linear=LinearTicketNode(BusTicketCall(call=call), tmp_path),
+        dod=cast(Any, dod),
+    )
+
+    async def run() -> ModelSprintCloserRunResult:
+        raw = await env.client.execute_workflow(
+            WORKFLOW_NAME,
+            _plan(project_id="sprint", activity_max_attempts=2),
+            id=f"closer-{uuid.uuid4()}",
+            task_queue=QUEUE,
+        )
+        return ModelSprintCloserRunResult.model_validate_json(raw)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        async with _worker(env.client, sources, pool):
+            (first,) = (await run()).outcomes
+            assert first.action is EnumCloserAction.SET_DONE
+            assert call.tracker.state == "Done"
+
+            # The new evidence changes the comment key but preserves the transition key.
+            call.tracker.state = "Open"
+            dod.results[TICKET] = (PASS[0].model_copy(update={"evidence_id": "c2"}),)
+            (second,) = (await run()).outcomes
+
+    assert second.action is EnumCloserAction.NO_CHANGE
+    assert second.state_set is None
+    assert second.error is not None
+    assert "fresh read" in second.error
+    assert dod.calls[TICKET] == 3
+    assert call.tracker.state == "Open"
+    assert call.tracker.transitions == 1
+    assert len(call.tracker.comments) == 2
+    transitions = [r for r in call.replies if r.operation.value == "transition"]
+    assert [r.replayed for r in transitions] == [False, True, True]
+
+
 async def test_seen_running_signal_start_records_the_mark(
     env: WorkflowEnvironment,
 ) -> None:
     linear = FakeLinear({"OMN-1": "Owner"})
     sources = LiveSprintCloserSources(
+        open_prs=gateway.source(gateway.FakeGateway()),
         linear=cast(Any, linear),
         dod=cast(Any, FakeDod({"OMN-1": FAIL})),
     )

@@ -10,7 +10,11 @@ from omnimarket.lab_work.bus import _uuid_or_none
 
 
 def terminal_payload(
-    raw: dict[str, object], envelope_id: uuid.UUID, correlation_id: uuid.UUID
+    raw: dict[str, object],
+    envelope_id: uuid.UUID,
+    correlation_id: uuid.UUID,
+    *,
+    require_consistent_identity: bool = False,
 ) -> dict[str, object] | None:
     """The payload of ``raw`` when it names the command, else ``None``.
 
@@ -24,6 +28,16 @@ def terminal_payload(
         body = raw
     else:
         body = {}
+    # Some publishers send a bare payload, others add an envelope.
+    # For ticket writes, every supplied identity must agree with the command.
+    if require_consistent_identity:
+        for actual, expected in (
+            (raw.get("parent_envelope_id"), envelope_id),
+            (raw.get("correlation_id"), correlation_id),
+            (body.get("correlation_id"), correlation_id),
+        ):
+            if actual is not None and _uuid_or_none(actual) != expected:
+                return None
     names_it = (
         _uuid_or_none(raw.get("parent_envelope_id")) == envelope_id
         or _uuid_or_none(raw.get("correlation_id")) == correlation_id

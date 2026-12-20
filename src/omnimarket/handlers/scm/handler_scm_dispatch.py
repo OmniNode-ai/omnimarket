@@ -255,6 +255,7 @@ class ScmBusCaller:
         correlation_id: uuid.UUID,
         timeout_s: float,
         exclude_unset: bool = False,
+        require_consistent_identity: bool = False,
     ) -> ModelScmTerminal:
         # Shared contract-topic transport for SCM and ticket commands.
         # exclude_unset sends only the caller-set fields, so a consumer built before
@@ -278,7 +279,12 @@ class ScmBusCaller:
                     return
                 if not isinstance(raw, dict):
                     return
-                body = terminal_payload(raw, envelope.envelope_id, correlation_id)
+                body = terminal_payload(
+                    raw,
+                    envelope.envelope_id,
+                    correlation_id,
+                    require_consistent_identity=require_consistent_identity,
+                )
                 if body is None:
                     return
                 part = getattr(message, "partition", None)

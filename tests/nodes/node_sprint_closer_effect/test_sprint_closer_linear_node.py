@@ -6,15 +6,21 @@ the runtime that hosts the node: no GraphQL, no Linear client, no key read and n
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 from uuid import uuid4
 
 import pytest
-from pydantic import JsonValue
 
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_ticket_io import (
+    EnumTicketOperation,
+    ModelCreateTicketResult,
+)
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
-from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.models.ticket_write_io import (
+    ModelTicketWriteCompleted,
+    ModelTicketWriteFailed,
+    ModelTicketWriteRequest,
+)
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_sources as sources,
@@ -48,21 +54,36 @@ class RecordingRunner:
 
     def __init__(self) -> None:
         self.requests: list[dict[str, object]] = []
+        self.states: dict[str, str] = {}
 
     def __call__(self, payload: dict[str, object]) -> dict[str, object]:
         self.requests.append(payload)
-        op = payload["operation"]
+        operation = payload["operation"]
+        assert isinstance(operation, str)
+        op = EnumTicketOperation(operation)
         if op == "list_open":
-            return {"candidate_ids": ["OMN-2", "OMN-1"]}
-        if op == "read":
-            return {
-                "ticket_id": payload["ticket_id"],
-                "title": "t",
-                "description_body": "d",
-                "ticket_status": "In Review",
-                "assignee": "Owner",
-            }
-        return {"status": "ok"}
+            return ModelCreateTicketResult(
+                status="listed", operation=op, candidate_ids=["OMN-2", "OMN-1"]
+            ).model_dump(mode="json")
+        ticket = str(payload["ticket_id"])
+        if op == "transition":
+            self.states[ticket] = str(payload["state"])
+        return ModelCreateTicketResult(
+            status={
+                "read": "read",
+                "comment": "commented",
+                "transition": "transitioned",
+            }[op],
+            operation=op,
+            ticket_id=ticket,
+            title="t",
+            assignee="Owner",
+            description_body="d" if op == "read" else "",
+            comment_id="comment-1" if op == "comment" else "",
+            ticket_status=self.states.get(ticket, "In Review")
+            if op != "comment"
+            else "",
+        ).model_dump(mode="json")
 
 
 def test_activities_call_nodes_every_linear_call_is_a_node_request(
@@ -80,7 +101,12 @@ def test_activities_call_nodes_every_linear_call_is_a_node_request(
         "read",
         "comment",
         "transition",
+        "read",
     ]
+    assert runner.requests[4]["ticket_id"] == "OMN-7"
+    assert (
+        runner.requests[1]["idempotency_key"] != runner.requests[4]["idempotency_key"]
+    )
     assert runner.requests[0]["project"] == "proj"
     assert runner.requests[3]["state"] == "Done"
     assert all(str(r["idempotency_key"]) for r in runner.requests)
@@ -98,45 +124,86 @@ def test_own_last_comment_is_kept_so_the_fingerprint_rule_can_read_it(
     assert client.read_issue("OMN-8").comment_bodies == ()
 
 
-def _terminal(*, failed: bool, payload: dict[str, object]) -> ModelScmTerminal:
-    topics = load_ticket_topics()
-    return ModelScmTerminal(
-        receipt=ModelScmBusReceipt(
-            correlation_id=uuid4(),
-            command_topic=topics.command,
-            command_envelope_id=uuid4(),
-            terminal_topic=topics.failure if failed else topics.success,
-        ),
-        failed=failed,
-        payload=cast(dict[str, JsonValue], payload),
-    )
-
-
 class FakeBusCall:
-    """The ticket bus call seam: records each request and answers with one terminal."""
+    """The ticket bus call seam: reply to the identity on the received command."""
 
-    def __init__(self, answer: ModelScmTerminal | Exception) -> None:
-        self.answer = answer
+    def __init__(
+        self,
+        error: Exception | None = None,
+        *,
+        state: str = "Done",
+        failed: bool = False,
+    ) -> None:
+        self.error = error
+        self.state = state
+        self.failed = failed
         self.requests: list[ModelTicketWriteRequest] = []
 
     def __call__(self, request: ModelTicketWriteRequest) -> ModelScmTerminal:
         self.requests.append(request)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+        if self.error is not None:
+            raise self.error
+        topics = load_ticket_topics()
+        reply: ModelTicketWriteCompleted | ModelTicketWriteFailed
+        if self.failed:
+            reply = ModelTicketWriteFailed(
+                correlation_id=request.correlation_id,
+                operation=request.operation,
+                idempotency_key=request.idempotency_key,
+                requested_by_lane=request.requested_by_lane,
+                requested_by_run=request.requested_by_run,
+                reason="guard_refused",
+                terminal_failure_cause="guard_refused",
+                finding_codes=["x"],
+            )
+        else:
+            assert request.operation is EnumTicketOperation.READ
+            assert request.ticket_id
+            reply = ModelTicketWriteCompleted(
+                correlation_id=request.correlation_id,
+                operation=request.operation,
+                idempotency_key=request.idempotency_key,
+                requested_by_lane=request.requested_by_lane,
+                requested_by_run=request.requested_by_run,
+                outcome="completed",
+                replayed=False,
+                result=ModelCreateTicketResult(
+                    operation=request.operation,
+                    ticket_id=request.ticket_id,
+                    status="read",
+                    ticket_status=self.state,
+                    description_body="d",
+                    team=request.team,
+                    ok=True,
+                    dry_run=False,
+                ),
+            )
+        return ModelScmTerminal(
+            receipt=ModelScmBusReceipt(
+                correlation_id=request.correlation_id,
+                command_topic=topics.command,
+                command_envelope_id=uuid4(),
+                terminal_envelope_id=uuid4(),
+                terminal_topic=topics.failure
+                if self.failed and topics.failure
+                else topics.success,
+            ),
+            failed=self.failed,
+            payload=reply.model_dump(mode="json"),
+        )
 
 
 def test_bus_runner_sends_the_request_over_the_bus_and_returns_the_result() -> None:
-    fake = FakeBusCall(
-        _terminal(
-            failed=False,
-            payload={"outcome": "completed", "result": {"ticket_status": "Done"}},
-        )
-    )
+    fake = FakeBusCall()
     out = BusTicketCall(call=fake)(
         {"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"}
     )
-    assert out == {"ticket_status": "Done"}
+    assert out["ticket_status"] == "Done"
+    assert out["status"] == "read"
+    assert out["ticket_id"] == "OMN-7"
+    assert out["description_body"] == "d"
+    assert out["ok"] is True
+    assert out["dry_run"] is False
     (sent,) = fake.requests
     assert sent.requested_by_lane == "sprint-closer-workflow"
     assert sent.operation.value == "read"
@@ -144,16 +211,7 @@ def test_bus_runner_sends_the_request_over_the_bus_and_returns_the_result() -> N
 
 
 def test_a_failed_terminal_raises_with_the_nodes_reason_and_codes() -> None:
-    fake = FakeBusCall(
-        _terminal(
-            failed=True,
-            payload={
-                "outcome": "failed",
-                "reason": "guard_refused",
-                "finding_codes": ["x"],
-            },
-        )
-    )
+    fake = FakeBusCall(failed=True)
     with pytest.raises(RuntimeError, match=r"guard_refused.*\['x'\]"):
         BusTicketCall(call=fake)(
             {
@@ -180,12 +238,7 @@ def test_the_default_call_binds_the_dev_lane_and_the_timeout(
 
     def fake_bus_ticket_call(*, bus_lane: str, timeout_s: float) -> FakeBusCall:
         seen.update(bus_lane=bus_lane, timeout_s=timeout_s)
-        return FakeBusCall(
-            _terminal(
-                failed=False,
-                payload={"outcome": "completed", "result": {"ticket_status": "Todo"}},
-            )
-        )
+        return FakeBusCall(state="Todo")
 
     monkeypatch.setattr(sources, "bus_ticket_call", fake_bus_ticket_call)
     BusTicketCall()({"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"})
@@ -230,7 +283,7 @@ def test_run_once_exits_nonzero_when_a_ticket_left_open_by_a_failed_close(
 ) -> None:
     monkeypatch.setattr(
         runtime_sprint_closer,
-        "live_sources_from_env",
+        "live_sources",
         lambda _home: FailingFirstTicketSources(),
     )
     rc = runtime_sprint_closer.main(["run-once", "--omni-home", str(tmp_path)])

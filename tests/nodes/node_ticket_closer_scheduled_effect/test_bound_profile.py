@@ -8,12 +8,16 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.handlers.ticket.gateway_open_prs import (
+    GatewayOpenPullRequests,
+)
 from omnimarket.models.ticket_closer import (
     EnumCloserAction,
     EnumCloserReadingSource,
@@ -104,6 +108,12 @@ def test_bound_profile_golden_builds_the_real_adapters(
     )
     parts = bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
     assert isinstance(parts, CloserParts)
+    scope = load_scope_overlay(PACKAGED_OVERLAY)
+    repo = scope.pr_repositories[0]
+    assert (
+        parts.repositories[str(tmp_path / repo.name)]
+        == f"{scope.github_owner}/{repo.name}"
+    )
     assert isinstance(parts.source, UnionCandidateSource)
     assert isinstance(parts.verifier, DodVerifyReader)
     assert isinstance(parts.writer, BusTicketDoneWriter)
@@ -299,6 +309,8 @@ async def test_the_bound_parts_are_built_once_and_reused(
             source=_EmptySource(),
             verifier=DodVerifyReader(),
             writer=_NoWriter(),
+            open_prs=Mock(spec=GatewayOpenPullRequests, read_timeout_s=1.0),
+            repositories={},
         )
 
     monkeypatch.setattr(handler_module, "bound_closer_parts", fake)
