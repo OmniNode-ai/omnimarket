@@ -26,19 +26,6 @@ description: >
   (refused_lab_first, zero client calls), while the class's lab_rubric verdict
   is pass or unmeasured.
 
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    - operation: "record_summary.policy.handle"
-      handler:
-        name: HandlerRecordSummaryPolicy
-        module: omnimarket.nodes.node_record_summary_policy_effect.handlers.handler_record_summary_policy
-      description: "Write, read or resolve the record-summary policy document."
-      input_model:
-        name: ModelRecordSummaryPolicyRequest
-        module: omnimarket.nodes.node_record_summary_policy_effect.models.model_record_summary_policy_io
-        description: "A write, a read or a resolve."
-
 handler:
   module: omnimarket.nodes.node_record_summary_policy_effect.handlers.handler_record_summary_policy
   class: HandlerRecordSummaryPolicy
@@ -67,10 +54,12 @@ runtime_dispatch:
     command: uv run onex node node_record_summary_policy_effect --input <request.json> --output receipt
     owner: OmniNode Platform Team
 
-# No command, terminal or DLQ topic is declared yet: a topic use added to a node
-# contract needs a broker permission row, and those rows live in private
-# deployment settings. The bus wiring (topics plus grants) is the follow-on to
-# this change; the handler is reachable meanwhile through its handler_routing.
+# No command, terminal or DLQ topic and no handler_routing are declared yet: a
+# topic use added to a node contract needs a broker permission row, and those
+# rows live in private deployment settings. The bus wiring (topics, grants and
+# handler_routing together) is the follow-on to this change; the node is
+# experimental and the runtime dogfood audit reports it as handler-pending
+# until then. The handler is reached meanwhile through the `handler` block above.
 
 dependencies:
   packages:

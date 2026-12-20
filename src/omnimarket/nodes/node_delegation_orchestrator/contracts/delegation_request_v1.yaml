@@ -29,7 +29,7 @@ required_fields:
     description: "The user prompt to delegate to the local LLM."
   - name: "task_type"
     type: "string"
-    description: "Classification of the delegation task. Must be one of: test, document, research, code_generation, code_review, refactor, reasoning, complex_reasoning, planning, review, summarization, agent_delegation, escalation, documentation, validator_generation, brief_drafting, extraction_proposer, tail_summary, context_selection, evidence_comment, context_compaction."
+    description: "Classification of the delegation task. Must be one of: test, document, research, code_generation, code_review, refactor, reasoning, complex_reasoning, planning, review, summarization, agent_delegation, escalation, documentation, validator_generation, brief_drafting, extraction_proposer, tail_summary, context_selection, evidence_comment, context_compaction, record_summary_structured, record_summary_workflow, record_summary_report."
     constraints:
       enum:
         - "test"
@@ -53,6 +53,9 @@ required_fields:
         - "tail_summary"
         - "context_selection"
         - "context_compaction"
+        - "record_summary_structured"
+        - "record_summary_workflow"
+        - "record_summary_report"
   - name: "correlation_id"
     type: "uuid"
     description: "Unique identifier for tracking through the pipeline."

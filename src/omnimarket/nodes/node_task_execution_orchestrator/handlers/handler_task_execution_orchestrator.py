@@ -144,6 +144,9 @@ _DelegateTaskType = Literal[
     "tail_summary",
     "context_selection",
     "context_compaction",
+    "record_summary_structured",
+    "record_summary_workflow",
+    "record_summary_report",
 ]
 _DelegateSource = Literal["claude-code", "codex"]
 

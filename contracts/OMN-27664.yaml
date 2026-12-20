@@ -82,6 +82,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_record_summary_policy_effect -q --no-cov -k 'cloud_first or injected_past'"
         cwd: .
+  - id: dod-omn27664-consumers-name-the-classes
+    description: "Every consumer of the task class universe in omnimarket (the delegate skill contract, the orchestrator request contract, both wire models, the task execution alias and the BYOK recommended order) names the three record-summary classes, and the class count assertions read 24; the node is reported by the runtime dogfood audit as handler-pending and its handler is imported by its package."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/inference/test_task_class_authority_omn15651.py tests/unit/inference/test_task_class_selection_omn18305.py tests/unit/nodes/node_delegate_skill_orchestrator/test_contract.py tests/unit/config/test_byok_recommended_order_omn21209.py -q --no-cov"
+        cwd: .
   - id: dod-omn27664-integration-proof-lab
     description: "Runs the record-summary class and policy store tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
     source: manual

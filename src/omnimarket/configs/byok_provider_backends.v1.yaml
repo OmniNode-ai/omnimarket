@@ -950,6 +950,9 @@ recommended_order:
     tail_summary: baseline
     context_selection: baseline
     context_compaction: baseline
+    record_summary_structured: baseline
+    record_summary_workflow: baseline
+    record_summary_report: baseline
 
 # House-keyed platform providers a customer may NOT (yet) bring a key for.
 # Silence is not allowed: a rung the platform ships a house key for is either
