@@ -338,7 +338,8 @@ def test_snapshot_lab_proof_without_user_shim(
     assert proof.proof_item_ids == ("dod-omn27807-integration-proof",)
     assert check_deploy_gate_probe(request).passed
 
-    # Keep the lab arguments identical and remove only the launcher.
+    # ``onex`` is a verifier host tool (OMN-27806): the launcher alone, on a
+    # PATH without it, still passes; any other missing head is refused.
     doc = yaml.safe_load(text)
     item = next(i for i in doc["dod_evidence"] if i["id"] in proof.proof_item_ids)
     check = item["checks"][0]
@@ -346,7 +347,9 @@ def test_snapshot_lab_proof_without_user_shim(
     assert prefix
     assert command
     check["check_value"] = command + args
+    assert contract_prerequisite(ticket, yaml.safe_dump(doc)) is None
+    check["check_value"] = "lab-work run" + args
     error = contract_prerequisite(ticket, yaml.safe_dump(doc))
     assert error
     assert "INVALID_CHECK_VALUE_NOT_A_COMMAND" in error
-    assert "'onex'" in error
+    assert "'lab-work'" in error

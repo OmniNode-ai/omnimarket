@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -31,11 +32,15 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers.detail_capture_bou
     bound_capture,
     load_detail_capture_settings,
 )
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers.inbox_rows import (
+    inbox_lines_as_rows,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     EnumReaderQuery,
     EnumReaderStatus,
     ModelReaderOverlay,
     ModelReaderRequest,
+    ModelReaderResult,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
@@ -103,6 +108,38 @@ def utc_instant(text: str) -> datetime:
     return instant.astimezone(UTC)
 
 
+#: The rows an inbox fold reads, and the window it reads them over when the read names none (OMN-17427).
+INBOX_ROW_KINDS = ("MSG", "ACK", "HOLD", "RELEASE")
+INBOX_ROWS_WINDOW_HOURS = 24
+#: The point answer's last line when a limit cut it (handler_work_ledger_query, OMN-17427).
+LIMIT_LINE = re.compile(r"^  limit \d+ reached: ")
+
+
+def _inbox_as_rows(
+    handler: HandlerWorkLedgerReader,
+    result: ModelReaderResult,
+    args: argparse.Namespace,
+) -> ModelReaderResult:
+    """The inbox answer as ledger rows (OMN-17427); the rows of the window when the node's lines carry no stamp."""
+    for line in result.lines:
+        if LIMIT_LINE.match(line):
+            sys.stderr.write(f"inbox-as-rows: {line.strip()}\n")
+    rows = inbox_lines_as_rows(result.lines, args.lane)
+    if rows is not None:
+        return result.model_copy(update={"lines": rows})
+    sys.stderr.write(
+        "inbox-as-rows: the query node's inbox lines carry no stamp cell; reading the rows of the window\n"
+    )
+    return handler.handle(
+        ModelReaderRequest(
+            reader=args.reader,
+            query=EnumReaderQuery.ROWS,
+            window_hours=args.window_hours or INBOX_ROWS_WINDOW_HOURS,
+            kinds=INBOX_ROW_KINDS,
+        )
+    )
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -119,6 +156,26 @@ def main(
     parser.add_argument("--ticket")
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help=(
+            "an inbox read: list at most this many entries, as one page; "
+            "a window-digest read: the rows each section prints"
+        ),
+    )
+    parser.add_argument(
+        "--repo",
+        help="a repo-rows read only: the repository whose rows, with the window's pause rows, are read",
+    )
+    parser.add_argument(
+        "--as-rows",
+        action="store_true",
+        help=(
+            "an inbox read of one lane only: print each open entry as the ledger row an inbox fold reads; "
+            "a query node whose lines carry no stamp cell is answered by the rows of the window instead"
+        ),
+    )
     parser.add_argument(
         "--since",
         type=utc_instant,
@@ -163,6 +220,8 @@ def main(
         ),
     )
     args = parser.parse_args(argv)
+    if args.as_rows and (args.query != EnumReaderQuery.INBOX.value or not args.lane):
+        parser.error("--as-rows is for an inbox read of one lane")
     env = os.environ if environ is None else environ
     overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
@@ -178,15 +237,20 @@ def main(
             ticket=args.ticket,
             read_parity=args.parity,
             window_hours=args.window_hours,
+            limit=args.limit,
             since=args.since,
             until=args.until,
             at=args.at,
             kinds=tuple(args.kind),
             lanes=tuple(args.row_lane),
             term=args.term,
+            repo=args.repo,
         )
     )
     answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)
+    if args.as_rows and answered:
+        result = _inbox_as_rows(handler, result, args)
+        answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)
     if args.out is not None:
         if answered:
             write_rows_file(result.lines, args.out)

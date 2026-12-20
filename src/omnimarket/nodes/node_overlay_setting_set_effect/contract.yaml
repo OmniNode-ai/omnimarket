@@ -159,6 +159,13 @@ settable_settings:
     path: umbrella_tickets
     document_model: "omnimarket.models.overlay_documents.model_umbrella_ticket_overlay:ModelUmbrellaTicketOverlay"
     first_document: {}
+  # OMN-24901: the prove-running workflow's deployment overlay (the host names a change's target is matched against). The workflow reads
+  # it from the store; the overlay file only bootstraps. The hosts list has a required key, so a first set needs a record that holds it. A declared setting holds no secret.
+  - overlay_id: node_prove_running_workflow
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
   # OMN-27798: the four root lists the approved-folder write guard admits a Write, Edit or NotebookEdit under (RULING
   # 2026-12-10T14:20:16Z). The guard reads them at hook time through a cache a detached refresher fills from this record and refuses
   # every write outside a temp directory when the record cannot be read. The value is the whole document.
@@ -176,6 +183,33 @@ settable_settings:
     key: run_receipts.directory_env
     path: run_receipts/directory_env
     document_model: "omnimarket.nodes.node_lane_result_sweep_effect.overlay:ModelLaneResultSweepOverlay"
+  # OMN-27659: the private hosted minutes watch's deployment values: the included minutes and the alert fraction (the threshold), and the alert
+  # channel library and env file it alerts through (paths on the operator host, never a secret). The watch reads them from the store on every run;
+  # the overlay file only bootstraps while the store holds no record. The first set of each creates the record.
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: included_minutes
+    path: included_minutes
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: alert_fraction
+    path: alert_fraction
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: alert_channel_lib
+    path: alert_channel_lib
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
+  - overlay_id: node_private_hosted_minutes_watch_effect
+    loader_asserted: false
+    key: alert_channel_env_file
+    path: alert_channel_env_file
+    document_model: "omnimarket.nodes.node_private_hosted_minutes_watch_effect.models.model_hosted_minutes_overlay:ModelHostedMinutesOverlay"
+    first_document: {}
   # OMN-27663: the assignee names whose tickets a lane write is admitted for. The ticket node reads the list from the store
   # (ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES still wins); with no record the set is empty and a write to another's ticket stays refused.
   - overlay_id: node_ticket_write_admission
@@ -274,6 +308,27 @@ settable_settings:
     key: moved_readers
     path: moved_readers
     document_model: "omnimarket.nodes.node_work_ledger_reader_effect.models:ModelReaderOverlay"
+  # OMN-27896: the rows loader's overlay (file_fallback_allowed, journal_env, store_history_days). The branch-claim check's parity
+  # witness runs the loader as a subprocess, and a pod that holds no overlay file read no overlay at all and posted did-not-run on
+  # every pull request. The loader reads the store's record before any file, so a pod holds it by setting it here, never by a file
+  # mounted beside the pod. The overlay has a required key with no default, so the value is the whole document and the first set
+  # creates the record. No value is a secret: journal_env names an environment variable, never its value.
+  - overlay_id: node_ledger_rows_loader_effect
+    loader_asserted: false
+    key: loader
+    path: loader
+    document_model: "omnimarket.models.ledger_rows_loader_overlay:ModelRowsLoaderOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
+  # touch. The list is operational, so a new variable is set here, never added to the overlay file, which the overlay home's bootstrap-only
+  # check refuses. An entry may carry its value inline (`value`, no `source`), so the record alone holds it. A set replaces the whole
+  # repo_variables block (entries and both marker lists) and is validated against the whole document; the record must exist, the loader
+  # publishes it. The node still refuses a name carrying a refuse name marker and a value carrying a refuse value marker. No value is a secret.
+  - overlay_id: node_github_repo_write_effect
+    key: repo_variables
+    path: repo_variables
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
   # is the whole document, and the first set creates the record.
@@ -284,13 +339,8 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
     first_document: {}
     whole_document: true
-  - overlay_id: node_branch_deploy_command_effect
-    loader_asserted: false
-    key: deploy_command
-    path: deploy_command
-    document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
-    first_document: {}
-    whole_document: true
+  # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
+  # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
   # OMN-27327: the bus lane of the stability refresh serve tick. The overlay reader lays the store's serve.bus_lane over the
   # file's serve block on every start, so a value set here is the next run's lane with no file edit. The store holds this key
   # alone; the host's other facts stay in the overlay file. The row holds no secret: the lane's credentials are the host's.
@@ -735,6 +785,16 @@ settable_settings:
     path: exposure/optional_surfaces
     document_model: "omnimarket.nodes.node_secret_reading_effect.overlay:ModelSecretReadingOverlay"
     first_document: {exposure: {}}
+  # OMN-20804: the overlay documents a host's store reader keeps a snapshot of, beyond the few its overlay file names. The reader's overlay
+  # file only bootstraps (RULING 2026-12-10T12:18:31Z), so a new kept document is a store write, never an edit of that file. The value is the
+  # whole mapping of overlay id to policy (stale_after_s, on_stale) the store holds; a refresh keeps those beside the file's and a
+  # name in both takes the store's policy. A set replaces the whole mapping, so read the record first and send every entry it holds.
+  - overlay_id: overlay_store_keep_list
+    loader_asserted: false
+    key: kept
+    path: kept
+    document_model: "omnimarket.models.overlay_store:ModelOverlayStoreKeepList"
+    first_document: {kept: {}}
   # OMN-20804: the automation liveness overlay's declared entries. The overlay file only bootstraps
   # (RULING 2026-12-10T12:18:31Z), so an entry for a new unit is a store write, never an edit of that file. The overlay completeness
   # check (node_automation_liveness_overlay_check_effect) reads the store's entries beside the file's. The value is the whole list
@@ -819,6 +879,17 @@ settable_settings:
     key: overlay
     path: overlay
     document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-27834: the dev deploy reading's whole overlay (node_dev_deploy_reading_effect: ledger route, thresholds, merge repos, the dev
+  # namespace and deployment its deploy source reads, probe, schedule units). The reading takes the overlay from the store first; no key of
+  # it was declared, so the namespace setting could not be written and the store could not hold the record. The value is the whole document,
+  # validated by the reading's overlay model; the first set creates the record. The document holds no secret: urls, names and numbers.
+  - overlay_id: node_dev_deploy_reading_effect
+    loader_asserted: false
+    key: overlay
+    path: overlay
+    document_model: "omnimarket.nodes.node_dev_deploy_reading_effect.overlay:ModelDevDeployReadingOverlay"
     first_document: {}
     whole_document: true
   # OMN-27128: the dev command door's claims and tenant registry (node_gateway_command_door_effect), the whole document in the store in

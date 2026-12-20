@@ -79,3 +79,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_tui_pilot_split_omn27617.py -q --no-cov -p no:randomly -k \"retries or retried or retry or flaky or always_failing or four_flaky or collection_error or all_passing\""
         cwd: "."
+  - id: "dod-omn27617-chip-and-quit-by-order"
+    description: >-
+      The busy chip test asks the chip's timer for its delay and waits for the chip, instead of timing the wall clock
+      against 0.55 s, and the hung read quit test holds the read on an event instead of timing it against 2.0 s. The
+      starved case is new: it holds the event loop for 1.0 s after the press, which a wall-clock
+      reading of 0.55 s cannot pass. A raised slow_seconds fails the chip test and a quit that waits for the read fails the quit
+      test. No limit raised, no assertion removed, nothing skipped.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -q --no-cov -p no:randomly -k \"starved or hung\""
+        cwd: "."

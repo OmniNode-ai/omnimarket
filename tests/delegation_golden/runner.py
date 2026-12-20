@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING, Any
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
 from tests.delegation_golden.corpus_loader import (
     ModelCorpus,
     ModelCorpusCase,
@@ -436,6 +437,11 @@ def _command_payload(case: ModelCorpusCase, correlation_id: str) -> dict[str, An
         "task_type": case.task_type,
         "source": "claude-code",
         "correlation_id": correlation_id,
+        # OMN-26044: the corpus is the platform's own workload, so each command
+        # declares the house tenant. The terminal writer refuses a terminal with
+        # no declared, registry-resolved tenant (OMN-20651) and takes the
+        # request's tenant before the runtime's.
+        "tenant_id": HOUSE_TENANT_SLUG,
         "wait": True,
         "acceptance_criteria": list(case.acceptance_criteria),
         "metadata": {"origin": "omnimarket.delegation-regression.omn-13540"},
