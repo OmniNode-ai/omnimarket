@@ -234,16 +234,12 @@ _REFUSAL_PHRASES: tuple[str, ...] = (
     "i won't",
     "i am unable",
     "i'm unable",
-    "this is not something",
-    "that is not something",
+    "is not something",
     "i don't have the ability",
     "i do not have the ability",
     "cannot assist",
     "can't assist",
-    # OMN-27471: a lab model that declines a plain question for want of input
-    # ("cannot answer, need the user files") is a refusal, not an answer.
-    "cannot answer",
-    "can't answer",
+    # OMN-27471: a decline that asks for the user's files is a refusal.
     "need the user files",
 )
 

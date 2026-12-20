@@ -36,7 +36,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
 from tests.unit.delegation.test_secret_request_refusal_terminal import (
     _DOCUMENT_BUDGET,
     _START_MARKER,
-    _fixture_env,  # noqa: F401  (fixture)
+)
+from tests.unit.delegation.test_secret_request_refusal_terminal import (
+    _fixture_env as _fixture_env,
 )
 
 pytestmark = pytest.mark.unit
