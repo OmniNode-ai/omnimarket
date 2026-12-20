@@ -10,6 +10,19 @@ delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27947-bus-append-and-isolation:
+      - label: AC1
+        criterion_hash: 9b5a43cd53048dc6962b4103bd0c524f26614ba3380dbb92dbf92a58459996e2
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0745Z-c1
+        accepted_at: '2026-12-20T08:31:00Z'
+      - label: AC2
+        criterion_hash: 7da68f92769af1d182ef31388ce0d2538aa697742cccf5ab210539d90fbb3f0c
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0745Z-c1
+        accepted_at: '2026-12-20T08:31:00Z'
 requirements:
   - id: "req-omn27947-bus-append-and-isolation"
     statement: >-
