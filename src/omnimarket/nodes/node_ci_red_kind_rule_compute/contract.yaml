@@ -61,6 +61,9 @@ handler_routing:
 terminal_event: "onex.evt.omnimarket.ci-red-kind-rule-answered.v1"
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.ci-red-kind-rule-requested.v1"
+  # The lane work event classifier asks this rule for a failed check's kind in process.
+  callers:
+    - path: src/omnimarket/nodes/node_lane_work_event_classify_compute/handlers/handler_lane_work_event_classify.py
 event_bus:
   subscribe_topics:
     - "onex.cmd.omnimarket.ci-red-kind-rule-requested.v1"

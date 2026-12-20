@@ -43,6 +43,9 @@ runtime_dispatch:
     success: onex.evt.omnimarket.lane-container-budget-judged.v1
   external_trigger: A request on the command topic carrying a recorded container listing and the declared budgets, or
     direct Python invocation with the same request.
+  # The factory floor source loader judges each host's container listing with this node's handler in process.
+  callers:
+    - path: src/omnimarket/nodes/node_factory_floor_effect/source_loader.py
 terminal_event: onex.evt.omnimarket.lane-container-budget-judged.v1
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

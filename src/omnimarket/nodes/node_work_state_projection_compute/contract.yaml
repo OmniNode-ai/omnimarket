@@ -59,6 +59,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation: node_work_state_projection_effect reads the sources and calls the handler; the floor and the fill orchestrator call it in process."
+  # The work-state projection runtime reads the sources and calls the handler in process.
+  callers:
+    - path: src/omnimarket/nodes/node_work_state_projection_effect/runtime_work_state.py
 descriptor:
   node_archetype: compute
   purity: pure

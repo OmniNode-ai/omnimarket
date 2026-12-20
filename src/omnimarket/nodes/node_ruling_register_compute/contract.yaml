@@ -44,6 +44,9 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.ruling-register-judged.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.ruling-register-requested.v1
+  # The ruling register tick judges the register's readings with this node's handler in process.
+  callers:
+    - path: src/omnimarket/nodes/node_ruling_register_effect/runtime_ruling_register.py
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.ruling-register-requested.v1]
   publish_topics: [onex.evt.omnimarket.ruling-register-judged.v1]
