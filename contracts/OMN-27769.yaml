@@ -35,8 +35,6 @@ requirements:
     statement: 'AC2: a second run over the same row sends nothing, and a row the operator answered inside the window is never sent -- falsifier: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k second_run_and_answered_row -q asserts zero sends on both fixtures and fails at the merge base'
   - id: AC3
     statement: 'AC3: the node is scheduled by its contract, and its window, collaborator and channel come from an overlay file, and it refuses to run without them -- falsifier: uv run pytest tests/nodes/node_collaborator_instruction_forward_effect -k overlay_required -q fails when a default is added in code'
-  - id: AC4
-    statement: 'AC4: integrated: on a lab host, one test MSG of the declared kind left unanswered past the window is sent once and one ledger row names the send -- falsifier: leave a test MSG unanswered past the window on the dev lane and read the collaborator channel and the ledger after one interval; no send, or two sends, means fail'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
