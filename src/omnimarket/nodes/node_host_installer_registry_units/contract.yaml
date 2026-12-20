@@ -2147,7 +2147,14 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
+    # OMN-27785: the ledger reader node reads its reader overlay through the settings store the process declares, found through the
+    # bootstrap file the store provision node's overlay names under this root. A unit with no root resolved no store and kept the
+    # overlay file in force. An overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"

@@ -30,7 +30,9 @@ from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     ProtocolIngestToken,
     ProtocolIngestTransport,
 )
-from omnimarket.models.hook_source.protocol_hook_source import ProtocolHookSource
+from omnimarket.models.model_hook_cloud_forward import (
+    ProtocolHookSource,
+)
 from omnimarket.models.overlay_documents.model_delegation_cloud_forward_overlay import (
     DELEGATION_CLOUD_FORWARD_OVERLAY_ID,
     ModelDelegationCloudForwardOverlay,

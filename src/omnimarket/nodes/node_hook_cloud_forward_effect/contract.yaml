@@ -38,7 +38,7 @@ input_model:
   description: "The hook_cloud_forward settings: the lab broker and topic, the hosts, the door, the token reference, the topic and the switch grace."
 output_model:
   name: ModelHookCloudForwardOutcome
-  module: omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward
+  module: omnimarket.models.model_hook_cloud_forward
   description: "One tick: records read, kept, released, pruned and held, records sent and parked, the outbox depth and the door's last status."
 handler:
   module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward
