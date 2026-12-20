@@ -105,6 +105,9 @@ from omnibase_infra.nodes.node_bus_forwarder_effect.models.model_gateway_tenant_
     ModelGatewayTenantIdentity,
 )
 
+from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
+    TOPIC_ID_DELEGATION_RUN_STEP as RUN_STEP_TOPIC,  # OMN-27474 AC28
+)
 from omnimarket.nodes.node_seam_match_compute.handlers.handler_seam_match import (
     HandlerSeamMatch,
 )
@@ -324,6 +327,22 @@ class RecordingEventBus:
                 f"{len(self.published)}: {[p.topic for p in self.published]}"
             )
         return self.published[0]
+
+    def only_terminal(self) -> RecordedEnvelopePublish:
+        """The single terminal publish of a delegation leg, beside that run's steps.
+
+        OMN-27474 AC28: the orchestrator dispatcher that publishes a terminal also
+        publishes the run's numbered steps on the run-step topic. Every other
+        publish must be a run step, and exactly one must not be; fails otherwise.
+        """
+
+        others = [p for p in self.published if p.topic != RUN_STEP_TOPIC]
+        if len(others) != 1:
+            raise AssertionError(
+                f"expected exactly one non-run-step envelope publish, captured "
+                f"{len(others)}: {[p.topic for p in self.published]}"
+            )
+        return others[0]
 
     def topics(self) -> list[str]:
         return [published.topic for published in self.published]

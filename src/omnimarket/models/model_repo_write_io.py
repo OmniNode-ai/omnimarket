@@ -758,6 +758,11 @@ class ModelRepoWriteCompleted(_ModelRepoWriteResultBase):
         "the value was sealed to; GitHub returns no value, so this and the "
         "idempotency key are the replay record.",
     )
+    notes: tuple[str, ...] = Field(
+        default=(),
+        description="pr_create only: what the contract precondition could not judge "
+        "and let pass, for example an unreadable parent ticket list.",
+    )
 
 
 class ModelRepoWriteFailed(_ModelRepoWriteResultBase):

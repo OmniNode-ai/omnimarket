@@ -10,6 +10,7 @@ delivers:
 - AC2
 - AC3
 - AC4
+- AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -52,6 +53,8 @@ requirements:
   - id: AC4
     statement: 'AC4: every kubectl command the source runs has the verb `get` or `logs`, never `exec` or `port-forward` -- falsifier: uv run pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py
       -q -k kubernetes_reads_get_and_logs_only, which fails when a recorded argv holds `exec`'
+  - id: AC6
+    statement: 'AC6: every host the node''s overlay declares has the merged-change reading timer installed and its first run published a reading -- falsifier: systemctl --user list-timers on a declared host lists no merged-change reading timer, or the unit journal shows no completed run after the install'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -105,4 +108,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27926 --kind test --timeout 600 -- uv run --frozen pytest tests/nodes/node_merged_change_reading_effect/test_runtime_log_source.py -q --no-cov -n 0
+    cwd: .
+- id: dod-omn27926-schedule-hosts-declared-setting
+  description: The schedule hosts of the merged-change reading overlay are a declared whole-document setting of the setting setter, so a set of the key is admitted and the stored document loads through load_overlay. The record write, the timer install and the first run (AC6) are read separately and are not claimed here.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_mcr_schedule_hosts_setting_omn27926.py -q --no-cov -p no:randomly -p no:cacheprovider
     cwd: .

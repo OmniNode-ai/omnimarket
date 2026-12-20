@@ -31,6 +31,7 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutBundleMissingError,
     LabRolloutCommandError,
     LabRolloutConfigError,
 )
@@ -173,6 +174,13 @@ class HandlerLabRolloutScheduled:
             )
         try:
             ports.applier.apply(roll)
+        except LabRolloutBundleMissingError as exc:
+            # Raised while the images are resolved, before the apply command runs: nothing changed, so
+            # there is nothing to roll back.
+            detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
+            if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
+                detail += "; the STATUS row was not written"
+            return self._event(request, "failed", detail)
         except Exception as exc:
             return self._rolled_back(
                 request,

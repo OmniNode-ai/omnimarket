@@ -19,6 +19,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: 'AC5: ModelScalarValueOverlay accepts one non-empty trimmed string value and refuses a missing, empty, padded, list or numeric value and a stray key; Falsifier: uv run pytest tests/unit/models/test_scalar_value_overlay_omn21261.py'
+- id: req-omn21261-installer-guide-and-one-package
+  statement: "The onex installer proof reads the install guide's line as the page prints it, and the one-package check takes upper-bound caps as constraints."
+  acceptance:
+  - id: AC6
+    statement: 'AC6 (Linear AC46): the installer proof reads the install guide''s uv line with or without @latest and refuses a longer name or a pin, and the one-package check splits the wheel requirements into exact pins and upper-bound caps, keeps every first-party distribution pinned exactly and checks each installed capped version against its cap; Falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py::test_ac1_guide_line_is_read_from_the_page tests/e2e/test_setup_packaged_journey.py::test_ac3_requirements_split_into_pins_and_caps tests/e2e/test_setup_packaged_journey.py::test_ac3_caps_are_read_from_the_installed_versions fails, or the onex installer workflow fails at the guide-line or one-package step.'
 evidence_requirements:
 - kind: tests
   description: The run's own switches reach the tests under the suite conftest.
@@ -26,12 +31,16 @@ evidence_requirements:
 - kind: tests
   description: The scalar value overlay model tests.
   command: uv run pytest tests/unit/models/test_scalar_value_overlay_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
+- kind: tests
+  description: The installer guide-line and one-package requirement checks.
+  command: uv run pytest tests/e2e/test_setup_packaged_journey.py::test_ac1_guide_line_is_read_from_the_page tests/e2e/test_setup_packaged_journey.py::test_ac3_requirements_split_into_pins_and_caps tests/e2e/test_setup_packaged_journey.py::test_ac3_caps_are_read_from_the_installed_versions -q --no-cov -n 0 -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 delivers:
 - AC5
+- AC6
 dod_evidence:
 - id: dod-omn21261-run-switches-reach-packaged-e2e
   description: 'The run''s own switches (ONEX_E2E_*, ONEX_TEST_* and ONEX_COMBINED_HOOK_SOURCE) reach the tests
@@ -69,4 +78,21 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/overlay_documents/model_registry_documents.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "ModelScalarValueOverlay" > /dev/null'
+    cwd: .
+- id: dod-omn21261-ac6-installer-guide-and-one-package
+  description: "The installer proof reads the guide's line with or without @latest, and the one-package check takes upper-bound caps as constraints while first-party distributions stay pinned."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_setup_packaged_journey.py::test_ac1_guide_line_is_read_from_the_page tests/e2e/test_setup_packaged_journey.py::test_ac3_requirements_split_into_pins_and_caps tests/e2e/test_setup_packaged_journey.py::test_ac3_caps_are_read_from_the_installed_versions -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21261-ac6-deploy-probe
+  description: 'Deploy probe: the pushed head carries the one-package requirement split.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/tests/e2e/test_setup_packaged_journey.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "_ac3_split_requirements" > /dev/null'
     cwd: .
