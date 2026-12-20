@@ -26,7 +26,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
-QUEUE = "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\tsonnet\n"
+QUEUE = "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nkind: analysis\tsonnet\n"
 STATUS = "watcher-state-unavailable"
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
