@@ -88,6 +88,7 @@ async def test_gate_failure_with_no_escalation_budget_fails() -> None:
             "ModelRoutingIntent",
             "ModelInferenceIntent",
             "ModelQualityGateIntent",
+            "ModelUsageCallEvent",
             "ModelDelegationFailed",
             "ModelDelegationTerminalFailedRoutedV2",
         ],
@@ -121,6 +122,7 @@ async def test_quality_gate_leg_boundary_failure_fails() -> None:
             "ModelRoutingIntent",
             "ModelInferenceIntent",
             "ModelQualityGateIntent",
+            "ModelUsageCallEvent",
             "ModelDelegationFailed",
         ],
         terminal_fields={

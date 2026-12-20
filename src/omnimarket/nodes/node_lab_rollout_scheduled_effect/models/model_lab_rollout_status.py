@@ -28,6 +28,29 @@ class ModelRolloutCheck(BaseModel):
     detail: str = ""
 
 
+class ModelDeploymentReadiness(BaseModel):
+    """The readiness of one Deployment the roll's apply would wait on (OMN-27589).
+
+    ``available`` and ``progressing`` are the Deployment's Available and Progressing conditions; ``None`` when the
+    Deployment reports no such condition. ``reason`` is the one line the STATUS row quotes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    ready_replicas: int
+    desired_replicas: int
+    available: bool | None = None
+    progressing: bool | None = None
+    reason: str = ""
+
+    @property
+    def is_ready(self) -> bool:
+        return (
+            self.ready_replicas >= self.desired_replicas and self.available is not False
+        )
+
+
 class ModelRolloutStatusRow(BaseModel):
     """The one STATUS row a run writes: the from-tag, the to-tag and the verdict."""
 
@@ -43,6 +66,7 @@ class ModelRolloutStatusRow(BaseModel):
 
 __all__: list[str] = [
     "EnumRolloutVerdict",
+    "ModelDeploymentReadiness",
     "ModelRolloutCheck",
     "ModelRolloutStatusRow",
 ]

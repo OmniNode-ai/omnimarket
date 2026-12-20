@@ -127,7 +127,16 @@ class FakeRunner:
                 for image in IMAGES.values()
             ] + [{"image": image} for image in self.extra_images]
             item = {"spec": {"template": {"spec": {"containers": containers}}}}
-            items = [item, *self.extra_items]
+            items = [
+                {
+                    **i,
+                    "status": i.get(
+                        "status",
+                        {"readyReplicas": i.get("spec", {}).get("replicas", 1)},
+                    ),
+                }
+                for i in (item, *self.extra_items)
+            ]
             return ModelCommandResult(returncode=0, stdout=json.dumps({"items": items}))
         if exe == EXE_APPLY:
             for image, tag in (
@@ -612,3 +621,51 @@ def test_a_namespace_with_no_declaration_reads_every_deployment() -> None:
     declaration_reads = [c for c in runner.calls if "configmap" in c[0]]
     assert declaration_reads
     assert all("--ignore-not-found" in c[0] for c in declaration_reads)
+
+
+def test_an_unready_deployment_is_read_from_its_status_and_blocks_the_apply() -> None:
+    """The real reader reads ready and desired replicas and the Available condition; the apply is never run (OMN-27589)."""
+    crashing = {
+        **_deployment("qdrant", tag=OLDER_TAG),
+        "status": {
+            "readyReplicas": 0,
+            "conditions": [
+                {
+                    "type": "Available",
+                    "status": "False",
+                    "reason": "MinimumReplicasUnavailable",
+                },
+                {
+                    "type": "Progressing",
+                    "status": "True",
+                    "reason": "ReplicaSetUpdated",
+                },
+            ],
+        },
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "failed"
+    assert "Deployment qdrant is not Ready (0/1 replicas ready" in event.detail
+    assert "Available=False MinimumReplicasUnavailable" in event.detail
+    assert event.detail.endswith("nothing was changed")
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_an_unready_deployment_the_overlay_declares_as_an_exception_does_not_block() -> (
+    None
+):
+    crashing = {
+        **_deployment("qdrant", tag=OLDER_TAG),
+        "status": {"readyReplicas": 0},
+    }
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=OLDER_TAG)
+    runner.extra_items = (crashing,)
+    runner.exceptions = {"qdrant": "runs its own build"}
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert _find_apply_calls(runner, EXE_APPLY) != []
