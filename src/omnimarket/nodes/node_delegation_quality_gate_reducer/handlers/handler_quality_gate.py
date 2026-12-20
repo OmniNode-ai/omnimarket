@@ -240,6 +240,11 @@ _REFUSAL_PHRASES: tuple[str, ...] = (
     "i do not have the ability",
     "cannot assist",
     "can't assist",
+    # OMN-27471: a lab model that declines a plain question for want of input
+    # ("cannot answer, need the user files") is a refusal, not an answer.
+    "cannot answer",
+    "can't answer",
+    "need the user files",
 )
 
 # Ultra-short response word threshold for the refusal pre-pass (OMN-13409).
