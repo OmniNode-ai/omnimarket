@@ -30,6 +30,9 @@ event_bus:
   - onex.evt.omnimarket.host-gap-unit-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-gap-unit-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_gap_unit_effect.runtime_host_gap_unit --host <host> --unit <unit> --profiles <profiles file>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

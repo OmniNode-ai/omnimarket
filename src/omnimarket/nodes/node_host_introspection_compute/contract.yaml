@@ -43,6 +43,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler by node_host_introspection_announce_effect with one host's readings."
+  callers:
+    - path: src/omnimarket/nodes/node_host_introspection_announce_effect/host_announcer.py
 descriptor:
   node_archetype: compute
   purity: pure

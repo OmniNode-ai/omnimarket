@@ -38,6 +38,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with supplied host observations.
+  callers:
+    - path: src/omnimarket/nodes/node_host_down_reading_effect/handlers/handler_host_down_reading.py
 descriptor:
   node_archetype: compute
   purity: pure

@@ -55,6 +55,8 @@ terminal_event: onex.evt.omnimarket.host-install-file-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-install-file-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_host_install_orchestrator/contract.yaml
 
 event_bus:
   subscribe_topics:

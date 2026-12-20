@@ -48,6 +48,8 @@ terminal_event: onex.evt.omnimarket.host-job-claim-run-completed.v1
 
 runtime_dispatch:
   external_trigger: the host installer's host-job-claim-systemd unit (a systemd timer, hourly) runs python -m omnimarket.nodes.node_host_job_claim_compute.runtime_host_job_claim_tick on each lab host and puts the run record on the run-completed topic; python -m omnimarket.nodes.node_host_job_claim_compute --host <name> is the manual form.
+  host_unit:
+    unit: host-job-claim-systemd
 
 # The topics by role; the handler's event mapping reads these and holds no topic string.
 topics:
