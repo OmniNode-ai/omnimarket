@@ -34,6 +34,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers.page_merge import 
     merge_pages,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
+    WINDOW_POINT_READS,
     EnumReaderEventKind,
     EnumReaderParity,
     EnumReaderQuery,
@@ -307,6 +308,7 @@ class HandlerWorkLedgerReader:
                     else None,
                     since=since,
                     until=until,
+                    repo=request.repo,
                     claims_since=(
                         now - timedelta(hours=request.window_hours)
                         if request.query is EnumReaderQuery.OPEN_CLAIMS
@@ -367,6 +369,11 @@ class HandlerWorkLedgerReader:
         if request.query is EnumReaderQuery.ROW_AT:
             return request.at, request.at
         if request.query is EnumReaderQuery.INBOX and request.window_hours is not None:
+            return now - timedelta(hours=request.window_hours), None
+        if request.query in WINDOW_POINT_READS:
+            if request.since is not None:
+                return request.since, None
+            assert request.window_hours is not None
             return now - timedelta(hours=request.window_hours), None
         if request.query is not EnumReaderQuery.ROWS:
             return None, None
