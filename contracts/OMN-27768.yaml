@@ -79,3 +79,35 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27768 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_effect -q --no-cov -m "not kafka"'
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn27768-ac1-refusal-memory-record:
+      - label: AC1
+        criterion_hash: 82c16c53416911ce2da5a412c8efcdcc1f4551df89894b8362d9cd7bf12700dd
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+        accepted_at: '2026-12-20T10:27:36Z'
+    dod-omn27768-ac2-refusal-memory-held:
+      - label: AC2
+        criterion_hash: bf4e964a03538fb86ba06424371fd4b4f87445a764d7c27fd7ea413cf3bb3684
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+        accepted_at: '2026-12-20T10:27:36Z'
+    dod-omn27768-ac3-refusal-memory-merged:
+      - label: AC3
+        criterion_hash: 03bc022ebee92f21844040a0da290aa47d2570fcbcc74729384a07b7ea824201
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+        accepted_at: '2026-12-20T10:27:36Z'
+    dod-omn27768-ac4-refusal-memory-readmit:
+      - label: AC4
+        criterion_hash: 4b7a62408f431a0f329c18ffa21056aa7107d7121e4243dc52a32c8eecb0f2c9
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+        accepted_at: '2026-12-20T10:27:36Z'
+    dod-omn27768-ac5-refusal-memory-listing:
+      - label: AC5
+        criterion_hash: 74f2161828d83f8a24bfad1b7ad6a87a9059584d75705755b529596cd380beab
+        proposed_by: lane=dod-closeout-bind-2026-12-20T0945Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+        accepted_at: '2026-12-20T10:27:36Z'
