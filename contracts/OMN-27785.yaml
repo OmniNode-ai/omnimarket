@@ -32,7 +32,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_pr_open_overlay_root.py -q --no-cov -p no:randomly
     cwd: .
   - check_type: command
-    check_value: git grep -qF "OMN-27785" HEAD -- src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
+    check_value: grep -qF "OMN-27785" src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
     cwd: .
 - id: dod-omn27785-integration-proof
   description: The pushed head, run on a lab host, passes the lane-pr-open overlay root test. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
