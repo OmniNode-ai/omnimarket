@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
 
-from ..host_table import HostTableError, read_host_aliases
+from ..host_table import HostTableError, own_host_id, read_host_aliases
 from .model_closer_liveness_options import ModelCloserLivenessOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
@@ -225,11 +225,16 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         value the configuration names is never replaced.
         """
         options = cls._load_environment()
-        if options.host_id is None:
-            # A configuration with no host id (the Mac's) names this machine by its own short name, so it is
-            # never an anonymous sender of lab-wide alarms (OMN-27751).
+        # A configuration with no host id names this machine by the pool id its short hostname answers to, else by
+        # that short name, so it is never an anonymous sender of lab-wide alarms (OMN-27751). The drainer this host
+        # watches is its own, so its row carries that id and never a host the configuration names (OMN-27826).
+        host_id = own_host_id(
+            options.host_id, socket.gethostname(), options.host_aliases
+        )
+        options = options.model_copy(update={"host_id": host_id})
+        if options.drainer is not None:
             options = options.model_copy(
-                update={"host_id": socket.gethostname().split(".", 1)[0].lower()}
+                update={"drainer": options.drainer.model_copy(update={"host": host_id})}
             )
         runner = Path.home() / PLUGIN_UNDER_HOME / _RUNNER_UNDER_PLUGIN
         if options.dispatch_command is None and runner.is_file():

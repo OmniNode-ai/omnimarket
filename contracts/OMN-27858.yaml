@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27858"
+title: "The ledger point reads are timed at the live store's row counts in the node's real-Postgres test, so a branch proves its 1 s bar before it merges"
+summary: "Binds AC1 to AC3: the real-Postgres timed loop seeds the state table at the live open and closed counts and times the since-and-limit inbox form and the one-lane open-claims form against the 1 s bar. AC4 (the running dev runtime) is integrated and is read after the merge, not claimed here."
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27858-live-count-timed-loop"
+    statement: "The real-Postgres timed loop seeds the live open and closed counts and times the windowed inbox and one-lane open-claims reads at them."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the timed loop seeds the state table at the live counts (2,966 open claims over 116,758 closed, 37,874 open messages over 9,042 closed, 153 open holds) and a count by kind and is_open of the seeded table equals those numbers -- falsifier: uv run pytest tests/test_work_ledger_point_query_postgres.py -q -k timed_loop_live_counts, failing at the merge base where the loop seeds 3,000 open messages and no closed rows"
+      - id: "AC2"
+        statement: "AC2: the inbox read with a 24 hour since and a limit answers with p95 at most 1.0 s over 100 calls, each on a fresh reader, at those counts -- falsifier: uv run pytest tests/test_work_ledger_point_query_postgres.py -q -k timed_loop_live_counts_inbox_window, failing when the since and limit are dropped from the request"
+      - id: "AC3"
+        statement: "AC3: the open-claims read for one lane answers with p95 at most 1.0 s over 100 calls at those counts -- falsifier: uv run pytest tests/test_work_ledger_point_query_postgres.py -q -k timed_loop_live_counts_open_claims_lane, failing when the lane filter is dropped from the request"
+evidence_requirements:
+  - kind: "tests"
+    description: "The live-count timed loop tests pass against a real PostgreSQL."
+    command: "uv run pytest tests/test_work_ledger_point_query_postgres.py -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27858-live-count-timed-loop"
+    description: "Binds AC1 to AC3: the live-count timed loop tests pass against the real-PostgreSQL test file."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_work_ledger_point_query_postgres.py -q -k timed_loop_live_counts"
+        cwd: "."
+  - id: "dod-omn27858-integration-proof"
+    description: "The pushed head, run on a lab host, passes the live-count timed loop file against a real PostgreSQL. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wledgerlive-0130c -- uv run --frozen pytest tests/test_work_ledger_point_query_postgres.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn27858-deploy-probe"
+    description: "Deploy probe: the pushed head carries the live-count timed loop test that the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/tests/test_work_ledger_point_query_postgres.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _seed_live_counts" > /dev/null'
+        cwd: "."

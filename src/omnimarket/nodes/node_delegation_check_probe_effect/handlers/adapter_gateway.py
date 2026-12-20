@@ -16,14 +16,14 @@ import urllib.request
 from collections.abc import Mapping
 from typing import Any, Final, Literal, Protocol
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import SecretStr
 
 from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
-from omnimarket.handlers.node_overlay_reader import (
-    OVERLAY_ROOTS_ENV,
-    NodeOverlayNotFoundError,
-    load_structured_overlay,
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.models.overlay_documents.model_delegation_check_gateway_overlay import (
     ModelDelegationCheckGatewayOverlay,
     ModelDevTenantTokenSource,
@@ -81,7 +81,9 @@ class DevTenantCredential:
         source: ModelDevTenantTokenSource | None = None,
         reader: ProtocolSecretReader | None = None,
         secret_name: str | None = None,
+        store: ProtocolOverlayStore | None = None,
     ) -> None:
+        self._store = store
         self._source = source
         self._reader = reader
         # The gateway row's secret name for the credential; with none the dev tenant node's overlay names it.
@@ -90,8 +92,8 @@ class DevTenantCredential:
 
     def _declared(self) -> ModelDevTenantTokenSource:
         if self._source is None:
-            self._source = load_structured_overlay(
-                DEV_TENANT_NODE, ModelDevTenantTokenSource
+            self._source = load_store_setting(
+                DEV_TENANT_NODE, ModelDevTenantTokenSource, store=self._store
             )
         return self._source
 
@@ -102,7 +104,7 @@ class DevTenantCredential:
             declared = self._declared()
         except ValueError as exc:
             where = (
-                f"; no {DEV_TENANT_NODE}/overlay.yaml under a root in {OVERLAY_ROOTS_ENV}"
+                f"; the settings store holds no record of {DEV_TENANT_NODE}"
                 if isinstance(exc, NodeOverlayNotFoundError)
                 else ""
             )
@@ -244,14 +246,15 @@ def load_gateway_row(
     *,
     explicit: object | None = None,
     target: CheckTarget = DEFAULT_CHECK_TARGET,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelDelegationCheckGatewayOverlay:
     """The settings store's gateway row of the check target; with none served the node loads no gateway and its checks read PRECONDITION-ABSENT."""
-    return load_structured_overlay(
+    return load_store_setting(
         GATEWAY_OVERLAY_BY_TARGET[target],
         ModelDelegationCheckGatewayOverlay,
         environ,
         explicit=explicit,
-        file_env=GATEWAY_FILE_ENV_BY_TARGET[target],
+        store=store,
     )
 
 
