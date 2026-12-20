@@ -56,6 +56,9 @@ outputs:
   manifest:
     type: str
 runtime_dispatch:
+  # The delegate skill handler builds the extract request and runs this node's extraction on every completed delegation.
+  callers:
+    - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py
   command_topic: "onex.cmd.omnimarket.delegation-output-extract-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.delegation-output-extract-completed.v1"

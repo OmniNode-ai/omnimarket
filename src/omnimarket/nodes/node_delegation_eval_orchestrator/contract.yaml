@@ -35,6 +35,10 @@ terminal_event: onex.evt.omnimarket.delegation-eval-item-labelled.v1
 # OMN-20577: the handler binds one tenant-scoped snapshot reader per command, from the
 # node overlay delegation_eval_sources (field read_dsn_env), unless a source is injected.
 runtime_dispatch:
+  # Started by an operator or a skill; no timer or subscription starts it.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_delegation_eval_orchestrator.lab_run
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.delegation-eval-label-record.v1
   terminal_events:
     success: onex.evt.omnimarket.delegation-eval-item-labelled.v1

@@ -35,6 +35,9 @@ output_model:
   description: "One projected row per ticket with derived state, action, and citable evidence."
 
 runtime_dispatch:
+  # The board-truth reconcile effect container imports and runs this derivation in process.
+  callers:
+    - path: src/omnimarket/nodes/node_board_truth_reconcile_effect/container/container_board_truth_reconcile_effect.py
   command_topic: onex.cmd.omnimarket.board-truth.v1
 
 # The runtime publishes the terminal event on the handler's behalf. There is
