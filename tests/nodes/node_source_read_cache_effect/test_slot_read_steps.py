@@ -13,6 +13,7 @@ from __future__ import annotations
 import inspect
 from datetime import timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -68,9 +69,9 @@ def test_shared_helper_both_steps_read_through_it(
     calls: list[str] = []
     real = slot_read.read_through_slot
 
-    def spy(*args: object, **kwargs: object) -> object:
+    def spy(*args: Any, **kwargs: Any) -> object:
         calls.append(str(kwargs["source_id"]).split(":", 1)[0])
-        return real(*args, **kwargs)  # type: ignore[arg-type]
+        return real(*args, **kwargs)
 
     monkeypatch.setattr(adapter_beta_board_sources, "read_through_slot", spy)
     monkeypatch.setattr(mvp_launch_reads, "read_through_slot", spy)
@@ -120,7 +121,7 @@ def test_recorded_tally_beta_board_second_cycle_reads_no_source(tmp_path: Path) 
     cache, _ = memory_reader(clock)
 
     class Slow(BetaRunner):
-        def __call__(self, argv, timeout):  # type: ignore[no-untyped-def]
+        def __call__(self, argv: Any, timeout: Any) -> Any:
             clock.now += seconds_per_read
             return super().__call__(argv, timeout)
 
@@ -160,4 +161,5 @@ def test_recorded_tally_mvp_launch_reads_second_cycle_reads_no_source(
         home, runner, BASE + timedelta(seconds=RT.refresh_seconds + 1), cache
     )
     assert cache.tally.source_reads == first_reads, "the second cycle read a source"
-    assert all(read["pending"] for read in document["reads"])  # type: ignore[index]
+    reads = cast("list[dict[str, Any]]", document["reads"])
+    assert all(read["pending"] for read in reads)

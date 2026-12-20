@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -70,7 +71,7 @@ def read_through_slot[T](
         revision=NEWEST_REVISION,
     )
 
-    def held(value: T) -> bool:
+    def held(value: Any) -> bool:
         if not shape.is_storable(value):
             return False
         if shape.is_current(value, slot):

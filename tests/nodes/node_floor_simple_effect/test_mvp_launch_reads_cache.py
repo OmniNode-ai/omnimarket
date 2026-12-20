@@ -15,6 +15,7 @@ import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -159,7 +160,8 @@ def test_a_run_still_in_flight_is_served_pending_and_rechecked_once_per_interval
     after = len(runner.calls)
     inside = _refresh(home, runner, _past_interval(BASE), cache)
     assert len(runner.calls) == after
-    assert all(read["pending"] for read in inside["reads"])  # type: ignore[index]
+    inside_reads = cast("list[dict[str, Any]]", inside["reads"])
+    assert all(read["pending"] for read in inside_reads)
     due = BASE + timedelta(seconds=declared_runtime_int("pending_recheck_seconds"))
     _refresh(home, runner, due, cache)
     assert len(runner.calls) == 2 * after

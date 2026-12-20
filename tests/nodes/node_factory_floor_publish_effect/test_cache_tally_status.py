@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -61,8 +62,9 @@ def test_cache_tally_three_cycles_that_store_nothing_and_read_the_source_show_a_
     assert first["red"] == []
     assert second["red"] == []
     third = _cycle(tmp_path, 2, stores=0, source_reads=2)
-    assert [row["step"] for row in third["red"]] == [STEP]  # type: ignore[index]
-    block = third["steps"][STEP]  # type: ignore[index]
+    red = cast("list[dict[str, Any]]", third["red"])
+    assert [row["step"] for row in red] == [STEP]
+    block = cast("dict[str, Any]", third["steps"])[STEP]
     assert block == {
         "hits": 0,
         "misses": 2,
