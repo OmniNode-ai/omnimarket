@@ -17,18 +17,33 @@ context:
       proposed_by: lane=q-gb2000briefunreadable-2000c
       accepted_by: lane=q-gb2000briefunreadable-2000c
       accepted_at: '2026-12-19T10:40:00Z'
+    - label: AC1
+      criterion_hash: c2bc432414991b7fb84669cd5e357b73b56feeb2e237ed17a5b289a4a047a8eb
+      proposed_by: lane=q-gb2000briefunreadable-2000c
+      accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+      accepted_at: '2026-12-20T10:27:21Z'
     dod-omn27314-ac2:
     - label: AC2
       criterion_hash: d00f84ee5fa8f5127ff30d769a6c87415e1c5287779af7f4bf2298f64fa06886
       proposed_by: lane=q-gb2000briefunreadable-2000c
       accepted_by: lane=q-gb2000briefunreadable-2000c
       accepted_at: '2026-12-19T10:40:00Z'
+    - label: AC2
+      criterion_hash: d00f84ee5fa8f5127ff30d769a6c87415e1c5287779af7f4bf2298f64fa06886
+      proposed_by: lane=q-gb2000briefunreadable-2000c
+      accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+      accepted_at: '2026-12-20T10:27:21Z'
     dod-omn27314-ac3:
     - label: AC3
       criterion_hash: d022ee16f43e0bf285792117592e2ff575fe1e719839bb6add76f79b64553452
       proposed_by: lane=q-gb2000briefunreadable-2000c
       accepted_by: lane=q-gb2000briefunreadable-2000c
       accepted_at: '2026-12-19T10:40:00Z'
+    - label: AC3
+      criterion_hash: d022ee16f43e0bf285792117592e2ff575fe1e719839bb6add76f79b64553452
+      proposed_by: lane=q-gb2000briefunreadable-2000c
+      accepted_by: lane=dod-closeout-accept-2026-12-20T0945Z-c0
+      accepted_at: '2026-12-20T10:27:21Z'
 requirements:
 - id: req-omn27314-ac1
   statement: The lab fill checks a brief's cited paths against the host it is bound for.
