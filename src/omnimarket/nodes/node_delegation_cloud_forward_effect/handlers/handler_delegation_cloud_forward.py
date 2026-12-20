@@ -21,9 +21,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from omnimarket.events.hook_source import (
-    ModelSourceRead,
-)
+from omnimarket.models.hook_source.model_hook_source import ModelSourceRead
 from omnimarket.nodes.node_delegation_cloud_forward_effect.models.model_delegation_cloud_forward import (
     ModelDelegationIntake,
 )

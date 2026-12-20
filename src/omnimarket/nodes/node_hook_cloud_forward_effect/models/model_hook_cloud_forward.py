@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.events.hook_source import (
+from omnimarket.models.hook_source.model_hook_source import (
     ModelSourceRead,
     ModelSourceRecord,
-    ProtocolHookSource,
 )
+from omnimarket.models.hook_source.protocol_hook_source import ProtocolHookSource
 
 
 class ModelHookCloudForwardOutcome(BaseModel):
