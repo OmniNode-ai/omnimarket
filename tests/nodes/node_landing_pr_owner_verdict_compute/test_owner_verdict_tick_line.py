@@ -14,7 +14,9 @@ from omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing
     ModelLandingPrOwnerVerdictResult,
 )
 
-LINE = (Path(__file__).parent / "fixtures" / "tick_16995_line.jsonl").read_text().strip()
+LINE = (
+    (Path(__file__).parent / "fixtures" / "tick_16995_line.jsonl").read_text().strip()
+)
 NEWEST = "2026-12-16T23:45:08Z"
 
 
