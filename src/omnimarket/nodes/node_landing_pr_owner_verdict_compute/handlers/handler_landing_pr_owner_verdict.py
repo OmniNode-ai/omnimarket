@@ -17,7 +17,9 @@ from omnimarket.nodes.node_landing_pr_owner_verdict_compute.models.model_landing
 )
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
-CONTROLLER_REASONS = frozenset({"worker_running", "pending_ci", "queued", "ready"})
+CONTROLLER_REASONS = frozenset(
+    {"worker_running", "pending_ci", "queued", "ready", "armed", "await_arm"}
+)
 PUSH_REASONS = frozenset({"head_cap", "no_result_file", "escalation_exhausted"})
 EXTERNAL_PREFIX = "external:"
 NO_OWNER = "no live owner"

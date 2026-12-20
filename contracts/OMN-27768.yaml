@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27768"
+title: "The lab fill keeps each lasting brief refusal with its reason kind and the state it waits on, and routes a merged implementation to the proof-close path"
+summary: "Binds AC1 to AC5: the fill tick memory keeps a typed refusal with its kind and awaited state, skips the ticket until that state changes, lists each skipped ticket once, and routes a merged implementation to the proof-close path. AC6 (two ticks on a lab host) is not claimed here."
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27768-refusal-memory"
+    statement: "The fill tick keeps each typed brief refusal with its reason kind and awaited state and skips the ticket until that state changes."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the fill memory records each typed brief-check refusal (not an unread) with its reason kind (merged-implementation, stale-ack, held-by-live-lane) and the state it depends on (the ticket Linear state, the holder CLAIM and TERMINAL, the merged pull request) -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_record -q fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: a ticket held by a live lane is skipped by every later tick, with no brief built and no check started, until that holder TERMINAL appears and not until park_hours pass -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_held -q fails at the merge base and passes on the change"
+      - id: "AC3"
+        statement: "AC3: a merged-implementation refusal is not rebuilt on the next tick, and the item is routed to the proof-close path and not to a fill brief -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_merged -q fails at the merge base and passes on the change"
+      - id: "AC4"
+        statement: "AC4: a changed ticket state (the stale-ack case, where Linear reads Backlog) or a holder TERMINAL re-admits the item on the next tick -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_readmit -q fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: each tick lists its skipped items once, with the reason kind and the state each waits on, and the brief-check slots go to items that are not skipped -- falsifier: uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_listing -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: "tests"
+    description: "The refusal memory tests pass."
+    command: "uv run pytest tests/nodes/node_lab_fill_effect/test_refusal_memory_lab_fill_omn27768.py -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27768-ac1-refusal-memory-record"
+    description: "AC1: the refusal_memory_record tests fail at the merge base and pass on the change."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_record -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27768-ac2-refusal-memory-held"
+    description: "AC2: the refusal_memory_held tests fail at the merge base and pass on the change."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_held -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27768-ac3-refusal-memory-merged"
+    description: "AC3: the refusal_memory_merged tests fail at the merge base and pass on the change."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_merged -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27768-ac4-refusal-memory-readmit"
+    description: "AC4: the refusal_memory_readmit tests fail at the merge base and pass on the change."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_readmit -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27768-ac5-refusal-memory-listing"
+    description: "AC5: the refusal_memory_listing tests fail at the merge base and pass on the change."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect -k refusal_memory_listing -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27768-integration-proof"
+    description: "The pushed head, run on a lab host through the lab work runner, passes the refusal memory tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27768 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_effect -q --no-cov -m "not kafka"'
+        cwd: "."
