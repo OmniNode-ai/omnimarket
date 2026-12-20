@@ -30,7 +30,7 @@ from typing import Literal, Protocol
 from urllib.error import URLError
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.handlers import delegation_scenario_runtime as runtime_parts
 from omnimarket.handlers.delegation_readiness_probe import (
@@ -75,10 +75,19 @@ class ModelDevReadiness(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: Name of the environment variable that carries the lab host-table row name of the dev host.
-    host_env: str = Field(min_length=1)
+    host_env: str | None = Field(default=None, min_length=1)
+    #: Name of the declared overlay setting that carries it; the node's runtime builder places the overlay's value in the
+    #: environment mapping under this name. Exactly one of ``host_env`` and ``host_setting`` is declared.
+    host_setting: str | None = Field(default=None, min_length=1)
     port: int = Field(gt=0, le=65535)
     wait_seconds: int = Field(gt=0)
     poll_seconds: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _exactly_one_host_source(self) -> ModelDevReadiness:
+        if (self.host_env is None) == (self.host_setting is None):
+            raise ValueError("exactly one of host_env and host_setting is required")
+        return self
 
 
 class ModelReadinessRuntime(BaseModel):
@@ -160,11 +169,15 @@ def wait_for_dev_readiness(
     expires. A responder that never returns does not turn the run into a skip: the answer stays True, so the scenario runs
     and records its own failure instead of hiding an outage as ``dev-not-ready``.
     """
-    host_name = environment.get(settings.host_env, "").strip()
+    if settings.host_setting is not None:
+        host_name = environment.get(settings.host_setting, "").strip()
+        refusal = f"dev readiness host is not configured: declare the {settings.host_setting} setting in the node's overlay document"
+    else:
+        assert settings.host_env is not None
+        host_name = environment.get(settings.host_env, "").strip()
+        refusal = f"dev readiness host is not configured: set {settings.host_env}"
     if not host_name:
-        raise RuntimeError(
-            f"dev readiness host is not configured: set {settings.host_env}"
-        )
+        raise RuntimeError(refusal)
     try:
         hosts = resolve_lab_hosts_table(environment).hosts
     except NodeOverlayError as exc:

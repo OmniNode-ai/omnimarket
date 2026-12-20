@@ -6,7 +6,9 @@ title: "Five merged lab items each carry a live running reading, and each miss g
 summary: >-
   The nightly sender node returned its run event to the bus and wrote nothing to the runtime's container log, so a
   reader of the dev runtime found no sender run line in 30 hours. Each run event the handler builds is now also logged
-  at INFO with the node name, the tick id, the outcome and the detail.
+  at INFO with the node name, the tick id, the outcome and the detail. Scenario R8 refused every tick because its dev
+  readiness host was a bare environment variable no host declares; it now reads the declared dev_readiness_host setting
+  of its overlay document and refuses by naming that setting when it is absent.
 delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
@@ -33,6 +35,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_test_selector_nightly_sender_scheduled_effect/test_sender_run_line_logged.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27653-r8-readiness-host-setting"
+    description: >-
+      The R8 readiness host tests build the runner with the legacy variable unset: an overlay naming a host reaches the
+      readiness read at that host, and an overlay with no host refuses naming the dev_readiness_host setting. Both fail at
+      the merge base, where the run refuses naming the bare variable.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_dev_readiness_host_setting.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn27653-integration-proof"
     description: >-

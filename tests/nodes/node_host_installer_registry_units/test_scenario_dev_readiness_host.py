@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The R8 and R9 scenario units carry the dev readiness host the scheduled tick waits on (OMN-25878).
+"""The R9 scenario unit carries the dev readiness host the scheduled tick waits on (OMN-25878); R8 reads it from an overlay setting (OMN-27653).
 
 Both scenario ticks read the lab host-table row name of the dev host from ``ONEX_DEV_READINESS_HOST`` before they run
 (the ``dev_readiness`` block of each node contract) and exit 65 when it is unset. Until the installer carried the name, a
@@ -28,7 +28,6 @@ from tests.nodes.node_host_installer_registry_units.test_scenario_r3_r5_r8_units
 )
 
 READINESS_ENV = "ONEX_DEV_READINESS_HOST"
-SCENARIO_UNITS = ("scenario-r8-systemd", "scenario-r9-systemd")
 NODES = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
 NODE_BY_UNIT = {
     "scenario-r8-systemd": "node_delegation_scenario_r8_effect",
@@ -49,19 +48,34 @@ def linux_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(READINESS_ENV, raising=False)
 
 
-@pytest.mark.parametrize("unit", SCENARIO_UNITS)
-def test_the_unit_names_the_variable_its_node_contract_waits_on(unit: str) -> None:
+def _readiness(unit: str) -> dict[str, str]:
     contract = yaml.safe_load(
         (NODES / NODE_BY_UNIT[unit] / "contract.yaml").read_text(encoding="utf-8")
     )
-    declared = contract["runtime"]["dev_readiness"]["host_env"]
-    spec = load_units()[unit]
+    return contract["runtime"]["dev_readiness"]
+
+
+def test_the_r9_unit_names_the_variable_its_node_contract_waits_on() -> None:
+    declared = _readiness("scenario-r9-systemd")["host_env"]
+    spec = load_units()["scenario-r9-systemd"]
     assert declared == READINESS_ENV
     assert declared in (spec.get("environment_inputs") or {})
     assert declared in (spec.get("required_environment_inputs") or [])
 
 
-@pytest.mark.parametrize("unit", SCENARIO_UNITS)
+def test_the_r8_unit_carries_no_readiness_variable_its_contract_reads_a_declared_setting() -> (
+    None
+):
+    """OMN-27653: R8 reads the dev host from the ``dev_readiness_host`` overlay setting, so its unit needs no variable."""
+    readiness = _readiness("scenario-r8-systemd")
+    spec = load_units()["scenario-r8-systemd"]
+    assert readiness["host_setting"] == "dev_readiness_host"
+    assert "host_env" not in readiness
+    assert READINESS_ENV not in (spec.get("environment_inputs") or {})
+    assert READINESS_ENV not in (spec.get("required_environment_inputs") or [])
+
+
+@pytest.mark.parametrize("unit", ["scenario-r9-systemd"])
 def test_install_renders_the_dev_readiness_host_into_the_unit(
     tmp_path: Path, unit: str
 ) -> None:
@@ -87,7 +101,7 @@ def test_install_renders_the_dev_readiness_host_into_the_unit(
     assert f'"{READINESS_ENV}=h201"' in service
 
 
-@pytest.mark.parametrize("unit", SCENARIO_UNITS)
+@pytest.mark.parametrize("unit", ["scenario-r9-systemd"])
 def test_install_without_the_dev_readiness_host_is_refused_and_names_it(
     tmp_path: Path, unit: str
 ) -> None:

@@ -149,9 +149,9 @@ def test_no_value_is_read_carried_or_printed() -> None:
     assert SECRET_SENTINEL not in host.model_dump_json()
 
 
-def test_the_real_r8_node_declares_the_readiness_name_in_its_contract() -> None:
+def test_the_real_r9_node_declares_the_readiness_name_in_its_contract() -> None:
     declared = HandlerOverlayEnvProbe().declarations(
-        "node_delegation_scenario_r8_effect", ()
+        "node_delegation_scenario_r9_effect", ()
     )
     assert (
         "contract",

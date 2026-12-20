@@ -102,6 +102,10 @@ class ModelScenarioStoreOverlay(BaseModel):
 
     secret_store: ModelSecretStoreOverlay
     tenant_read: ModelScenarioTenantReadOverlay | None = None
+    #: The lab host-table row name of the dev host the scheduled tick waits on (declared by the node contract's ``dev_readiness.host_setting``).
+    dev_readiness_host: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    )
 
 
 __all__ = [

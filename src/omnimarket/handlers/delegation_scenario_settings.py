@@ -142,6 +142,20 @@ def load_tenant_read_overlay(
     ).tenant_read
 
 
+def load_dev_readiness_host_overlay(
+    overlay_id: str, environ: Mapping[str, str] | None = None
+) -> str | None:
+    """The scenario node's ``dev_readiness_host`` setting from its overlay document, or ``None`` when it names none.
+
+    A present but broken document raises: a setting the overlay names badly must not read as no setting.
+    """
+    if find_node_overlay(overlay_id, environ) is None:
+        return None
+    return load_structured_overlay(
+        overlay_id, ModelScenarioStoreOverlay, environ
+    ).dev_readiness_host
+
+
 def read_host_env_names(
     home: Path, relpath: str, wanted: frozenset[str]
 ) -> dict[str, str]:
@@ -239,6 +253,7 @@ __all__ = [
     "SecretStoreSettingsReader",
     "fill_declared_settings",
     "fill_overlay_settings",
+    "load_dev_readiness_host_overlay",
     "load_settings_overlay",
     "load_store_overlay",
     "read_host_env_names",

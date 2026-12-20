@@ -62,7 +62,8 @@ externally_consumed_topics:
 
 runtime:
   dev_readiness:
-    host_env: ONEX_DEV_READINESS_HOST
+    # The dev host's lab host-table row name is the declared overlay setting `dev_readiness_host` of this node's overlay document (OMN-27653); no host declares a bare environment variable for it.
+    host_setting: dev_readiness_host
     port: 8085
     wait_seconds: 850
     poll_seconds: 5

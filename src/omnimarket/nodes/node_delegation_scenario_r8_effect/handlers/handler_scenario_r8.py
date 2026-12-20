@@ -51,6 +51,7 @@ from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
     SecretStoreSettingsReader,
     fill_overlay_settings,
+    load_dev_readiness_host_overlay,
     load_store_overlay,
     load_tenant_read_overlay,
 )
@@ -475,6 +476,11 @@ def build_runner(
         store=settings_store,
         home=settings_home,
     )
+    readiness = runtime.dev_readiness
+    if readiness is not None and readiness.host_setting is not None:
+        declared_host = load_dev_readiness_host_overlay(NODE_NAME, environment)
+        if declared_host is not None:
+            environment[readiness.host_setting] = declared_host
     home = Path(environment[runtime.home_env])
     if record is not None:
         appender = _record_appender(record)
