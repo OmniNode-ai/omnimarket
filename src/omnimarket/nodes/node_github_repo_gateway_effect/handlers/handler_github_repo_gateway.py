@@ -36,7 +36,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.github_usage_log import call_attribution
+from omnimarket.handlers.github_usage_log import call_attribution
 from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
     load_structured_overlay,

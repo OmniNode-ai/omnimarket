@@ -25,7 +25,7 @@ from omnimarket.github_landing import github_landing_transport as landing
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
 )
-from omnimarket.github_usage_log import (
+from omnimarket.handlers.github_usage_log import (
     call_attribution,
     endpoint_class,
     graphql_label,

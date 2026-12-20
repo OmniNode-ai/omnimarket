@@ -107,7 +107,7 @@ dod_evidence:
     check_value: uv run pytest tests/test_github_usage_log_omn26906.py -q --no-cov -n 0 -p no:randomly
     cwd: .
   - check_type: command
-    check_value: grep -n "0o600" src/omnimarket/github_usage_log.py
+    check_value: grep -n "0o600" src/omnimarket/handlers/github_usage_log.py
     cwd: .
 - id: dod-omn26906-gh-usage-rows-integration-proof
   description: 'The pushed head ran the gh-usage row tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'

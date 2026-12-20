@@ -23,13 +23,13 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_URL
-from omnimarket.github_usage_log import graphql_label, record_github_call
 from omnimarket.handlers.github_api_summary import OpenPrSummaryMixin, error_text
 from omnimarket.handlers.github_pr_graphql import (
     PR_GRAPHQL_QUERY,
     normalize_open_pr_rollup,
     normalize_review_threads,
 )
+from omnimarket.handlers.github_usage_log import graphql_label, urlopen_recorded
 from omnimarket.models import model_release_asset_retry_policy as retry_policy
 
 _GITHUB_REST = GITHUB_REST_URL
@@ -133,29 +133,18 @@ def _rest_raw(
         f"{_GITHUB_REST}{path}", data=data, headers=headers, method=method
     )
     try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
-            record_github_call(
-                method=method,
-                path=path,
-                status=resp.status,
-                headers=resp.headers,
-                transport="rest",
-            )
-            return bytes(resp.read())
-    except urllib.error.HTTPError as exc:
-        record_github_call(
+        with urlopen_recorded(
+            req,
+            timeout=_REQUEST_TIMEOUT,
             method=method,
             path=path,
-            status=exc.code,
-            headers=exc.headers,
             transport="rest",
-        )
+        ) as resp:
+            return bytes(resp.read())
+    except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace").strip()
         raise GitHubApiError(detail or str(exc), status_code=exc.code) from exc
     except (urllib.error.URLError, OSError) as exc:
-        record_github_call(
-            method=method, path=path, status=0, headers=None, transport="rest"
-        )
         raise GitHubApiError(str(exc)) from exc
 
 
@@ -260,29 +249,18 @@ def rest_no_content(
         method=method,
     )
     try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
-            record_github_call(
-                method=method,
-                path=path,
-                status=resp.status,
-                headers=resp.headers,
-                transport="rest",
-            )
-            return
-    except urllib.error.HTTPError as exc:
-        record_github_call(
+        with urlopen_recorded(
+            req,
+            timeout=_REQUEST_TIMEOUT,
             method=method,
             path=path,
-            status=exc.code,
-            headers=exc.headers,
             transport="rest",
-        )
+        ):
+            return
+    except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace").strip()
         raise GitHubApiError(detail or str(exc), status_code=exc.code) from exc
     except (urllib.error.URLError, OSError) as exc:
-        record_github_call(
-            method=method, path=path, status=0, headers=None, transport="rest"
-        )
         raise GitHubApiError(str(exc)) from exc
 
 
@@ -310,27 +288,17 @@ def graphql(
         headers=headers,
         method="POST",
     )
-    label = graphql_label(query)
     try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
-            record_github_call(
-                method="POST",
-                path="/graphql",
-                status=resp.status,
-                headers=resp.headers,
-                transport="graphql",
-                graphql_label=label,
-            )
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        record_github_call(
+        with urlopen_recorded(
+            req,
+            timeout=_REQUEST_TIMEOUT,
             method="POST",
             path="/graphql",
-            status=exc.code,
-            headers=exc.headers,
             transport="graphql",
-            graphql_label=label,
-        )
+            graphql_label=graphql_label(query),
+        ) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
         raise GitHubApiError(error_text(exc), status_code=exc.code) from exc
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         raise GitHubApiError(str(exc)) from exc

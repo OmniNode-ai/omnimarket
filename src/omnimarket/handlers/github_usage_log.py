@@ -31,6 +31,8 @@ import inspect
 import json
 import os
 import re
+import urllib.error
+import urllib.request
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -207,6 +209,42 @@ def record_github_call(
         _append_row(method, path, status, headers, transport, graphql_label)
     except Exception:
         return
+
+
+def urlopen_recorded(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    method: str,
+    path: str,
+    transport: Transport,
+    graphql_label: str | None = None,
+) -> Any:
+    """Open ``req`` and append the usage row for its outcome; the response comes back open.
+
+    A refusal writes the row with the HTTP status the server gave, a transport failure
+    with status 0, and both are raised again unchanged.
+    """
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        status, headers = exc.code, exc.headers
+        raise
+    except (urllib.error.URLError, OSError):
+        status, headers = 0, None
+        raise
+    else:
+        status, headers = resp.status, resp.headers
+        return resp
+    finally:
+        record_github_call(
+            method=method,
+            path=path,
+            status=status,
+            headers=headers,
+            transport=transport,
+            graphql_label=graphql_label,
+        )
 
 
 def _append_row(

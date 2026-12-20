@@ -35,11 +35,11 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.github_usage_log import graphql_label, record_github_call
 from omnimarket.handlers.github_landing_log_window import (
     JobLogWindow,
     step_second,
 )
+from omnimarket.handlers.github_usage_log import graphql_label, record_github_call
 
 GITHUB_API_VERSION = "2026-03-10"
 REQUEST_TIMEOUT_SECONDS = 30.0
