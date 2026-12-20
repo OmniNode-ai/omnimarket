@@ -1,0 +1,237 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The lab fill-tick pass (OMN-28003): the floor and ceiling rule, one queued lane sent end to end, every refusal typed.
+
+Every test runs ``main``, the CronJob's own entry, with the queue's store, the ledger read and the runner replaced by
+fakes, so the contract's real ``lane_queue`` block, the plan and launch steps and the exit codes are the ones that run.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    SETTINGS_KEY,
+    LaneQueueInputError,
+    ModelLaneRows,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
+    EnumLaneFillRefusal,
+    ModelLaneFillTickRequest,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
+    Placer,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
+    LAST_RUN_FILE,
+    main,
+)
+
+pytestmark = pytest.mark.unit
+
+T0 = datetime(2026, 12, 20, 23, 30, tzinfo=UTC)
+FIT = "\\nticket-criteria: OMN-{n}\\n> AC1: c -- falsifier: f\\nproves: AC1"
+QUEUE = "".join(
+    f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}{FIT.format(n=n)}\tsonnet\n"
+    for n in (1, 2, 3)
+)
+
+
+def _settings(ceiling: int = 40) -> lane_queue.ModelLaneQueueSettings:
+    return lane_queue.ModelLaneQueueSettings(
+        max_running_lanes=ceiling,
+        runner="/opt/runner.py",
+        place_flags=("--flag",),
+        secret_folder="/folder",
+        secret_names=(),
+    )
+
+
+class _Lab:
+    """One pass's world: the queue's store, the lanes running, and what the fake runner was asked to place."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        settings: lane_queue.ModelLaneQueueSettings | None = None,
+        running: int = 0,
+        unreadable: bool = False,
+        no_runner: bool = False,
+    ) -> None:
+        self.state = tmp_path / "state"
+        self.state.mkdir(exist_ok=True)
+        self.plans = tmp_path / "plans"
+        self.plans.mkdir(exist_ok=True)
+        self.store = InMemoryFloorStateStore()
+        self.queue = HandlerFloorFillWorkQueue(
+            store=self.store, now=lambda: T0, lease_ttl_seconds=600
+        )
+        self.queue.enqueue_documents(lane_queue.read_lines(QUEUE))
+        if settings is not None:
+            self.queue.put_document(SETTINGS_KEY, settings.model_dump_json())
+        self.sent: list[str] = []
+        self._running = running
+        self._unreadable = unreadable
+        self._no_runner = no_runner
+
+    def _read_lanes(self, since: datetime, until: datetime, /) -> ModelLaneRows:
+        if self._unreadable:
+            raise LaneQueueInputError(
+                "lane-rows: ONEX_LEDGER_BUS_READ_COMMAND is not set"
+            )
+        names = frozenset(f"r{i}" for i in range(self._running))
+        return ModelLaneRows(claimed=names, running=names)
+
+    def _make_placer(self, settings: lane_queue.ModelLaneQueueSettings, /) -> Placer:
+        if self._no_runner:
+            raise LaneQueueInputError("runner: /opt/runner.py is not on this host")
+
+        def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+            self.sent.append(line.lane)
+            return 0, f"PLACED lane={line.lane}"
+
+        return place
+
+    def run(self, floor: int = 30, ceiling: int = 40) -> int:
+        return main(
+            [
+                "--state-dir",
+                str(self.state),
+                "--plans-today-dir",
+                str(self.plans),
+                "--min-lanes",
+                str(floor),
+                "--max-lanes",
+                str(ceiling),
+            ],
+            store=self.store,
+            environ={},
+            read_lanes=self._read_lanes,
+            make_placer=self._make_placer,
+            now=lambda: T0,
+        )
+
+    def kept(self) -> dict[str, object]:
+        return dict(json.loads((self.state / LAST_RUN_FILE).read_text())["result"])
+
+
+def test_one_queued_lane_is_sent_end_to_end_and_settled(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), running=29)
+    assert lab.run() == 0
+    assert lab.sent == ["q-1"]
+    assert (lab.queue.row("q-1") or {}).get("state") == "done"
+    assert lab.queue.row("q-2") is None
+    assert capsys.readouterr().out.startswith(
+        "FILL running=29 floor=30 ceiling=40 room=1 leased=1 placed=1 pending=3"
+    )
+    kept = lab.kept()
+    assert (kept["running"], kept["room"], kept["placed"]) == (29, 1, 1)
+    assert kept["placed_lanes"] == ["q-1"]
+
+
+def test_nothing_is_sent_at_or_over_the_floor(tmp_path: Path) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), running=30)
+    assert lab.run() == 0
+    assert lab.sent == []
+    assert lab.kept()["room"] == 0
+    assert lab.kept()["queue_empty"] is False
+
+
+def test_the_operators_ceiling_in_the_settings_caps_the_room(tmp_path: Path) -> None:
+    lab = _Lab(tmp_path, settings=_settings(ceiling=1), running=0)
+    assert lab.run() == 0
+    assert lab.sent == ["q-1"]
+    assert lab.kept()["ceiling"] == 1
+
+
+def test_an_empty_queue_under_the_floor_says_queue_empty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), running=0)
+    assert lab.run() == 0
+    assert sorted(lab.sent) == ["q-1", "q-2", "q-3"]
+    capsys.readouterr()
+    assert lab.run() == 0
+    assert "QUEUE-EMPTY" in capsys.readouterr().out
+    assert lab.kept()["queue_empty"] is True
+
+
+def test_absent_settings_refuse_before_any_line_is_leased(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, running=0)
+    assert lab.run() == 69
+    assert "FILL REFUSED settings-absent" in capsys.readouterr().out
+    assert lab.sent == []
+    assert lab.queue.row("q-1") is None
+
+
+def test_an_unreadable_ledger_refuses_with_the_room_unknown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), unreadable=True)
+    assert lab.run() == 69
+    out = capsys.readouterr().out
+    assert out.startswith("FILL REFUSED lanes-unreadable")
+    assert "ONEX_LEDGER_BUS_READ_COMMAND" in out
+    assert lab.sent == []
+
+
+def test_a_host_without_the_runner_refuses_and_leaves_every_line_waiting(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), no_runner=True)
+    assert lab.run() == 69
+    assert "FILL REFUSED runner-absent" in capsys.readouterr().out
+    assert lab.kept()["refusal"] == {
+        "kind": EnumLaneFillRefusal.RUNNER_ABSENT.value,
+        "detail": "runner: /opt/runner.py is not on this host",
+    }
+    assert lab.queue.row("q-1") is None
+
+
+def test_a_floor_above_the_ceiling_is_not_a_request(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(ValueError, match="above the ceiling"):
+        ModelLaneFillTickRequest(min_lanes=41, max_lanes=40, run_seconds=540)
+    lab = _Lab(tmp_path, settings=_settings(), running=0)
+    assert lab.run(floor=50, ceiling=40) == 78
+    assert "FILL REFUSED bad-bounds" in capsys.readouterr().out
+    assert lab.kept()["refusal"] is not None
+    assert lab.sent == []
+
+
+def test_a_missing_directory_refuses_with_exit_78(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        [
+            "--state-dir",
+            str(tmp_path / "nope"),
+            "--plans-today-dir",
+            str(tmp_path),
+            "--min-lanes",
+            "30",
+            "--max-lanes",
+            "40",
+        ],
+        store=InMemoryFloorStateStore(),
+        environ={},
+    )
+    assert code == 78
+    assert "FILL REFUSED directory-missing" in capsys.readouterr().out
