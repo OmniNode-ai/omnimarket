@@ -36,6 +36,9 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.host-pool-alarm-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-pool-alarm-requested.v1
+  # The remote lane placement handler imports this node's swap_reasons and runs it for every placement.
+  callers:
+    - path: src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py
 descriptor:
   node_archetype: effect
   purity: effectful

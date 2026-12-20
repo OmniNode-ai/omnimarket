@@ -42,6 +42,9 @@ runtime_dispatch:
   external_trigger: Direct Python invocation with the lab host table the caller read through
     resolve_lab_hosts_table, to name the admitted hosts and the excluded ones with their
     reasons (handle).
+  # The host table keys ingest handler imports this handler to name the admitted hosts.
+  callers:
+    - path: src/omnimarket/nodes/node_host_table_keys_ingest_effect/handlers/handler_host_table_keys_ingest.py
 descriptor:
   node_archetype: compute
   purity: pure

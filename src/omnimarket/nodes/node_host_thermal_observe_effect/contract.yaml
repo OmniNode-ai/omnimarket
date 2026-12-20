@@ -38,6 +38,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.host-thermal-observed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-thermal-observe-requested.v1
+  # The host thermal guard effect's host adapter imports this handler and runs it on each guard read.
+  callers:
+    - path: src/omnimarket/nodes/node_host_thermal_guard_effect/adapters/adapter_host.py
 externally_consumed_topics: [onex.evt.omnimarket.host-thermal-observed.v1]
 
 metadata:

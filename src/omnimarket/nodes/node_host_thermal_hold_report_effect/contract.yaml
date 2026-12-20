@@ -55,3 +55,8 @@ metadata:
   ticket: OMN-19998
   transport_type: cli
 lifecycle: experimental
+
+# The host installer registry's host-thermal-hold-report-systemd unit runs this node's tick every 60 s.
+runtime_dispatch:
+  host_unit:
+    unit: host-thermal-hold-report-systemd
