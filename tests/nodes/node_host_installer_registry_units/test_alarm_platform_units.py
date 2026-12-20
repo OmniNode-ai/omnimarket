@@ -75,6 +75,7 @@ def _request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "registry_root": str(tmp_path / "omni"),
         "workspace_config_root": str(tmp_path / "ws"),
         "runtime_ssh_host": "lab-user@runtime.example.test",
+        "hook_events_psql": "psql-under-test -d events",
         "appender_root": str(tmp_path / "appender"),
         "host_table_path": str(tmp_path / "hosts.yaml"),
         "path_overrides": {
