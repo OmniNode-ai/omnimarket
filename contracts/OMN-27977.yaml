@@ -46,6 +46,8 @@ dod_evidence:
   - label: AC1
     criterion_hash: 'sha256:adff3c2146a90c1bdc0bf17c051d82239037b25c3a44828c84516261d2792c3a'
     proposed_by: lane=q-aw27977c14post-1140c
+    accepted_by: lane=q-aw27977accept-1140c
+    accepted_at: '2026-12-20T13:45:00Z'
 - id: dod-omn27977-integration-proof
   description: >-
     On a lab host, at the pushed sha, the new wire model tests run through the lab work unit. It binds no acceptance
