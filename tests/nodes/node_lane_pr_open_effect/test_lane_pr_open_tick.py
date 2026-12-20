@@ -183,3 +183,64 @@ def test_probe_exits_non_zero_when_the_rows_read_is_unreadable(
 
     monkeypatch.setattr(tick, "read_ledger_rows_via_node", exits_69)
     assert tick.main(["--probe"]) != 0
+
+
+def _hours_old(hours: int) -> str:
+    from datetime import timedelta
+
+    return (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_reader_asked_for_168_hours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    asked: list[int] = []
+
+    def recording_rows(reader: str, hours: int) -> tuple[str, ...]:
+        asked.append(hours)
+        return ()
+
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", recording_rows)
+    tick.main(["--state-dir", str(tmp_path)])
+    tick.main(["--probe"])
+    assert tick.WINDOW_HOURS == 168
+    assert asked == [168, 168]
+
+
+def test_terminal_row_60_hours_old_opens_its_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    stamp = _hours_old(60)
+    row = terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open").replace(
+        "2026-12-16T17:00:00Z", stamp, 1
+    )
+
+    def window_reader(reader: str, hours: int) -> tuple[str, ...]:
+        # Like the ledger reader: only rows inside the asked window come back.
+        return (row,) if hours >= 60 else ()
+
+    opener = FakeOpener()
+    monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", window_reader)
+    monkeypatch.setattr(tick, "scm_pr_exists", lambda _repo, _branch: False)
+    monkeypatch.setattr(tick, "append_row_via_bus", lambda *_a, **_k: (True, ""))
+    monkeypatch.setattr(tick, "ModelONEXContainer", lambda: StubContainer(opener))
+    assert tick.main(["--state-dir", str(tmp_path)]) == 0
+    assert opener.created == ["omn-1-a"]
+
+
+def test_answered_row_older_than_48_hours_is_not_reopened(tmp_path: Path) -> None:
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    stamp = _hours_old(60)
+    row = terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open").replace(
+        "2026-12-16T17:00:00Z", stamp, 1
+    )
+    ack = f"{_hours_old(59)} | ACK | lane=lane-pr-open-tick | re={stamp}-lane-a | answered"
+    opener = FakeOpener()
+    _, appended = run([row, ack], tmp_path, opener, set())
+    assert opener.created == []
+    assert appended == []
