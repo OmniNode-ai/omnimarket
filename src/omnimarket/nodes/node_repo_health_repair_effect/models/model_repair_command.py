@@ -23,16 +23,21 @@ class ModelRepoHealthRepairCommand(BaseModel):
     failing path set so repeated sweep iterations do not create duplicates.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
-    correlation_id: UUID = Field(
-        ..., description="Correlation ID threading this command through the lane."
+    correlation_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Correlation ID threading this command through the lane. Required: a "
+            "command without one is refused by the handler with a typed refusal."
+        ),
     )
-    classification: ModelRepoHealthClassification = Field(
-        ...,
+    classification: ModelRepoHealthClassification | None = Field(
+        default=None,
         description=(
             "The REPO_BASELINE classification from node_repo_health_classify_compute "
-            "that triggered this repair dispatch."
+            "that triggered this repair dispatch. Required: a command without "
+            "one is refused by the handler with a typed refusal."
         ),
     )
     parent_issue_id: str = Field(

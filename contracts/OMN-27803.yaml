@@ -4,7 +4,8 @@ schema_version: "1.0.0"
 ticket_id: "OMN-27803"
 title: "A delegation naming a model on a tenant machine is addressed to that machine because the routing dispatcher is handed the tenant model list"
 summary: >-
-  wire_delegation_dispatchers now takes the tenant model list and registers the routing-decision dispatcher for the
+  The result applier the delegation plugin builds takes the tenant model list and publishes an inference request for a
+  model a tenant machine serves addressed to that machine. wire_delegation_dispatchers now takes the tenant model list and registers the routing-decision dispatcher for the
   routing-decision event alone, so a request for a model one of the tenant's connected machines serves is published
   addressed to that machine and every request is published once. TenantRuntimeModels answers the model list from an
   injected per-tenant list gated by the machine directory.
@@ -85,6 +86,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation -q -k routing_decision_published_once --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27803-live-applier"
+    description: >-
+      Runs the result applier PluginDelegation builds (the path the engine runs) with the tenant model list injected: the
+      inference request for a model on the tenant machine is published with that machine as destination, a model on none,
+      no list injected and no tenant are published unaddressed, once.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_user_runtime_models_wired_live_applier.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27803-integration-proof"
     description: >-

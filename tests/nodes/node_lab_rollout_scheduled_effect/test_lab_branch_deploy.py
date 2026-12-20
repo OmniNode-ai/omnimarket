@@ -60,6 +60,7 @@ T0 = datetime(2026, 12, 19, 2, 0, tzinfo=UTC)
 NEWEST = "20261218T202539Z-1439b3c6"
 OLDER = "20261218T140722Z-9f7f4a59"
 SHA = "feb5de2da678e0efb8fe122de4b76fc0d62c7a10"
+DEV_TIP = "2d33f05417000000000000000000000000000000"
 OTHER_SHA = "b4d0dd3490e2b428f496fdd4d368abbe38b0ba20"
 REGISTRY = "http://push.example.invalid"
 RUNTIME = "registry.example.invalid/team/omninode-runtime"
@@ -97,7 +98,7 @@ class FakeLab:
             "team/omninode-runtime": [OLDER, NEWEST],
             "team/onex-api": [OLDER, NEWEST],
             "team/infra-migrate": [OLDER, NEWEST],
-            "team/cloud-migrate": [OLDER],
+            "team/cloud-migrate": [OLDER, NEWEST],
         }
     )
     running: dict[str, str] = field(
@@ -126,6 +127,10 @@ class FakeLab:
     ) -> ModelCommandResult:
         self.calls.append(argv)
         exe = argv[0]
+        if exe == "git":
+            answers = {"rev-parse": DEV_TIP, "merge-base": SHA, "rev-list": "0"}
+            verb = next((a for a in argv if a in answers), "")
+            return ModelCommandResult(returncode=0, stdout=answers.get(verb, "") + "\n")
         if exe == "curl":
             repository = argv[-1].split("/v2/", 1)[1].removesuffix("/tags/list")
             return ModelCommandResult(
@@ -246,7 +251,7 @@ def test_deploy_builds_on_the_newest_merge_build_pushes_pins_and_applies(
             "--runtime-image": tag,
             "--api-image": NEWEST,
             "--infra-migrate-image": NEWEST,
-            "--cloud-migrate-image": OLDER,
+            "--cloud-migrate-image": NEWEST,
         }
     ]
     assert not any(a in c for c in lab.calls for a in ("set", "patch"))
@@ -432,3 +437,142 @@ def test_docker_engine_node_builds_the_argv_of_a_build_and_a_push() -> None:
         command_for(
             ModelDockerEngineRequest(operation=EnumDockerEngineOperation.PUSH_IMAGE)
         )
+
+
+# -- the branch carries every dev merge up to the pin time (OMN-27589, AC6) -----------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    done = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent"},
+    )
+    return done.stdout.strip()
+
+
+def _commit(repo: Path, name: str, text: str) -> str:
+    (repo / name).write_text(text)
+    _git(repo, "add", name)
+    _git(repo, "commit", "-q", "-m", f"add {name}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+class GitLab(FakeLab):
+    """The fake lab with a real git and tar, so the build context is a real tree; the docker build records its files."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.built: dict[str, str] = {}
+
+    def docker(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
+        if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
+            assert request.context is not None
+            root = Path(request.context)
+            self.built = {
+                str(p.relative_to(root)): p.read_text()
+                for p in root.rglob("*")
+                if p.is_file() and ".git" not in p.parts
+            }
+        return super().docker(request)
+
+    def run(
+        self, argv: tuple[str, ...], *, env: Mapping[str, str], stdin: str | None = None
+    ) -> ModelCommandResult:
+        if argv[0] in ("git", "tar"):
+            import subprocess
+
+            self.calls.append(argv)
+            done = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                check=False,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/nonexistent"},
+            )
+            return ModelCommandResult(
+                returncode=done.returncode, stdout=done.stdout, stderr=done.stderr
+            )
+        return super().run(argv, env=env, stdin=stdin)
+
+
+def _fixture(tmp_path: Path, *, conflict: bool = False) -> tuple[Path, str, str, str]:
+    """A registry root whose clone has a head two commits behind a dev tip that adds a file."""
+    registry = tmp_path / "registry"
+    repo = registry / "omnimarket"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "dev")
+    base = _commit(repo, "shared.py", "base\n")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    head = _commit(repo, "feature.py", "head\n")
+    _git(repo, "checkout", "-q", "dev")
+    if conflict:
+        tip = _commit(repo, "feature.py", "dev wrote the same file\n")
+    else:
+        tip = _commit(repo, "run_steps_from_terminal.py", "dev merge\n")
+    _git(repo, "update-ref", "refs/remotes/origin/dev", tip)
+    return registry, head, tip, base
+
+
+def _git_deploy(
+    lab: GitLab, state: Path, registry: Path, scratch: Path
+) -> BranchDeploy:
+    keys = load_lab_rollout_keys()
+    ctx = LabRolloutContext(StoreSettingsReader(_store()), keys, lab)
+    return BranchDeploy(
+        ctx,
+        lab,
+        settings=load_lab_branch_deploy_settings(),
+        registry_root=registry,
+        state_dir=state,
+        clock=lambda: T0,
+        docker=lab.docker,
+        scratch_root=scratch,
+    )
+
+
+def test_branch_deploy_dev_tip_context_holds_the_dev_commit_the_head_lacks(
+    tmp_path: Path,
+) -> None:
+    registry, head, tip, base = _fixture(tmp_path)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    lab = GitLab()
+    result = _git_deploy(lab, tmp_path / "state", registry, scratch).deploy(head, 4)
+    assert result.verdict is EnumBranchDeployVerdict.DEPLOYED, result.detail
+    assert "run_steps_from_terminal.py" in lab.built
+    assert "feature.py" in lab.built
+    assert (result.head, result.dev_tip, result.merge_base) == (head, tip, base)
+    assert result.dev_commits_absent == 0
+    for fact in (head[:12], tip[:12], base[:12], "dev_commits_absent=0"):
+        assert fact in result.detail
+
+
+def test_branch_deploy_dev_tip_conflict_is_refused_naming_the_file(
+    tmp_path: Path,
+) -> None:
+    registry, head, tip, _ = _fixture(tmp_path, conflict=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    lab = GitLab()
+    result = _git_deploy(lab, tmp_path / "state", registry, scratch).deploy(head, 4)
+    assert result.verdict is EnumBranchDeployVerdict.REFUSED
+    assert "feature.py" in result.detail
+    assert result.dev_tip == tip
+    assert lab.applies() == []
+    assert FileBranchPin(tmp_path / "state" / BRANCH_PIN_FILE).read() is None
