@@ -7,8 +7,9 @@ from __future__ import annotations
 import importlib
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import entry_points
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -466,14 +467,21 @@ def test_the_read_asks_the_overlays_kinds_for_the_longest_window_a_page_at_a_tim
     reads = {(q.kinds, q.term) for q in port.requests}
     assert reads == {(r.kinds, r.term) for r in settings.ledger_reads}
     assert all(q.page_size == 3 and q.query == "rows" for q in port.requests)
+    # The window is read in bucket-sized slices that tile it exactly.
+    friction_first = [
+        q for q in port.requests if q.kinds == ("FRICTION",) and not q.cursor
+    ]
+    assert friction_first[0].since == datetime(2026, 9, 25, 12, tzinfo=UTC)
+    assert friction_first[-1].until == datetime(2026, 9, 26, 12, 0, 1, tzinfo=UTC)
+    for earlier, later in pairwise(friction_first):
+        assert earlier.until == later.since
     assert all(
-        q.since == datetime(2026, 9, 25, 12, tzinfo=UTC)
-        and q.until == datetime(2026, 9, 26, 12, 0, 1, tzinfo=UTC)
+        q.until - q.since <= timedelta(hours=settings.bucket_hours)
         for q in port.requests
     )
     # More than one page was needed for the FRICTION rows: the cursor of page 1 opens page 2.
     friction = [q for q in port.requests if q.kinds == ("FRICTION",)]
-    assert [q.cursor for q in friction][:2] == [None, "3"]
+    assert "3" in {q.cursor for q in friction}
 
 
 def test_a_cursor_still_open_after_the_page_limit_is_an_unread_ledger(
