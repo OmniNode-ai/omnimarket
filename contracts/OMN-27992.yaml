@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27992"
+title: "Release workflows publish to PyPI through trusted publishing, no token (omnimarket part)"
+summary: >-
+  The three omnimarket release workflows give the publishing job id-token write and publish with uv trusted
+  publishing, with no PyPI token secret passed to uv publish.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27992-omnimarket-trusted-publishing:
+      - label: "AC3"
+        criterion_hash: "194d82becc8cc051cfbd11bbed0b7bedc4feee845e8f50883f0803559a5708d2"
+        proposed_by: "lane=q-oidc-omnimarket-1710c"
+        accepted_by: "lane=q-oidc-omnimarket-1710c"
+        accepted_at: "2026-12-20T19:20:00Z"
+requirements:
+  - id: "req-omn27992-trusted-publishing"
+    statement: >-
+      The omnimarket release workflows publish to PyPI through the trusted publisher with no token.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: omnimarket `release.yml`, `release-cut.yml` and `release-omninode-onex.yml` on its default branch each have a publishing job with `id-token: write`, and none passes the PyPI token secret to `uv publish` -- falsifier: `for f in release release-cut release-omninode-onex; do git -C \"$OMNI_HOME/omnimarket\" show origin/dev:.github/workflows/$f.yml | grep -cE 'id-token: write|PYPI_TOKEN'; done` reads `id-token: write` in each file and no `PYPI_TOKEN`"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27992-omnimarket-trusted-publishing"
+    description: "Each of the three workflow files carries id-token write and no PYPI_TOKEN reference; the first real release run is read after merge and is not claimed here."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_release_trusted_publishing_omn27992.py -q --no-cov -p no:randomly"
+        cwd: "."

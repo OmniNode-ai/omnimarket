@@ -35,6 +35,7 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelDeploymentReadiness,
     ModelLabBranchPin,
     ModelLabBranchWorkload,
     ModelRolloutCheck,
@@ -188,6 +189,11 @@ class ImageTagReader:
         return self.read_repository_tags(self._ctx.value("registry_repository"))
 
 
+def _condition_flag(condition: Mapping[str, object] | None) -> bool | None:
+    """A Deployment condition as a flag; ``None`` when the Deployment reports none."""
+    return None if condition is None else str(condition.get("status")) == "True"
+
+
 class WorkloadReader:
     """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
 
@@ -263,6 +269,53 @@ class WorkloadReader:
                 f"no Deployment or CronJob in {namespace} runs a declared image"
             )
         return tuple(images)
+
+    def read_readiness(self, namespace: str) -> tuple[ModelDeploymentReadiness, ...]:
+        """The readiness of every Deployment the roll's apply would wait on.
+
+        A Deployment scaled to zero and one the overlay declares as an exception are skipped, as in ``read_images``.
+        """
+        exceptions = self.declared_exceptions(namespace)
+        out = self._ctx.run_with_kubeconfig(
+            "read_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "get",
+                "deployments",
+                "--output",
+                "json",
+            ),
+        )
+        found: list[ModelDeploymentReadiness] = []
+        for item in json.loads(out).get("items", []):
+            name = str(item.get("metadata", {}).get("name", ""))
+            desired = int(item.get("spec", {}).get("replicas", 1))
+            if desired == 0 or name in exceptions:
+                continue
+            status = item.get("status", {})
+            ready = int(status.get("readyReplicas") or 0)
+            conditions = {str(c.get("type")): c for c in status.get("conditions") or []}
+
+            available = _condition_flag(conditions.get("Available"))
+            progressing = _condition_flag(conditions.get("Progressing"))
+            reason = f"{ready}/{desired} replicas ready"
+            for kind in ("Available", "Progressing"):
+                cond = conditions.get(kind)
+                if cond is not None and str(cond.get("reason", "")):
+                    reason += f"; {kind}={cond.get('status')} {cond.get('reason')}"
+            found.append(
+                ModelDeploymentReadiness(
+                    name=name,
+                    ready_replicas=ready,
+                    desired_replicas=desired,
+                    available=available,
+                    progressing=progressing,
+                    reason=reason,
+                )
+            )
+        return tuple(found)
 
 
 class DeclaredApplier:
