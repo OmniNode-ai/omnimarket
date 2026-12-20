@@ -6,6 +6,18 @@ delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27740-receipt-after-terminal:
+      - label: "AC2"
+        criterion_hash: "45e774408cfa2b47cd980f2cfc0df799d5c58d231b5109c4dfb201c35321c583"
+        proposed_by: "lane=dod-closeout-bind-2026-12-19T2145Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-19T2145Z-c0"
+    dod-omn27740-submit-429:
+      - label: "AC3"
+        criterion_hash: "06ce5432e1bdca66d4956013979140a073e1668275b206be8120befe85727765"
+        proposed_by: "lane=dod-closeout-bind-2026-12-19T2145Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-19T2145Z-c0"
 requirements:
   - id: "req-omn27740-receipt-429-remaining-budget"
     statement: "After the poll sees a terminal status, a 429 on the receipt read is waited out within the remaining delegation budget; submit stays immediate."
@@ -26,7 +38,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn27740-receipt-after-terminal"
-    description: "Binds AC1 and AC2: the receipt_after_terminal tests pass at the head."
+    description: "Binds AC1 and AC2: the receipt_after_terminal tests pass at the head. Second-lane acceptance is recorded for AC2 only in context.ac_binding_provenance; AC1 is not accepted here because its Retry-After clause is not exercised by this selector."
     source: "manual"
     binds_ac: ["AC1", "AC2"]
     checks:
@@ -34,7 +46,7 @@ dod_evidence:
         check_value: "uv run pytest tests/cloud/test_receipt_after_terminal_omn27740.py -k receipt_after_terminal -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27740-submit-429"
-    description: "Binds AC3: a 429 on submit is surfaced immediately and the receipt wait that follows states its count."
+    description: "Binds AC3: a 429 on submit is surfaced immediately and the receipt wait that follows states its count. Second-lane acceptance is recorded in context.ac_binding_provenance."
     source: "manual"
     binds_ac: ["AC3"]
     checks:
