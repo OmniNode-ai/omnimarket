@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Ready-edge scheduling, window selection, and alarm delivery."""
 
+import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -48,9 +50,11 @@ def _monitor():
         idle_bound=BOUND,
     )
 
-    async def handle(state, snapshot, now):
+    async def handle(state, snapshot, now, unread_error=None):
         return await handler.handle(
-            ModelRunnerReadReadyRequest(state=state, snapshot=snapshot, now=now)
+            ModelRunnerReadReadyRequest(
+                state=state, snapshot=snapshot, now=now, unread_error=unread_error
+            )
         )
 
     monitor.handle = handle
@@ -363,123 +367,157 @@ async def test_schedule_declares_ready_watcher_without_a_full_read():
     assert schedule.policy.overlap == ScheduleOverlapPolicy.SKIP
 
 
-def _runtime_probe(monkeypatch, *, ready_url, statuses, starts, build_time):
-    """Bind read_dev_runtime to fake effect-node sources; return the calls it made."""
-    from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
+UNREAD_CONDITION = "merged_change_ready_edge_sample_unread"
+
+
+@pytest.mark.asyncio
+async def test_unread_streak_alarm_at_third_consecutive_unread_sample():
+    monitor = _monitor()
+    state = None
+    for count in (1, 2):
+        state = await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+        assert state.unread_streak == count
+    assert monitor.deliver.await_count == 0
+    state = await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+    assert state.unread_streak == 3
+    assert monitor.deliver.await_count == 1
+    request = monitor.deliver.await_args.args[0]
+    assert request.outcome == EnumDeliveryCondition.ALARM
+    assert request.condition == UNREAD_CONDITION
+    assert "ValueError" in request.alarms[0].detail
+    await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+    assert monitor.deliver.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_unread_streak_alarm_resets_on_good_sample_and_recovers():
+    monitor = _monitor()
+    good = _snapshot(FIRST_BOOT, FIRST_BUILD, True)
+    state = None
+    for _ in range(2):
+        state = await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+    state = await monitor.handle(state, good, FIRST_BOOT)
+    assert state.unread_streak == 0
+    for _ in range(2):
+        state = await monitor.handle(state, None, FIRST_BOOT, "OSError")
+    assert monitor.deliver.await_count == 0
+    state = await monitor.handle(state, None, FIRST_BOOT, "OSError")
+    assert monitor.deliver.await_count == 1
+    state = await monitor.handle(state, good, FIRST_BOOT)
+    assert state.unread_streak == 0
+    assert monitor.deliver.await_count == 2
+    request = monitor.deliver.await_args.args[0]
+    assert request.outcome == EnumDeliveryCondition.OK
+    assert request.condition == UNREAD_CONDITION
+
+
+@pytest.mark.asyncio
+async def test_unread_streak_alarm_retries_when_delivery_fails():
+    monitor = _monitor()
+    monitor.deliver.return_value = False
+    state = None
+    for _ in range(4):
+        state = await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+    assert monitor.deliver.await_count == 2
+    monitor.deliver.return_value = True
+    state = await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+    state = await monitor.handle(state, None, FIRST_BOOT, "ValueError")
+    assert monitor.deliver.await_count == 3
+
+
+def _pod(name, owner, start, ready, image):
+    return {
+        "metadata": {"name": name, "ownerReferences": [{"name": owner}]},
+        "status": {
+            "startTime": start,
+            "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
+        },
+        "spec": {"containers": [{"image": image}]},
+    }
+
+
+def _kube(monkeypatch, pods, returncode=0):
     from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers import (
         ready_edge_runtime,
     )
 
-    calls = SimpleNamespace(fetched=[], provenance_settings=[])
-    host_reads = ModelRuntimeHostReadOverlay(
-        ssh_host_env="EXAMPLE_SSH_HOST",
-        compose_project="example",
-        fleet_service="fleet",
-        provenance_service="runtime",
-        provenance_path="/app/provenance.json",
-        repo_refs=[
-            {"repo": "omnimarket", "clone_relpath": "omnimarket", "ref_path": ["ref"]}
-        ],
+    calls = []
+
+    def fake_run(argv, stdin, timeout):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(
+            argv, returncode, stdout=json.dumps({"items": pods}).encode(), stderr=b""
+        )
+
+    agent = SimpleNamespace(
+        kubectl_command=("readonly-kubectl",),
+        namespace="dev",
+        deployment="omninode-runtime",
+        timeout_seconds=10,
     )
-    health_url = ready_url
-    start_reads = iter(starts)
-
-    class Facts:
-        def __init__(self, **_kwargs):
-            pass
-
-        def build_started_at(self):
-            return next(start_reads)
-
-    class Probe:
-        def __init__(self, probe, _environ):
-            calls.provenance_settings.append(probe)
-
-        def build_record(self):
-            return {"build_time": build_time}
-
-    def status(url, _timeout):
-        calls.fetched.append(url)
-        return statuses
-
-    monkeypatch.setattr(
-        ready_edge_runtime, "load_structured_overlay", lambda *_a, **_k: host_reads
-    )
-    probe = SimpleNamespace(health_url=health_url, ssh_host_env="EXAMPLE_SSH_HOST")
     monkeypatch.setattr(
         ready_edge_runtime,
         "load_dev_deploy_overlay",
-        lambda _environ: SimpleNamespace(probe=probe),
+        lambda _environ: SimpleNamespace(deploy_agent=agent),
     )
-    monkeypatch.setattr(ready_edge_runtime, "load_log_labels", lambda: None)
-    monkeypatch.setattr(ready_edge_runtime, "SourceRuntimeFacts", Facts)
-    monkeypatch.setattr(ready_edge_runtime, "RuntimeProbeSource", Probe)
-    monkeypatch.setattr(ready_edge_runtime, "_ready_status", status)
-    settings = SimpleNamespace(
-        host_reads_overlay_id="runtime_host_reads",
-        host_reads_file_env="RUNTIME_HOST_READS_OVERLAY_PATH",
-        probe_timeout_seconds=8,
-        ready_path="/ready",
-    )
-    return ready_edge_runtime, settings, calls
+    return ready_edge_runtime, fake_run, calls
 
 
-@pytest.mark.parametrize(("status", "ready"), [(200, True), (503, False)])
-def test_dev_runtime_read_uses_declared_overlay_url_and_effect_sources(
-    monkeypatch, status, ready
-):
-    runtime, settings, calls = _runtime_probe(
+TAG = "registry/omninode-runtime:20261118T0056Z-0123abcd"
+
+
+def test_kubernetes_sample_reads_newest_pod_boot_ready_and_build_time(monkeypatch):
+    runtime, fake_run, calls = _kube(
         monkeypatch,
-        ready_url="http://runtime.example:9000/health",
-        statuses=status,
-        starts=[FIRST_BOOT, FIRST_BOOT],
-        build_time=FIRST_BUILD.isoformat(),
+        [
+            _pod("a-1", "omninode-runtime-abc", "2026-11-18T01:00:00Z", True, TAG),
+            _pod("o-1", "other-xyz", "2026-11-18T05:00:00Z", True, "r/other:latest"),
+            _pod(
+                "s-1",
+                "omninode-runtime-effects-def",
+                "2026-11-18T06:00:00Z",
+                True,
+                "r/effects:20261118T0600Z-1111aaaa",
+            ),
+            _pod(
+                "a-0",
+                "omninode-runtime-old",
+                "2026-11-17T23:00:00Z",
+                False,
+                "r/x:20261117T2300Z-0000ffff",
+            ),
+        ],
     )
-    snapshot = runtime.read_dev_runtime(settings, {})
-    assert calls.fetched == ["http://runtime.example:9000/ready"]
-    assert (snapshot.started_at, snapshot.built_at, snapshot.ready) == (
-        FIRST_BOOT,
-        FIRST_BUILD,
-        ready,
-    )
-    assert calls.provenance_settings[0].ssh_host_env == "EXAMPLE_SSH_HOST"
+    snapshot = runtime.read_dev_runtime(SimpleNamespace(), {}, run=fake_run)
+    assert len(calls) == 1
+    assert calls[0][0] == "readonly-kubectl"
+    for word in ("-n", "dev", "get", "pods", "-o", "json"):
+        assert word in calls[0]
+    assert not {"ssh", "docker"} & set(calls[0])
+    assert snapshot.started_at == datetime(2026, 11, 18, 1, tzinfo=UTC)
+    assert snapshot.built_at == datetime(2026, 11, 18, 0, 56, tzinfo=UTC)
+    assert snapshot.ready is True
 
 
-def test_dev_runtime_read_is_unread_when_boot_changes_during_probe(monkeypatch):
-    runtime, settings, _ = _runtime_probe(
+def test_kubernetes_sample_not_ready_when_ready_condition_false(monkeypatch):
+    runtime, fake_run, _ = _kube(
         monkeypatch,
-        ready_url="http://runtime.example:9000/health",
-        statuses=200,
-        starts=[FIRST_BOOT, SECOND_BOOT],
-        build_time=FIRST_BUILD.isoformat(),
+        [_pod("a-1", "omninode-runtime-abc", "2026-11-18T01:00:00Z", False, TAG)],
     )
-    with pytest.raises(ValueError, match="restarted"):
-        runtime.read_dev_runtime(settings, {})
+    assert runtime.read_dev_runtime(SimpleNamespace(), {}, run=fake_run).ready is False
 
 
-def test_dev_runtime_read_is_unread_without_a_declared_http_health_url(monkeypatch):
-    runtime, settings, calls = _runtime_probe(
+def test_kubernetes_sample_unread_when_no_pod_or_kubectl_fails(monkeypatch):
+    runtime, fake_run, _ = _kube(monkeypatch, [])
+    with pytest.raises(ValueError, match="no pod"):
+        runtime.read_dev_runtime(SimpleNamespace(), {}, run=fake_run)
+    runtime, fake_run, _ = _kube(
         monkeypatch,
-        ready_url="runtime.example",
-        statuses=200,
-        starts=[FIRST_BOOT, FIRST_BOOT],
-        build_time=FIRST_BUILD.isoformat(),
+        [_pod("a-1", "omninode-runtime-abc", "2026-11-18T01:00:00Z", True, TAG)],
+        returncode=1,
     )
-    with pytest.raises(ValueError, match="not an http URL"):
-        runtime.read_dev_runtime(settings, {})
-    assert calls.fetched == []
-
-
-def test_dev_runtime_read_is_unread_on_unexpected_status(monkeypatch):
-    runtime, settings, _ = _runtime_probe(
-        monkeypatch,
-        ready_url="http://runtime.example:9000/health",
-        statuses=500,
-        starts=[FIRST_BOOT, FIRST_BOOT],
-        build_time=FIRST_BUILD.isoformat(),
-    )
-    with pytest.raises(ValueError, match="unexpected status"):
-        runtime.read_dev_runtime(settings, {})
+    with pytest.raises(ValueError, match="kubectl exited 1"):
+        runtime.read_dev_runtime(SimpleNamespace(), {}, run=fake_run)
 
 
 def test_boot_with_empty_window_still_selects_oldest_open_backlog_merge(

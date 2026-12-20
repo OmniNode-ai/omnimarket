@@ -315,7 +315,7 @@ def handoff_command(
     """Publish one PR handoff request; print the orchestrator's answer as JSON.
 
     The answer printed is a terminal (handed off or failed) when one arrives
-    within the wait, or within ``--settle-s`` of the acceptance; otherwise the
+    within the wait, or within --settle-s of the acceptance; otherwise the
     acceptance, after which the orchestrator answers on the bus alone.
 
     The decision is node_pr_handoff_orchestrator's, on the PR watcher's live

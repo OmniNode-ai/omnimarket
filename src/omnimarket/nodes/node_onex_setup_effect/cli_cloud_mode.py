@@ -43,7 +43,7 @@ CLOUD_OWN_LINES: Final[tuple[str, ...]] = (
 )
 #: The words key for "sign in first" (OMN-27629 E1, E2, E4, E9, E10).
 CLOUD_SIGN_IN_FIRST: Final[str] = "cloud_sign_in_first"
-_DEFAULT_TASK_TYPE: Final[str] = "summarization"
+_FIRST_MANUAL_TASK_TYPE: Final[str] = "summarization"
 
 
 def cloud_runs_dir() -> Path:
@@ -214,17 +214,21 @@ def team_run() -> bool:
 
 
 def task_types() -> list[str]:
-    """The task types the cloud takes, in order; the default alone when unreadable."""
+    """Auto, then the existing manual choices in their original order."""
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
     try:
         from omnimarket.cli.cli_cloud import _public_task_classes
 
         found = sorted(_public_task_classes())
     except Exception:
         found = []
-    if _DEFAULT_TASK_TYPE in found:
-        found.remove(_DEFAULT_TASK_TYPE)
-        found.insert(0, _DEFAULT_TASK_TYPE)
-    return found or [_DEFAULT_TASK_TYPE]
+    if _FIRST_MANUAL_TASK_TYPE in found:
+        found.remove(_FIRST_MANUAL_TASK_TYPE)
+        found.insert(0, _FIRST_MANUAL_TASK_TYPE)
+    return [tui_design().words["cloud_type_auto"], *found]
 
 
 def next_task_type(current: str, types: list[str]) -> str:

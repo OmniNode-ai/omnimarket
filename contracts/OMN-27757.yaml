@@ -11,12 +11,12 @@ requirements:
     statement: "The R8 send step treats probe_not_admitted with organic_work_in_flight as a retry until the declared wait runs out, and the declared waits fit the unit's run timeout."
     acceptance:
       - id: "AC1"
-        statement: "AC1: tests built from the recorded organic_work_in_flight refusal show the send step sending again every poll interval until a run is admitted, naming the refusal only after the declared wait, keeping its one minimum-interval retry, and the sum of the unit's waits within run_timeout_s; they fail on the current code -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_probe_not_admitted.py -q"
+        statement: "AC1: tests built from the recorded organic_work_in_flight refusal show the send step sending again every poll interval until a run is admitted, naming the refusal only after the declared wait, keeping its one minimum-interval retry, and the sum of the unit's waits within run_timeout_s; they pin the behaviour the send step already has on dev -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_probe_not_admitted.py -q"
   - id: "req-omn27757-calendar-slots"
     statement: "The R8 and R9 timers are persistent calendar slots, never a run at load."
     acceptance:
       - id: "AC2"
-        statement: "AC2: the rendered R8 timer carries OnCalendar=*-*-* 00/6:00:00 and the R9 timer OnCalendar=*-*-* 00/1:00:00, each with Persistent=true and no OnActiveSec line; the test fails on the current contract, which declares run_at_load true -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_scenario_r8_r9_calendar_slots_omn27757.py -q"
+        statement: "AC2: the rendered R8 timer carries OnCalendar=*-*-* 00/6:00:00 and the R9 timer OnCalendar=*-*-* 00/1:00:00, each with Persistent=true and no OnActiveSec line; the test pins the contract's run_at_load false -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_scenario_r8_r9_calendar_slots_omn27757.py -q"
 evidence_requirements:
   - kind: "tests"
     description: "The R8 send-step tests and the R8 and R9 calendar slot tests pass."
@@ -27,7 +27,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn27757-flight-retry"
-    description: "Binds AC1: the send-step tests pass at the head; they fail at the merge base, where the send step retries a refusal once and treats an organic flight like any other refusal."
+    description: "Binds AC1: the send-step tests under the falsifier names pass at the head; they pin the organic-flight resend and the never-admitted failure already on dev."
     source: "manual"
     binds_ac: ["AC1"]
     checks:
@@ -35,7 +35,7 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_probe_not_admitted.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27757-calendar-slots"
-    description: "Binds AC2: the calendar slot tests pass at the head; they fail at the merge base, where both units declare run_at_load true."
+    description: "Binds AC2: the calendar slot tests under the falsifier names pass at the head; they pin run_at_load false for both units."
     source: "manual"
     binds_ac: ["AC2"]
     checks:
@@ -49,3 +49,11 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27757 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_probe_not_admitted.py tests/nodes/node_host_installer_registry_units/test_scenario_r8_r9_calendar_slots_omn27757.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn27757-falsifier-selectors"
+    description: "The ticket's falsifier selectors r8_probe_not_admitted_resend, r8_probe_never_admitted and registry_units_scenario_timers_calendar each select and run tests that pass at the head. It adds the selectors the ticket names; the criteria it binds are proven by the send-step and calendar tests above."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_r8_probe_not_admitted_resend_omn27757.py tests/nodes/node_host_installer_registry_units/test_scenario_r8_r9_calendar_slots_omn27757.py -q -n 0 --no-cov -p no:cacheprovider -k \"r8_probe_not_admitted_resend or r8_probe_never_admitted or registry_units_scenario_timers_calendar\""
+        cwd: "."

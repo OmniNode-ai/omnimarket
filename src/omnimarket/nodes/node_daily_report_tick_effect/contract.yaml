@@ -65,6 +65,17 @@ event_bus:
     - onex.evt.omnimarket.daily-report-tick-completed.v1
 externally_consumed_topics:
   - onex.evt.omnimarket.daily-report-tick-completed.v1
+  - onex.cmd.omnimarket.daily-report-check-requested.v1
+# After today's report is written, the host-unit tick (not the runtime-wired handler) sends it to node_daily_report_check_compute, which subscribes to the command topic
+# and publishes onex.evt.omnimarket.daily-report-checked.v1 (OMN-27843). The tick reads no customer-path step scores, so the
+# command carries empty step lists; a refused send never fails the tick and reads check_requested false in last-run.json.
+command_sends:
+  - operation: request_daily_report_check
+    command_topic: onex.cmd.omnimarket.daily-report-check-requested.v1
+    terminal_topic: onex.evt.omnimarket.daily-report-checked.v1
+    handler:
+      name: HandlerDailyReportCheckRequest
+      module: omnimarket.nodes.node_daily_report_tick_effect.handlers.handler_daily_report_check_request
 metadata:
   transport_type: inmemory
   description: Scheduled daily better-than-yesterday report tick
@@ -76,5 +87,7 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.daily-report-tick-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.daily-report-tick-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.daily-report-check-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.daily-report-check-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.daily-report-tick-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.daily-report-tick-requested.v1, operation: DESCRIBE}

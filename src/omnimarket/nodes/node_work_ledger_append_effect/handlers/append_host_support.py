@@ -14,6 +14,7 @@ import logging
 import time
 from collections.abc import Callable
 
+from omnimarket.handlers.work_ledger_append_thread import run_on_append_thread
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -46,6 +47,19 @@ def handle_waiting_out_retry(
         time.sleep(poll_s)
         receipt = handle(request, writer_principal=writer_principal)
     return receipt
+
+
+async def handle_on_append_thread(
+    handle: Callable[..., ModelWorkLedgerAppendReceipt],
+    request: ModelWorkLedgerAppendRequest,
+    writer_principal: str | None,
+    wait_s: float,
+    poll_s: float,
+) -> ModelWorkLedgerAppendReceipt:
+    """Run ``handle_waiting_out_retry`` on the handler's one thread (OMN-27940)."""
+    return await run_on_append_thread(
+        handle_waiting_out_retry, handle, request, writer_principal, wait_s, poll_s
+    )
 
 
 def error_receipt(

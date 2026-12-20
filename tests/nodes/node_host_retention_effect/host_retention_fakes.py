@@ -20,6 +20,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     LaneLedgerState,
     ReceiptReading,
     ScanIncompleteError,
+    copy_evidence,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelDiskReading,
@@ -250,6 +251,11 @@ class FakeArchive:
 
     def synced(self, dest: Path) -> bool:
         return self._synced
+
+    def save_evidence(
+        self, source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+    ) -> int:
+        return copy_evidence(source, dest_dir, globs, max_bytes)
 
     def archivable(self, source: Path) -> bool:
         if source.is_symlink():

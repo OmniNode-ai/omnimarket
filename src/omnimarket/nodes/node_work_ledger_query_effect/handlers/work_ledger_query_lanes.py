@@ -11,12 +11,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict
 
 from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 
 
@@ -32,8 +34,7 @@ class ModelWorkLedgerQueryLanes(BaseModel):
 
 def load_query_lanes(contract_path: Path) -> ModelWorkLedgerQueryLanes:
     """Read the lanes from the node contract; a missing or empty declaration is an error."""
-    with contract_path.open(encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = read_contract(contract_path)
     dispatch = contract["runtime_dispatch"]
     kinds = (
         (contract.get("work_ledger_query") or {})

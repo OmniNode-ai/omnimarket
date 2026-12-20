@@ -27,6 +27,8 @@ class ModelMvpSourceRead(_Frozen):
     read_at: datetime
     runs: tuple[ModelMvpRun, ...] = ()
     error: str | None = None
+    # True when the slot's run is not finished and this is the previous read kept until the source is re-checked; ``read_at`` is its read time.
+    pending: bool = False
 
 
 class ModelMvpReads(_Frozen):

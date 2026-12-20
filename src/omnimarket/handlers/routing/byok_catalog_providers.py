@@ -449,10 +449,25 @@ def turned_on(
     return tuple(s for s in found.providers if provider_turned_off(s.provider) is None)
 
 
-def refuse_turned_off(provider: str, error: type[Exception]) -> None:
-    """Raise error if the provider is turned off, else return None."""
-    from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+def usable(status: ModelModelStatus) -> bool:
+    """Set up, still offered, and its last pinned test passed (OMN-20816 decision (a))."""
+    from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
 
+    return (
+        status.set_up
+        and status.provider not in RETIRED_PROVIDERS
+        and status.last_test is not None
+        and status.last_test.status == "passed"
+    )
+
+
+def refuse_turned_off(provider: str, error: type[Exception]) -> None:
+    """Raise error if the provider is turned off or no longer offered, else return None."""
+    from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+    from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
+
+    if provider.strip().lower() in RETIRED_PROVIDERS:  # OMN-27629
+        raise error("This provider is no longer offered. Nothing was stored.")
     if provider_turned_off(provider) is not None:
         label = MODEL_LABELS.get(provider, provider)
         raise error(f"{label} is not available in onex yet. Nothing was stored.")

@@ -640,25 +640,37 @@ class HandlerRegistryUnits:
                     f"{name} names {left.group(0)}, which this request does not set"
                 )
             filled[str(name)] = request.path_overrides.get(str(name), text)
-        for name, tails in (unit.get("environment_append_roots") or {}).items():
-            if str(name) not in filled:
-                raise ValueError(
-                    f"{request.unit} appends roots to {name}, which it does not declare"
-                )
-            if str(name) in request.path_overrides:
-                continue
-            appended: list[str] = []
-            for tail in tails:
-                text = str(tail)
-                for key, value in values.items():
-                    text = text.replace("{" + key + "}", value)
-                left = PLACEHOLDER.search(text)
-                if left is not None:
+        # A root listed under environment_prepend_roots is read before the declared roots, one under
+        # environment_append_roots after them (OMN-26097: the host's snapshot of the settings store answers before the
+        # bootstrap root for a unit whose overlay that root also holds, so a store value wins over the bootstrap default).
+        for key_name, verb, first in (
+            ("environment_append_roots", "appends", False),
+            ("environment_prepend_roots", "prepends", True),
+        ):
+            for name, roots in (unit.get(key_name) or {}).items():
+                if str(name) not in filled:
                     raise ValueError(
-                        f"{name} appends {left.group(0)}, which this request does not set"
+                        f"{request.unit} {verb} roots to {name}, which it does not declare"
                     )
-                appended.append(text)
-            filled[str(name)] = os.pathsep.join([filled[str(name)], *appended])
+                if str(name) in request.path_overrides:
+                    continue
+                added: list[str] = []
+                for root in roots:
+                    text = str(root)
+                    for key, value in values.items():
+                        text = text.replace("{" + key + "}", value)
+                    left = PLACEHOLDER.search(text)
+                    if left is not None:
+                        raise ValueError(
+                            f"{name} {verb} {left.group(0)}, which this request does not set"
+                        )
+                    added.append(text)
+                parts = (
+                    [*added, filled[str(name)]]
+                    if first
+                    else [filled[str(name)], *added]
+                )
+                filled[str(name)] = os.pathsep.join(parts)
         for name, field in (unit.get("environment_inputs") or {}).items():
             if not NAME.fullmatch(str(name)):
                 raise ValueError(f"invalid unit environment name {name!r}")
@@ -1299,12 +1311,22 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
             )
+        folder = str(store["folder"])
+        if "{snapshot_store_folder}" in folder:
+            if not request.snapshot_store_folder:
+                raise ValueError(
+                    f"{unit['label']} reads its key from a store folder the request must name: "
+                    "set ONEX_LINEAR_SNAPSHOT_STORE_FOLDER or pass --snapshot-store-folder"
+                )
+            folder = folder.replace(
+                "{snapshot_store_folder}", request.snapshot_store_folder
+            )
         words = [
             str(store["interpreter"]),
             str(store["reader"]).replace("{registry_root}", request.registry_root),
             f"{request.home}/{store['identity_file']}",
             "--folder",
-            str(store["folder"]),
+            folder,
             "--timeout-seconds",
             str(store["timeout_s"]),
             *(

@@ -156,7 +156,12 @@ class HandlerLinearTicketWriteEffect:
         )
         cacheable = (
             request.operation
-            not in (EnumTicketOperation.READ, EnumTicketOperation.LIST_OPEN)
+            not in (
+                EnumTicketOperation.READ,
+                EnumTicketOperation.READ_BATCH,
+                EnumTicketOperation.LIST_OPEN,
+                EnumTicketOperation.SEARCH,
+            )
             and not request.dry_run
             and request.draft is None
         )

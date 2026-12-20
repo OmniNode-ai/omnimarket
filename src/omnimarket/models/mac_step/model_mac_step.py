@@ -43,6 +43,8 @@ class ModelMacStep(BaseModel):
     age_s: int
     stale: bool
     lane_brief: str
+    # The command a mac-launchd step asks for; empty on a row written before the field existed.
+    command: str = ""
 
 
 class ModelMacStepResult(BaseModel):

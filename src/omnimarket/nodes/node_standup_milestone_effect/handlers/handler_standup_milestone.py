@@ -355,14 +355,11 @@ def _check_http(check: Item, fetch: Fetch, read_at: str) -> Item:
 
 
 def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) -> Item:
-    query = f"status=completed&per_page=5&branch={check.get('branch') or 'dev'}"
-    if check.get("event"):
-        query += f"&event={check['event']}"
+    base_query = f"status=completed&per_page=5&branch={check.get('branch') or 'dev'}"
+    event = check.get("event")
+    path = f"repos/{check['repo']}/actions/workflows/{check['workflow']}/runs"
     code, out, error = runner(
-        [
-            "api",
-            f"repos/{check['repo']}/actions/workflows/{check['workflow']}/runs?{query}",
-        ]
+        ["api", f"{path}?{base_query}" + (f"&event={event}" if event else "")]
     )
     if code and "404" in error:
         return _result(
@@ -384,6 +381,28 @@ def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) ->
         return _result(
             check, "error", "workflow runs unreadable: not the expected JSON", read_at
         )
+    hand_run = False
+    if not runs and event:
+        # The declared event lists nothing: a hand run (workflow_dispatch) is
+        # invisible to the filter, so read the branch's newest run without it.
+        code, out, error = runner(["api", f"{path}?{base_query}"])
+        if code:
+            return _result(
+                check,
+                "error",
+                f"workflow runs unread: {error.splitlines()[0] if error else code}",
+                read_at,
+            )
+        try:
+            runs = json.loads(out)["workflow_runs"]
+        except (ValueError, KeyError, TypeError):
+            return _result(
+                check,
+                "error",
+                "workflow runs unreadable: not the expected JSON",
+                read_at,
+            )
+        hand_run = True
     if not runs:
         return _result(
             check,
@@ -403,6 +422,27 @@ def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) ->
             check,
             "error",
             f"newest run at {stamp} is older than {check.get('max_age_hours') or 12} hours",
+            read_at,
+            run_at=stamp,
+        )
+    if hand_run:
+        # Only a failure is a reading; a hand run that passed is not the
+        # declared event's run, so it never makes the step work.
+        ran = f"{run.get('event') or 'unknown'} run at {stamp}"
+        if run.get("conclusion") == "success":
+            return _result(
+                check,
+                "not_built",
+                f"workflow {check['workflow']} has no completed {event} run on the branch"
+                f" (newest run is a {ran} and passed)",
+                read_at,
+                run_at=stamp,
+            )
+        plain = check.get("plain_fail") or "the check did not pass"
+        return _result(
+            check,
+            "fails",
+            f"{plain} (no {event} run yet; newest run is a {ran}: {run.get('conclusion')})",
             read_at,
             run_at=stamp,
         )

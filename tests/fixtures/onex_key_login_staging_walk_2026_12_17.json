@@ -1,0 +1,24 @@
+{
+  "recorded": "2026-12-17",
+  "install": "omninode-onex 0.0.5, fresh install, staging environment, scrubbed",
+  "environment": "staging",
+  "tenant": "scrubbed-tenant",
+  "walk": [
+    {
+      "command": "onex --staging login --api-key-stdin",
+      "line": "Signed in to the OmniNode staging service with an API key for tenant 'scrubbed-tenant'."
+    },
+    {
+      "command": "onex --staging settings",
+      "line": "Account:      Not signed in"
+    },
+    {
+      "command": "onex --staging delegation cloud on",
+      "line": "Error: Cloud needs you to sign in to STAGING first: run onex --staging login."
+    },
+    {
+      "command": "onex --staging cloud delegate",
+      "line": "Error: Cloud work needs you to sign in to STAGING first: run onex --staging login."
+    }
+  ]
+}

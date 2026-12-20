@@ -83,6 +83,9 @@ descriptor:
 
 runtime_dispatch:
   external_trigger: "Claude Code hooks and the onex-access-mode CLI invoke the detector locally with session facts."
+  on_demand:
+    command: python -m omnimarket.nodes.node_operator_access_mode_effect.runtime_operator_hook_cli pre-tool
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []

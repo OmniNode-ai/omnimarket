@@ -2,31 +2,21 @@
 # SPDX-License-Identifier: MIT
 """What a lane queue line can be refused for by reading the line alone (OMN-27594).
 
-The remote-lane runner refuses a brief with exit 3 only after a placement of 40 to 110 seconds, and the fill gives that
-placement one of its few slots in the run. Of the 22 lines the Temporal fill sent that ended exit 3 between 18:04Z and
-21:10Z on 2026-12-15, 14 were refused for a reason the line itself shows, and a refusal that can be read from the line
-is made when the line is loaded, so it never takes a slot:
-
-- an umbrella ticket with no ``Umbrella evidence:`` line (12 of 12 lines on the umbrella ticket were refused, none placed);
-- a path to a local report the lab host does not hold (2); the door asks the runner's own check, ``HandlerBriefPrerequisites``;
-- a ``continues-pr=`` the brief declares but the line's pull request cell does not carry (1 here, the runner's refusal
-  that the CLAIM template has no ``pr=`` cell).
-
-The other 8 were not the line's: 7 a ticket or pull request held by a live lane, a reading of the ledger at placement
-time, and 1 a ticket Done in Linear, which the placement verdict repairs and sends back.
-
-``parse_line`` runs this on every read of a line, so a line already in the store is refused by the plan step's own
-malformed-line path, with no slot of the run taken.
+A line the runner would refuse with exit 3 (an umbrella ticket with no ``Umbrella evidence:`` line, a local report path,
+a ``continues-pr=`` the pr cell does not carry) is refused when it is loaded, so it never takes one of the fill's slots.
+``parse_line`` runs this on every read, so a line already in the store is refused by the plan step's malformed-line path.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
@@ -63,10 +53,18 @@ STATE_DIR_FALLBACK = ".local/state/omni/landing"
 
 #: Answers why the landing controller keeps a pull request (``repo#n``) out, or "" when it admits it or says nothing.
 KeptOut = Callable[[str], str]
+#: Open pull requests (``repo#n``) of the operator account on ``(ticket, repo)``; an unreadable snapshot answers none.
+OpenChanges = Callable[[str, str], Sequence[str]]
+WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
+_NAMES_CHANGE = re.compile(r"(?:continues|supersedes|cites)-pr=([\w.-]+#\d+)")
+#: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
+PartialAt = Callable[[str], str | None]
+#: Time of the latest dev image roll.
+RollAt = Callable[[], str | None]
 
 
 def _unfenced(brief: str) -> str:
-    """The brief without its fenced examples, which quote text and declare nothing."""
+    """The brief without its fenced examples."""
     kept: list[str] = []
     fence: str | None = None
     for line in brief.splitlines():
@@ -81,8 +79,7 @@ def _unfenced(brief: str) -> str:
 def _umbrella_refusals(
     ticket: str, text: str, environ: Mapping[str, str] | None
 ) -> tuple[str, ...]:
-    """The umbrella node's own refusals of a PR-opening lane on ``ticket`` with ``text``; an unreadable umbrella set raises
-    NodeOverlayError, so no line is judged and none refused."""
+    """The umbrella node's refusals of a PR-opening lane on ``ticket`` with ``text``; an unreadable set raises."""
     return (
         create_handler_umbrella_ticket()
         .handle(
@@ -96,19 +93,18 @@ def _umbrella_refusals(
 
 def _lifts_rule_3(brief: str) -> bool:
     text = _unfenced(brief)
-    if _LANE_KIND_OPEN.search(text) or _ESCALATION_CELL.search(text):
-        return True
-    return any(
-        m.group(1).lower() not in _PLACEHOLDERS for m in _OPUS_REASON.finditer(text)
+    reasons = (m.group(1).lower() for m in _OPUS_REASON.finditer(text))
+    return bool(
+        _LANE_KIND_OPEN.search(text)
+        or _ESCALATION_CELL.search(text)
+        or any(reason not in _PLACEHOLDERS for reason in reasons)
     )
 
 
 def controller_kept_out_reader(
     environ: Mapping[str, str], home: Path | None = None
 ) -> KeptOut:
-    """``kept_out(repo#n)`` from the landing controller's own admission record, the newest row per pull request: the record
-    holds the controller's goal admission and its repository exclusion as it ran them. A record that cannot be read, or
-    holds no row for the pull request, refuses nothing: the controller holds on nothing it cannot read either."""
+    """``kept_out(repo#n)`` from the controller's newest admission row per pull request; no readable row refuses nothing."""
     root = environ.get(STATE_DIR_ENV, "").strip()
     path = (
         Path(root) if root else (home or Path.home()) / STATE_DIR_FALLBACK
@@ -132,6 +128,34 @@ def controller_kept_out_reader(
     return kept_out
 
 
+def watcher_open_changes_reader(environ: Mapping[str, str]) -> OpenChanges:
+    """``open_changes(ticket, repo)`` from the PR watcher snapshot on this host; no readable snapshot names none."""
+    path = environ.get(WATCHER_STATE_ENV, "").strip()
+    try:
+        state = json.loads(Path(path).read_text()) if path else {}
+        operator = str(state.get("operator") or "")
+        prs = dict(state.get("prs") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return lambda _ticket, _repo: ()
+
+    def open_changes(ticket: str, repo: str) -> tuple[str, ...]:
+        mark = re.compile(rf"(?<![\w-]){re.escape(ticket)}(?!\d)", re.IGNORECASE)
+        found: list[str] = []
+        for ref, record in prs.items():
+            facts = (record or {}).get("facts") or {}
+            if (
+                str(facts.get("state") or "").upper() == "OPEN"
+                and operator
+                and facts.get("author") == operator
+                and facts.get("repo") == repo
+                and mark.search(f"{facts.get('title', '')} {facts.get('head_ref', '')}")
+            ):
+                found.append(str(ref))
+        return tuple(sorted(found))
+
+    return open_changes
+
+
 def intake_problems(
     ticket: str,
     pr: str,
@@ -140,10 +164,11 @@ def intake_problems(
     model: str = "",
     kept_out: KeptOut | None = None,
     environ: Mapping[str, str] | None = None,
+    repo: str = "",
+    open_changes: OpenChanges | None = None,
 ) -> tuple[str, ...]:
-    """Every refusal of the runner's own checks that the line's own cells show; none means the line may be placed."""
+    """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
-    # An empty text is a lane with no evidence line: it is refused exactly when the ticket is in the umbrella set.
     if _umbrella_refusals(ticket, "", environ):
         if _umbrella_refusals(ticket, _unfenced(brief), environ):
             problems.append(
@@ -174,6 +199,16 @@ def intake_problems(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
+    problems.extend(_criteria_fit_refusals(ticket, brief))
+    if pr == "-" and open_changes is not None and repo:
+        named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
+        problems.extend(
+            f"the pr cell is - but {ticket} has the open change {ref} of {repo} by the operator account, and the brief "
+            f"names none of continues-pr=, supersedes-pr= or cites-pr= for it, so a lane would build a branch the "
+            f"duplicate guard then refuses; fix: put {ref} in the pr cell and add continues-pr={ref}"
+            for ref in open_changes(ticket, repo)
+            if ref not in named
+        )
     return tuple(problems)
 
 
@@ -183,12 +218,12 @@ READ_AT_RE = re.compile(
 )
 READ_AT_FIX = (
     "carry a `Read at: <ISO UTC>` line (for example `Read at: 2026-12-16T03:00:00Z`) stating when the state the brief "
-    "claims was read, so the lane can tell how old each claim is"
+    "claims was read"
 )
 
 
 def read_at(brief: str) -> str | None:
-    """The brief's own ``Read at:`` time, or None when it states none."""
+    """The brief's ``Read at:`` time, or None."""
     found = READ_AT_RE.search(_unfenced(brief))
     return found.group(1) if found else None
 
@@ -198,32 +233,41 @@ _SITE_LINE = re.compile(
     r"^[ \t]*(?P<kind>fix-site|creates):[ \t]*`?(?P<repo>[^@\s`]+)@(?P<base>[^:\s`]+):(?P<path>[^\s`]+)`?[ \t]*$",
     re.MULTILINE,
 )
-#: The one read-only rule: a line that starts with ``kind: analysis`` once leading ``-`` or ``*`` bullets are stripped and
-#: ``lane kind:`` is read as ``kind:``, case ignored; the plugin's writer-side check accepts exactly this.
+#: The one read-only rule: ``kind: analysis`` (or ``lane kind:``) after optional bullets, case ignored.
 _KIND_ANALYSIS = re.compile(
     r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+analysis\b",
     re.MULTILINE | re.IGNORECASE,
 )
-#: A lab host token (a short host id, a private address, a bare ``.2nn`` suffix) or a lab node package name.
+#: A lab host token (host id, private address, ``.2nn`` suffix) or a lab node package name.
 _LAB_NAME = re.compile(
     r"\bh\d{3}\b|\bnode_lab_\w+|(?<![\w.])(?:10|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b|(?<!\d)\.20\d\b"
 )
-#: A path under a user home directory or a scratch tree: it names a file on the machine that built the line.
+#: A path under a user home or scratch tree: a file on the machine that built the line.
 _MAC_PATH = re.compile(
     r"/(?:Users|home)/[^\s/]+/|(?<![\w.])~/|\$HOME\b|/(?:[\w.-]+/)*[\w.-]*scratch[\w.-]*/|/var/folders/"
 )
+#: Host cells that name the launching machine itself: a path it holds is readable there, so no MAC-BOUND refusal.
+LAUNCHING_HOSTS = frozenset({"mac", "launching"})
+#: The fit lines of the placement door: a quoted label (``AC1:`` after an optional checkbox), ``proves:``, ``appends-criterion:``.
+_QUOTE_LABEL = re.compile(r"(?:[-*][ \t]*(?:\[.\][ \t]*)?)?(AC\d+)[ \t]*:")
+_PROVES_LINE = re.compile(
+    r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t,]+AC\d+)*)[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
+_LABEL = re.compile(r"\bAC\d+\b")
+APPEND_VERB = "onex ticket append-criteria"
 _ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 _PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
 
 
 def park_key(ticket: str, pr: str, brief: str) -> str:
-    """The key a refused row is parked under: a sha1 of its ticket, pull request and brief, never of its line name, so a
-    rename keeps the park and an edited brief is a new key."""
+    """The park key: a sha1 of ticket, pull request and brief, never the line name."""
     return hashlib.sha1("\0".join((ticket, pr, brief)).encode()).hexdigest()
 
 
 def is_read_only(brief: str) -> bool:
-    """Whether the brief declares a read-only lane; the door's site and criteria checks both use this one rule."""
+    """Whether the brief declares a read-only lane."""
     return _KIND_ANALYSIS.search(brief) is not None
 
 
@@ -261,6 +305,14 @@ def _site_refusals(
     ]
 
 
+def _quoted(ticket: str, brief: str) -> list[str]:
+    lines = [line.strip() for line in brief.splitlines()]
+    if (head := f"ticket-criteria: {ticket}") not in lines:
+        return []
+    block = takewhile(lambda line: line.startswith(">"), lines[lines.index(head) + 1 :])
+    return [_norm(line[1:]) for line in block]
+
+
 def _criteria_refusals(
     ticket: str, brief: str, live_criteria: Collection[str]
 ) -> list[str]:
@@ -271,15 +323,7 @@ def _criteria_refusals(
             f"NEEDS-CRITERIA: the live criteria of {ticket} were not supplied; fix: read the ticket before building the row"
         ]
     live = {_norm(item) for item in live_criteria}
-    lines = [line.strip() for line in brief.splitlines()]
-    quoted: list[str] = []
-    for index, line in enumerate(lines):
-        if line == f"ticket-criteria: {ticket}":
-            for follow in lines[index + 1 :]:
-                if not follow.startswith(">"):
-                    break
-                quoted.append(_norm(follow[1:]))
-            break
+    quoted = _quoted(ticket, brief)
     if not quoted or any(item not in live for item in quoted):
         return [
             f"CRITERIA-UNQUOTED: the brief carries no `ticket-criteria: {ticket}` block whose `>` lines each equal a "
@@ -288,7 +332,43 @@ def _criteria_refusals(
     return []
 
 
-def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list[str]:
+def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
+    """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
+    if is_read_only(brief):
+        return []
+    if APPEND_VERB in brief and _APPENDS.search(brief):
+        return []
+    quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
+    named = [
+        label.upper()
+        for found in _PROVES_LINE.finditer(brief)
+        for label in _LABEL.findall(found[1])
+    ]
+    if not named:
+        why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
+    elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
+        why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
+    else:
+        return []
+    return [
+        f"CRITERIA-FIT {ticket} lists no criterion this change is shown to prove: {why}; fix: add `proves: AC<n>` "
+        f"with a quoted label this change proves, or order the first step `{APPEND_VERB} {ticket} --label ACn "
+        "--line-file <f>` for the criterion this change proves and declare `appends-criterion: ACn`, or choose a "
+        "ticket that lists one"
+    ]
+
+
+def _whole_path(text: str, found: re.Match[str]) -> str:
+    """The whitespace-delimited token that holds the match, so the refusal names the whole path."""
+    start = text.rfind(" ", 0, found.start()) + 1
+    end = text.find(" ", found.end())
+    return text[start : end if end >= 0 else len(text)].strip("`'\"(),.")
+
+
+def _text_refusals(
+    brief: str, repo: str, public_repos: Collection[str], host: str = ""
+) -> list[str]:
+    on_launcher = host.strip().lower() in LAUNCHING_HOSTS
     out: list[str] = []
     for number, line in enumerate(brief.splitlines(), 1):
         text = line.strip()
@@ -300,9 +380,9 @@ def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list
                 f"PUBLIC-LAB: line {number} names a lab host or node ({found.group(0)}) in a public repository; "
                 "fix: say it in a fix-site, creates, Evidence or quote line, or leave it out"
             )
-        if found := _MAC_PATH.search(text):
+        if not on_launcher and (found := _MAC_PATH.search(text)):
             out.append(
-                f"MAC-BOUND: line {number} names a path on the launching machine ({found.group(0)}); "
+                f"MAC-BOUND: line {number} names a path on the launching machine ({_whole_path(text, found)}); "
                 "fix: inline the content into the brief"
             )
     return out
@@ -317,6 +397,49 @@ def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool
     return current - PARK_WINDOW <= stamp <= current
 
 
+_READING_UNIT = re.compile(
+    r"Integration reading unit|read one run line of the change", re.IGNORECASE
+)
+READING_REPEAT_FIX = (
+    "fix: wait for the next dev image roll, or, when the receipt names the missing trigger, "
+    "file that trigger as its own ticket"
+)
+
+
+def _utc(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def reading_repeat_refusals(
+    ticket: str,
+    brief: str,
+    last_partial_at: PartialAt | None,
+    latest_roll_at: RollAt | None,
+) -> tuple[str, ...]:
+    """READING-REPEAT for a read-only reading line whose ticket's newest reading ended partial after the latest roll.
+
+    A reader that is absent, raises, answers none or answers an unparseable time refuses nothing.
+    """
+    if (
+        last_partial_at is None
+        or latest_roll_at is None
+        or not is_read_only(brief)
+        or not _READING_UNIT.search(_unfenced(brief))
+    ):
+        return ()
+    try:
+        partial = last_partial_at(ticket)
+        roll = latest_roll_at()
+        if not partial or not roll or _utc(partial) <= _utc(roll):
+            return ()
+    except (OSError, ValueError):
+        return ()
+    return (
+        f"READING-REPEAT {ticket} ended a reading partial at {partial}, after the latest dev image roll at {roll}; "
+        f"a repeat reads the same image; {READING_REPEAT_FIX}",
+    )
+
+
 def row_verdict(
     ticket: str,
     repo: str,
@@ -329,16 +452,27 @@ def row_verdict(
     parked: Mapping[str, str],
     now: str,
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
+    host: str = "",
 ) -> tuple[str, ...]:
-    """Every refusal of one line, none when it may be sent; the caller passes the tree, criteria, parks and clock.
-
-    A row parked within 24 hours of ``now`` and still refused answers one ``PARKED <reason>``."""
+    """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
     refusals = [
-        *intake_problems(ticket, pr, brief, kept_out=kept_out, environ=environ),
+        *intake_problems(
+            ticket,
+            pr,
+            brief,
+            kept_out=kept_out,
+            environ=environ,
+            repo=repo,
+            open_changes=open_changes,
+        ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
-        *_text_refusals(brief, repo, public_repos),
+        *_text_refusals(brief, repo, public_repos, host),
+        *reading_repeat_refusals(ticket, brief, last_partial_at, latest_roll_at),
     ]
     if refusals and _parked_within_window(parked, park_key(ticket, pr, brief), now):
         return (f"PARKED {'; '.join(refusals)}",)
@@ -354,10 +488,12 @@ def batch_verdicts(
     parked: Mapping[str, str],
     now: str,
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
 ) -> list[tuple[str, tuple[str, ...]]]:
-    """Exactly one ``(name, refusals)`` pair per input row, in order: a short row, a blank name, a comment and a repeated
-    name each get a refusal of their own, so no taken name ends without a verdict."""
+    """Exactly one ``(name, refusals)`` pair per input row, in order; a short row, blank name, comment or repeat is refused."""
     out: list[tuple[str, tuple[str, ...]]] = []
     seen: set[str] = set()
     for cells in rows:
@@ -373,7 +509,7 @@ def batch_verdicts(
         elif name in seen:
             out.append((name, (f"DUPLICATE {name}",)))
         else:
-            ticket, repo, _host, pr = (c.strip() for c in cells[1:5])
+            ticket, repo, host, pr = (c.strip() for c in cells[1:5])
             out.append(
                 (
                     name,
@@ -388,7 +524,11 @@ def batch_verdicts(
                         parked=parked,
                         now=now,
                         kept_out=kept_out,
+                        open_changes=open_changes,
                         environ=environ,
+                        last_partial_at=last_partial_at,
+                        latest_roll_at=latest_roll_at,
+                        host=host,
                     ),
                 )
             )
@@ -399,7 +539,7 @@ def batch_verdicts(
 
 PARK_REASON_NEEDS_SITE = "needs-site"
 SITE_BASE = "dev"
-#: A repository-relative file path a ticket's own text names (``src/pkg/mod.py``, optionally in backticks).
+#: A repository-relative file path a ticket's text names.
 _NAMED_PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)+[\w.-]+\.\w+)(?![\w/])")
 _READ_ONLY_ASK = re.compile(
     r"read-only|\banalysis only\b|\bno code changes?\b", re.IGNORECASE
@@ -410,7 +550,7 @@ PrFile = str | tuple[str, str]
 
 
 class SiteDecision(NamedTuple):
-    """How a producer declares a row's site: ``site`` and ``analysis`` carry the line to write, ``park`` carries the reason."""
+    """How a producer declares a row's site: the line to write, or the park reason."""
 
     kind: str
     line: str
@@ -418,7 +558,7 @@ class SiteDecision(NamedTuple):
 
 
 def load_baseline(text: str) -> frozenset[str]:
-    """The paths of a shrink-only baseline file (``#`` comments and blank lines dropped)."""
+    """The paths of a baseline file (``#`` comments and blank lines dropped)."""
     return frozenset(
         item
         for raw in text.splitlines()
@@ -439,11 +579,7 @@ def declare_row_site(
     *,
     baseline: Collection[str] = (),
 ) -> SiteDecision:
-    """The site a producer declares on a row, from data it holds; the base is read through ``tree_for(repo, base)``.
-
-    A read-only ask returns ``kind: analysis``. A ticket row (``pr_files`` None) takes the first path its text names that
-    exists at the base. A continuing-PR row takes the first changed file present at the base, not removed and not in
-    ``baseline`` (unless the ticket text names it), preferring a file the text names. No site is a ``needs-site`` park."""
+    """The site a producer declares: ``kind: analysis`` for a read-only ask, else the first usable path at the base; none parks."""
     text = f"{ticket_title}\n{ticket_text}"
     if _READ_ONLY_ASK.search(text):
         return SiteDecision("analysis", "kind: analysis", "")
@@ -453,11 +589,10 @@ def declare_row_site(
     if pr_files is None:
         chosen = named[0] if named else ""
     else:
-        changed: list[str] = []
-        for item in pr_files:
-            path, status = (item, "") if isinstance(item, str) else item
-            if status != "removed" and path in tree:
-                changed.append(path)
+        pairs = [(item, "") if isinstance(item, str) else item for item in pr_files]
+        changed = [
+            path for path, status in pairs if status != "removed" and path in tree
+        ]
         named_changed = [path for path in changed if path in named]
         usable = [path for path in changed if path not in baseline]
         pick = named_changed or usable
@@ -471,17 +606,240 @@ def declare_or_park(
     ticket: str,
     pr: str,
     brief: str,
-    decision: SiteDecision,
+    decision: SiteDecision | ProvesDecision,
     *,
     parked: Mapping[str, str],
     now: str,
 ) -> tuple[str | None, str | None]:
-    """``(line, park_key)``: the line to put in the brief, or None with the park key to record once.
-
-    A park already recorded within 24 hours answers ``(None, None)``: nothing is written and nothing is parked again."""
+    """``(line, park_key)``: the line for the brief, or None with the park key to record once; ``(None, None)`` if parked."""
     if decision.kind != "park":
         return decision.line, None
     key = park_key(ticket, pr, brief)
     if _parked_within_window(parked, key, now):
         return None, None
     return None, key
+
+
+PARK_REASON_TICKET_CLOSED = "ticket-closed"
+PARK_REASON_NO_LABELLED_CRITERIA = "no-labelled-criteria"
+PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
+_CLOSED_STATES = frozenset({"done", "duplicate"})
+_INTEGRATED = re.compile(r"^(?:AC\d+)[ \t]*:[ \t]*integrated:", re.IGNORECASE)
+_TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
+
+
+class ProvesDecision(NamedTuple):
+    """How a producer declares the criteria of a continuing-pull-request row: a ``proves:`` line, or the park."""
+
+    kind: str
+    line: str
+    reason: str
+    proves: tuple[str, ...] = ()
+    draft: str = ""
+
+
+def _labelled(criteria: Collection[str]) -> list[tuple[str, bool]]:
+    """``(label, integrated)`` per labelled, unticked criterion of the live ticket, in order."""
+    out: list[tuple[str, bool]] = []
+    for raw in criteria:
+        text = raw.strip()
+        match = _QUOTE_LABEL.match(_norm(text))
+        if match and not _TICKED.match(text):
+            out.append((match[1], _INTEGRATED.match(_norm(text)) is not None))
+    return out
+
+
+def _park_draft(pr: str, ticket: str, reason: str, contract: Mapping[str, Any]) -> str:
+    """The park row: the draft of the ticket a minter writes, from the contract's own title and requirements."""
+    reqs = contract.get("requirements") or []
+    statements = [
+        str(r["statement"]).strip()
+        for r in reqs
+        if isinstance(r, Mapping) and r.get("statement")
+    ]
+    title = str(contract.get("title") or "").strip()
+    parts = [f"park: {reason}", f"pr={pr}", f"ticket={ticket}"]
+    if title:
+        parts.append(f"title: {title}")
+    parts.extend(f"requirement: {s}" for s in statements)
+    return " | ".join(parts)
+
+
+def declare_row_proves(
+    pr: str,
+    ticket: str,
+    ticket_title: str,
+    ticket_state: str,
+    live_criteria: Collection[str],
+    pr_title: str,
+    contract: Mapping[str, Any] | None,
+) -> ProvesDecision:
+    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park."""
+    del ticket_title
+    data: Mapping[str, Any] = contract or {}
+    labelled = _labelled(live_criteria)
+    live = [label for label, _ in labelled]
+    delivers = data.get("delivers") if contract is not None else None
+    reason = ""
+    if ticket_state.strip().lower() in _CLOSED_STATES:
+        reason = PARK_REASON_TICKET_CLOSED
+    elif not labelled:
+        reason = PARK_REASON_NO_LABELLED_CRITERIA
+    elif isinstance(delivers, list) and not delivers:
+        reason = PARK_REASON_DELIVERS_NONE
+    if reason:
+        return ProvesDecision(
+            "park", "", reason, (), _park_draft(pr, ticket, reason, data)
+        )
+    delivered = [
+        label for label in live if isinstance(delivers, list) and label in delivers
+    ]
+    named = [label for label in live if label in _LABEL.findall(pr_title)]
+    chosen = list(dict.fromkeys(delivered or named))
+    if chosen:
+        return ProvesDecision(
+            "proves", f"proves: {' '.join(chosen)}", "", tuple(chosen)
+        )
+    open_labels = [label for label, integrated in labelled if not integrated]
+    bind = tuple(dict.fromkeys(open_labels or live))
+    step = (
+        f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
+        f"end blocked naming {ticket} if it proves none."
+    )
+    return ProvesDecision("bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind)
+
+
+ROW_WRITE = "write"
+ROW_PARK = "park"
+ROW_PARKED = "parked"
+ROW_REFUSED = "refused"
+
+
+class ProducerRow(NamedTuple):
+    """What a producer does with one row: write ``brief``, record a park once, skip a parked row, or drop a refused one."""
+
+    status: str
+    brief: str
+    refusals: tuple[str, ...] = ()
+    park_key: str | None = None
+    reason: str = ""
+
+
+def _quote_block(ticket: str, live_criteria: Collection[str]) -> str:
+    return "\n".join(
+        [f"ticket-criteria: {ticket}", *(f"> {_norm(c)}" for c in live_criteria)]
+    )
+
+
+def build_producer_row(
+    ticket: str,
+    repo: str,
+    pr: str,
+    body: str,
+    *,
+    ticket_title: str,
+    ticket_text: str,
+    ticket_state: str,
+    live_criteria: Collection[str],
+    pr_files: Sequence[PrFile] | None,
+    pr_title: str,
+    contract: Mapping[str, Any] | None,
+    tree_for: TreeFor,
+    public_repos: Collection[str],
+    parked: Mapping[str, str],
+    now: str,
+    baseline: Collection[str] = (),
+    kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
+    environ: Mapping[str, str] | None = None,
+    last_partial_at: PartialAt | None = None,
+    latest_roll_at: RollAt | None = None,
+) -> ProducerRow:
+    """The one call a fill producer makes per row: declare the site, quote the live criteria, name what it proves, ask the door.
+
+    A row whose site or criteria cannot be declared is parked once (``park``, then ``parked`` for 24 hours) and a row the
+    door still refuses is ``refused`` with every reason; only ``write`` rows go to the queue.
+    """
+    site = declare_row_site(
+        ticket_title, ticket_text, pr_files, repo, tree_for, baseline=baseline
+    )
+    line, key = declare_or_park(ticket, pr, body, site, parked=parked, now=now)
+    if line is None:
+        status = ROW_PARK if key else ROW_PARKED
+        return ProducerRow(status, "", (), key, site.reason)
+    parts = [line]
+    if site.kind != "analysis":
+        proves = declare_row_proves(
+            pr, ticket, ticket_title, ticket_state, live_criteria, pr_title, contract
+        )
+        pline, pkey = declare_or_park(ticket, pr, body, proves, parked=parked, now=now)
+        if pline is None:
+            status = ROW_PARK if pkey else ROW_PARKED
+            return ProducerRow(status, "", (), pkey, proves.reason)
+        parts += [_quote_block(ticket, live_criteria), pline]
+    brief = "\n".join([*parts, body])
+    refusals = row_verdict(
+        ticket,
+        repo,
+        pr,
+        brief,
+        live_criteria=live_criteria,
+        base_tree=tree_for,
+        public_repos=public_repos,
+        parked=parked,
+        now=now,
+        kept_out=kept_out,
+        open_changes=open_changes,
+        environ=environ,
+        last_partial_at=last_partial_at,
+        latest_roll_at=latest_roll_at,
+    )
+    if refusals:
+        return ProducerRow(ROW_REFUSED, "", refusals)
+    return ProducerRow(ROW_WRITE, brief)
+
+
+HOLD_REASON_DRAFT = "draft-held"
+HOLD_REASON_UMBRELLA = "umbrella-title"
+_TITLE_TICKET = re.compile(r"\bOMN-\d+\b")
+
+
+class RowHold(NamedTuple):
+    """The hold a producer declares before any criterion work: ``hold`` with its typed reason, and the park key to record once."""
+
+    hold: bool
+    reason: str
+    pr: str
+    ticket: str
+    title: str
+    park: str | None
+
+
+def declare_row_hold(
+    pr: str,
+    ticket: str,
+    title: str,
+    draft: bool,
+    umbrella_tickets: Collection[str],
+    *,
+    parked: Mapping[str, str],
+    now: str,
+) -> RowHold:
+    """A hold for an open draft (``draft-held``, checked first) or a title naming an umbrella ticket (``umbrella-title``).
+
+    ``park`` is recorded once per 24 hours through ``declare_or_park``; a non-draft, non-umbrella change holds nothing.
+    """
+    reason = ""
+    if draft:
+        reason = HOLD_REASON_DRAFT
+    elif umbrella_tickets and (
+        ticket in umbrella_tickets
+        or any(t in umbrella_tickets for t in _TITLE_TICKET.findall(title))
+    ):
+        reason = HOLD_REASON_UMBRELLA
+    if not reason:
+        return RowHold(False, "", pr, ticket, title, None)
+    _, key = declare_or_park(
+        ticket, pr, reason, SiteDecision("park", "", reason), parked=parked, now=now
+    )
+    return RowHold(True, reason, pr, ticket, title, key)
