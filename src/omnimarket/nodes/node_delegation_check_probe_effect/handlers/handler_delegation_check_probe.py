@@ -116,6 +116,7 @@ class HandlerDelegationCheckProbe:
         run_id_factory: Callable[[str, datetime], str] = _new_run_id,
         gateway: ProtocolGatewayClient | None = None,
         chain_gateway: ProtocolGatewayClient | None = None,
+        gateway_refusal: ModelCheckPrecondition | None = None,
         gateway_settings: GatewayRunSettings | None = None,
         chain_source: ModelChainSource | None = None,
         fall_through_checks: Collection[CheckId] = (),
@@ -132,6 +133,8 @@ class HandlerDelegationCheckProbe:
         self._gateway = gateway
         # The keyless tenant's client: the chain-routed checks act through it, so the gateway walks the chain for them.
         self._chain_gateway = chain_gateway
+        # A precondition the tick found absent before any check ran (the gateway refuses the declared tenant key, OMN-27898).
+        self._gateway_refusal = gateway_refusal
         self._gateway_settings = gateway_settings or GatewayRunSettings()
         self._chain_source = chain_source
         # The checks the overlay's declared fall_through setting turns the leg on for; none by default.
@@ -153,6 +156,8 @@ class HandlerDelegationCheckProbe:
         self, request: ModelDelegationCheckRequest
     ) -> ModelDelegationCheckReading:
         """A check a cloud workflow used to grade: graded by requests to the settings store's gateway, and only to it."""
+        if self._gateway_refusal is not None:
+            return ModelDelegationCheckReading(preconditions=(self._gateway_refusal,))
         if self._gateway is None:
             return ModelDelegationCheckReading(
                 preconditions=(
