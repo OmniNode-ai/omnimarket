@@ -417,3 +417,13 @@ def test_k6_overlay_is_packaged_once_as_a_wheel_resource() -> None:
     assert not (
         _REPO_ROOT / "src" / "omnimarket" / "config" / "ci_bus_lanes.yaml"
     ).exists()
+
+
+@pytest.mark.unit
+def test_omn27792_dev_lane_names_the_kubernetes_bus_not_a_docker_broker() -> None:
+    """OMN-27792: lane dev reads the Kubernetes bus ClusterIP over PLAINTEXT, with no SASL."""
+    data = _lanes()["dev"]
+    assert data["broker"] == "10.43.130.106:9092"
+    assert data["broker_topology"]["external_bootstrap_servers"] == data["broker"]
+    assert data["security_protocol"] == "PLAINTEXT"
+    assert "sasl_mechanism" not in data

@@ -138,15 +138,12 @@ lanes:
   # anyway it is fail-loud-checked against this value (the OMN-14800 silent
   # dev->stability repoint guard); absent, this value is used directly.
   dev:
-    broker: "omninode-pc.tail75df5e.ts.net:19092"  # onex-allow-internal-ip OMN-14813 reason="dev-lane Redpanda external listener; config-not-secret, completes OMN-14801"
-    # OMN-18012 Phase B enabled SASL/SCRAM-SHA-256 on this listener at ~16:40Z
-    # on 2026-09-07. It is SASL over PLAINTEXT -- authenticated, not encrypted
-    # (there is no TLS on :19092). Declared here so the publisher READS the
-    # transport instead of inferring TLS from the presence of credentials.
-    # The credentials stay in secrets.KAFKA_SASL_{USERNAME,PASSWORD}; only the
-    # protocol names are config.
-    security_protocol: SASL_PLAINTEXT
-    sasl_mechanism: SCRAM-SHA-256
+    broker: "10.43.130.106:9092"  # onex-allow-internal-ip OMN-27792 reason="dev-lane broker, the Kubernetes bus ClusterIP; config-not-secret"
+    # OMN-27792: lane dev names the Kubernetes bus (a ClusterIP Service, port 9092; a TCP connect to it
+    # succeeds from a lab host that is a cluster node), not a Docker broker. Its listener is PLAINTEXT
+    # with no SASL, so no credential and no mechanism are declared here. The broker advertises its
+    # cluster DNS name in metadata; a client outside the cluster must resolve that name.
+    security_protocol: PLAINTEXT
     # OMN-18933 (K6): this lane's runtime identity for the bounded delegation
     # route row declared below (row first declared by OMN-18931). The runtime
     # dispatch port refuses a delegation BEFORE dispatch unless the runtime
@@ -157,7 +154,7 @@ lanes:
     # the lane is identified by that declared pair, never by the caller's
     # "dev" label.
     broker_topology:
-      external_bootstrap_servers: "omninode-pc.tail75df5e.ts.net:19092"  # onex-allow-internal-ip OMN-18933 reason="same dev-lane external listener as broker above; config-not-secret"
+      external_bootstrap_servers: "10.43.130.106:9092"  # onex-allow-internal-ip OMN-27792 reason="same dev-lane external listener as broker above; config-not-secret"
       internal_bootstrap_servers: "redpanda:9092"
       runtime_environment: local
     # OMN-18060: link 2 of the OMN-16025 chain (the correlation-scoped
