@@ -99,3 +99,7 @@ metadata:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.code-eval-suite-census-requested.v1
+  # An operator measures the suite census with the bus run command; the dev lane's overlay names the broker.
+  on_demand:
+    command: uv run onex run-node node_code_eval_suite_census_compute --input <request.json>
+    owner: OmniNode Platform Team

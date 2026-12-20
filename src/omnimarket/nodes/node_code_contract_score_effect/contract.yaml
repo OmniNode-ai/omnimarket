@@ -50,6 +50,9 @@ operations:
 terminal_event: onex.evt.omnimarket.code-contract-scored.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.code-contract-score-requested.v1
+  # The code eval trial orchestrator publishes each score request; its contract config reads this node's contract and overlay.
+  callers:
+    - path: src/omnimarket/nodes/node_code_eval_trial_orchestrator/orchestration/contract_config.py
   terminal_events:
     success: onex.evt.omnimarket.code-contract-scored.v1
     failure: onex.evt.omnimarket.code-contract-score-failed.v1
