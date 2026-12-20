@@ -70,6 +70,9 @@ handler_routing:
         name: HandlerWorkLedgerGraphQuery
         module: omnimarket.nodes.node_work_ledger_graph_query_effect.handlers.handler_work_ledger_graph_query
 runtime_dispatch:
+  on_demand:
+    command: uv run onex node node_work_ledger_graph_query_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.work-ledger-graph-query-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-graph-query-completed.v1

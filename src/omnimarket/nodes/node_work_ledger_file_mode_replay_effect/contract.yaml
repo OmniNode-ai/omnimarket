@@ -54,6 +54,9 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_work_ledger_file_mode_replay_effect --row-id <row id>
+    owner: OmniNode Platform Team
   external_trigger: File-mode ledger append (enqueue) and a periodic drain; the publisher is injected.
 descriptor:
   node_archetype: effect

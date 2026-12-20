@@ -52,6 +52,9 @@ descriptor:
   timeout_ms: 10000
 
 runtime_dispatch:
+  on_demand:
+    command: uv run onex node node_work_ledger_emit_effect --input <row.json> --output receipt
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.work-ledger-emit.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-emit-completed.v1

@@ -49,6 +49,9 @@ output_model:
   description: Seven readings with verdict, outcome, reasons and the break that turns each red.
 
 runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_work_ledger_no_file_readings_effect.runtime_no_file_readings
+    owner: OmniNode Platform Team
   external_trigger: true
 
 event_bus:

@@ -32,6 +32,9 @@ descriptor:
   runtime_profiles: []
 
 runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_work_ledger_runtime_inventory_effect.runtime_inventory_check --inventory <overlay file>
+    owner: OmniNode Platform Team
   external_trigger: "python -m omnimarket.nodes.node_work_ledger_runtime_inventory_effect.runtime_inventory_check with --inventory, --overlay-root or the environment naming the overlay."
 
 event_bus:
