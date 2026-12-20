@@ -2656,24 +2656,14 @@ def _deterministic_fail(
 def _evaluate_response_contract(
     gate_input: ModelQualityGateInput, response_contract: dict[str, object]
 ) -> ModelQualityGateResult:
-    """Structural schema validation REPLACES the keyword-heuristic DoD (OMN-15193).
+    """Validate the extracted answer against the caller's schema (OMN-15193).
 
-    When a caller declares a ``response_contract`` (a JSON Schema describing the
-    expected response shape), the gate validates the raw response against that
-    schema instead of running the task-class keyword heuristics (the retired
-    ``sub_tasks_verified`` substring matching, ``no_refusal`` phrase matching).
-    Schema validation subsumes what those heuristics were actually checking for
-    -- empty/malformed/truncated/wrong-shape output all fail schema validation
-    with a specific per-violation reason -- without false-positiving on
-    legitimate prose that happens to contain a refusal-adjacent substring (e.g.
-    a ``rationale`` field containing the words "i cannot" as part of a coherent
-    explanation, not an actual refusal).
+    A response contract replaces keyword heuristics. For example, a literal
+    "I cannot" in a rationale is not evidence of a refusal. The surrounding
+    gate still enforces execution and input-content checks where applicable.
 
-    This is a HARD REPLACEMENT for this request: ``dod_deterministic`` /
-    ``dod_heuristic`` / ``acceptance_criteria`` / the LLM-judge combine are not
-    consulted at all when a contract is declared -- the schema is the sole
-    acceptance authority for shape. The calling branch separately retains
-    declared input-content obligations over the extracted deliverable.
+    The caller may already have supplied one extracted JSON span. Check that
+    span for nested alternatives before reporting success (OMN-27778).
     """
     deliverable_contract = resolve_deliverable_contract(response_contract)
     extraction = extract_deliverable(
@@ -2765,7 +2755,10 @@ def _evaluate_response_contract(
     embedded = False
     try:
         try:
-            candidate = parse_json_refusing_duplicate_keys(content)
+            candidate = parse_json_refusing_duplicate_keys(
+                content,
+                lambda value: not _schema_violation_reasons(value, response_contract),
+            )
         except json.JSONDecodeError as exc:
             # OMN-7942/OMN-18278: the answer may sit behind an untagged
             # reasoning preamble; search for a value that satisfies the schema.
