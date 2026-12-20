@@ -153,6 +153,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
+    provider_reported_cost,
+)
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 _CONTRACT = Path(__file__).parent.parent / "contract.yaml"
@@ -417,21 +420,7 @@ def _token_usage_source(
     return EnumUsageSource.UNKNOWN
 
 
-def _provider_reported_cost(response_json: dict[str, Any]) -> Decimal | None:
-    """The cost the provider reported in its own usage accounting, or ``None``.
-
-    OMN-23756: OpenRouter states each call's charge as ``usage.cost`` (USD).
-    A missing, non-numeric or negative figure is ``None``, never zero.
-    """
-    usage = response_json.get("usage") or {}
-    raw = usage.get("cost") if isinstance(usage, dict) else None
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        value = Decimal(str(raw))
-    except InvalidOperation:
-        return None
-    return value if value.is_finite() and value >= 0 else None
+_provider_reported_cost = provider_reported_cost
 
 
 class _PricedCost(NamedTuple):

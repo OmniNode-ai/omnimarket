@@ -39,6 +39,7 @@ import yaml
 from omnibase_core.enums.enum_agent_task_lifecycle_type import (
     EnumAgentTaskLifecycleType,
 )
+from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from omnibase_core.models.contracts.subcontracts.model_fsm_state_transition import (
     ModelFSMStateTransition,
 )
@@ -127,6 +128,7 @@ from omnimarket.enums.enum_delegation_acceptance import (
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
+from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.provider_quota import (
     EnumProviderQuotaSource,
     ModelProviderQuotaObserved,
@@ -212,6 +214,7 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
+from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.models.routing.model_escalation_decision_request import (
     ModelEscalationDecisionRequest,
 )
@@ -233,6 +236,9 @@ from omnimarket.nodes.node_delegation_orchestrator.lifecycle_reactor import (
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_answered_draft import (
     ModelAnsweredDraft,
+)
+from omnimarket.nodes.node_delegation_orchestrator.models.model_cloud_usage_call import (
+    ModelCloudUsageCall,
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_escalation_attempt import (
     ModelDelegationEscalationAttempt,
@@ -784,6 +790,9 @@ def _record_inference_response(
     workflow.inference_route = getattr(response, "route", None)
     workflow.inference_provider = getattr(response, "provider", None)
     workflow.inference_credential_source = getattr(response, "credential_source", None)
+    workflow.inference_provider_reported_cost_usd = getattr(
+        response, "provider_reported_cost_usd", None
+    )
     workflow.response_contract_evidence = response.response_contract_evidence
 
 
@@ -1802,6 +1811,196 @@ def _evaluate_compliance(
     ]
 
 
+def _recorded_call_charge(
+    workflow: DelegationWorkflowState | None, inputs: TerminalEmissionInputs
+) -> Decimal | None:
+    """The provider-stated charge of the call this terminal prices, or None.
+
+    OMN-27474 r6: the charge is the recorded call's; it prices the terminal only when the terminal
+    names that same call (model and served tokens), never a hoisted or re-issued attempt's.
+    """
+    if workflow is None:
+        return None
+    if (
+        workflow.inference_model_used != inputs.model_used
+        or workflow.inference_prompt_tokens != inputs.prompt_tokens
+        or workflow.inference_completion_tokens != inputs.completion_tokens
+    ):
+        return None
+    return workflow.inference_provider_reported_cost_usd
+
+
+# OMN-27474 r6 G5: two sums of float costs are the same spend within this.
+_USAGE_COST_TOLERANCE_USD = 1e-9
+
+
+def _usage_source(
+    measurement: ModelActualCostMeasurement, *, served_tokens: int
+) -> EnumUsageSource:
+    """MEASURED when the call was priced, UNKNOWN when it was not (the local rule, OMN-21260).
+
+    A zero is measured only on a route declared free or local that served tokens
+    (TI6, the rule ``priced_spend`` applies to the runs row); any other zero is an
+    unpriced call, never a measured $0.
+    """
+    if measurement.cash_cost_usd > 0:
+        return EnumUsageSource.MEASURED
+    if (
+        measurement.cost_tier_type == EnumTierCostType.FREE_LOCAL.value
+        and served_tokens > 0
+    ):
+        return EnumUsageSource.MEASURED
+    return EnumUsageSource.UNKNOWN
+
+
+def _usage_backend(
+    backend_ref: object, model_id: str, tier_name: str | None
+) -> str | None:
+    """The backend a usage call was reached through (the local rule, OMN-25861).
+
+    A customer-key route (the tenant overlay tier, or a BYOK catalogue backend)
+    is the call's backend; any other route is a direct call, booked as the model
+    itself; an unknown route is None, never direct.
+    """
+    ref = backend_ref.strip() if isinstance(backend_ref, str) else ""
+    if not ref:
+        return None
+    if tier_name == TENANT_OVERLAY_TIER_NAME or resolve_byok_backend_by_id(ref):
+        return ref
+    return model_id
+
+
+def _usage_call_events(
+    workflow: DelegationWorkflowState | None,
+    inputs: TerminalEmissionInputs,
+    *,
+    cost: ModelActualCostMeasurement,
+    served_prompt_tokens: int,
+    served_completion_tokens: int,
+    backend_ref: object,
+    hoisted: _HoistedTierCost | None,
+) -> list[ModelUsageCallEvent]:
+    """The terminal's model calls as usage calls, by the local rule (OMN-27474 r6 G5, OMN-20006).
+
+    One call per attempt that reached a provider, on the model that served it,
+    with its own cost, so an escalated run's spend splits per model and the
+    calls sum to the run's ``cumulative_attempt_cost``. Tokens ride on the
+    deciding (final) call only, so the usage tokens equal the runs row's. One
+    call keeps the correlation id as its key; several take
+    ``<correlation id>:<n>``, so a replay dedupes. Every call carries the run's
+    tier. The usage projection reads them off llm-call-completed.
+    """
+    model_id = (
+        hoisted.model_used if hoisted is not None else None
+    ) or inputs.model_used
+    final = ModelCloudUsageCall(
+        model_id=model_id or "unknown",
+        backend=_usage_backend(backend_ref, model_id, cost.cost_tier_name),
+        prompt_tokens=served_prompt_tokens,
+        completion_tokens=served_completion_tokens,
+        cost_usd=cost.cash_cost_usd,
+        usage_source=_usage_source(
+            cost, served_tokens=served_prompt_tokens + served_completion_tokens
+        ),
+    )
+    # The hoist replaced the top level with one history tier and nothing else.
+    prior = (
+        list(workflow.banked_usage_calls)
+        if workflow is not None and hoisted is None
+        else []
+    )
+
+    def spent(calls: list[ModelCloudUsageCall]) -> float:
+        return sum(call.cost_usd for call in calls)
+
+    if (
+        prior
+        and abs(spent(prior) - inputs.prior_attempt_cost_usd)
+        > _USAGE_COST_TOLERANCE_USD
+    ):
+        # A terminal that re-serves the last banked attempt has taken that
+        # attempt's cost out of the prior spend: it is the final call.
+        if (
+            abs(spent(prior[:-1]) - inputs.prior_attempt_cost_usd)
+            <= _USAGE_COST_TOLERANCE_USD
+        ):
+            prior = prior[:-1]
+        else:
+            _logger.warning(
+                "metric_name=delegation_usage_calls_unreconciled correlation_id=%s "
+                "banked_usd=%s prior_attempt_cost_usd=%s",
+                inputs.correlation_id,
+                spent(prior),
+                inputs.prior_attempt_cost_usd,
+            )
+            prior = []
+    calls = [call for call in (*prior, final) if call.carries_usage]
+    if not calls:
+        return []
+    emitted_at = datetime.now(UTC)
+    deciding = calls[-1]
+    events: list[ModelUsageCallEvent] = []
+    for ordinal, call in enumerate(calls, start=1):
+        is_deciding = call is deciding
+        events.append(
+            ModelUsageCallEvent(
+                call_id=(
+                    str(inputs.correlation_id)
+                    if len(calls) == 1
+                    else f"{inputs.correlation_id}:{ordinal}"
+                ),
+                model_name=call.model_id,
+                tenant_id=inputs.tenant_id,
+                prompt_tokens=call.prompt_tokens if is_deciding else 0,
+                completion_tokens=call.completion_tokens if is_deciding else 0,
+                estimated_cost_usd=call.cost_usd,
+                usage_source=call.usage_source,
+                cost_tier_name=cost.cost_tier_name,
+                backend=call.backend,
+                timestamp=emitted_at,
+            )
+        )
+    return events
+
+
+_RUN_FACT_FIELDS = ("execution_duration_ms", "queue_wait_ms", "backend_id", "host")
+
+
+def _terminal_run_facts(
+    workflow: DelegationWorkflowState | None, inputs: TerminalEmissionInputs
+) -> dict[str, object]:
+    """The run facts a cloud terminal names, as the local terminal does (OMN-27474 r6, OMN-19448).
+
+    Run time is the workflow's start to this terminal; queue wait is the request's emission to the
+    workflow's start, clamped at 0 for clock skew as the local path clamps it; backend and host are the
+    serving route's. Absent workflow state names none of them, and an omnibase_core that does not
+    declare them is sent none (unchanged bytes).
+    """
+    declared = ModelDelegationCompleted.model_fields
+    if workflow is None or not all(name in declared for name in _RUN_FACT_FIELDS):
+        return {}
+    now_ns = time.time_ns()
+    facts: dict[str, object] = {
+        # OMN-14208: wall-clock epoch subtraction -- see started_at_ns docstring.
+        "execution_duration_ms": max(0, (now_ns - workflow.started_at_ns) // 1_000_000),
+    }
+    if workflow.request is not None:
+        emitted_ns = int(workflow.request.emitted_at.timestamp() * 1_000_000_000)
+        facts["queue_wait_ms"] = max(
+            0, (workflow.started_at_ns - emitted_ns) // 1_000_000
+        )
+    decision = workflow.routing_decision
+    backend = (
+        (decision.selected_backend_ref or "").strip() if decision is not None else ""
+    )
+    if backend:
+        facts["backend_id"] = backend
+    host = endpoint_host(inputs.endpoint_url) if inputs.endpoint_url else None
+    if host:
+        facts["host"] = host
+    return facts
+
+
 @dataclass(frozen=True)
 class TerminalEmissionInputs:
     """Single source of truth for a delegation terminal emission (OMN-13475).
@@ -2438,6 +2637,9 @@ class _HoistedTierCost:
     measurement: ModelActualCostMeasurement
     prompt_tokens: int
     completion_tokens: int
+    # OMN-27474 r6 G5: the hoisted tier's model, for the usage call; None when
+    # the history entry names none.
+    model_used: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2495,6 +2697,9 @@ class DelegationWorkflowState:
     inference_route: str | None = None
     inference_provider: str | None = None
     inference_credential_source: EnumCredentialSource | None = None
+    # OMN-27474 r6: the charge the provider stated for the recorded call (OpenRouter usage.cost);
+    # None when it stated none. Cleared with the rest of the inference state.
+    inference_provider_reported_cost_usd: Decimal | None = None
     # OMN-13644: context-pack hash captured ONCE at request acceptance so it
     # persists onto EVERY terminal (COMPLETED and FAILED/ESCALATED) — escalation
     # re-routing or prompt-text loss between attempts must NOT drop it. Reading it
@@ -2587,6 +2792,12 @@ class DelegationWorkflowState:
     cumulative_attempt_cost_usd: float = 0.0
     cumulative_attempt_prompt_tokens: int = 0
     cumulative_attempt_completion_tokens: int = 0
+    # OMN-27474 r6 G5: the model call of every banked (abandoned) attempt, in
+    # order, so the terminal books one usage call per model as the local path
+    # does. ``priced_attempt_call`` is the attempt ``_record_escalation_attempt``
+    # priced last; ``_bank_attempt_spend`` moves it here when it banks that spend.
+    banked_usage_calls: list[ModelCloudUsageCall] = field(default_factory=list)
+    priced_attempt_call: ModelCloudUsageCall | None = None
     # OMN-14234 (retry-local / best-of-N). A FREE (free_local) tier is $0 to
     # re-run, so a sub-bar quality result on a free tier retries the SAME tier up
     # to its contract-declared ``max_retries`` budget (routing_tiers.yaml; local=2,
@@ -4088,6 +4299,7 @@ class HandlerDelegationWorkflow:
 
                 workflow.inference_content = None
                 workflow.inference_model_used = None
+                workflow.inference_provider_reported_cost_usd = None
                 workflow.inference_intent_in_flight = False
                 workflow.routing_decision = None
 
@@ -5045,6 +5257,7 @@ class HandlerDelegationWorkflow:
             # Reset inference state for the new attempt.
             workflow.inference_content = None
             workflow.inference_model_used = None
+            workflow.inference_provider_reported_cost_usd = None
             workflow.inference_intent_in_flight = False
             workflow.routing_decision = None
 
@@ -5205,6 +5418,7 @@ class HandlerDelegationWorkflow:
         # decision comes back (the sibling delta() just proved routable).
         workflow.inference_content = None
         workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5260,6 +5474,7 @@ class HandlerDelegationWorkflow:
         )
         workflow.inference_content = None
         workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5313,6 +5528,7 @@ class HandlerDelegationWorkflow:
         )
         workflow.inference_content = None
         workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5417,6 +5633,7 @@ class HandlerDelegationWorkflow:
         # so ``handle_routing_decision`` re-dispatches a fresh draft on re-entry.
         workflow.inference_content = None
         workflow.inference_model_used = None
+        workflow.inference_provider_reported_cost_usd = None
         workflow.inference_intent_in_flight = False
         workflow.routing_decision = None
         self._advance(workflow, EnumDelegationState.ROUTED)
@@ -5883,6 +6100,12 @@ class HandlerDelegationWorkflow:
             premium_counterfactual=None,
             endpoint_url=own_endpoint,
             model_id=attempt.model_used,
+            reported_cost_usd=(
+                workflow.inference_provider_reported_cost_usd
+                if own_endpoint is not None
+                and workflow.inference_model_used == attempt.model_used
+                else None
+            ),
         )
         priced_attempt = attempt.model_copy(
             update={
@@ -5898,6 +6121,19 @@ class HandlerDelegationWorkflow:
                     workflow, self._with_backend_ref(workflow, priced_attempt)
                 ),
             )
+        )
+        recorded = workflow.escalation_history[-1]
+        workflow.priced_attempt_call = ModelCloudUsageCall(
+            model_id=recorded.model_used,
+            backend=_usage_backend(
+                recorded.backend_ref, recorded.model_used, recorded.tier_name
+            ),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost_usd=measurement.cash_cost_usd,
+            usage_source=_usage_source(
+                measurement, served_tokens=prompt_tokens + completion_tokens
+            ),
         )
         return measurement.cash_cost_usd
 
@@ -5922,6 +6158,10 @@ class HandlerDelegationWorkflow:
         workflow.cumulative_attempt_cost_usd += cost_usd
         workflow.cumulative_attempt_prompt_tokens += prompt_tokens
         workflow.cumulative_attempt_completion_tokens += completion_tokens
+        # OMN-27474 r6 G5: the banked attempt's model call is a prior usage call.
+        if workflow.priced_attempt_call is not None:
+            workflow.banked_usage_calls.append(workflow.priced_attempt_call)
+            workflow.priced_attempt_call = None
 
     @staticmethod
     def _measure_terminal_cost(
@@ -5932,6 +6172,7 @@ class HandlerDelegationWorkflow:
         premium_counterfactual: ModelPremiumCounterfactual | None,
         endpoint_url: str | None,
         model_id: str,
+        reported_cost_usd: Decimal | None = None,
     ) -> ModelActualCostMeasurement:
         """Measure a terminal event's actual cost from the typed tier cost model.
 
@@ -5963,6 +6204,15 @@ class HandlerDelegationWorkflow:
             or measurement.cost_measurement_source != "no_cost_model"
         ):
             return measurement
+        # OMN-27474 r6 (pricing decision 2026-12-19): the charge the provider itself stated for the call
+        # is the measured price, ahead of the declared catalogue price. No charge, or a stated 0, leaves
+        # the declared price (or none) in place: $0 is measured only on a route declared free or local.
+        if reported_cost_usd is not None and reported_cost_usd > 0:
+            return HandlerDelegationWorkflow._metered_measurement(
+                measurement,
+                cash=round(float(reported_cost_usd), 10),
+                premium_counterfactual=premium_counterfactual,
+            )
         declared = byok_declared_price_per_1m(endpoint_url, model_id)
         if declared is None:
             return measurement
@@ -5979,6 +6229,18 @@ class HandlerDelegationWorkflow:
         )
         if cash <= 0:  # no declared price, or no tokens served: the measurement stands
             return measurement
+        return HandlerDelegationWorkflow._metered_measurement(
+            measurement, cash=cash, premium_counterfactual=premium_counterfactual
+        )
+
+    @staticmethod
+    def _metered_measurement(
+        measurement: ModelActualCostMeasurement,
+        *,
+        cash: float,
+        premium_counterfactual: ModelPremiumCounterfactual | None,
+    ) -> ModelActualCostMeasurement:
+        """A customer-key call booked ``metered`` at ``cash``, with the saving against the counterfactual."""
         savings = (
             0.0
             if premium_counterfactual is None
@@ -6103,10 +6365,14 @@ class HandlerDelegationWorkflow:
                 premium_counterfactual=None,
             )
             if measurement.cash_cost_usd > 0.0:
+                model_used = entry.get("model_used")
                 return _HoistedTierCost(
                     measurement=measurement,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
+                    model_used=model_used
+                    if isinstance(model_used, str) and model_used
+                    else None,
                 )
         return None
 
@@ -6139,6 +6405,7 @@ class HandlerDelegationWorkflow:
         spend is already captured in ``cumulative_attempt_cost``; a negative
         "saving" would be dishonest, never terminal-suppressing.
         """
+        workflow = self._workflows.get(inputs.correlation_id)
         cost = self._measure_terminal_cost(
             tier_name=inputs.cost_tier_name,
             prompt_tokens=inputs.prompt_tokens,
@@ -6146,6 +6413,7 @@ class HandlerDelegationWorkflow:
             premium_counterfactual=inputs.premium_counterfactual,
             endpoint_url=inputs.endpoint_url,
             model_id=inputs.model_used,
+            reported_cost_usd=_recorded_call_charge(workflow, inputs),
         )
 
         # OMN-13535: total metered spend = the FINAL tier's measured cost PLUS the
@@ -6187,6 +6455,7 @@ class HandlerDelegationWorkflow:
         served_input_tokens = inputs.prompt_tokens
         served_output_tokens = inputs.completion_tokens
         served_total_tokens = inputs.total_tokens
+        hoisted: _HoistedTierCost | None = None
 
         # OMN-13408 (emitter hoist): on a FAILED terminal whose TOP-LEVEL cost,
         # tokens, and serving tier all resolved to null/zero — the residual shape
@@ -6236,8 +6505,10 @@ class HandlerDelegationWorkflow:
         _terminal_cls = (
             ModelDelegationCompleted if inputs.completed else ModelDelegationFailed
         )
+        run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(
+                **run_facts,
                 correlation_id=inputs.correlation_id,
                 task_type=inputs.task_type,
                 model_used=inputs.model_used,
@@ -6370,6 +6641,17 @@ class HandlerDelegationWorkflow:
                 escalation_config_hash=self._escalation_config_hash(),
             ),
         )
+        # The usage calls go first so a terminal stays the last event of the run
+        # (OMN-27474 r6 G5); the usage projection reads them off their own topic.
+        usage_calls = _usage_call_events(
+            workflow,
+            inputs,
+            cost=cost,
+            served_prompt_tokens=served_input_tokens,
+            served_completion_tokens=served_output_tokens,
+            backend_ref=inputs.backend_ref or run_facts.get("backend_id"),
+            hoisted=hoisted,
+        )
         if v2_terminal is None:
             # A run whose own facts cannot be stated under the v2 contract. This
             # is recorded, counted and attributable -- never silent. The v1
@@ -6382,8 +6664,8 @@ class HandlerDelegationWorkflow:
                 inputs.completed,
                 ",".join(v2_gaps),
             )
-            return [delegation_result]
-        return [delegation_result, v2_terminal]
+            return [*usage_calls, delegation_result]
+        return [*usage_calls, delegation_result, v2_terminal]
 
     @staticmethod
     def _retain_last_served_usage(
