@@ -28,6 +28,10 @@ from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     ProtocolIngestToken,
     ProtocolIngestTransport,
 )
+from omnimarket.models.model_hook_cloud_forward import (
+    ModelHookCloudForwardOutcome,
+    ProtocolHookSource,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     EnumHookCloudRoute,
     ModelHookCloudCaptureOverlay,
@@ -46,10 +50,6 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_sour
 from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward import (
     HandlerHookCloudForward,
     lab_event_key,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ModelHookCloudForwardOutcome,
-    ProtocolHookSource,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
     HttpsIngestTransport,

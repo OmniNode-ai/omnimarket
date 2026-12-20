@@ -31,7 +31,7 @@ _OFF_NONE = "none"
 _RECEIPT_EXTRA_KEYS = ("step", "written_at")
 
 
-def _receipt_dir(home: Path, contract_path: Path) -> Path:
+def receipt_dir(home: Path, contract_path: Path) -> Path:
     """Where the receipts are written, from the contract's runtime block, under the registry home."""
     runtime = yaml.safe_load(contract_path.read_text(encoding="utf-8"))["runtime"]
     return home / str(runtime["receipt_dir_relpath"])
@@ -51,7 +51,8 @@ def _tally_line(step: str, tally: ModelSourceCacheTally) -> str:
         f"{LINE_PREFIX} step={step} backend={tally.backend} hits={tally.hits}"
         f" misses={tally.misses} stores={tally.stores} bypassed={tally.bypassed}"
         f" unavailable={tally.unavailable} source_reads={tally.source_reads}"
-        f" source_seconds={tally.source_seconds} off={off}"
+        f" source_seconds={tally.source_seconds}"
+        f" absent_hits={tally.absent_hits} absent_misses={tally.absent_misses} off={off}"
     )
 
 
@@ -65,7 +66,7 @@ def read_tally_lines(
     A receipt written before ``since`` belongs to an earlier cycle and is skipped. A receipt that cannot be read or
     parsed, or that lacks ``written_at``, becomes the ``receipt unreadable`` line naming the exception's class only.
     """
-    directory = _receipt_dir(home, contract_path)
+    directory = receipt_dir(home, contract_path)
     if not directory.is_dir():
         return []
     # A receipt's written_at is whole seconds, so a run's start is compared at whole seconds too.
@@ -94,3 +95,31 @@ def read_tally_lines(
             continue
         lines.append(_tally_line(step, tally))
     return lines
+
+
+def read_tally_receipts(
+    home: Path,
+    since: datetime,
+    contract_path: Path = OWN_CONTRACT,
+) -> dict[str, ModelSourceCacheTally]:
+    """Each readable receipt written at or after ``since``, by step; an unreadable or earlier receipt is left out."""
+    directory = receipt_dir(home, contract_path)
+    if not directory.is_dir():
+        return {}
+    threshold = _utc(since).replace(microsecond=0)
+    found: dict[str, ModelSourceCacheTally] = {}
+    for path in sorted(directory.glob(RECEIPT_GLOB), key=lambda receipt: receipt.name):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            written_at = _utc(
+                datetime.strptime(document["written_at"], RECEIPT_TIME_FORMAT)
+            )
+            tally = ModelSourceCacheTally.model_validate(
+                {k: v for k, v in document.items() if k not in _RECEIPT_EXTRA_KEYS}
+            )
+            step = str(document["step"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if written_at >= threshold:
+            found[step] = tally
+    return found

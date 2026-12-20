@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib import resources
+from typing import Any
 
 import yaml
 
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
+    ProtocolBranchPin,
     ProtocolRollHold,
 )
 
@@ -49,12 +51,22 @@ def load_lab_rollout_keys() -> dict[str, str]:
     return {str(name): str(key) for name, key in block.items()}
 
 
+def load_lab_branch_deploy_settings() -> dict[str, Any]:
+    """The contract's ``config.lab_branch_deploy`` block: the branch build recipe, the hold and its bounds."""
+    config = _contract()["config"]
+    assert isinstance(config, dict)
+    block = config["lab_branch_deploy"]
+    assert isinstance(block, dict)
+    return {str(key): value for key, value in block.items()}
+
+
 def create_handler(
     *,
     reader: ProtocolLabSettingsReader,
     runner: ProtocolCommandRunner,
     clock: Callable[[], datetime] | None = None,
     hold: ProtocolRollHold | None = None,
+    pin: ProtocolBranchPin | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -72,6 +84,7 @@ def create_handler(
         check=DeclaredCheck(ctx),
         status=DeclaredStatusWriter(ctx),
         hold=hold,
+        pin=pin,
     )
     namespace = reader.read(keys["namespace"])
     config = _contract()["config"]
@@ -88,4 +101,8 @@ def create_handler(
     )
 
 
-__all__: list[str] = ["create_handler", "load_lab_rollout_keys"]
+__all__: list[str] = [
+    "create_handler",
+    "load_lab_branch_deploy_settings",
+    "load_lab_rollout_keys",
+]

@@ -16,4 +16,13 @@ class ProtocolUserRuntimeModels(Protocol):
         ...
 
 
-__all__ = ["ProtocolUserRuntimeModels"]
+@runtime_checkable
+class ProtocolTenantServedModels(Protocol):
+    """The models a tenant's connected machines serve, read from their gateway sessions."""
+
+    async def served_models(self, tenant_id: str | None) -> tuple[str, ...]:
+        """The models served by the tenant's attached runtimes, empty when it holds none."""
+        ...
+
+
+__all__ = ["ProtocolTenantServedModels", "ProtocolUserRuntimeModels"]

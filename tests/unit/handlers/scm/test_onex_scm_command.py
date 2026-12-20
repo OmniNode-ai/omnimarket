@@ -739,6 +739,68 @@ def test_write_verb_publishes_typed_command_and_returns_terminal(
     assert answer["result"]["operation"] == spec.operation
 
 
+_PR_OPENED = f"PR-OPENED {REPO}#77 https://github.com/{REPO}/pull/77"
+
+
+def test_pr_create_pr_opened_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, FakeBus())
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.strip().splitlines()[-1] == _PR_OPENED
+
+
+def test_pr_create_pr_opened_line_is_printed_for_a_replayed_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ReplayBus(FakeBus):
+        def _respond(
+            self, topic: str, payload: dict[str, Any]
+        ) -> tuple[str, dict[str, Any]]:
+            terminal_topic, answer = super()._respond(topic, payload)
+            return terminal_topic, {**answer, "replayed": True}
+
+    _install(monkeypatch, ReplayBus())
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert _answer(result)["result"]["replayed"] is True
+    assert result.stderr.strip().splitlines()[-1] == _PR_OPENED
+
+
+def test_pr_create_pr_opened_line_is_absent_for_a_failed_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, FakeBus(fail_writes=True))
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == scm_cli.EXIT_FAILED, result.output
+    assert "PR-OPENED" not in result.output
+
+
+def test_pr_create_pr_opened_line_is_absent_for_other_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, FakeBus())
+    result = _run(["pr-comment", *_WRITE_ARGS["pr-comment"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    assert "PR-OPENED" not in result.output
+
+
+def test_pr_create_pr_opened_survives_trim(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, FakeBus())
+    result = _run(["pr-create", *_WRITE_ARGS["pr-create"], "--lane", "lane-x"])
+
+    assert result.exit_code == 0, result.output
+    stdout_lines = result.stdout.strip().splitlines()
+    assert len(stdout_lines) == 1
+    assert json.loads(stdout_lines[0])["result"]["pr_number"] == 77
+    # `2>&1 | tail -5 | cut -c1-300`
+    trimmed = [line[:300] for line in result.output.splitlines()[-5:]]
+    assert trimmed[-1] == _PR_OPENED
+
+
 # The request fields the runtime deployed before check_run_create accepts
 # (node_github_repo_write_effect contract 1.2.0). Its request model forbids
 # extra inputs, so a write envelope that names any other field is refused with

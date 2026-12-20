@@ -15,6 +15,7 @@ import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -36,6 +37,9 @@ from omnimarket.nodes.node_source_read_cache_effect.handlers.handler_source_read
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.schedule_revision import (
     schedule_slot,
+)
+from omnimarket.nodes.node_source_read_cache_effect.handlers.slot_read import (
+    declared_runtime_int,
 )
 from tests.nodes.node_floor_simple_effect.mvp_support import MVP_NOW
 from tests.nodes.node_floor_simple_effect.support import build_home
@@ -146,15 +150,22 @@ def test_a_new_schedule_slot_is_a_miss_and_is_read_again(tmp_path: Path) -> None
     assert len(runner.calls) == after + after
 
 
-def test_a_run_still_in_flight_is_read_again_every_cycle(tmp_path: Path) -> None:
+def test_a_run_still_in_flight_is_served_pending_and_rechecked_once_per_interval(
+    tmp_path: Path,
+) -> None:
     home = build_home(tmp_path)
     cache, backend = memory_reader()
     runner = Runner(status="in_progress")
     _refresh(home, runner, BASE, cache)
     after = len(runner.calls)
-    _refresh(home, runner, _past_interval(BASE), cache)
+    inside = _refresh(home, runner, _past_interval(BASE), cache)
+    assert len(runner.calls) == after
+    inside_reads = cast("list[dict[str, Any]]", inside["reads"])
+    assert all(read["pending"] for read in inside_reads)
+    due = BASE + timedelta(seconds=declared_runtime_int("pending_recheck_seconds"))
+    _refresh(home, runner, due, cache)
     assert len(runner.calls) == 2 * after
-    assert backend.keys == []
+    assert backend.keys != []
 
 
 def test_error_chain_a_failed_read_is_never_cached(tmp_path: Path) -> None:
@@ -209,22 +220,15 @@ def test_list_is_current_needs_the_slots_run_and_nothing_running() -> None:
     assert not list_is_current(open_read, slot)
 
 
-def test_named_injected_break_a_slot_that_changes_every_call_reads_again(
+def test_named_injected_break_an_interval_of_zero_reads_an_unfinished_slot_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = build_home(tmp_path)
     cache, _ = memory_reader()
-    runner = Runner()
+    runner = Runner(status="in_progress")
     _refresh(home, runner, BASE, cache)
     after = len(runner.calls)
-    counter = {"n": 0}
-
-    def drifting(crons: Sequence[str], now: datetime) -> datetime | None:
-        counter["n"] += 1
-        base = schedule_slot(crons, now)
-        return base - timedelta(minutes=counter["n"]) if base else None
-
-    monkeypatch.setattr(mvp_launch_reads, "schedule_slot", drifting)
+    monkeypatch.setattr(mvp_launch_reads, "declared_runtime_int", lambda _name: 0)
     _refresh(home, runner, _past_interval(BASE), cache)
     assert len(runner.calls) > after
 

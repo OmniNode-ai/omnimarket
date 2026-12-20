@@ -35,6 +35,9 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delega
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.handler_delegation_check_probe import (
     contract_topics,
 )
+from omnimarket.nodes.node_delegation_check_probe_effect.models.model_gateway_check import (
+    ModelGatewayObservation,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -251,3 +254,63 @@ def _find_overlay_entries(node: Any) -> list[Any]:
         for value in node:
             found.extend(_find_overlay_entries(value))
     return found
+
+
+def _refusing_gateway() -> FakeGateway:
+    """A cloud dev gateway that refuses the declared tenant key on every tenant call, as onex-api does for an unknown key hash."""
+    gateway = FakeGateway(url="https://cloud-dev.example.test", tenant="cloud-tenant")
+    gateway.override = lambda _m, _p, auth, _b: (
+        ModelGatewayObservation(status=401, body={"code": "auth.credential.invalid"})
+        if auth == "tenant"
+        else None
+    )
+    return gateway
+
+
+def _refused_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> tuple[dict[str, Any], FakeGateway]:
+    _bare_host(monkeypatch)
+    gateway = _refusing_gateway()
+    monkeypatch.setattr(tick, "HttpGatewayCaller", lambda *_, **__: gateway)
+    tick.main(
+        [
+            "--omni-home",
+            str(tmp_path),
+            "--state-dir",
+            str(tmp_path / "state"),
+            *extra,
+        ],
+        publisher=InMemoryCheckPublisher(),
+        store_reader=StoreReader(_documents()),
+    )
+    evidence = json.loads((tmp_path / "state" / tick.EVIDENCE_FILE).read_text())
+    return evidence["runs"][0], gateway
+
+
+def test_cloud_dev_credential_refused_key_reads_credential_not_cloud_dev_with_the_declared_tenant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _ = _refused_run(
+        tmp_path, monkeypatch, "--check-target", "cloud_dev", "--check", "C11"
+    )
+    assert run["verdict"] == "PRECONDITION-ABSENT"
+    assert run["absent"] == ["credential-not-cloud-dev"]
+    assert run["cause_class"] != "gateway"
+    assert "cloud-tenant" in run["absent_details"]["credential-not-cloud-dev"]
+    assert run["failed_clauses"] == []
+
+
+def test_cloud_dev_credential_refusal_is_not_read_on_the_lab_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _ = _refused_run(tmp_path, monkeypatch, "--check", "C11")
+    assert "credential-not-cloud-dev" not in run["absent"]
+
+
+def test_cloud_dev_credential_accepted_key_is_graded_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tick(tmp_path, monkeypatch, "--check-target", "cloud_dev")
+    evidence = json.loads((tmp_path / "state" / tick.EVIDENCE_FILE).read_text())
+    assert "credential-not-cloud-dev" not in evidence["runs"][0]["absent"]

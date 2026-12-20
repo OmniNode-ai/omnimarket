@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_delegation_cloud_forward_effect
+version: "0.1.0"
+description: "Forwards one tenant's delegation terminals from its runtime's broker to the cloud batch ingest door, deleting a record only on the door's confirmation"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_delegation_cloud_forward_effect: "omnimarket.nodes.node_delegation_cloud_forward_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: read_write
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "aiokafka>=0.13.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "delegation", "cloud-ingest", "OMN-27910"]
+pack: "operator_tooling"
+display_name: "Delegation Cloud Forward"
+node_role: "effect"
+standalone: true

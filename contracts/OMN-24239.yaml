@@ -2,11 +2,12 @@ schema_version: 1.0.0
 ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
+delivers:
+- AC4
+- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers:
-- AC9
 requirements:
 - id: req-omn24239-owner-dispatch
   statement: An open drift item past its owner bound with no live lane covering its cause is answered with exactly one lane start, and a second pass starts no second lane for it.
@@ -81,6 +82,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_store_environment.py tests/nodes/node_host_installer_registry_units/test_host_drift_owner_dispatch_unit.py -n 0 --no-cov -q
+- id: dod-omn24239-ledger-read-timeout
+  description: The live-lane read asks for open claims once, sends the typed request on stdin with the caller's deadline, and passes the overlay's timeout as the command bound; a read the bus bound ended is named as a timeout. The new cases fail on the previous adapter.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_runtime_adapters.py -n 0 --no-cov -q
 - id: dod-omn24239-integration-proof
   description: Run the owner dispatch node's tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual

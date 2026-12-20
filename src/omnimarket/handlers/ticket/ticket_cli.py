@@ -27,6 +27,10 @@ from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.scm_cli import _open_bus
 from omnimarket.lab_work.cli import _with_bus_options
+from omnimarket.models.model_ticket_io import (
+    DEFAULT_SEARCH_LIMIT,
+    MAX_SEARCH_LIMIT,
+)
 from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteRequest,
@@ -81,13 +85,14 @@ _DEFAULT_WAIT_S = {
     "comment": 60.0,
     "transition": 570.0,
     "append_criteria": 60.0,
+    "search": 60.0,
 }
 
 
 @click.group("ticket")
 @click.pass_context
 def ticket_group(ctx: click.Context) -> None:
-    """Create, read, comment on or transition Linear tickets over the event bus."""
+    """Create, read, search, comment on or transition Linear tickets over the event bus."""
     ctx.ensure_object(dict)
 
 
@@ -226,6 +231,32 @@ def _command(operation: str) -> click.Command:
             decorated = option(decorated)
     elif operation == "read_batch":
         decorated = click.argument("ticket_ids", nargs=-1, required=True)(decorated)
+    elif operation == "search":
+        decorated = click.argument("query")(decorated)
+        decorated = click.option(
+            "--state", default=None, help="Only tickets in this workflow state."
+        )(decorated)
+        decorated = click.option(
+            "--parent",
+            default=None,
+            help="Only children of this ticket, e.g. OMN-1234.",
+        )(decorated)
+        decorated = click.option(
+            "--assignee", default=None, help="Only tickets assigned to this name."
+        )(decorated)
+        decorated = click.option(
+            "--team",
+            default="Omninode",
+            show_default=True,
+            help="Linear team to search.",
+        )(decorated)
+        decorated = click.option(
+            "--limit",
+            default=DEFAULT_SEARCH_LIMIT,
+            show_default=True,
+            type=click.IntRange(1, MAX_SEARCH_LIMIT),
+            help="Most tickets to return.",
+        )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
     if operation == "comment":
@@ -256,6 +287,7 @@ _HELP: dict[str, str] = {
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
     "append_criteria": "Append one acceptance criterion line to a ticket.",
+    "search": "Search tickets by text, with optional state, parent and assignee filters; the duplicate check before a create.",
 }
 
 for _operation in (
@@ -265,6 +297,7 @@ for _operation in (
     "comment",
     "transition",
     "append_criteria",
+    "search",
 ):
     ticket_group.add_command(_command(_operation))
 

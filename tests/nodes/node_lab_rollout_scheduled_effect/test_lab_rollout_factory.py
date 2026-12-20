@@ -94,6 +94,7 @@ class FakeRunner:
     tags_by_repository: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra_images: tuple[str, ...] = ("postgres:16.4-alpine",)
     extra_items: tuple[dict[str, Any], ...] = ()
+    exceptions: dict[str, str] | None = None
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
     calls: list[tuple[tuple[str, ...], dict[str, str], str | None]] = field(
         default_factory=list
@@ -114,6 +115,12 @@ class FakeRunner:
             return ModelCommandResult(
                 returncode=0, stdout=json.dumps({"tags": list(tags)})
             )
+        if exe == EXE_KUBECTL and "configmap" in argv:
+            # ``--ignore-not-found``: a namespace with no declaration answers nothing at all.
+            body = (
+                "" if self.exceptions is None else json.dumps({"data": self.exceptions})
+            )
+            return ModelCommandResult(returncode=0, stdout=body)
         if exe == EXE_KUBECTL:
             containers = [
                 {"image": f"{image}:{self.running_by_image.get(image, self.running)}"}
@@ -325,8 +332,8 @@ def test_seconds_stamped_merge_build_tag_is_rolled_to() -> None:
     assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
 
 
-def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
-    """A merge build never pushes the cloud-migrate bundle: it keeps its own newest tag, never a tag it lacks."""
+def test_roll_whose_migrate_bundle_is_missing_is_refused_before_it_applies() -> None:
+    """OMN-27930: a tag with no cloud-migrate bundle is refused by name; the roll never takes an older bundle."""
     runner = FakeRunner(
         tags=(SECONDS_TAG, OLDER_TAG),
         tags_by_repository={"cloud-migrate": (CLOUD_ONLY_TAG, "latest")},
@@ -334,12 +341,25 @@ def test_image_whose_repository_lacks_the_tag_takes_its_newest_tag() -> None:
     handler, runner = _build(runner=runner)
     event = handler.handle(tick(T0))
     assert event is not None, event
+    assert event.outcome == "failed", event
+    assert "cloud-migrate" in event.detail, event
+    assert SECONDS_TAG in event.detail, event
+    assert "nothing was changed" in event.detail, event
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_roll_whose_every_bundle_carries_the_tag_applies_it_to_all_four() -> None:
+    runner = FakeRunner(
+        tags=(SECONDS_TAG, OLDER_TAG),
+        tags_by_repository={"cloud-migrate": (SECONDS_TAG, CLOUD_ONLY_TAG)},
+    )
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None, event
     assert event.outcome == "completed", event
     argv = _find_apply_calls(runner, EXE_APPLY)[0][0]
-    assert _flag_value(argv, "--runtime-image").endswith(f":{SECONDS_TAG}")
-    assert _flag_value(argv, "--api-image").endswith(f":{SECONDS_TAG}")
     assert _flag_value(argv, "--cloud-migrate-image") == (
-        f"{IMAGES['image_cloud_migrate']}:{CLOUD_ONLY_TAG}"
+        f"{IMAGES['image_cloud_migrate']}:{SECONDS_TAG}"
     )
 
 
@@ -531,3 +551,64 @@ def test_the_failed_check_detail_and_a_failed_rollbacks_command_reach_the_row(
     assert len(rows) == 1
     assert "smoke exited 1: FATAL: no correlation id" in rows[0]
     assert "the rollback failed: LabRolloutCommandError (python exited 1)" in rows[0]
+
+
+def _deployment(name: str, *, tag: str, replicas: int = 1) -> dict[str, Any]:
+    return {
+        "kind": "Deployment",
+        "metadata": {"name": name},
+        "spec": {
+            "replicas": replicas,
+            "template": {
+                "spec": {"containers": [{"image": f"{IMAGES['image_runtime']}:{tag}"}]}
+            },
+        },
+    }
+
+
+BRANCH_TAG = "20261215T0524Z-aaaaaaaa-mkt-0123456789"
+LEDGER_QUERY = "omninode-runtime-dev-bus-ledger-query"
+
+
+def test_a_declared_exception_takes_no_part_in_the_decision() -> None:
+    """A Deployment the overlay declares as staying on its own build, with a reason, is intended and not left behind (OMN-27589)."""
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (_deployment(LEDGER_QUERY, tag=BRANCH_TAG),)
+    runner.exceptions = {LEDGER_QUERY: "runs the ledger cut branch until it merges"}
+    handler, runner = _build(runner=runner)
+    event = handler.handle(tick(T0))
+    assert event is not None
+    assert event.outcome == "completed"
+    assert "no roll" in event.detail
+    assert _find_apply_calls(runner, EXE_APPLY) == []
+
+
+def test_an_exception_declared_with_no_reason_still_takes_part() -> None:
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (_deployment(LEDGER_QUERY, tag=OLDER_TAG),)
+    runner.exceptions = {LEDGER_QUERY: "   "}
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+def test_an_exception_names_only_its_own_deployment() -> None:
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (
+        _deployment("omninode-runtime-dev-bus-delegation", tag=OLDER_TAG),
+    )
+    runner.exceptions = {LEDGER_QUERY: "runs the ledger cut branch until it merges"}
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+
+
+def test_a_namespace_with_no_declaration_reads_every_deployment() -> None:
+    runner = FakeRunner(tags=(NEWER_TAG, OLDER_TAG), running=NEWER_TAG)
+    runner.extra_items = (_deployment(LEDGER_QUERY, tag=OLDER_TAG),)
+    handler, runner = _build(runner=runner)
+    handler.handle(tick(T0))
+    assert len(_find_apply_calls(runner, EXE_APPLY)) == 1
+    declaration_reads = [c for c in runner.calls if "configmap" in c[0]]
+    assert declaration_reads
+    assert all("--ignore-not-found" in c[0] for c in declaration_reads)
