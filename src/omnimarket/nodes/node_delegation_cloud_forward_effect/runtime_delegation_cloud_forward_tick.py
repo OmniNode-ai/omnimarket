@@ -30,6 +30,9 @@ from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     ProtocolIngestToken,
     ProtocolIngestTransport,
 )
+from omnimarket.models.model_hook_cloud_forward import (
+    ProtocolHookSource,
+)
 from omnimarket.models.overlay_documents.model_delegation_cloud_forward_overlay import (
     DELEGATION_CLOUD_FORWARD_OVERLAY_ID,
     ModelDelegationCloudForwardOverlay,
@@ -49,9 +52,6 @@ from omnimarket.nodes.node_delegation_cloud_forward_effect.models.model_delegati
 from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_kafka_source import (
     HookSourceError,
     KafkaHookSource,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ProtocolHookSource,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
     HttpsIngestTransport,

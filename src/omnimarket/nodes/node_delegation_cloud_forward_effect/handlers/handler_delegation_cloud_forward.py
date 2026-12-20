@@ -21,14 +21,14 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from omnimarket.models.model_hook_cloud_forward import (
+    ModelSourceRead,
+)
 from omnimarket.nodes.node_delegation_cloud_forward_effect.models.model_delegation_cloud_forward import (
     ModelDelegationIntake,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_forward_spool import (
     ForwardSpool,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ModelSourceRead,
 )
 
 
