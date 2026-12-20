@@ -40,7 +40,7 @@ STATE_REFUSED = "refused"
 STATE_DONE = "done"
 _CLOSED = frozenset({STATE_DONE, STATE_REFUSED, STATE_HELD})
 # What a line's history keeps across leases: how often it was tried and reopened, and whether a send was attempted.
-_CARRIED = ("attempts", "restarts", "started_at")
+_CARRIED = ("attempts", "restarts", "started_at", "host_state_ends")
 _MAX_ATTEMPTS = 50
 # The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
 END_MARK = "Previous end of this lane"
@@ -314,8 +314,9 @@ class HandlerFloorFillWorkQueue:
             item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
         )
 
-    def reopen(self, item: str, reason: str) -> bool:
-        """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts."""
+    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+        """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
+        ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
         row, version = self._lease_row(item)
         if row is None or row.get("state") != STATE_DONE:
             return False
@@ -324,7 +325,9 @@ class HandlerFloorFillWorkQueue:
             version,
             {
                 "attempts": int(row.get("attempts", 0)),
-                "restarts": int(row.get("restarts", 0)) + 1,
+                "restarts": int(row.get("restarts", 0)) + (1 if counted else 0),
+                "host_state_ends": int(row.get("host_state_ends", 0))
+                + (0 if counted else 1),
                 "state": STATE_RELEASED,
                 "reason": reason,
             },
