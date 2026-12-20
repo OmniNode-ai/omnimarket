@@ -41,6 +41,9 @@ event_bus:
   - onex.evt.omnimarket.host-drift-plugin-rules-loaded.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-drift-plugin-rules-requested.v1
+  # The revision check orchestrator's handler imports and runs this node's handler.
+  callers:
+    - path: src/omnimarket/nodes/node_host_drift_plugin_revision_orchestrator/handlers/handler_plugin_revision_check.py
 descriptor:
   node_archetype: effect
   runtime_profiles:
