@@ -85,6 +85,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_INSTALL_TENANT_ID,
     local_byok_key_test_failed,
     local_model_tests_path,
+    local_table_credential_ref,
     registered_local_byok_providers,
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
@@ -204,22 +205,23 @@ def local_install_ref(secret_ref: str | None) -> bool:
     )
 
 
-def _local_row_is_a_source(local_ref: str) -> bool:
-    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
+def _note_ignored_local_row(provider: str, *, db_path: Path | None) -> None:
+    """Log a host-local ``cred_localinstall_`` row a store machine ignores (OMN-21148).
 
-    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
-    customer laptop that database is the machine's store, so the row routes. On a machine whose
-    overlay names a store, every key lives in that store and is read by reference: the row is a
-    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
-    store reference, which the store answers or refuses by name.
+    On a customer laptop the machine's database is its store. On a machine whose overlay names a
+    store, every key lives in that store and is read by reference (the adapter lists the store,
+    never the table): a host-local row is a copy, so it is ignored, named in the log (never a
+    value), and the rung keeps its own store reference, which the store answers or refuses by name.
     """
-    if not local_install_ref(local_ref) or not machine_store_declared():
-        return True
+    if not machine_store_declared():
+        return
+    local = local_table_credential_ref(provider, db_path=db_path)
+    if not local_install_ref(local):
+        return
     logger.warning(
         "LocalByokRoute: this machine reads keys from its declared secret store; "
         "a host-local credential row is not a source and is ignored (OMN-21148)"
     )
-    return False
 
 
 def _keep_eval_arm_model(
@@ -320,7 +322,8 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None or not _local_row_is_a_source(customer_ref):
+    if customer_ref is None:
+        _note_ignored_local_row(slug, db_path=db_path)
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(

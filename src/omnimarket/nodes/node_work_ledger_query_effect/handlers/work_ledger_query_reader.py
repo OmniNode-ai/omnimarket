@@ -8,11 +8,12 @@ import contextlib
 import importlib
 import os
 import re
+import threading
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.work_ledger_query import (
@@ -25,6 +26,9 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerStateEntity,
     ModelWorkLedgerStatePage,
     ModelWorkLedgerStateQuery,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
+    read_contract,
 )
 
 # psycopg2 ships no type stubs; bind its sql module as Any.
@@ -54,13 +58,57 @@ class ModelWorkLedgerQuerySource(BaseModel):
 
 def load_work_ledger_query_source(contract_path: Path) -> ModelWorkLedgerQuerySource:
     """Load and validate the contract's declared ledger source."""
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = read_contract(contract_path)
     if not isinstance(raw, dict) or not isinstance(raw.get("work_ledger_query"), dict):
         raise ValueError("work_ledger_query.ledger_source must be a mapping")
     source = raw["work_ledger_query"].get("ledger_source")
     if not isinstance(source, dict):
         raise ValueError("work_ledger_query.ledger_source must be a mapping")
     return ModelWorkLedgerQuerySource.model_validate(source)
+
+
+# The platform refuses a declared in-flight bound above this (ModelConsumeConcurrency); the reader
+# applies the same ceiling to its own pool so a contract cannot declare an unbounded one.
+MAX_DECLARABLE_IN_FLIGHT = 64
+
+
+class ModelReaderConcurrency(BaseModel):
+    """The contract's declared bound on requests served at once (OMN-27462)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_in_flight_records: int = Field(ge=1, le=MAX_DECLARABLE_IN_FLIGHT)
+    acquire_timeout_seconds: float = Field(gt=0)
+
+
+def load_reader_concurrency(contract_path: Path) -> ModelReaderConcurrency:
+    """``consume_concurrency.max_in_flight_records`` and ``work_ledger_query.reader_acquire_timeout_seconds``.
+
+    A missing, non-integer or out-of-range bound is refused, never read as serial.
+    """
+    raw = read_contract(contract_path) or {}
+    declared = (raw.get("consume_concurrency") or {}).get("max_in_flight_records")
+    timeout = (raw.get("work_ledger_query") or {}).get("reader_acquire_timeout_seconds")
+    if (
+        isinstance(declared, bool)
+        or not isinstance(declared, int)
+        or not 1 <= declared <= MAX_DECLARABLE_IN_FLIGHT
+    ):
+        raise ValueError(
+            "consume_concurrency.max_in_flight_records must be an int from 1 to "
+            f"{MAX_DECLARABLE_IN_FLIGHT}"
+        )
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int | float)
+        or timeout <= 0
+    ):
+        raise ValueError(
+            "work_ledger_query.reader_acquire_timeout_seconds must be positive"
+        )
+    return ModelReaderConcurrency(
+        max_in_flight_records=declared, acquire_timeout_seconds=float(timeout)
+    )
 
 
 class WorkLedgerReadError(RuntimeError):
@@ -334,6 +382,9 @@ def _filters(query: ModelWorkLedgerStateQuery) -> tuple[str, list[object]]:
         params.append(query.now)
         sql.append(" AND string_to_array(s.scope_to, ',') && %s::text[]")
         params.append([*query.lanes, "all"])
+        if query.since is not None:
+            sql.append(" AND s.opened_at >= %s")
+            params.append(query.since)
     elif point is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
         if query.lane:
             sql.append(" AND s.lane = %s")
@@ -424,25 +475,66 @@ def _latest_page_sql(query: ModelWorkLedgerLatestQuery) -> tuple[str, list[objec
 class PostgresWorkLedgerQueryReader:
     """Read the contract-declared relation through a lazy read-only connection."""
 
-    def __init__(self, source: ModelWorkLedgerQuerySource) -> None:
+    def __init__(
+        self,
+        source: ModelWorkLedgerQuerySource,
+        *,
+        max_connections: int = 1,
+        acquire_timeout_s: float = 2.0,
+    ) -> None:
+        if not 1 <= max_connections <= MAX_DECLARABLE_IN_FLIGHT:
+            raise ValueError(
+                f"max_connections must be from 1 to {MAX_DECLARABLE_IN_FLIGHT}"
+            )
         self._source = source
-        self._conn: Any | None = None
+        self._acquire_timeout_s = acquire_timeout_s
+        # One connection per request in flight, never more than max_connections: a libpq
+        # connection runs one statement at a time, so a shared one queued every point read
+        # behind a window scan (OMN-27462). The semaphore is the bound; a request that cannot
+        # get a lease inside the timeout is refused, not queued.
+        self._slots = threading.BoundedSemaphore(max_connections)
+        self._pool_lock = threading.Lock()
+        self._idle: list[Any] = []
 
-    def _connect(self) -> Any:
-        if self._conn is not None and not self._conn.closed:
-            return self._conn
+    def _open(self) -> Any:
         dsn = os.environ.get(self._source.dsn_env)
         if not dsn or not dsn.strip():
             raise RuntimeError(f"contract-declared {self._source.dsn_env} is unset")
         from omnimarket.projection.postgres_read_database import connect_read_only
 
-        self._conn = connect_read_only(dsn)
-        return self._conn
+        return connect_read_only(dsn)
+
+    @contextlib.contextmanager
+    def _lease(self) -> Iterator[list[Any]]:
+        """Lease one connection; the yielded cell is emptied by the caller to discard it."""
+        if not self._slots.acquire(timeout=self._acquire_timeout_s):
+            raise WorkLedgerReadError(
+                "reader_concurrency_exceeded: every connection of the declared "
+                "consume_concurrency bound is serving a request"
+            )
+        cell: list[Any] = []
+        try:
+            with self._pool_lock:
+                while self._idle:
+                    candidate = self._idle.pop()
+                    if not candidate.closed:
+                        cell.append(candidate)
+                        break
+            if not cell:
+                cell.append(self._open())
+            yield cell
+        finally:
+            if cell:
+                with self._pool_lock:
+                    self._idle.append(cell[0])
+            self._slots.release()
 
     def close(self) -> None:
-        if self._conn is not None:
-            conn, self._conn = self._conn, None
-            conn.close()
+        with self._pool_lock:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            with contextlib.suppress(Exception):
+                conn.close()
 
     def _query(
         self, template: str, params: tuple[object, ...]
@@ -459,16 +551,18 @@ class PostgresWorkLedgerQueryReader:
                 *self._source.latest_relation.split(".", 1)
             )
         query = pgsql.SQL(template).format(**names)
-        try:
-            with self._connect().cursor() as cursor:
-                cursor.execute(query, params)
-                return list(cursor.fetchall())
-        except Exception as exc:
-            with contextlib.suppress(Exception):
-                self.close()
-            raise WorkLedgerReadError(
-                format_database_error(exc, self._source)
-            ) from None
+        with self._lease() as cell:
+            try:
+                with cell[0].cursor() as cursor:
+                    cursor.execute(query, params)
+                    return list(cursor.fetchall())
+            except Exception as exc:
+                broken = cell.pop()
+                with contextlib.suppress(Exception):
+                    broken.close()
+                raise WorkLedgerReadError(
+                    format_database_error(exc, self._source)
+                ) from None
 
     @staticmethod
     def _records(rows: list[tuple[Any, ...]]) -> tuple[ModelWorkLedgerRowRecord, ...]:

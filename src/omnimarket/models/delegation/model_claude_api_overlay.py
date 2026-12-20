@@ -9,8 +9,11 @@ claude-api-fable``). Which models, which endpoint and which keys are deployment
 facts, so the package declares only the shape; the values come from the routing
 overlay document the settings store holds.
 
-Each backend names its ordered key slots: the store key NAME of the key and the
-Anthropic workspace id it belongs to (slot 1 first). A name is never a value; a
+Each backend names its ordered key slots: the store key NAME of the key and,
+when declared, the Anthropic workspace id it belongs to (slot 1 first). A key
+belongs to one workspace and the Messages API serves it with no workspace header,
+so a slot whose workspace is not recorded declares none and its calls carry no
+``anthropic-workspace-id`` header. A name is never a value; a
 string shaped like a key is refused. Every backend is ``explicit_pin_only``,
 ``surface: internal`` and ``tenant_scope: house``, so neither the tier ladder
 nor the capability fallback selects one and a customer route can never reach a
@@ -30,12 +33,12 @@ _KEY_NAME = r"^llm\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+$"
 
 
 class ModelClaudeApiKeySlot(BaseModel):
-    """One ordered key slot: the store key name and its workspace id."""
+    """One ordered key slot: the store key name and, when declared, its workspace id."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     key_ref: str = Field(..., pattern=_KEY_NAME)
-    workspace_id: str = Field(..., min_length=1)
+    workspace_id: str | None = Field(default=None, min_length=1)
 
 
 class ModelClaudeApiBackend(BaseModel):
@@ -82,8 +85,21 @@ class ModelClaudeApiBackend(BaseModel):
             "inference_protocol": "anthropic_messages",
             "secret_ref": None,
             "credential_refs": [k.key_ref for k in self.keys],
-            "credential_workspace_ids": {k.key_ref: k.workspace_id for k in self.keys},
+            "credential_workspace_ids": {
+                k.key_ref: k.workspace_id
+                for k in self.keys
+                if k.workspace_id is not None
+            },
         }
+
+
+class ModelClaudeApiHardIssueRoute(BaseModel):
+    """One stuck-class question kind routed to a declared Claude API backend."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_kind: str = Field(..., min_length=1)
+    backend_id: str = Field(..., min_length=1)
 
 
 class ModelClaudeApiOverlay(BaseModel):
@@ -92,6 +108,37 @@ class ModelClaudeApiOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     backends: tuple[ModelClaudeApiBackend, ...] = Field(..., min_length=1)
+    hard_issue_routes: tuple[ModelClaudeApiHardIssueRoute, ...] = ()
+
+    @model_validator(mode="after")
+    def _valid_hard_issue_routes(self) -> ModelClaudeApiOverlay:
+        declared = {b.backend_id for b in self.backends}
+        problems = [
+            f"hard_issue route {r.task_kind!r} names undeclared backend {r.backend_id!r}"
+            for r in self.hard_issue_routes
+            if r.backend_id not in declared
+        ]
+        problems += [
+            f"duplicate hard_issue route for task_kind {kind!r}"
+            for kind, count in Counter(
+                r.task_kind for r in self.hard_issue_routes
+            ).items()
+            if count > 1
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    def route_for(self, task_kind: str) -> str | None:
+        """The backend id a stuck-class task kind is routed to, if declared."""
+        return next(
+            (r.backend_id for r in self.hard_issue_routes if r.task_kind == task_kind),
+            None,
+        )
+
+    def backend(self, backend_id: str) -> ModelClaudeApiBackend | None:
+        """The declared backend with this id, if any."""
+        return next((b for b in self.backends if b.backend_id == backend_id), None)
 
     @model_validator(mode="after")
     def _unique_backend_ids(self) -> ModelClaudeApiOverlay:

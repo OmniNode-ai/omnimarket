@@ -36,6 +36,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import ModelLabCodeDraft
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     LocalShellLabWorkExecutor,
 )
+from tests.unit.cli._delegate_run import write_run
 
 pytestmark = pytest.mark.unit
 
@@ -62,11 +63,7 @@ def _turn_argv(tmp_path: Path, request: ModelDelegatedCodeEditRequest) -> list[s
 
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         seen.append(argv)
-        run_id = str(uuid.uuid4())
-        run_dir = tmp_path / "state" / "runs" / run_id
-        run_dir.mkdir(parents=True)
-        (run_dir / "result.txt").write_text('```json\n{"actions": []}\n```')
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return write_run(tmp_path / "state", argv, '```json\n{"actions": []}\n```')
 
     ports = DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),

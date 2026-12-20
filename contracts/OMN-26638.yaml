@@ -158,3 +158,12 @@ dod_evidence:
   - check_type: command
     check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/runtime_floor_fill_orchestrator.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q overlay_from_store'
     cwd: .
+- id: dod-omn26638-declared-store-auto-wired-tick
+  description: The floor fill scheduled handler, built by the runtime with the bus alone, resolves the store its declared settings source names and its run line names the store as the settings source.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/settings_store/test_floor_fill_declared_store.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

@@ -180,3 +180,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly -k carries_no_overlay_roots
     cwd: .
+- id: dod-omn23172-r2-pinned-pair-least-busy
+  description: 'With no spread server answering, scenario R2 adds its two pinned local servers least busy first, so the pinned delegation does not go to a busy server and read exit 124 (binds the live AC6, the next scheduled R2 run passes delegated_to_local_url); the busy-first control with no load reading fails delegated_to_local_url, and an unreadable queue sorts after a readable one.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_least_busy_pins.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

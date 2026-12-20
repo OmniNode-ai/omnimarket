@@ -17,6 +17,7 @@ from omnibase_core.enums.enum_delegation_operational_outcome import (
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
+from omnibase_core.enums.enum_delegation_traffic_class import EnumDelegationTrafficClass
 
 from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT, DATA_SOURCE_REAL
 
@@ -375,10 +376,22 @@ def supersedes_handler_failure(
     return is_unevidenced_handler_failure(existing) and is_evidenced_success(row)
 
 
+def canonical_terminal_data_source(payload: Mapping[str, object]) -> str | None:
+    """The experiment label a canonical terminal's own typed provenance owes its row, else None (OMN-23175)."""
+    provenance = payload.get("provenance")
+    if (
+        isinstance(provenance, Mapping)
+        and provenance.get("traffic_class") == EnumDelegationTrafficClass.SYNTHETIC
+    ):
+        return DATA_SOURCE_EXPERIMENT
+    return None
+
+
 __all__ = [
     "HANDLER_LOCAL_FAILURE_CAUSES",
     "NOT_ROUTED",
     "apply_terminal_precedence",
+    "canonical_terminal_data_source",
     "fold_terminal_ownership",
     "is_evidenced_success",
     "is_failure_terminal",

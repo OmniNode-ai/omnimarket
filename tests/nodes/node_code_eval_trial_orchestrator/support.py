@@ -10,6 +10,7 @@ from the score request to a verdict.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -107,6 +108,28 @@ def run_message(
     )
 
 
+def answered_score(
+    *,
+    task_key: str,
+    verdict: EnumCodeScoreVerdict,
+    model_arm: str = "",
+    try_ordinal: int = 1,
+    source: EnumCodeScoreSource | None = None,
+) -> ModelScoreAnsweredMessage:
+    """Answer the fixture's held control or the diff produced by accepted_unit."""
+    draft = f"diff for {task_key} {model_arm} {try_ordinal}" if model_arm else ""
+    return ModelScoreAnsweredMessage(
+        correlation_id=run_request().correlation_id,
+        context_arm="off" if model_arm else "held",
+        draft_diff_sha256=hashlib.sha256(draft.encode()).hexdigest(),
+        task_key=task_key,
+        model_arm=model_arm,
+        try_ordinal=try_ordinal,
+        verdict=verdict,
+        source=source,
+    )
+
+
 def pass_controls_only(
     score: ModelScoreToSend,
 ) -> tuple[EnumCodeScoreVerdict, EnumCodeScoreSource | None]:
@@ -187,9 +210,17 @@ class Run:
             for placed in out.unit_requests:
                 todo.append(unit(placed))
             for sent in out.score_requests:
+                assert out.row is not None
                 verdict, source = scorer(sent)
                 todo.append(
                     ModelScoreAnsweredMessage(
+                        correlation_id=out.row.run_id,
+                        context_arm=sent.context_arm,
+                        replicate=sent.replicate,
+                        attempt=sent.attempt,
+                        draft_diff_sha256=hashlib.sha256(
+                            sent.draft_diff.encode()
+                        ).hexdigest(),
                         task_key=sent.task_key,
                         model_arm=sent.model_arm,
                         try_ordinal=sent.try_ordinal,

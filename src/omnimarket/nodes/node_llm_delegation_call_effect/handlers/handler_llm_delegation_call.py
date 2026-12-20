@@ -27,7 +27,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -117,6 +117,7 @@ from omnimarket.models.delegation.local_credential_refusal import (
     ModelLocalCredentialRefusal,
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
+from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
@@ -151,6 +152,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
+    provider_reported_cost,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -360,6 +364,17 @@ def _resolve_endpoint(endpoint_ref: str) -> str:
     return value
 
 
+def forget_endpoint_health(endpoint_urls: Iterable[str]) -> None:
+    """Drop the cached health verdicts of these urls.
+
+    A verdict belongs to the endpoint that earned it. A caller that has just bound fresh endpoints on loopback ports, as a
+    readiness leg does, calls this first: the OS reuses a freed port, so a url a stopped rung used earlier can hold a
+    ``False`` verdict that would skip the healthy server now behind it.
+    """
+    for url in endpoint_urls:
+        _health_cache.pop(url, None)
+
+
 def _is_endpoint_healthy(endpoint_url: str) -> bool:
     """Return cached health status or probe /health, caching result for 60s.
 
@@ -405,21 +420,7 @@ def _token_usage_source(
     return EnumUsageSource.UNKNOWN
 
 
-def _provider_reported_cost(response_json: dict[str, Any]) -> Decimal | None:
-    """The cost the provider reported in its own usage accounting, or ``None``.
-
-    OMN-23756: OpenRouter states each call's charge as ``usage.cost`` (USD).
-    A missing, non-numeric or negative figure is ``None``, never zero.
-    """
-    usage = response_json.get("usage") or {}
-    raw = usage.get("cost") if isinstance(usage, dict) else None
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        value = Decimal(str(raw))
-    except InvalidOperation:
-        return None
-    return value if value.is_finite() and value >= 0 else None
+_provider_reported_cost = provider_reported_cost
 
 
 class _PricedCost(NamedTuple):
@@ -1249,10 +1250,25 @@ class HandlerLlmDelegationCall:
             # The native endpoint has no GET /v1/models next to ``/v1/messages`` to
             # reconcile against; its reply names the model that served it instead,
             # read below.
-            served_ids = (
-                None if native else _served_ids_for_call(endpoint_url, outbound_headers)
-            )
-            if served_ids is not None and request.model_id not in served_ids:
+            if request.expected_payload_sha256 is not None:
+                # A pinned call needs fresh inventory. A cached match can survive
+                # a server restart or an unreadable model list.
+                served_ids = (
+                    None
+                    if native or secrets_from_headers(outbound_headers)
+                    else transport.probe_served_models(endpoint_url)
+                )
+            else:
+                served_ids = (
+                    None
+                    if native
+                    else _served_ids_for_call(endpoint_url, outbound_headers)
+                )
+            if (
+                request.expected_payload_sha256 is None
+                and served_ids is not None
+                and request.model_id not in served_ids
+            ):
                 # Reconcile a possible model replacement before refusing the call.
                 # An unreadable refresh retains the known mismatch evidence.
                 served_ids = (
@@ -1305,6 +1321,7 @@ class HandlerLlmDelegationCall:
                 )
             )
             request_left_at = time.monotonic()
+            inference_posts = [0]
 
             # OMN-12815/OMN-13159: the transport posts the COMPLETE endpoint URL
             # VERBATIM — no append, no construction — using curl on the macOS LAN
@@ -1312,6 +1329,17 @@ class HandlerLlmDelegationCall:
             # OMN-13170: thread the contract-resolved per-backend timeout so large
             # generations are not capped by a hardcoded transport default.
             def _post(body: dict[str, Any]) -> transport.ModelTransportResponse:
+                # OMN-26043: every POST this call sends is counted, a tool round
+                # and a refused-tools retry included, so the receipt can account
+                # for each one.
+                inference_posts[0] += 1
+                if request.expected_payload_sha256 is not None:
+                    if served_model_id is None:
+                        raise ValueError("pinned request has no served-model evidence")
+                    if provider_payload_sha256(body) != request.expected_payload_sha256:
+                        raise ValueError(
+                            "provider payload differs from the pinned request"
+                        )
                 return transport.post_chat_completion(
                     endpoint_url=endpoint_url,
                     payload=body,
@@ -1585,7 +1613,7 @@ class HandlerLlmDelegationCall:
             )
 
         if native:
-            return self._finish_native_call(
+            native_result = self._finish_native_call(
                 request,
                 endpoint_url,
                 response_json,
@@ -1593,6 +1621,9 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
                 model_entry=model_entry,
                 event_publisher=event_publisher,
+            )
+            return native_result.model_copy(
+                update={"inference_posts": inference_posts[0]}
             )
 
         choices = response_json.get("choices") or []
@@ -1696,6 +1727,7 @@ class HandlerLlmDelegationCall:
             finish_reason=finish_reason,
             http_status=200,
             file_tool_calls=file_tool_calls,
+            inference_posts=inference_posts[0],
         )
 
         observation, _ = self._observe_quota(

@@ -28,6 +28,9 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.handler_work_
     HandlerPinnedRulingsMirror,
     HandlerWorkLedgerHostMirror,
 )
+from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_host_mirror_settings import (
+    ModelHostMirrorSettings,
+)
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_pinned_rulings_mirror import (
     EnumPinnedRulingsStatus,
     ModelPinnedRuling,
@@ -80,9 +83,8 @@ STREAMS = (
 PINNED_RULINGS = (ModelPinnedRuling(ts="2026-09-29T06:34:17Z", lane="orchestrator-83"),)
 ARCHIVE_ROLLS_DIRECTORY = "docs/tracking/archive"
 PINNED_ROLL = "archive/pinned-rulings-split.md"
-# One read answers in 5 to 12 s; two streams of up to ten pages each end inside the contract's 100 s run limit,
-# and a read that hangs ends at this bound with the pages before it kept.
-READ_TIMEOUT_SECONDS = 25.0
+# A read that hangs ends at the bound from ModelHostMirrorSettings (default 90 s, above the 63.2 s slowest read measured
+# on a saturated host on 2026-12-14) with the pages before it kept.
 
 
 def _write_atomically(path: Path, text: str) -> None:
@@ -109,10 +111,11 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({"ran_at": ran_at, "exit_code": 3, "indeterminate": message}),
         )
         return 3
+    read_timeout = ModelHostMirrorSettings().read_timeout_seconds
     results = {}
     for stream in STREAMS:
         handler = HandlerWorkLedgerHostMirror(
-            BusLedgerRowsReader(command, READ_TIMEOUT_SECONDS, stream.kinds)
+            BusLedgerRowsReader(command, read_timeout, stream.kinds)
         )
         results[stream.name] = handler.handle(
             ModelHostMirrorRequest(

@@ -816,10 +816,6 @@ EXEMPT_CONTEXTS: dict[tuple[str, str], str] = {
         "sweep exclusion admits the red row a head that ran the old "
         "pull_request caller still carries."
     ),
-    ("omn20025-ac1-postgres-proof.yml", "ac1-postgres16"): (
-        "advisory read-only PostgreSQL 16 proof scoped to one PR; emits "
-        "evidence but is not a merge gate."
-    ),
     # --- duplicate-name internal "wait for repo-evidence / dod-verify"
     # precondition jobs. Each produces a check-run literally named "Repo
     # Evidence Dependency" (same display name as ci.yml's own STRICT gate),
@@ -1048,6 +1044,13 @@ _CI_YML_STRUCTURALLY_COVERED_KEYS: frozenset[str] = frozenset(
         # would be wrong: it legitimately reports `skipped` on every non-docs
         # PR, which is exactly the state the gates are built to reject.
         "docs-only-marker",
+        # OMN-27617: the TUI Pilot matrix (`TUI Pilot (OMN-27617) (Split N/9)`). Its legs skip only
+        # on a docs-only PR, and the L3 default-deny sweep fails CI Summary on a failed or
+        # cancelled leg; naming the legs in a gate tuple changes the bytes the recorded-head replay pins.
+        "tui-pilot",
+        # OMN-27589: the lab rollout samples. A failed job is caught by the L3 default-deny sweep; naming it
+        # in a gate tuple changes the bytes the recorded-head replay pins.
+        "lab-rollout-samples",
         # Overlay Main Load: unconditional, no skip path other than the fork
         # guard; covered by the L3 default-deny sweep, not individually named
         # (naming it in STRICT_GATE_JOBS changes the bytes the recorded-head
@@ -2061,11 +2064,11 @@ class TestExternalSweepExclusions:
 
     def test_registry_has_exactly_measured_valid_entries(self) -> None:
         shipped = gate.load_resolved_registry(gate.REGISTRY_FILE)[0]
-        assert set(shipped) == {
-            "AC1 exact revision row on PostgreSQL 16",
-            "auto-tag",
-            DELEGATION_HEALTH_CONTEXT,
-        }
+        # OMN-27971: the two entries that expired 2026-12-20 (the AC1 PostgreSQL 16
+        # proof row and the auto-tag row) are deleted, not renewed. The workflows
+        # that produced those skipped rows no longer produce them, so nothing is
+        # excluded and every unregistered row is judged.
+        assert set(shipped) == set()
         assert gate.validate_sweep_exclusions(shipped) == []
         active, expired = gate.active_sweep_exclusions(shipped, now=self.NOW)
         assert active == frozenset(shipped)
@@ -2089,31 +2092,49 @@ class TestExternalSweepExclusions:
     @pytest.mark.parametrize(
         "name", ["AC1 exact revision row on PostgreSQL 16", "auto-tag"]
     )
-    def test_shipped_exclusions_admit_skips_and_report_them(self, name: str) -> None:
+    def test_a_skipped_row_of_a_retired_exclusion_is_swept(self, name: str) -> None:
+        # OMN-27971: the sweep judges only success. With the dated entries deleted a
+        # skipped row under either name reads red, so the workflows must not emit one.
         rows = [_check_run(name, conclusion="skipped")]
         code, report = gate.evaluate_external_sweep(rows, now=self.NOW)
-        assert code == EXIT_SUCCESS, report
-        assert f"exclusions applied: {name}" in report
-        rows.append(_check_run("Unregistered Gate", conclusion="failure"))
-        assert gate.evaluate_external_sweep(rows, now=self.NOW)[0] == EXIT_FAILURE
+        assert code == EXIT_FAILURE, report
+        assert f"{name} (skipped)" in report
+        assert "exclusions applied" not in report
 
-    def test_shipped_reasons_match_workflow_conditions(self) -> None:
-        proof = yaml.safe_load(
-            (WORKFLOWS_DIR / "omn20025-ac1-postgres-proof.yml").read_text()
-        )
+    def test_the_ac1_proof_workflow_is_retired(self) -> None:
+        # Its one job ran for PR 3094 only, so every other pull request head carried
+        # its skipped row. The real-PostgreSQL proofs run in nightly-full-suite.yml.
+        assert not (WORKFLOWS_DIR / "omn20025-ac1-postgres-proof.yml").exists()
+        nightly = (WORKFLOWS_DIR / "nightly-full-suite.yml").read_text()
+        assert "test_omn20025_" in nightly
+
+    def test_the_auto_tag_jobs_never_skip_on_a_closed_pull_request(self) -> None:
+        # A closed pull request that is no release must end its run green, not with a
+        # skipped job row the sweep reads as red. The release predicate is decided by
+        # a step, and every effect step is gated on that step's output.
         tagging = yaml.safe_load((WORKFLOWS_DIR / "auto-tag-on-merge.yml").read_text())
-        assert "pull_request" in proof.get("on", proof.get(True, {}))
-        assert (
-            "github.event.pull_request.number == 3094"
-            in proof["jobs"]["ac1-postgres16"]["if"]
-        )
         assert tagging.get("on", tagging.get(True, {}))["pull_request"]["types"] == [
             "closed"
         ]
-        condition = tagging["jobs"]["auto-tag"]["if"]
+        for job_id in ("auto-tag", "reopen-dev"):
+            job = tagging["jobs"][job_id]
+            assert "if" not in job, job_id
+            assert "continue-on-error" not in job, job_id
+        decide = tagging["jobs"]["auto-tag"]["steps"][0]
+        assert decide["id"] == "release"
+        condition = " ".join(decide["env"]["IS_RELEASE_PR"].split())
         assert "github.event.pull_request.merged == true" in condition
         assert "'release'" in condition
         assert "github.event.pull_request.title" in condition
+        for job_id, gating in (
+            ("auto-tag", "steps.release.outputs.release == 'true'"),
+            ("reopen-dev", "needs.auto-tag.outputs.release == 'true'"),
+        ):
+            steps = tagging["jobs"][job_id]["steps"]
+            gated = [s for s in steps if s.get("id") != "release"]
+            assert gated, job_id
+            for step in gated:
+                assert gating in str(step.get("if", "")), (job_id, step)
 
     @pytest.mark.parametrize(
         ("fields", "fragment"),
@@ -2301,7 +2322,23 @@ class TestSweepIsWiredIntoProductionPoller:
                 return observation
 
         monkeypatch.setattr(gate, "datetime", FixedClock)
-        rows = [*_healthy_check_runs(), _check_run("auto-tag", conclusion="skipped")]
+        # OMN-27971: the shipped registry is empty, so this test carries its own dated
+        # entry to prove that main() hands the gate a clock.
+        entry = {
+            "reason": "A dated exception that only this test reads.",
+            "ticket": "OMN-27971",
+            "added": "2026-10-17",
+            "expires": "2026-12-20",
+        }
+        monkeypatch.setattr(
+            gate,
+            "REGISTRY_FILE",
+            write_resolved(
+                tmp_path / "dated_registry.json",
+                shipped_request(sweep_exclusions={"Dated Gate": entry}),
+            ),
+        )
+        rows = [*_healthy_check_runs(), _check_run("Dated Gate", conclusion="skipped")]
         assert gate.evaluate_external_sweep(rows)[0] == EXIT_FAILURE
         assert self._main(tmp_path, rows, []) == EXIT_SUCCESS
         row = {
@@ -2597,14 +2634,30 @@ def test_ci_summary_restores_every_gate_data_file_from_the_head() -> None:
     for filename in (
         "scripts/ci/ci_summary_external_producers.json",
         "scripts/ci/ci_summary_sweep_non_pr_events.json",
-        "scripts/ci/ci_summary_sweep_exclusions.json",
-        "scripts/ci/ci_summary_external_check_modes.contract.json",
-        "scripts/ci/ci_summary_external_check_modes.json",
         "scripts/ci/ci_summary_rules.json",
     ):
         assert text.count(filename) >= 2, (
             f"{filename} must appear in both the head sparse-checkout "
             "list and the restore cp line"
+        )
+
+
+def test_ci_summary_keeps_registries_from_the_base_sha() -> None:
+    # OMN-27658: a PR head must not declare its own sweep exclusion or check mode,
+    # so these files are never copied from the head checkout.
+    restore_lines = [
+        line
+        for line in CI_WORKFLOW.read_text().splitlines()
+        if line.strip().startswith("run: cp .ci-summary-head/")
+    ]
+    assert len(restore_lines) == 1
+    for filename in (
+        "scripts/ci/ci_summary_sweep_exclusions.json",
+        "scripts/ci/ci_summary_external_check_modes.contract.json",
+        "scripts/ci/ci_summary_external_check_modes.json",
+    ):
+        assert filename not in restore_lines[0], (
+            f"{filename} must stay from the base sha, not the head restore cp line"
         )
 
 
@@ -2734,8 +2787,8 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         rows: list[dict[str, object]],
         event: str,
     ) -> tuple[int, str]:
-        # Inside the exclusion window (added 2026-11-17, expires 2026-12-17).
-        observation = datetime(2026, 11, 18, 12, tzinfo=UTC)
+        # After the exclusion expired (2026-12-17) and its entry was deleted.
+        observation = datetime(2026, 12, 18, 12, tzinfo=UTC)
 
         class FixedClock(datetime):
             @classmethod
@@ -2781,16 +2834,13 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
             if name != DELEGATION_HEALTH_CONTEXT
         ]
 
-    def test_the_context_is_excluded_not_registered(self) -> None:
+    def test_the_context_has_no_list_entry_and_no_exclusion(self) -> None:
+        # The dated exclusion expired 2026-12-17 and is deleted; the context is in
+        # no required list either.
         assert DELEGATION_HEALTH_CONTEXT not in EXPECTED_EXTERNAL_CONTEXTS
         assert DELEGATION_HEALTH_CONTEXT not in gate.EXTERNAL_CONTEXT_PRODUCERS
         shipped = gate.load_resolved_registry(gate.REGISTRY_FILE)[0]
-        entry = shipped[DELEGATION_HEALTH_CONTEXT]
-        assert (entry.ticket, entry.added, entry.expires) == (
-            "OMN-25514",
-            "2026-11-17",
-            "2026-12-17",
-        )
+        assert DELEGATION_HEALTH_CONTEXT not in shipped
 
     @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
     def test_a_head_without_the_row_reads_green(
@@ -2805,26 +2855,36 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         assert code == EXIT_SUCCESS, report
         assert DELEGATION_HEALTH_CONTEXT not in report
 
-    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-    def test_a_head_with_a_red_row_reads_green_and_excluded(
+    def test_a_merge_group_head_with_a_red_row_reads_green(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        event: str,
     ) -> None:
         rows = [
             *self._required_rows(),
             _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, event)
+        code, _ = self._main(tmp_path, monkeypatch, rows, "merge_group")
         report = capsys.readouterr().out
         assert code == EXIT_SUCCESS, report
-        if event == "pull_request":
-            assert f"exclusions applied: {DELEGATION_HEALTH_CONTEXT}" in report
-        else:
-            # Layer 5 does not sweep a queue head; layer 4 no longer asks.
-            assert "default-deny sweep: not applicable to this event" in report
+        # Layer 5 does not sweep a queue head; layer 4 no longer asks.
+        assert "default-deny sweep: not applicable to this event" in report
+
+    def test_a_pull_request_head_with_a_red_row_is_swept_like_any_other(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        rows = [
+            *self._required_rows(),
+            _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
+        ]
+        code, _ = self._main(tmp_path, monkeypatch, rows, "pull_request")
+        report = capsys.readouterr().out
+        assert code == EXIT_FAILURE, report
+        assert DELEGATION_HEALTH_CONTEXT in report
 
     def test_control_another_red_row_still_fails(
         self,

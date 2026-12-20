@@ -20,6 +20,10 @@ from uuid import UUID
 
 import yaml
 
+from omnimarket.handlers.delivery_timing import log_delivery_duration
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
+)
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_delegation_budget_readings.handlers.handler_projection_delegation_budget_readings import (
     HandlerProjectionDelegationBudgetReadings,
@@ -146,9 +150,16 @@ class DelegationBudgetReadingsProjectionWriter(BaseProjectionRunner):
         topics = self.subscribe_topics
         topic = request.topic_or(topics[0] if topics else "")
         meta = request.message_meta(topic)
-        return asyncio.run(
-            self._project_one_message({**request.payload, "_topic": topic}, meta)
-        )
+        data = {**request.payload, "_topic": topic}
+        if acknowledge_boundary_failure_terminal(
+            data,
+            node="node_projection_delegation_budget_readings",
+            fallback_id=meta.fallback_id,
+        ):
+            # OMN-27557: answered before the pool opens; it has no budget to record.
+            return {"rows_upserted": 0, "row": None}
+        with log_delivery_duration("node_projection_delegation_budget_readings", topic):
+            return asyncio.run(self._project_one_message(data, meta))
 
     async def _project_one_message(
         self, data: dict[str, Any], meta: MessageMeta

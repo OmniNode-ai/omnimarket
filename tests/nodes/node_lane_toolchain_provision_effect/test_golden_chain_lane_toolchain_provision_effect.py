@@ -80,7 +80,7 @@ def test_contract_golden_chain() -> None:
 @pytest.mark.parametrize(
     ("command", "state"),
     [
-        ("pnpm --version; true", "needs-operator"),
+        ("make --version; true", "needs-operator"),
         ("printf '10.20.0\\n'", "unchanged"),
     ],
 )
@@ -107,18 +107,18 @@ def test_contract_handler_reads_real_shell_probe(
 
     # Keep the packaged repair rule but replay the recorded shell wrapper with
     # an empty PATH. The default host adapter runs /bin/sh and captures stderr;
-    # the shell's final builtin masks pnpm's failure with status zero.
+    # the shell's final builtin masks make's failure with status zero.
     table = load_table()
-    spec = table.tools["pnpm"].model_copy(update={"probe": ("/bin/sh", "-c", command)})
+    spec = table.tools["make"].model_copy(update={"probe": ("/bin/sh", "-c", command)})
     table = table.model_copy(
-        update={"tools": {"pnpm": spec}, "hosts": {"lane-a.test": ("pnpm",)}}
+        update={"tools": {"make": spec}, "hosts": {"lane-a.test": ("make",)}}
     )
     deployment = overlay()
     host = deployment.hosts[0].model_copy(update={"lane_path": str(tmp_path)})
     deployment = deployment.model_copy(update={"hosts": (host,)})
     result = handler_class(deployment, table).handle(request_class(host=host.name))
 
-    assert [(step.step, step.state) for step in result.steps] == [("tool:pnpm", state)]
+    assert [(step.step, step.state) for step in result.steps] == [("tool:make", state)]
     assert "exit 0" in result.steps[0].detail
     assert bool(result.operator_steps) == (state == "needs-operator")
 

@@ -37,6 +37,7 @@ never touched the Linear API. This is fixed two ways:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -70,16 +71,22 @@ from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
+from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
+    ModelTicketBatchEntry,
+    ModelTicketSearchEntry,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
+    insert_criterion,
+)
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
     DraftIssueCreateRefusedError,
     DraftTicketCreate,
@@ -152,6 +159,21 @@ query($id: String!, $after: String) {
     issues(first: 100, after: $after, filter: {state: {type: {nin: ["completed", "canceled"]}}}) {
       pageInfo { hasNextPage endCursor }
       nodes { identifier }
+    }
+  }
+}
+"""
+
+_SEARCH_ISSUES_QUERY = """
+query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
+  searchIssues(term: $term, first: $first, filter: $filter) {
+    nodes {
+      identifier
+      title
+      url
+      state { name }
+      assignee { name }
+      parent { identifier }
     }
   }
 }
@@ -422,10 +444,65 @@ class OpenIssueListerProtocol(Protocol):
     def open_issue_ids(self, project_id: str) -> list[str]: ...
 
 
+class TicketSearcherProtocol(Protocol):
+    """Searches tickets by text with optional filters."""
+
+    def search_issues(
+        self,
+        query: str,
+        *,
+        team: str,
+        state: str,
+        parent: str,
+        assignee: str,
+        limit: int,
+    ) -> list[ModelTicketSearchEntry]: ...
+
+
+def search_filter(
+    *, team: str, state: str, parent: str, assignee: str
+) -> dict[str, object]:
+    """The Linear issue filter for a search: the team always, the others when given."""
+    out: dict[str, object] = {"team": {"name": {"eq": team}}}
+    if state.strip():
+        out["state"] = {"name": {"eqIgnoreCase": state.strip()}}
+    if parent.strip():
+        key, _, number = parent.strip().rpartition("-")
+        out["parent"] = {
+            "team": {"key": {"eq": key}},
+            "number": {"eq": int(number)},
+        }
+    if assignee.strip():
+        needle = assignee.strip()
+        out["assignee"] = {
+            "or": [
+                {"name": {"containsIgnoreCase": needle}},
+                {"displayName": {"containsIgnoreCase": needle}},
+            ]
+        }
+    return out
+
+
 class TicketStateResolverProtocol(Protocol):
     """Resolves a workflow state name to its Linear id for one ticket's team."""
 
     def resolve_state_id(self, ticket_id: str, state: str) -> str: ...
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _added_lines(before: str, after: str) -> list[str]:
+    """The lines of ``after`` that ``before`` lacks, in order (an append adds only lines)."""
+    remaining = before.split("\n")
+    added: list[str] = []
+    for line in after.split("\n"):
+        if line in remaining:
+            remaining.remove(line)
+        else:
+            added.append(line)
+    return added
 
 
 def _run_coroutine[T](factory: Callable[[], Awaitable[T]]) -> T:
@@ -696,6 +773,40 @@ class LinearTicketHttpGateway:
                 return sorted(out)
             after = str(page["endCursor"])
 
+    def search_issues(
+        self,
+        query: str,
+        *,
+        team: str,
+        state: str,
+        parent: str,
+        assignee: str,
+        limit: int,
+    ) -> list[ModelTicketSearchEntry]:
+        """Tickets matching ``query`` in ``team``, any state unless ``state`` is given."""
+        data = self._post(
+            _SEARCH_ISSUES_QUERY,
+            {
+                "term": query.strip(),
+                "first": limit,
+                "filter": search_filter(
+                    team=team, state=state, parent=parent, assignee=assignee
+                ),
+            },
+        )
+        nodes = ((data.get("data") or {}).get("searchIssues") or {}).get("nodes") or []
+        return [
+            ModelTicketSearchEntry(
+                ticket_id=str(node["identifier"]),
+                title=str(node.get("title") or ""),
+                ticket_status=str((node.get("state") or {}).get("name") or ""),
+                assignee=str((node.get("assignee") or {}).get("name") or ""),
+                parent_id=str((node.get("parent") or {}).get("identifier") or ""),
+                ticket_url=str(node.get("url") or ""),
+            )
+            for node in nodes[:limit]
+        ]
+
     def resolve_state_id(self, ticket_id: str, state: str) -> str:
         """Return the id of workflow state ``state`` on ``ticket_id``'s own team."""
         data = self._post(
@@ -790,6 +901,13 @@ class HandlerCreateTicket:
             return cast(OpenIssueListerProtocol, self._injectable_client)
         return LinearTicketHttpGateway(self._linear_api_key())
 
+    def _get_searcher(self) -> TicketSearcherProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "search_issues"
+        ):
+            return cast(TicketSearcherProtocol, self._injectable_client)
+        return LinearTicketHttpGateway(self._linear_api_key())
+
     def _get_state_resolver(self) -> TicketStateResolverProtocol:
         if self._injectable_state_resolver is not None:
             return self._injectable_state_resolver
@@ -843,12 +961,18 @@ class HandlerCreateTicket:
         """Process one create, read or comment request."""
         if request.operation is EnumTicketOperation.READ:
             return self._read(request)
+        if request.operation is EnumTicketOperation.READ_BATCH:
+            return self._read_batch(request)
         if request.operation is EnumTicketOperation.COMMENT:
             return self._comment(request)
         if request.operation is EnumTicketOperation.LIST_OPEN:
             return self._list_open(request)
+        if request.operation is EnumTicketOperation.SEARCH:
+            return self._search(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
+        if request.operation is EnumTicketOperation.APPEND_CRITERIA:
+            return self._append_criteria(request)
         if request.operation in (
             EnumTicketOperation.CLEAR_PROJECT,
             EnumTicketOperation.REPAIR_PROJECT,
@@ -863,6 +987,45 @@ class HandlerCreateTicket:
         if not request.dry_run:
             self._assert_lane_actor(request.operation.value)
         return self._get_project_handler(request).handle(request)
+
+    def _read_issue(self, ticket_id: str) -> Any:
+        """One read through a client of its own: a client is closed after each call."""
+        tracker = self._get_tracker()
+
+        async def _get() -> Any:
+            try:
+                return await tracker.get_issue(ticket_id)
+            finally:
+                await tracker.close()
+
+        return _run_coroutine(_get)
+
+    @staticmethod
+    def _assignee_refusal(
+        request: ModelCreateTicketRequest, issue: Any
+    ) -> ModelCreateTicketResult | None:
+        """A typed refusal when the ticket is assigned to anyone but the requester."""
+        assignee = str(getattr(issue, "assignee", "") or "").strip()
+        principal = request.requesting_principal.strip()
+        if not assignee or assignee == principal:
+            return None
+        if assignee.casefold() in admitted_assignees():
+            return None
+        return ModelCreateTicketResult(
+            status="refused",
+            operation=request.operation,
+            ticket_id=str(request.ticket_id),
+            team=request.team,
+            ok=False,
+            refusal="assigned_to_other_principal",
+            finding_codes=["assignee_refusal"],
+            description_sha256_before=_sha256(
+                str(getattr(issue, "description", "") or "")
+            ),
+            description_sha256_after=_sha256(
+                str(getattr(issue, "description", "") or "")
+            ),
+        )
 
     def _transition(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
@@ -889,6 +1052,11 @@ class HandlerCreateTicket:
                 dry_run=True,
             )
         self._assert_lane_actor("transition")
+        before_issue = self._read_issue(ticket_id)
+        refusal = self._assignee_refusal(request, before_issue)
+        if refusal is not None:
+            return refusal
+        digest = _sha256(str(getattr(before_issue, "description", "") or ""))
         state_id = self._get_state_resolver().resolve_state_id(ticket_id, state)
         tracker = self._get_tracker()
 
@@ -913,7 +1081,74 @@ class HandlerCreateTicket:
             team=request.team,
             ticket_status=new_state,
             guard_path=decision.guard_path,
+            description_sha256_before=digest,
+            description_sha256_after=digest,
         )
+
+    def _append_criteria(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Append one labelled criterion line under the criteria section (OMN-26918).
+
+        Idempotent when label and line are present; refuses a label that exists
+        with different text; no existing line is rewritten.
+        """
+        ticket_id = str(request.ticket_id)
+        line = request.criterion_line
+        issue = self._read_issue(ticket_id)
+        current = str(issue.description or "")
+        before = _sha256(current)
+        status, updated = insert_criterion(current, request.criterion_label, line)
+
+        def result(
+            outcome: str,
+            codes: list[str] | None = None,
+            after: str | None = None,
+            added: list[str] | None = None,
+        ) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status=outcome,
+                operation=EnumTicketOperation.APPEND_CRITERIA,
+                ticket_id=ticket_id,
+                team=request.team,
+                finding_codes=codes or [],
+                ok=outcome != "error",
+                description_sha256_before=before,
+                description_sha256_after=before if after is None else _sha256(after),
+                lines_added=added or [],
+                dry_run=request.dry_run,
+            )
+
+        if status == "conflict":
+            return result("error", ["criterion_label_conflict"])
+        refusal = self._assignee_refusal(request, issue)
+        if refusal is not None:
+            return refusal
+        if status == "unchanged":
+            return result("criteria_unchanged")
+        added = _added_lines(current, updated)
+        if request.dry_run:
+            return result("dry_run", after=updated, added=added)
+        self._assert_lane_actor("append_criteria")
+        # The read helper closed its tracker; the write opens its own (OMN-27662).
+        write_tracker = self._get_tracker()
+
+        async def _write() -> Any:
+            try:
+                return await write_tracker.update_issue(
+                    ticket_id, {"description": updated}
+                )
+            finally:
+                await write_tracker.close()
+
+        written_issue = _run_coroutine(_write)
+        written = str(getattr(written_issue, "description", "") or "")
+        if line not in written.split("\n"):
+            raise RuntimeError(
+                f"node_create_ticket: Linear's readback of {ticket_id} lacks the "
+                "appended criterion; refusing to report status='criteria_appended'."
+            )
+        return result("criteria_appended", after=written, added=added)
 
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
@@ -936,6 +1171,49 @@ class HandlerCreateTicket:
             ticket_status=str(issue.state),
             assignee=str(getattr(issue, "assignee", "") or ""),
             description_body=str(issue.description or ""),
+            description_sha256_before=_sha256(str(issue.description or "")),
+            description_sha256_after=_sha256(str(issue.description or "")),
+        )
+
+    def _read_batch(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        """Read every requested ticket through one client; an unreadable one is marked unread."""
+        tracker = self._get_tracker()
+        ids = list(dict.fromkeys(request.ticket_ids))
+
+        async def _one(ticket_id: str) -> ModelTicketBatchEntry:
+            try:
+                issue = await asyncio.wait_for(
+                    tracker.get_issue(ticket_id), timeout=request.read_timeout_s
+                )
+            except TimeoutError:
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason="timeout"
+                )
+            except Exception as exc:
+                # The type name alone: exception text can carry adapter headers.
+                return ModelTicketBatchEntry(
+                    ticket_id=ticket_id, read=False, unread_reason=type(exc).__name__
+                )
+            return ModelTicketBatchEntry(
+                ticket_id=ticket_id,
+                read=True,
+                ticket_status=str(issue.state),
+                assignee=str(getattr(issue, "assignee", "") or ""),
+                title=str(issue.title),
+                ticket_url=str(issue.url or ""),
+            )
+
+        async def _all() -> list[ModelTicketBatchEntry]:
+            try:
+                return list(await asyncio.gather(*(_one(t) for t in ids)))
+            finally:
+                await tracker.close()
+
+        return ModelCreateTicketResult(
+            status="read_batch",
+            operation=EnumTicketOperation.READ_BATCH,
+            team=request.team,
+            batch=_run_coroutine(_all),
         )
 
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
@@ -946,6 +1224,23 @@ class HandlerCreateTicket:
             operation=EnumTicketOperation.LIST_OPEN,
             team=request.team,
             candidate_ids=sorted(ids),
+        )
+
+    def _search(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        """Tickets whose text matches the query, in the request's team, with the filters applied."""
+        matches = self._get_searcher().search_issues(
+            request.query,
+            team=request.team,
+            state=request.state,
+            parent=request.parent or "",
+            assignee=request.assignee,
+            limit=request.limit,
+        )
+        return ModelCreateTicketResult(
+            status="searched",
+            operation=EnumTicketOperation.SEARCH,
+            team=request.team,
+            matches=matches,
         )
 
     def _comment(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
@@ -1145,7 +1440,9 @@ class HandlerCreateTicket:
             is_seam_ticket=is_seam,
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
-            description_body=description,
+            description_sha256_before=_sha256(""),
+            description_sha256_after=_sha256(description),
+            lines_added=description.split("\n") if description else [],
             dry_run=False,
         )
 

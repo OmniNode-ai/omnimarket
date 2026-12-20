@@ -41,6 +41,7 @@ from omnimarket.enums.enum_delegation_acceptance import (
     EnumDelegationAcceptanceReason,
 )
 from omnimarket.events.provider_quota import ModelProviderQuotaObserved
+from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     DelegationWorkflowState,
     HandlerDelegationWorkflow,
@@ -340,6 +341,8 @@ class TestStructuredTerminalQualityEvidence:
             gate_result,
             max_escalation_attempts=0,
         )
+        # OMN-27474 r6 G5: a run's usage calls ride beside its terminal, on their own topic.
+        events = [e for e in events if not isinstance(e, ModelUsageCallEvent)]
 
         assert len(events) == 1
         terminal = events[0]

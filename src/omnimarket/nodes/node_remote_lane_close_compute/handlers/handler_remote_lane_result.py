@@ -38,7 +38,7 @@ from .receipt_usage import receipt_usage
 
 DELEGATION_LINE_RE = re.compile(r"^[^\S\r\n]*`?DELEGATION[^\S\r\n]+(.*)$", re.M)
 DELEGATION_REASON_RE = re.compile(
-    r"no-text-or-code|read-only-lane|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
+    r"no-text-or-code|read-only-lane|not-attempted:[A-Za-z0-9._-]+|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
 )
 DELEGATION_KEYS = frozenset(
     {"delegated", "runs", "codex", "lab", "glm", "jev", "reason", "delegation_reason"}

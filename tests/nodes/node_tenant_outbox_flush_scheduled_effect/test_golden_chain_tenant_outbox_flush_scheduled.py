@@ -200,15 +200,13 @@ async def test_default_runner_uses_flush_overlay_batch_and_closes_every_port(
 ) -> None:
     store, pub = FakeStore([row(1), row(2)]), FakePublisher()
     closed: list[str] = []
-    flush_dir = tmp_path / "node_tenant_outbox_flush_effect"
-    flush_dir.mkdir()
     example = (
         Path(__file__).resolve().parents[3]
         / "src/omnimarket/nodes/node_tenant_outbox_flush_effect/overlay.example.yaml"
     )
     document = yaml.safe_load(example.read_text(encoding="utf-8"))
     document["batch_limit"] = 1
-    (flush_dir / "overlay.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    flush_overlay = ModelTenantOutboxFlushOverlay.model_validate(document)
 
     async def close_store() -> None:
         closed.append("store")
@@ -227,6 +225,7 @@ async def test_default_runner_uses_flush_overlay_batch_and_closes_every_port(
             close_publisher,
         ]
 
+    monkeypatch.setattr(tick_module, "load_overlay", lambda _environ: flush_overlay)
     monkeypatch.setattr(tick_module, "build_flush", build)
     h = HandlerTenantOutboxFlushScheduled(environ=schedule(tmp_path), clock=lambda: T0)
     event = await h.handle(tick(T0))

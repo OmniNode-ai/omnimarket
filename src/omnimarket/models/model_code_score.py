@@ -80,6 +80,9 @@ class ModelCodeScoreTry(BaseModel):
     task_key: str = Field(min_length=1)
     model_arm: str = ""
     context_arm: str = ""
+    replicate: int = Field(default=0, ge=0)
+    #: Infrastructure retry of this ordinal, distinct from independent replicates.
+    attempt: int = Field(default=0, ge=0)
     try_ordinal: int = Field(default=1, ge=1)
     delegation_run_id: UUID | None = None
     timed_out_with_diff: bool = Field(

@@ -97,6 +97,10 @@ _VARIABLE_NAME = r"^[A-Za-z_][A-Za-z0-9_]{0,99}$"
 _RUNNER_NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 
 
+#: The ``github_identity`` key of a pr_edit that toggles draft; not an operation.
+PR_EDIT_DRAFT_CREDENTIAL: Final = "pr_edit_draft"
+
+
 class EnumRepoWriteOperation(StrEnum):
     """The write operations, named for the gh verb each replaces."""
 
@@ -659,6 +663,19 @@ class ModelRepoWriteRequest(BaseModel):
         """The claim registry's canonical key, lowercase org/repo#number."""
         return f"{self.repo.lower()}#{self.pr_number}"
 
+    @property
+    def credential_operation(self) -> str:
+        """The key ``github_identity`` is read with to pick this write's identity.
+
+        The operation's own name, except a ``pr_edit`` that toggles draft: that
+        mutation is GraphQL and needs a permission the writer App lacks, so it
+        carries ``pr_edit_draft`` (OMN-27927) and a title, body or base edit stays
+        on the App.
+        """
+        if self.operation is EnumRepoWriteOperation.PR_EDIT and self.draft is not None:
+            return PR_EDIT_DRAFT_CREDENTIAL
+        return self.operation.value
+
 
 class _ModelRepoWriteResultBase(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -758,6 +775,11 @@ class ModelRepoWriteCompleted(_ModelRepoWriteResultBase):
         "the value was sealed to; GitHub returns no value, so this and the "
         "idempotency key are the replay record.",
     )
+    notes: tuple[str, ...] = Field(
+        default=(),
+        description="pr_create only: what the contract precondition could not judge "
+        "and let pass, for example an unreadable parent ticket list.",
+    )
 
 
 class ModelRepoWriteFailed(_ModelRepoWriteResultBase):
@@ -794,6 +816,7 @@ __all__: list[str] = [
     "MAX_BODY_CHARS",
     "MAX_DISPATCH_INPUTS",
     "MAX_VARIABLE_CHARS",
+    "PR_EDIT_DRAFT_CREDENTIAL",
     "EnumRepoWriteMode",
     "EnumRepoWriteOperation",
     "EnumRepoWriteRefusal",

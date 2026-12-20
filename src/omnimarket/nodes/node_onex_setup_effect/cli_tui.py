@@ -109,6 +109,24 @@ from omnimarket.handlers.routing.provider_feature_flags import provider_turned_o
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    CLOUD_SIGN_IN_FIRST,
+    cloud_blocker,
+    cloud_failure_line,
+    cloud_failure_turns_off,
+    cloud_ready,
+    cloud_reason_turns_off,
+    cloud_refusal_line,
+    cloud_runs_dir,
+    cloud_saved,
+    next_task_type,
+    recent_cloud_runs,
+    run_environment,
+    runs_today,
+    save_cloud,
+    task_types,
+    team_run,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     GivenModel,
     provider_state,
@@ -269,6 +287,12 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
     plain_message,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.cli import (
+    choose_local_only,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    badge_for,
+)
 
 if TYPE_CHECKING:
     from textual.geometry import Size
@@ -294,6 +318,8 @@ _ROWS = "omnimarket.handlers.models_cli_output"
 _SIGN_IN = "omnimarket.nodes.node_onex_sign_in_effect.cli"
 #: How the TUI signs a person in: a link and a code, with the browser opened.
 _LOGIN_ARGV: tuple[str, ...] = ("login", "--code")
+#: OMN-27629 AC15: the long-lived sign-in, made with a link and a code on any device.
+_TOKEN_ARGV: tuple[str, ...] = ("login", "--create-token")
 _LOCAL = "omnimarket.handlers.local_model_details"
 #: The local settings database's adapter: the sentence it says when damaged.
 _BYOK_STORE = "omnimarket.inference.local_byok_credential_adapter"
@@ -579,6 +605,11 @@ def _key_host(provider: str) -> str | None:
     return None
 
 
+def _offered() -> tuple[ModelSetupPickerProvider, ...]:
+    """What /config offers to add: the same list ``onex models add`` takes (OMN-27629 AC16)."""
+    return setup_provider_traits().offered()
+
+
 def _entry(provider: str) -> ModelSetupPickerProvider | None:
     return next((e for e in _picker() if e.provider == provider), None)
 
@@ -700,6 +731,17 @@ def _hint(provider: str) -> str:
 
 def _hosted(provider: str) -> bool:
     return not setup_provider_traits().needs_url(provider)
+
+
+def _address_or_key(value: str) -> str:
+    """What the add window returns: the address of an address-and-key pair."""
+    return value.partition("\n")[0]
+
+
+def _keyed_server(provider: str) -> bool:
+    """An address and a key both asked (OpenAI-compatible, operator 2026-12-17)."""
+    traits = setup_provider_traits()
+    return traits.needs_url(provider) and traits.needs_key(provider)
 
 
 class ModelTuiCommand(BaseModel):
@@ -830,6 +872,8 @@ class ModelTuiSetupChoice(BaseModel):
             return ("models", "add-model", self.provider, *extra)
         wanted = tuple(dict.fromkeys((*stored, *self.models)))
         every = tuple(part for m in wanted for part in ("--model", m))
+        if self.url and traits.needs_url(self.provider):  # OpenAI-compatible
+            return ("models", "add", self.provider, "--url", self.url, *every)
         return ("models", "add", self.provider, *every)
 
 
@@ -1042,6 +1086,24 @@ def signed_in_account() -> str | None:
     except Exception:  # the status bar never crashes on a sign-in read
         _LOG.warning("the sign-in could not be read", exc_info=True)
         return None
+
+
+def stay_signed_in_offered() -> bool:
+    """Whether to offer the long-lived sign-in: a short one is stored and the contract offers it (AC15)."""
+    try:
+        return bool(_lazy(_SIGN_IN).stay_signed_in_offered())
+    except Exception:  # an unreadable sign-in gets no offer, never a crash
+        _LOG.warning("the sign-in could not be read", exc_info=True)
+        return False
+
+
+def sign_in_ended() -> bool:
+    """Whether a short sign-in ended after a break and nobody signed in since (OMN-27629 AC15)."""
+    try:
+        return bool(_lazy(_SIGN_IN).sign_in_ended())
+    except Exception:  # unreadable: say the usual line
+        _LOG.warning("the sign-in could not be read", exc_info=True)
+        return False
 
 
 def sign_in_required() -> bool:
@@ -1389,7 +1451,13 @@ type TestedCatalog = ModelByokModelListing | tuple[str, ...]
 
 
 def _step_rail(provider: str, passed: bool = False) -> str:
-    rail = "add_rail" if _hosted(provider) else "add_address_rail"
+    rail = (
+        "add_rail"
+        if _hosted(provider)
+        else "add_address_key_rail"
+        if _keyed_server(provider)
+        else "add_address_rail"
+    )
     return _say(rail + "_done" if passed else rail)
 
 
@@ -1503,13 +1571,18 @@ def _slow_job(
     spot: Callable[[], Static | None],
     *,
     chip: bool = True,
+    stoppable: bool = False,
 ) -> SlowJob:
     """The spinner and job chip of what runs on ``screen`` from now (AC27).
-    ``chip=False`` when the spot's own words already say what it waits on."""
+    ``chip=False`` when the spot's own words already say what it waits on;
+    ``stoppable`` when Esc stops it, which its chip then says (OMN-26611 AC2)."""
     design = tui_design()
+    words = _say(label)
+    if stoppable:
+        words = _say("job_stoppable", job=words)
     return SlowJob(
         screen,
-        _say(label),
+        words,
         spot=spot,
         frames=_spinner_frames(),
         frame_seconds=design.activity.frame_seconds,
@@ -1907,6 +1980,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     #: The id of the line this tab shows its notes and outcomes in.
     NOTE: ClassVar[str] = ""
     _busy: bool = False
+    #: Whether Esc may stop the running action (a read or a test, never a save).
+    _stoppable: bool = False
+    #: The running action's worker, for Esc to stop.
+    _action: Worker[None] | None = None
 
     def on_resize(self) -> None:
         if self.query("#too-small"):
@@ -2030,8 +2107,16 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self._close()
 
     def _close(self) -> None:
-        """Esc or Cancel closes the tab, except while its action is running."""
+        """Esc or Cancel closes the tab. While a read or a test runs, Esc stops
+        it and the tab stays open; while a save runs, it keeps running."""
         if self._busy:
+            action = self._action
+            if self._stoppable and action is not None:
+                # Once stopped, a second Esc waits for it to unwind.
+                self._stoppable = False
+                action.cancel()
+                self._note(_say("action_stopped"), "warning")
+                return
             self._note(_say("still_working"), "warning")
             return
         self.dismiss(cast(_ResultT, None))
@@ -2096,21 +2181,34 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         *,
         job: str = "job_working",
         spot: Callable[[], Static | None] | None = None,
+        stoppable: bool = False,
     ) -> None:
         """Run an action while the tab stays open, then show how it went and
         what is set up now (OMN-23413: only Esc closes a tab). With ``spot``,
         words that already say what runs, the spinner sits there alone: no
-        "working" note and no chip (operator 2026-12-05: one busy sign)."""
+        "working" note and no chip (operator 2026-12-05: one busy sign).
+        ``stoppable`` is for a read or a test: Esc stops it and the tab stays
+        open. A save is never stoppable: stopped part-way it could leave the
+        setup half written (OMN-26611 amendment 4)."""
         app = self.app
         if self._busy or not isinstance(app, OnexTui):
             return
         self._busy = True
+        self._stoppable = stoppable
         self._note("" if spot else _say("working_note"))
 
         async def go() -> None:
-            slow = _slow_job(self, job, spot or self._note_widget, chip=spot is None)
+            slow = _slow_job(
+                self,
+                job,
+                spot or self._note_widget,
+                chip=spot is None,
+                stoppable=stoppable,
+            )
             try:
                 outcome = await action(app)
+                # The action has ended; Esc must not stop the read that shows it.
+                self._stoppable = False
                 try:
                     self._selection = await app.load_selection()
                     self._show_selection()
@@ -2135,8 +2233,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             finally:
                 slow.stop()
                 self._busy = False
+                self._stoppable = False
+                self._action = None
 
-        self.run_worker(go(), exclusive=True, group="tab-action")
+        self._action = self.run_worker(go(), exclusive=True, group="tab-action")
 
     _selection: ModelTuiSelection
 
@@ -2184,6 +2284,12 @@ _SIGN_IN_CODE_LINE = re.compile(
     r" and enter code .+ to complete sign-in\."
 )
 _SIGN_IN_WAIT_LINE = "Waiting for sign-in to complete..."
+#: `onex login --create-token` (sign-in node cli.py): its link and code, and its wait (AC15).
+_TOKEN_CODE_LINE = re.compile(
+    r"To create a long-lived sign-in for .+, open https?://\S+ on any device"
+    r" and enter the code \S+|Or open https?://\S+"
+)
+_TOKEN_WAIT_LINE = "Waiting for you to approve the sign-in..."
 # What `settings_view` says during a switch: the first is shown as written, the
 # second ends in the server's raw reason and gets plain words instead.
 _SIGNED_OUT_LINE = re.compile(
@@ -2238,12 +2344,18 @@ class SignInScreen(Screen[None]):
         Binding("backspace", "erase", show=False, priority=True),
     ]
 
-    def __init__(self, *, again: bool = False) -> None:
+    def __init__(
+        self, *, again: bool = False, replaces: bool | None = None, token: bool = False
+    ) -> None:
         super().__init__()
+        #: OMN-27629 AC15: this sign-in makes the long-lived token.
+        self._token = token
         #: What was typed here: only /update and quit run behind this screen.
         self._typed = ""
-        #: Opened from /login by a signed-in person: closing it keeps the sign-in.
+        #: Opened from /login or Settings: it starts at once, and Close keeps onex.
         self.again = again
+        #: Whether it replaces a sign-in that exists (`onex login --again`).
+        self._replaces = again if replaces is None else replaces
         self._heard: list[str] = []
         self._raw: deque[str] = deque(maxlen=_LOGGED_LINES)
         self._signing = False
@@ -2255,13 +2367,11 @@ class SignInScreen(Screen[None]):
             yield Static(_say("gate_about"), id="gate-about")
         yield Static(id="gate-said")
         yield Static(id="gate-typed")
-        yield _Choices(
-            {
-                "sign-in": "gate_sign_in",
-                "exit": "gate_close" if self.again else "gate_exit",
-            },
-            id="gate-choices",
-        )
+        choices = {"sign-in": "gate_sign_in"}
+        if not self.again:  # OMN-27629: sign-in is optional for local work
+            choices["local"] = "gate_local"
+        choices["exit"] = "gate_close" if self.again else "gate_exit"
+        yield _Choices(choices, id="gate-choices")
         yield Static(_say("gate_keys"), id="gate-keys")
 
     def on_mount(self) -> None:
@@ -2307,8 +2417,8 @@ class SignInScreen(Screen[None]):
     def _begin(self) -> None:
         app = cast(OnexTui, self.app)
         if self.is_attached and not app.busy():
-            argv = (*_LOGIN_ARGV, "--again") if self.again else _LOGIN_ARGV
-            app.run_sign_in(self, argv)
+            argv = (*_LOGIN_ARGV, "--again") if self._replaces else _LOGIN_ARGV
+            app.run_sign_in(self, _TOKEN_ARGV if self._token else argv)
         elif self.is_attached and not self._signing:
             # Another task is running: the choices stay, Esc leaves that task alone.
             self.say(_say("task_running"))
@@ -2359,13 +2469,18 @@ class SignInScreen(Screen[None]):
         elif event.option_id == "exit":
             app.cancel_task()
             app.exit(0)
+        elif event.option_id == "local":
+            choose_local_only()
+            app.toast(_say("gate_local_toast"), "success")
+            self.dismiss()
         else:
             self._begin()
 
     def _hear(self, line: str) -> None:
         self._raw.append(line)
-        if line == _SIGN_IN_WAIT_LINE or (
-            line.isprintable() and _SIGN_IN_CODE_LINE.fullmatch(line)
+        if line in (_SIGN_IN_WAIT_LINE, _TOKEN_WAIT_LINE) or (
+            line.isprintable()
+            and (_SIGN_IN_CODE_LINE.fullmatch(line) or _TOKEN_CODE_LINE.fullmatch(line))
         ):
             self._heard.append(line)
             self.say("\n".join([*self._heard[-6:], *_sign_in_wait_hints()]))
@@ -2404,11 +2519,16 @@ class SignInScreen(Screen[None]):
             return
         app = cast(OnexTui, self.app)
         app.sign_command_worked("login")
-        app.toast(_say("signed_in_toast"), "success")
+        app.toast(
+            _say("stay_done_toast" if self._token else "signed_in_toast"), "success"
+        )
         app.show_account(signed_in_account())
         app.refresh_status_soon()
         self.again = False
         app.sync_gate()
+        if not self._token:
+            # OMN-27629 AC15: then the long-lived sign-in, as onex setup offers it.
+            app.call_later(app.offer_stay_signed_in)
 
 
 #: Why `onex login` failed, read from its own words (sign-in node cli.py and
@@ -2452,8 +2572,9 @@ def _sign_in_wait_hints() -> list[str]:
     return hints
 
 
-class SignedInScreen(ModalScreen[bool]):
-    """/login while signed in: who it is, and the choice to sign in again."""
+class SignedInScreen(ModalScreen[str | None]):
+    """/login while signed in: who it is, the choice to sign in again, and for a
+    short sign-in, to stay signed in (OMN-27629 AC15). Dismissed with the choice."""
 
     CSS = """
     SignedInScreen { align: center bottom; background: $background 60%; }
@@ -2483,20 +2604,70 @@ class SignedInScreen(ModalScreen[bool]):
             yield Static(
                 Text(_say("signed_in_as", account=self._account)), id="si-account"
             )
-            yield _Choices(
-                {"again": "signed_in_again", "close": "gate_close"}, id="si-choices"
-            )
+            choices = {"again": "signed_in_again"}
+            if stay_signed_in_offered():
+                choices["stay"] = "signed_in_stay"
+            choices["close"] = "gate_close"
+            yield _Choices(choices, id="si-choices")
             yield Static(_say("signed_in_keys"), id="si-keys")
 
     def on_mount(self) -> None:
         self.query_one("#si-choices", OptionList).focus()
 
     def action_close(self) -> None:
+        self.dismiss(None)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(event.option_id)
+
+
+class StaySignedInScreen(ModalScreen[bool]):
+    """After a sign-in that is the short kind: the long-lived token, as onex setup
+    offers it, Not now by default (OMN-27629 AC15, screen 1)."""
+
+    CSS = """
+    StaySignedInScreen { align: center bottom; background: $background 60%; }
+    #stay-box { width: 100%; height: auto; border: round $border; padding: 0 2; margin: 0 1 1 1; background: $background; }
+    #stay-keys { color: $text-muted; }
+    #stay-said, #stay-choices, #stay-keys { margin-top: 1; }
+    #stay-choices { height: auto; max-height: 4; border: none; background: $background; padding: 0; }
+    #stay-choices > .option-list--option { padding: 0; }
+    """
+    BINDINGS = [
+        Binding("escape", "not_now", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="main"))
+
+    def __init__(self, account: str) -> None:
+        super().__init__()
+        self._account = account
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="stay-box"):
+            yield Static(
+                Text(
+                    _say("signed_in_as", account=self._account)
+                    + "\n\n"
+                    + _say("stay_question")
+                ),
+                id="stay-said",
+            )
+            yield _Choices({"no": "stay_not_now", "yes": "stay_yes"}, id="stay-choices")
+            yield Static(_say("signed_in_keys"), id="stay-keys")
+
+    def on_mount(self) -> None:
+        self.query_one("#stay-choices", OptionList).focus()
+
+    def action_not_now(self) -> None:
         self.dismiss(False)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()
-        self.dismiss(event.option_id == "again")
+        self.dismiss(event.option_id == "yes")
 
 
 class RemoveProviderScreen(ModalScreen[bool]):
@@ -2571,10 +2742,12 @@ class KeyScreen(ModalScreen[str | None]):
        columns (screen review R1-09). */
     #ks-box { width: 78; max-width: 90%; height: auto; border: round $primary; border-title-color: $primary; border-title-style: bold; padding: 1 2; background: $background; }
     #ks-rail { height: 1; margin-bottom: 1; }
-    #ks-host, #ks-hint { height: auto; color: $text-muted; }
+    #ks-host, #ks-hint, #ks-examples { height: auto; color: $text-muted; }
+    #ks-examples { margin-top: 1; }
     #ks-box .-empty { display: none; }
-    #ks-row { height: 3; margin-top: 1; border: round $border; border-title-color: $text-muted; }
-    #ks-row:focus-within { border: round $primary; }
+    #ks-row, #ks-key-row { height: 3; margin-top: 1; border: round $border; border-title-color: $text-muted; }
+    #ks-row:focus-within, #ks-key-row:focus-within { border: round $primary; }
+    #ks-key { width: 1fr; height: 1; border: none; padding: 0 1; background: transparent; }
     #ks-field { width: 1fr; height: 1; border: none; padding: 0 1; background: transparent; }
     #ks-mark { width: auto; padding: 0 1; }
     #ks-check { height: auto; color: $text-muted; }
@@ -2623,7 +2796,7 @@ class KeyScreen(ModalScreen[str | None]):
     def on_screen_resume(self) -> None:
         kept, self._passed_under = self._passed_under, None
         if kept is not None and kept == self._passed:
-            self.dismiss(kept)
+            self.dismiss(_address_or_key(kept))
 
     def forget_save(self) -> None:
         """Stop it and quit: a Save still checked, or passed under the
@@ -2648,12 +2821,23 @@ class KeyScreen(ModalScreen[str | None]):
                 yield Input(
                     value="" if hosted else (self._url or ""),
                     placeholder=_say(
-                        "key_placeholder" if hosted else "url_placeholder"
+                        "key_placeholder"
+                        if hosted
+                        else "url_placeholder_hosted"
+                        if _keyed_server(self._provider)
+                        else "url_placeholder"
                     ),
                     password=hosted,
                     id="ks-field",
                 )
                 yield Static("", id="ks-mark")
+            if _keyed_server(self._provider):  # its key, under its address
+                with Horizontal(id="ks-key-row"):
+                    yield Input(
+                        placeholder=_say("key_placeholder"), password=True, id="ks-key"
+                    )
+            elif not hosted:  # OMN-27629 AC16: what an address looks like
+                yield Static(Text(_say("local_examples")), id="ks-examples")
             yield Static("", id="ks-check", classes="-empty")
             with Horizontal(id="ks-buttons"):
                 yield Button(_say("button_cancel"), id="ks-cancel")
@@ -2675,12 +2859,36 @@ class KeyScreen(ModalScreen[str | None]):
         self.query_one("#ks-row").border_title = _say(
             "key_box" if hosted else "add_address"
         )
+        for row in self.query("#ks-key-row"):
+            row.border_title = _say("key_box")
         self.query_one("#ks-field", Input).focus()
         if not hosted and self._url:
             self._schedule()
 
     def _value(self) -> str:
-        return self.query_one("#ks-field", Input).value.strip()
+        """What was typed: the key, or the address; for OpenAI-compatible the
+        address and the key together, so a change to either is a new check."""
+        typed = self.query_one("#ks-field", Input).value.strip()
+        if _keyed_server(self._provider):
+            return typed + "\n" + self._typed_key()
+        return typed
+
+    def _typed_key(self) -> str:
+        boxes = self.query("#ks-key").results(Input)
+        return next((box.value.strip() for box in boxes), "")
+
+    @property
+    def entered_key(self) -> SecretStr | None:
+        """OpenAI-compatible's key, kept in memory for the models step only."""
+        key = self._typed_key()
+        return SecretStr(key) if key else None
+
+    def _incomplete(self, value: str) -> bool:
+        """An address with no key (or a key with no address) is not checked."""
+        if not _keyed_server(self._provider):
+            return not value
+        address, _, key = value.partition("\n")
+        return not address or not key
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
@@ -2698,7 +2906,7 @@ class KeyScreen(ModalScreen[str | None]):
         value = self._value()
         if self._testing == value or self._passed == value:
             return
-        if not value or (
+        if self._incomplete(value) or (
             _hosted(self._provider) and len(value) < tui_design().min_key_length
         ):
             return
@@ -2722,8 +2930,12 @@ class KeyScreen(ModalScreen[str | None]):
                 rejected = listing.outcome == "rejected"
                 failure = _listing_problem(listing, self._provider)
             else:
+                address, _, key = value.partition("\n")
                 code, out, _ = await self._runner.capture(
-                    ("models", "discover", "--url", value, "--json")
+                    ("models", "discover", "--url", address)
+                    + (("--api-key",) if key else ())
+                    + ("--json",),
+                    stdin=key or None,  # the key goes on stdin, never into argv
                 )
                 _, found = _discovered_models(out)
                 tested = tuple(found)
@@ -2756,7 +2968,7 @@ class KeyScreen(ModalScreen[str | None]):
         if ok and self._save_when_passed:
             self._save_when_passed = False  # one close, however many checks end
             if self.app.screen is self:
-                self.dismiss(value)
+                self.dismiss(_address_or_key(value))
             else:  # closing now would close the window over this one
                 self._passed_under = value
             return
@@ -2804,11 +3016,11 @@ class KeyScreen(ModalScreen[str | None]):
         checked now and kept when it passes; one that failed stays here with
         its reason, and nothing is saved (AC61, AC52)."""
         value = self._value()
-        if not value:
+        if self._incomplete(value):
             self._mark(None, _say("key_first", provider=_label(self._provider)))
             return
         if value == self._passed:
-            self.dismiss(value)
+            self.dismiss(_address_or_key(value))
             return
         self._save_when_passed = True
         if self._timer:
@@ -3118,7 +3330,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         """Yours first; then the ones written for /config, A-Z. The rest of the
         shipped list is added with onex models add, and shows here once it is."""
         mine = self._set_up()
-        written = {e.provider for e in setup_provider_traits().picker}
+        written = {e.provider for e in _offered()}
         known = {e.provider: e for e in _picker()}
         yours = [
             known.get(p) or ModelSetupPickerProvider(provider=p, label=_label(p))
@@ -3459,7 +3671,12 @@ class ProvidersScreen(_TabbedScreen[None]):
                     provider, key=SecretStr(value), tested=window.tested_catalog
                 )
             else:
-                self._open_models(provider, url=value, tested=window.tested_catalog)
+                self._open_models(
+                    provider,
+                    url=value,
+                    key=window.entered_key,
+                    tested=window.tested_catalog,
+                )
 
         self.app.push_screen(window, answered)
 
@@ -3516,7 +3733,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(
-            lambda app: app.test_provider(provider, every=True), job="job_testing"
+            lambda app: app.test_provider(provider, every=True),
+            job="job_testing",
+            stoppable=True,
         )
 
     def action_remove(self) -> None:
@@ -3852,7 +4071,7 @@ class SetupScreen(_TabbedScreen[None]):
     def _show_fields(self) -> None:
         provider = self._provider()
         # Held out of sight (#state); each still says which one is in use.
-        self.query_one("#key").display = _hosted(provider)
+        self.query_one("#key").display = setup_provider_traits().needs_key(provider)
         self.query_one("#url").display = not _hosted(provider)
         self._mark_key(None)
 
@@ -3879,6 +4098,8 @@ class SetupScreen(_TabbedScreen[None]):
         """What a model list depends on: the provider and its key or URL; the
         saved key stands in while none is typed (T6)."""
         provider = self._provider()
+        if _keyed_server(provider):
+            return provider, self._value("url") + "\n" + self._value("key")
         if not _hosted(provider):
             return provider, self._value("url")
         typed = self._value("key")
@@ -3968,9 +4189,13 @@ class SetupScreen(_TabbedScreen[None]):
                 code, message, found = 0, None, list(tested)
                 index = await asyncio.to_thread(self._load_index)
             else:
+                key = self._value("key") if _keyed_server(provider) else ""
                 (code, out, err), index = await asyncio.gather(
                     self._runner.capture(
-                        ("models", "discover", "--url", self._value("url"), "--json")
+                        ("models", "discover", "--url", self._value("url"))
+                        + (("--api-key",) if key else ())
+                        + ("--json",),
+                        stdin=key or None,
                     ),
                     asyncio.to_thread(self._load_index),
                 )
@@ -4059,7 +4284,11 @@ class SetupScreen(_TabbedScreen[None]):
         if not chosen:
             return False
         key = self._value("key")
-        if _hosted(provider) and not key and not self._has_saved_key(provider):
+        if (
+            setup_provider_traits().needs_key(provider)
+            and not key
+            and not self._has_saved_key(provider)
+        ):
             self.query_one("#note", Static).update(
                 _say("needs_key", provider=_label(provider))
             )
@@ -4392,6 +4621,10 @@ class ProviderModelsScreen(SetupScreen):
                 self._accepted = False
                 self._listed = None
                 self.query_one("#key" if hosted else "#url", Input).value = value
+                if not hosted and window.entered_key is not None:
+                    self.query_one(
+                        "#key", Input
+                    ).value = window.entered_key.get_secret_value()
                 self._show_rows([])
                 self._schedule_find()
 
@@ -6924,7 +7157,9 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         provider, label = entry.provider, _label(entry.provider)
 
-        self._run(lambda app: app.test_models_of(provider), job="job_testing")
+        self._run(
+            lambda app: app.test_models_of(provider), job="job_testing", stoppable=True
+        )
         self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
@@ -7165,6 +7400,11 @@ class StopStackScreen(ModalScreen[str]):
         # ? works in every window, dialogs too (A23 f4, item 1).
         self.app.push_screen(KeysScreen(page="docker"))
 
+    def __init__(self, others: list[str] | None = None) -> None:
+        super().__init__()
+        #: The running containers that are not the stack's own (AC160).
+        self._others = others
+
     def compose(self) -> ComposeResult:
         with Vertical(id="stop-box"):
             from omnimarket.nodes.node_onex_setup_effect import cli_stack
@@ -7173,8 +7413,12 @@ class StopStackScreen(ModalScreen[str]):
             yield Static(_say("docker_stop_question"), id="stop-question")
             # Amendment 24 (AC160): quitting Docker is a choice that says what it stops;
             # on Linux onex runs nothing and names the command.
-            note = "docker_quit_note" if quits else "stack_docker_quit_linux"
-            yield Static(Text(_say(note), style=_style("muted")), id="stop-docker-note")
+            note = (
+                cli_stack.quit_warning(self._others, question=False)
+                if quits
+                else _say("stack_docker_quit_linux")
+            )
+            yield Static(Text(note, style=_style("muted")), id="stop-docker-note")
             with Horizontal(id="stop-buttons"):
                 yield Button(_say("button_cancel"), id="stop-cancel")
                 yield Button(_say("button_stop"), id="stop-yes")
@@ -7625,6 +7869,29 @@ class DockerScreen(_TabbedScreen[None]):
         self.query_one("#docker-action", Static).display = False
         self._show_engine(problem)
         self._show_last(app.docker_log, app.docker_note)
+        self._drop_settled_start_note()
+
+    def _drop_settled_start_note(self) -> None:
+        """Start's note says the stack is starting; once a read shows every
+        service ready it is no longer true, so it goes (OMN-26689, the AC6 live
+        run of 2026-12-15 showed it under two Ready rows)."""
+        app = cast(OnexTui, self.app)
+        started = " ".join(tui_design().docker.started.split())
+        # The app's start note, not this page's: a page opened again during
+        # startup never showed it, but its Last start panel says it.
+        if not self._services or " ".join(app.docker_note.split()) != started:
+            return
+        # Every row the page draws: the design's services, one missing from the
+        # read as Stopped, and any other service read (review 2026-12-15).
+        states = dict.fromkeys(tui_design().docker.names, "exited")
+        states.update(self._services)
+        if not all(state == STATE_RUNNING for state in states.values()):
+            return
+        app.docker_start_settled = True
+        if " ".join(self._noted.split()) == started:
+            self._note("")
+        else:
+            self._fold_last()
 
     #: Lines of the last start shown under the services; enter shows them all.
     _LAST_LINES = 8
@@ -7635,6 +7902,7 @@ class DockerScreen(_TabbedScreen[None]):
             None: ("docker_engine_ok", "success"),
             "docker_unavailable": ("docker_engine_off", "warning"),
             "docker_permission": ("docker_engine_denied", "warning"),
+            "docker_missing": ("docker_engine_missing", "warning"),
         }.get(problem, ("", ""))
         engine = self.query_one("#docker-engine", Static)
         engine.display = bool(key)
@@ -7682,8 +7950,16 @@ class DockerScreen(_TabbedScreen[None]):
                 and reason
                 and (self._noted == reason or reason in self._last_shown)
             )
+            started = " ".join(tui_design().docker.started.split())
             self.query_one("#docker-last", Static).display = not (
-                self._noted and self._last_shown == (self._noted,)
+                (self._noted and self._last_shown == (self._noted,))
+                # A start whose only line was its note, since seen ready: the
+                # panel would say the stack is starting under Ready rows.
+                or (
+                    app.docker_start_settled
+                    and tuple(" ".join(line.split()) for line in self._last_shown)
+                    == (started,)
+                )
             )
 
     def on_resize(self) -> None:
@@ -7754,7 +8030,14 @@ class DockerScreen(_TabbedScreen[None]):
                 choice = ""
                 if self._up:
                     # Stopping asks first (AC40); Cancel holds the keyboard.
-                    choice = await app.push_screen_wait(StopStackScreen())
+                    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+                    others = (
+                        await asyncio.to_thread(cli_stack.other_containers)
+                        if cli_stack.docker_can_quit()
+                        else None
+                    )
+                    choice = await app.push_screen_wait(StopStackScreen(others))
                     if not choice:
                         return
                 stopping = self._up
@@ -7774,6 +8057,7 @@ class DockerScreen(_TabbedScreen[None]):
                     with contextlib.suppress(NoMatches):
                         self.query_one("#docker-steps").display = False
                 self._note(result)
+                self._drop_settled_start_note()
             except Exception as error:
                 self._problem(error)
             finally:
@@ -7982,7 +8266,6 @@ class DashboardScreen(_TabbedScreen[None]):
         self._metering: Any = "reading"
 
     def compose(self) -> ComposeResult:
-        words = tui_design().dashboard
         # Keep focus on the screen so an Esc followed immediately by a command
         # reaches the prompt. The screen forwards scrolling keys to the body.
         board = VerticalScroll(id="board")
@@ -7994,7 +8277,8 @@ class DashboardScreen(_TabbedScreen[None]):
                     yield Static("", id="bkeys")
                     yield Static("", id="bnote")
                 with Panel(_say("dash_cloud"), id="cloud-panel"):
-                    yield Static(Text(words.cloud_soon), id="csoon")
+                    # OMN-27629 C4: the cloud runs saved here, and the dashboard.
+                    yield Static(_cloud_panel(), id="csoon")
             with Panel(_say("dash_week"), id="week-panel"):
                 # Tiles above a chart as wide as the panel, when the window is
                 # tall enough; else the figures as words beside it (2026-12-05).
@@ -8092,7 +8376,13 @@ class DashboardScreen(_TabbedScreen[None]):
             return line
         left = Text(_say("dash_local") + "  ", _style("foreground", "bold"))
         left.append_text(line)
-        cloud = Text(_say("dash_cloud_line"), _style("muted"))
+        count = runs_today()
+        cloud = Text(
+            _say("dash_cloud_line_runs", count=count)
+            if count
+            else _say("dash_cloud_line"),
+            _style("muted"),
+        )
         bstate = self.query("#bstate")
         width = (
             bstate.first().content_region.width if bstate else 0
@@ -8727,6 +9017,32 @@ def header_renderable(model: str | None, width: int) -> Text:
     return text
 
 
+def _cloud_panel() -> Text:
+    """OMN-27629 C4: the newest cloud runs saved here, then the dashboard link.
+    The panel is narrow: a long line is cut with an ellipsis, never wrapped."""
+    text = Text(no_wrap=True, overflow="ellipsis")
+    runs = recent_cloud_runs(limit=3)
+    if not runs:
+        text.append(_say("dash_cloud_none"), style=_style("muted"))
+    for index, run in enumerate(runs):
+        if index:
+            text.append("\n")
+        style = (
+            _style("error")
+            if run["status"] != _say("resume_ok")
+            else _style("foreground")
+        )
+        text.append(_say("dash_cloud_row", **run), style=style)
+    dashboard = run_environment()[1]
+    if dashboard:
+        text.append("\n")
+        text.append(
+            _say("dash_cloud_open", host=urlparse(dashboard).netloc or dashboard),
+            style=f"{_style('accent')} link {dashboard}",
+        )
+    return text
+
+
 def _claude_missing(status: ModelTuiStatus) -> bool:
     return status.hooks.get("claude_code") == "not_installed"
 
@@ -9204,6 +9520,9 @@ class TaskCard:
         card = tui_design().task_card
         bar = tui_design().drawing.card_bar
         head = f"{bar} {self.mark()} {card.labels.get(self.state, self.state)}"
+        where = self._recorded.get("where")
+        if isinstance(where, str) and where:  # OMN-27629: Local or Cloud
+            head += _say("card_where", where=where)
         return [
             Text(
                 f"{head}   {self.task}",
@@ -9707,6 +10026,9 @@ class RunCard:
             f"{tui_design().glyphs.done} {_say('card_done')}",
             style=_style("success", "bold"),
         )
+        where = self._record.get("where")
+        if isinstance(where, str) and where:  # OMN-27629: Local or Cloud
+            title.append(_say("card_where", where=where), _style("accent", "bold"))
         if self._run:
             branch = tui_design().drawing.branch
             run = _say("card_run", run=self._run.removeprefix("run-"))
@@ -9812,6 +10134,100 @@ def _bar(fraction: float, width: int) -> str:
     return (draw.bar_full * whole + part).ljust(width)
 
 
+class CloudSetupScreen(ModalScreen[bool]):
+    """Set up cloud work with one API key (OMN-27629, operator 2026-12-15: the onex
+    TUI never sends anyone to a terminal command). The key goes to
+    ``onex cloud login --api-key-stdin`` on stdin, never on a command line; the
+    gateway says whose key it is. Esc or Cancel saves nothing."""
+
+    CSS = """
+    CloudSetupScreen { align: center middle; background: $background 60%; }
+    #cs-box { width: 72; max-width: 90%; height: auto; border: round $primary; border-title-color: $primary; border-title-style: bold; padding: 1 2; background: $background; }
+    #cs-about { height: auto; color: $text-muted; }
+    #cs-field { margin-top: 1; border: round $border; background: transparent; }
+    #cs-field:focus { border: round $primary; }
+    #cs-said { height: auto; margin-top: 1; }
+    #cs-buttons { height: 1; margin-top: 1; align-horizontal: right; }
+    #cs-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
+    """
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="config"))
+
+    def __init__(self, runner: ProtocolTuiRunner) -> None:
+        super().__init__()
+        self._runner = runner
+        self._busy = False
+
+    def compose(self) -> ComposeResult:
+        name = _environment_badge() or "OmniNode"
+        with Vertical(id="cs-box") as box:
+            box.border_title = _say("cloud_setup_title")
+            yield Static(_say("cloud_setup_about", where=name), id="cs-about")
+            yield Input(
+                placeholder=_say("cloud_setup_placeholder"),
+                password=True,
+                id="cs-field",
+            )
+            yield Static("", id="cs-said")
+            with Horizontal(id="cs-buttons"):
+                yield Button(_say("cloud_setup_cancel"), id="cs-cancel")
+                yield Button(_say("cloud_setup_save"), id="cs-save", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one("#cs-field", Input).focus()
+
+    def _say_here(self, words: str, role: str) -> None:
+        self.query_one("#cs-said", Static).update(Text(_say(words), style=_style(role)))
+
+    def action_close(self) -> None:
+        if not self._busy:
+            self.dismiss(False)
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        await self._save()
+
+    async def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "cs-cancel":
+            self.action_close()
+        elif event.button.id == "cs-save":
+            await self._save()
+
+    async def _save(self) -> None:
+        if self._busy:
+            return
+        key = self.query_one("#cs-field", Input).value.strip()
+        if not key:
+            self._say_here("cloud_setup_empty", "warning")
+            return
+        self._busy = True
+        self._say_here("cloud_setup_checking", "muted")
+        try:
+            code, _out, err = await self._runner.capture(
+                ("cloud", "login", "--api-key-stdin"), stdin=key
+            )
+        except Exception:  # anything uncaught here closes the app with a traceback
+            _LOG.debug("cloud setup failed to run", exc_info=True)
+            code, err = 1, ""
+        self._busy = False
+        if code == 0:
+            self.dismiss(True)
+            return
+        _LOG.debug("cloud setup refused (exit %s): %r", code, err.strip())
+        self._say_here("cloud_setup_failed", "error")
+
+
+def _environment_badge() -> str:
+    """DEV or STAGING for this run, "" on prod."""
+    return badge_for(run_environment()[0])
+
+
 class SettingsScreen(ModalScreen[None]):
     """/settings: the account, the environment with a switch, the dashboard and the
     theme (OMN-25070 AC12). Every value is read by the sign-in node's own
@@ -9831,6 +10247,11 @@ class SettingsScreen(ModalScreen[None]):
     #spanels { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; grid-gutter: 0 1; height: auto; }
     #spanels Panel { width: 100%; height: 100%; padding: 1 1; }
     #senvs { height: auto; margin-top: 1; }
+    #saccount-buttons { height: auto; }
+    #saccount-buttons Button { margin-right: 1; }
+    #settings-cloud { width: auto; min-width: 12; height: 3; border: round $border; padding: 0 1; background: transparent; color: $foreground; text-style: none; }
+    #settings-cloud:focus { border: round $primary; color: $primary; text-style: bold; background: transparent; }
+    #settings-cloud:hover { border: round $accent; background: transparent; }
     #senvs Static { margin: 1 0 0 0; }
     #saccount { text-style: bold; }
     #sdashboard, #senvironment { margin-top: 1; }
@@ -9857,12 +10278,21 @@ class SettingsScreen(ModalScreen[None]):
                     yield Static(
                         _say("settings_reading"), id="saccount", classes="srow"
                     )
-                    yield SettingRow(id="sdashboard", classes="srow")
                     environment = SettingRow(id="senvironment", classes="srow")
                     environment.display = False  # only with a choice (item 38)
                     yield environment
+                    yield SettingRow(id="sdashboard", classes="srow")
+                    # OMN-27629: what needs a sign-in, said plainly.
+                    yield SettingRow(id="slocal", classes="srow")
+                    yield SettingRow(id="scloud", classes="srow")
                     yield Horizontal(id="senvs")
-                    yield Button(_say("settings_sign_out"), id="settings-signout")
+                    with Horizontal(id="saccount-buttons"):
+                        yield Button(_say("settings_sign_out"), id="settings-signout")
+                        cloud = Button(
+                            _say("settings_cloud_button"), id="settings-cloud"
+                        )
+                        cloud.display = False  # only while cloud is not ready
+                        yield cloud
                 with Panel(_say("settings_look_title"), id="slook"):
                     yield SettingRow(id="stheme", classes="srow")
                     yield Button(_say("settings_theme_button"), id="settings-theme")
@@ -9877,8 +10307,11 @@ class SettingsScreen(ModalScreen[None]):
         self.run_worker(self._read(None), exclusive=True, group="settings")
 
     def on_resize(self) -> None:
-        """Below 30 rows no blank row around the title (item 40)."""
-        self.set_class(self.app.size.height < _TabbedScreen.SHORT_HEIGHT, "-short")
+        """Below 30 rows no blank row around the title (item 40), and the
+        Local work line gives way to the Cloud work line (OMN-27629)."""
+        short = self.app.size.height < _TabbedScreen.SHORT_HEIGHT
+        self.set_class(short, "-short")
+        self.query_one("#slocal", SettingRow).display = not short
 
     def _show_notifications(self) -> None:
         """The desktop notification switch (AC28): this machine's own, so it
@@ -9939,6 +10372,17 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#sdashboard", SettingRow).update(
             _say("settings_dashboard", dashboard=view.get("dashboard") or "")
         )
+        self.query_one("#slocal", SettingRow).update(_say("settings_local"))
+        ready = cloud_ready()
+        self.query_one("#scloud", SettingRow).update(
+            _say("settings_cloud_ready" if ready else "settings_cloud_setup")
+        )
+        self.query_one("#settings-cloud", Button).display = not ready
+        # Signed out, the button signs in; signed in, it signs out.
+        self._signed_out = not view.get("account")
+        self.query_one("#settings-signout", Button).label = _say(
+            "settings_sign_in" if self._signed_out else "settings_sign_out"
+        )
         self.query_one("#stheme", SettingRow).update(
             _say("settings_theme", theme=theme_label(self.app.theme))
         )
@@ -9958,8 +10402,13 @@ class SettingsScreen(ModalScreen[None]):
             for name in (names if isinstance(names, list) else [])
             if name != current
         ]
-        # The environment shows only when there is another to switch to.
-        self.query_one("#senvironment", SettingRow).display = bool(others)
+        # OMN-27629: customers on prod see no switch; the team picks with
+        # onex --dev / --staging, which rules the whole run, so no switch then
+        # either. Someone left on another environment gets the way back.
+        if team_run() or current == "prod":
+            others = []
+        listed = names if isinstance(names, list) else []
+        self.query_one("#senvironment", SettingRow).display = len(listed) > 1
         if others:
             switch = Static(_say("settings_switch"))
             switch.styles.width = setting_column()  # buttons in the values' column
@@ -9978,6 +10427,15 @@ class SettingsScreen(ModalScreen[None]):
                 app.toast(_say("settings_notifications_unsaved"), "error")
         elif button == "settings-theme":
             await cast("OnexTui", self.app).open_tab("themes")
+        elif button == "settings-cloud":
+            self.app.push_screen(
+                CloudSetupScreen(cast("OnexTui", self.app).runner_for_screens()),
+                self._cloud_set_up,
+            )
+        elif button == "settings-signout" and getattr(self, "_signed_out", False):
+            app = cast("OnexTui", self.app)
+            self.dismiss(None)
+            app.push_screen(SignInScreen(again=True, replaces=False))
         elif button == "settings-signout":
             app = cast("OnexTui", self.app)
             self.dismiss(None)
@@ -9988,6 +10446,12 @@ class SettingsScreen(ModalScreen[None]):
                 exclusive=True,
                 group="settings",
             )
+
+    def _cloud_set_up(self, saved: bool | None) -> None:
+        """Back from Set up cloud: read the page again so Cloud says Ready."""
+        if saved:
+            cast("OnexTui", self.app).toast(_say("cloud_setup_done"), "success")
+            self.run_worker(self._read(None), exclusive=True, group="settings")
 
     def on_screen_resume(self) -> None:
         """Back from /theme: show the theme just chosen."""
@@ -10524,6 +10988,9 @@ class OnexTui(ToastApp):
         Binding("alt+down", "block_down", "Next block", show=False, priority=True),
         Binding("escape", "escape", "Close or cancel", show=False),
         Binding("tab", "complete", "Complete", show=False, priority=True),
+        # OMN-27629 C1/C2: Local or Cloud on the prompt, and the cloud task type.
+        Binding("shift+tab", "toggle_cloud", show=False, priority=True),
+        Binding("ctrl+t", "cloud_task_type", show=False, priority=True),
         Binding("down", "palette_down", show=False),
         Binding("up", "palette_up", show=False),
     ]
@@ -10668,9 +11135,19 @@ class OnexTui(ToastApp):
         #: The last removal: what was read, until when, what, delegation then.
         self._undo: tuple[ModelRemovalSnapshot, float, str, bool] | None = None
         self._last_run = ""
+        #: OMN-27629 C1/C2: whether a typed task goes to the cloud, and its type.
+        #: S1: from the saved choice, while it can run here.
+        self._cloud = cloud_saved() and cloud_blocker() is None
+        self._cloud_types = task_types()
+        self._cloud_type = self._cloud_types[0]
+        self._cloud_result_type = ""
+        #: C6: the environment this onex uses, read once; DEV or STAGING off prod.
+        self._environment = run_environment()
         #: The last run without its run id, for a narrow window.
         self._last_run_short = ""
         self._last_run_cost = ""
+        #: The narrowest bar's last run: the cost alone, after "last".
+        self._last_run_cost_tight = ""
         self._started = False
         #: The welcome's animation and Settings' Motion switch (E5).
         self.welcome_motion = WelcomeMotion(self, redraw=self._render_guide)
@@ -10724,6 +11201,8 @@ class OnexTui(ToastApp):
         self.docker_log = ""
         #: The last start in onex's own words, shown when docker's say nothing plain.
         self.docker_note = ""
+        #: Start's note was dropped because every service then read ready.
+        self.docker_start_settled = False
         self.docker_start_reason = ""
         self.docker_problem: str | None = None
         self.docker_since: datetime | None = None
@@ -11084,6 +11563,7 @@ class OnexTui(ToastApp):
         opened before a read landed is redrawn when it lands (review 2026-11-15)."""
         self._status = status
         self._status_read = True
+        self._recheck_cloud()
         self._render_status()
         self._render_guide()
         self._render_next_step()
@@ -11238,6 +11718,9 @@ class OnexTui(ToastApp):
         main.query_one("#summary", Static).update(
             summary_renderable(status)  # the saved setup until the read lands
         )
+        # Local or Cloud is drawn first, so its words take their room first.
+        mode = self._mode_segment()
+        mode_cells = cell_len(mode[0]) if mode else 0
         pill = tui_design().model_table.status_pill
         on = status.delegation == "hook"
         paused = {key for key, state in status.hooks.items() if state == "paused"}
@@ -11261,8 +11744,13 @@ class OnexTui(ToastApp):
                 else (_say("status_reading"), _style("muted", "italic"))
             )
         elif status.model:
-            model_room = width - cell_len(
-                f"{pill} {sep[0]}{delegation[0]}" + _say("status_first", model="")
+            model_room = (
+                width
+                - mode_cells
+                - (cell_len(sep[0]) if mode else 0)
+                - cell_len(
+                    f"{pill} {sep[0]}{delegation[0]}" + _say("status_first", model="")
+                )
             )
             model = _on_server(status.model, status.first_url)
             if cell_len(model) > model_room:
@@ -11291,19 +11779,29 @@ class OnexTui(ToastApp):
         else:
             routing = (_say("status_none"), _style("primary", "bold"))
         # Keep the most detailed receipt that fits between the bar's margins.
-        room = width - cell_len(f"{pill} {routing[0]}{delegation[0]}")
+        local_cells = 0 if self._cloud else cell_len(f"{pill} {routing[0]}")
+        room = width - mode_cells - local_cells - cell_len(delegation[0])
+        # One gap between each two parts: Local/Cloud, the local model (Local
+        # only), delegation and the last run.
+        gaps = (1 if mode else 0) + (0 if self._cloud else 1) + 1
         last = ""
-        for receipt in (self._last_run, self._last_run_short, self._last_run_cost):
+        for receipt in (
+            self._last_run,
+            self._last_run_short,
+            self._last_run_cost,
+            self._last_run_cost_tight,
+        ):
             gap_room = room - cell_len(receipt)
-            if receipt and gap_room >= 4:  # two gaps of at least two cells
-                if gap_room < 2 * cell_len(sep[0]):
+            if receipt and gap_room >= 2 * gaps:  # every gap at least two cells
+                if gap_room < gaps * cell_len(sep[0]):
                     sep = ("  ", sep[1])
                 last = receipt
                 break
+        # Cloud mode leaves out the local model: the next task does not go there.
+        local = [(f"{pill} ", _style("success" if on else "muted")), routing, sep]
         parts: list[tuple[str, str]] = [
-            (f"{pill} ", _style("success" if on else "muted")),
-            routing,
-            sep,
+            *((mode, sep) if mode else ()),
+            *(() if self._cloud else local),
             delegation,
         ]
         line = Text.assemble(*parts)
@@ -11894,14 +12392,21 @@ class OnexTui(ToastApp):
         return text
 
     def _who(self) -> Text:
-        """The signed-in name at the top right, green; muted words when signed out."""
+        """The signed-in name at the top right, green; muted words when signed out.
+        OMN-27629 C6: DEV or STAGING before it off prod, nothing on prod."""
         tone = "success" if self._status.signed_in else "muted"
         shown = _header_account(self._status) or ""
         if self._status.signed_in:
             shown = signed_in_name() or shown
         if len(shown) > _NAME_CELLS:
             shown = _say("name_cut", shown=shown[: _NAME_CELLS - 1])
-        return Text(shown, style=_style(tone))
+        who = Text(shown, style=_style(tone))
+        badge = badge_for(self._environment[0])
+        if not badge:
+            return who
+        return Text.assemble(
+            (badge, _style("warning", "bold")), ("  " if shown else ""), who
+        )
 
     def sign_command_failed(self, command: str) -> bool:
         """Count a failed `onex login`, `logout` or `settings` read; True from the
@@ -12055,7 +12560,9 @@ class OnexTui(ToastApp):
             if len(line) + 3 + len(flow) <= self.size.width - 4:
                 line.append("   ")
                 line.append_text(flow)
-        self._main().query_one("#activity", Static).update(line)
+        # A tick can land after the main screen is torn down: nothing to draw.
+        with contextlib.suppress(NoMatches):
+            self._main().query_one("#activity", Static).update(line)
 
     async def action_show_help(self) -> None:
         await self._shortcut("help")
@@ -12109,6 +12616,86 @@ class OnexTui(ToastApp):
             self._history[self._recall] if self._recall < len(self._history) else ""
         )
         prompt.cursor_position = len(prompt.value)
+
+    def action_toggle_cloud(self) -> None:
+        """Shift+tab: Local or Cloud on the prompt; in a form, the previous field."""
+        if len(self.screen_stack) >= 2:
+            if isinstance(self.screen, _TabbedScreen):
+                self.screen.action_tab(-1)
+            else:
+                self.screen.focus_previous()
+            return
+        if not self._cloud:
+            blocked = self._cloud_blocked()
+            if blocked is not None:  # OMN-27629: stays Local, says why and the fix
+                self.toast(blocked, "warning")
+                self._render_status()
+                return
+        self._cloud = not self._cloud
+        # S1: Claude Code's prompts follow this choice
+        with contextlib.suppress(OSError):
+            save_cloud(self._cloud)
+        said = (
+            _say("cloud_on", where=self._cloud_where())
+            if self._cloud
+            else _say("cloud_off")
+        )
+        self.toast(said, "info")
+        self._render_status()
+
+    def _cloud_where(self) -> str:
+        """DEV or STAGING off prod; OmniNode on prod."""
+        return badge_for(self._environment[0]) or "OmniNode"
+
+    def _cloud_blocked(self) -> str | None:
+        """The onex TUI's own line for why cloud cannot run here, or None
+        (OMN-27629 E1-E5): read from ~/.onex only, never the network."""
+        why = cloud_blocker()
+        if why == CLOUD_SIGN_IN_FIRST and sign_in_ended():
+            why = "cloud_sign_in_ended"  # OMN-27629 AC15
+        return None if why is None else _say(why, where=self._cloud_where())
+
+    def _recheck_cloud(self) -> None:
+        """Cloud stays on only while it can run (OMN-27629 E6, E11, E14): after a
+        status read, an environment switch or a cloud task, Local comes back with
+        one line saying why."""
+        self._environment = run_environment()
+        if not self._cloud:
+            return
+        why = cloud_blocker()
+        if why is None:
+            return
+        self._cloud = False
+        if why == CLOUD_SIGN_IN_FIRST:
+            why = "cloud_off_signed_out"
+        self.toast(_say(why, where=self._cloud_where()), "warning")
+        self._render_status()
+
+    def action_cloud_task_type(self) -> None:
+        """Ctrl+t on the prompt: the next cloud task type."""
+        if not self._cloud and len(self.screen_stack) < 2:  # AC42: Local keeps Auto
+            self.toast(_say("cloud_type_local"), "info")
+        if len(self.screen_stack) >= 2 or not self._cloud:
+            return
+        self._cloud_result_type = ""
+        self._cloud_type = next_task_type(self._cloud_type, self._cloud_types)
+        self.toast(_say("cloud_type_set", task_type=self._cloud_type), "info")
+        self._render_status()
+
+    def _mode_segment(self) -> tuple[str, str] | None:
+        """Where the next task runs, first on the status bar: Local or Cloud."""
+        if not self._cloud:
+            return (_say("mode_local"), _style("success", "bold"))
+        badge = badge_for(self._environment[0])
+        where = _say("mode_cloud_where", badge=badge) if badge else ""
+        return (
+            _say(
+                "mode_cloud",
+                where=where,
+                task_type=self._cloud_result_type or self._cloud_type,
+            ),
+            _style("accent", "bold"),
+        )
 
     def action_complete(self) -> None:
         if self._in_dialog("tab"):
@@ -12243,6 +12830,16 @@ class OnexTui(ToastApp):
                         style=_style("warning"),
                     )
                 )
+                return
+            if self._cloud:  # OMN-27629 C1: the task goes to the cloud
+                blocked = self._cloud_blocked()
+                if blocked is not None:  # E7: nothing is sent; Local comes back
+                    self._write(task_echo_renderable(text), kind="user")
+                    self._write(Text(blocked, style=_style("warning")))
+                    self._cloud = False
+                    self._render_status()
+                    return
+                self._start_task(self._cloud_delegate(text))
                 return
             if self._status_read and self._status.models == 0:
                 # Nothing to delegate to: say so, never the engine's error.
@@ -12406,6 +13003,10 @@ class OnexTui(ToastApp):
     async def open_tab(self, name: str) -> None:
         """Open /config, /model or /delegation from the main screen."""
         await self._shortcut(name)
+
+    def runner_for_screens(self) -> ProtocolTuiRunner:
+        """The command runner a window opened from Settings uses."""
+        return self._runner
 
     async def sign_out(self) -> None:
         """/logout, as Settings' Sign out button runs it (A23 item 38)."""
@@ -12592,14 +13193,32 @@ class OnexTui(ToastApp):
             account = self._status.account or signed_in_account() or ""
             self.push_screen(SignedInScreen(account), self._sign_in_again)
             return
+        if command == "login":
+            # OMN-27629: the sign-in screen shows the browser link and the code;
+            # a task on the prompt showed only "Signing in…".
+            self.push_screen(SignInScreen(again=True, replaces=False))
+            return
         self._start_task(self._run_sign_in(command), verb=self._sign_in_verb(command))
 
     def _sign_in_verb(self, command: str) -> str:
         return _say("signing_in" if command == "login" else "signing_out")
 
-    def _sign_in_again(self, again: bool | None) -> None:
-        if again:
+    def _sign_in_again(self, choice: str | None) -> None:
+        if choice == "again":
             self.push_screen(SignInScreen(again=True))
+        elif choice == "stay":
+            self.offer_stay_signed_in()  # the same offer as after a sign-in
+
+    def offer_stay_signed_in(self) -> None:
+        """After a short sign-in, offer the long-lived one (OMN-27629 AC15); nothing for any other."""
+        account = signed_in_account()
+        if account is None or not stay_signed_in_offered():
+            return
+        self.push_screen(StaySignedInScreen(account), self._stay_signed_in)
+
+    def _stay_signed_in(self, yes: bool | None) -> None:
+        if yes:
+            self.push_screen(SignInScreen(again=True, replaces=False, token=True))
 
     async def _run_sign_in(self, command: str) -> None:
         argv = _LOGIN_ARGV if command == "login" else (command,)
@@ -13234,6 +13853,7 @@ class OnexTui(ToastApp):
         # this page's own key, as before amendment 24.
         note = words.started
         self.docker_start_reason = ""
+        self.docker_start_settled = False
         if code:
             cause, problem = report.get("cause"), report.get("problem")
             if isinstance(cause, str) and cause:
@@ -13269,6 +13889,8 @@ class OnexTui(ToastApp):
             problem = engine_problem(code, err or out)
         if problem in ("permission", "unavailable"):
             self.docker_problem = f"docker_{problem}"
+            if problem == "unavailable" and report.get("docker") == "missing":
+                self.docker_problem = "docker_missing"  # OMN-26689 AC2: its own cause
         elif code or problem or not isinstance(found, list):
             self.docker_problem = "docker_unreadable"
 
@@ -13531,6 +14153,123 @@ class OnexTui(ToastApp):
         ) as error:  # the failed task is already said; this is a convenience
             _LOG.warning("the failed model could not be marked: %r", error)
 
+    async def _cloud_delegate(self, task: str) -> None:
+        """OMN-27629 C3/C5: send the task with `onex cloud delegate --json`; show the
+        answer, one receipt line and the dashboard link, or one plain line. A task
+        already sent finishes; Cloud is checked again when it ends (E14)."""
+        try:
+            await self._cloud_delegate_once(task)
+        finally:
+            self._recheck_cloud()
+
+    async def _cloud_delegate_once(self, task: str) -> None:
+        self._write(task_echo_renderable(task), kind="user")
+        started = time.monotonic()
+        title = task.strip().splitlines()[0] if task.strip() else ""
+        automatic = self._cloud_type == self._cloud_types[0]
+        self._cloud_result_type = ""
+        argv = (
+            "cloud",
+            "delegate",
+            task,
+            *(() if automatic else ("--task-type", self._cloud_type)),
+            "--json",
+            "--output-dir",
+            str(cloud_runs_dir()),
+        )
+        code, out, err = await self._runner.capture(argv)
+        document = _last_json_object(out)
+        failed = _style("error")
+        if not document:
+            _LOG.warning("cloud task failed (exit %s): %r", code, err.strip())
+            said = cloud_failure_line(err, self._cloud_where()) or _say(
+                "cloud_could_not_start"
+            )
+            if cloud_failure_turns_off(err):  # E15: a refused key; Local again
+                self._cloud = False
+                with contextlib.suppress(OSError):
+                    save_cloud(False)
+                self._render_status()
+            self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
+            self.toast(said, "error")
+            self._notify_desktop(title, ok=False, started=started)
+            return
+        # The receipt describes this run. Keep Auto selected for the next prompt.
+        if automatic and self._cloud_type == self._cloud_types[0]:
+            sent = document.get("task_type")
+            resolution = document.get("task_type_resolution")
+            if sent in self._cloud_types[1:] and resolution in ("picked", "fallback"):
+                self._cloud_result_type = _say(
+                    "cloud_type_picked"
+                    if resolution == "picked"
+                    else "cloud_type_fallback",
+                    task_type=sent,
+                )
+                self._render_status()
+        response = document.get("response")
+        if document.get("status") != "completed" or not response:
+            _LOG.warning("cloud task did not finish: %r", document)
+            if cloud_reason_turns_off(document.get("failure_reason")):
+                self._cloud = False  # C5: the provider refused the team's key
+                with contextlib.suppress(OSError):
+                    save_cloud(False)
+                self._render_status()
+            said = cloud_refusal_line(
+                document.get("failure_code"),
+                self._cloud_where(),
+                document.get("failure_reason"),
+            ) or _say(
+                "cloud_failed",
+                run=_printable(str(document.get("workflow_id") or ""))[:8],
+            )
+            self._write(Text(f"{tui_design().glyphs.failed} {said}", style=failed))
+            self.toast(said, "error")
+            self._notify_desktop(title, ok=False, started=started)
+            return
+        answer = _printable(str(response).strip())
+        self._main().query_one("#output", OutputPane).write(
+            answer_renderable(answer), kind="answer", plain=answer
+        )
+        model = _printable(str(document.get("model") or "")) or _say(
+            "run_unknown_model"
+        )
+        latency = _finite(document.get("latency_ms"))
+        badge = badge_for(self._environment[0])
+        record: dict[str, object] = {
+            "model": model,
+            "state": STATE_DONE,
+            "task": title,
+            "total_tokens": _whole(document.get("total_tokens")),
+            "seconds": latency / 1000 if latency and latency > 0 else None,
+            "cost": None,
+            "where": _say(
+                "card_where_cloud",
+                where=_say("mode_cloud_where", badge=badge) if badge else "",
+            ),
+        }
+        run = _printable(str(document.get("workflow_id") or ""))[:8]
+        lines = TaskCard.from_recorded(record).lines()
+        if run:
+            lines.append(Text(_say("run_id", run=run)))
+        self._main().query_one("#output", OutputPane).write(
+            RunCard(record, None, run),
+            kind="facts",
+            plain="\n".join(line.plain for line in lines),
+        )
+        dashboard = document.get("dashboard")
+        if isinstance(dashboard, str) and dashboard.startswith("https://"):
+            self._write(
+                Text(
+                    _say("cloud_open_dashboard", url=dashboard),
+                    style=f"{_style('accent')} link {dashboard}",
+                )
+            )
+        self.toast(_say("task_done"), "success")
+        self._notify_desktop(title, ok=True, started=started)
+        self._last_run = self._last_run_short = _say("last_cloud_run", model=model)
+        self._last_run_cost = self._last_run_cost_tight = ""
+        self._render_status()
+
     async def _delegate(self, task: str) -> None:
         self._write(task_echo_renderable(task), kind="user")
         started = time.monotonic()
@@ -13581,6 +14320,7 @@ class OnexTui(ToastApp):
             "total_tokens": _whole(metrics.get("total_tokens")),
             "seconds": latency / 1000 if latency and latency > 0 else None,
             "cost": cost,
+            "where": _say("card_where_local"),
         }
         saved: list[tuple[str, str]] = []
         if cost is not None and savings:
@@ -13611,11 +14351,12 @@ class OnexTui(ToastApp):
         # The model that answered is the last run's, not the one tried first.
         if cost is None:
             self._last_run_short = _say("last_run_unmeasured", model=model)
-            self._last_run_cost = ""
+            self._last_run_cost = self._last_run_cost_tight = ""
         else:
             amount = f"{cost:.4f}"
             self._last_run_short = _say("last_run", model=model, cost=amount)
             self._last_run_cost = _say("last_run_cost", cost=amount)
+            self._last_run_cost_tight = _say("last_run_cost_tight", cost=amount)
         self._last_run = self._last_run_short + (
             _say("hint_separator") + _say("run_id", run=run_id[:8]) if run_id else ""
         )

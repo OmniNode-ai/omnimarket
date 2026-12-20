@@ -35,3 +35,16 @@ class ProtocolHostKeyTransport(Protocol):
         *,
         apply: bool,
     ) -> EnumLineState: ...
+
+
+class ProtocolHostSshAliasTransport(Protocol):
+    """Ensure one managed alias block in a host's ssh config (OMN-27502)."""
+
+    def ensure_ssh_alias(
+        self,
+        host: ModelLabHostRow,
+        name: str,
+        body: str,
+        *,
+        apply: bool,
+    ) -> EnumLineState: ...

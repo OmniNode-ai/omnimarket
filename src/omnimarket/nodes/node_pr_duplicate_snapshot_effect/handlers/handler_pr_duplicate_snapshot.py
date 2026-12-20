@@ -52,6 +52,9 @@ from omnimarket.models.model_pr_duplicate_guard import (
 from omnimarket.models.node_overlays.model_node_overlays import (
     ModelDuplicateGuardGeneratedPathsOverlay,
 )
+from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.head_fetch import (
+    fetch_head_ref,
+)
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.ledger_claims_read import (
     load_ledger_read_config,
     read_claims_text,
@@ -904,6 +907,9 @@ def read_request(
     lane_dir = worktree or Path.cwd()
     dirs = (lane_dir, where)
     head = _new_head(head_ref, dirs)
+    if head is None and _BRANCH.match(head_ref):
+        fetch_head_ref(_git, where, head_ref, FETCH_TIMEOUT_S)
+        head = _new_head(head_ref, dirs)
     contained = _contained_tips(state, repo, head, dirs) if head else {}
     diff_base = _stack_base(contained, base, dirs)
     # Only a caller that names a replaced pull request pays for reading the new branch's diff first and blaming

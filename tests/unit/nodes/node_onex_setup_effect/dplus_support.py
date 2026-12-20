@@ -402,6 +402,19 @@ async def until(
     return True
 
 
+async def click_when_shown(
+    pilot: Pilot[int], selector: str, seconds: float = 6.0
+) -> None:
+    """Click ``selector`` once the screen has it; fail by name when it never shows.
+
+    A fixed pause clicks before a starved page has mounted its button on a loaded
+    runner and dies with NoMatches; this waits for the button, then clicks it.
+    """
+    found = await until(pilot, lambda: bool(pilot.app.screen.query(selector)), seconds)
+    assert found, f"{selector} never showed on {pilot.app.screen!r}"
+    await pilot.click(selector)
+
+
 async def start(pilot: Pilot[int], theme: str = "onex-dark") -> None:
     await settle(pilot, 4)
     pilot.app.theme = theme

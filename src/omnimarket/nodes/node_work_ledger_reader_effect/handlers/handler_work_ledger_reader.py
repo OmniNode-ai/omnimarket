@@ -26,7 +26,15 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers.closed_read_probe import (
+    is_closed_read,
+    judge_closed_read,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers.page_merge import (
+    merge_pages,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
+    WINDOW_POINT_READS,
     EnumReaderEventKind,
     EnumReaderParity,
     EnumReaderQuery,
@@ -54,53 +62,6 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
     return dict(contract["topics"])
 
 
-# The query node's inbox summary line, one per page; a paged inbox sums them.
-_INBOX_SUMMARY = re.compile(
-    r"^inbox (?P<lane>\S+): (?P<open>\d+) open, (?P<action>\d+) need action "
-    r"\(HOLD:(?P<hold>\d+) ask:(?P<ask>\d+)\), (?P<fyi>\d+) FYI, newest=(?P<newest>\S+)$"
-)
-
-
-def merge_pages(
-    query: EnumReaderQuery, pages: list[ModelPointAnswer]
-) -> ModelPointAnswer:
-    """One answer from the pages of one open set: the oldest watermark, every line, and for an
-    inbox one summary line summed over the pages' summary lines."""
-    if len(pages) == 1:
-        return pages[0]
-    watermarks = [p.watermark for p in pages if p.watermark is not None]
-    lines = [line for p in pages for line in p.lines]
-    if query is EnumReaderQuery.INBOX:
-        heads = [m for line in lines if (m := _INBOX_SUMMARY.match(line))]
-        if len(heads) != len(pages):
-            return ModelPointAnswer(error="inbox-page-without-summary-line")
-        total = {
-            k: sum(int(m[k]) for m in heads)
-            for k in ("open", "action", "hold", "ask", "fyi")
-        }
-        dated = [m["newest"] for m in heads if m["newest"] != "none"]
-        summary = (
-            f"inbox {heads[0]['lane']}: {total['open']} open, {total['action']} need action "
-            f"(HOLD:{total['hold']} ask:{total['ask']}), {total['fyi']} FYI, "
-            f"newest={max(dated) if dated else 'none'}"
-        )
-        lines = [summary, *(line for line in lines if not _INBOX_SUMMARY.match(line))]
-    if query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT):
-        # A rows window: the lines are every page's lines in page order, and the query node
-        # reports the window total on every page, so the matched count is the first page's,
-        # never summed over the pages.
-        return ModelPointAnswer(
-            lines=tuple(lines),
-            matched=pages[0].matched,
-            watermark=min(watermarks) if len(watermarks) == len(pages) else None,
-        )
-    return ModelPointAnswer(
-        lines=tuple(lines),
-        matched=sum(p.matched for p in pages),
-        watermark=min(watermarks) if len(watermarks) == len(pages) else None,
-    )
-
-
 # The query node's answer-bound refusal ("... against the bound of N bytes") and the bus session's
 # own words for it ("answer over the bound").
 _OVER_BOUND = re.compile(r"against the bound of|over[ -]the[ -]bound", re.I)
@@ -114,6 +75,17 @@ def _token(text: str) -> str:
     """A reason cell: lower-case words joined by hyphens, bounded."""
     out = "".join(c if c.isalnum() else "-" for c in text.lower())
     return "-".join(part for part in out.split("-") if part)[:80] or "unknown"
+
+
+# The query node's row-bound refusal ("the read would take over N rows from the store"): the window holds more rows than
+# one read may take, so the window is read as two halves (OMN-27273).
+_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
+MIN_SLICE = timedelta(hours=1)
+MAX_SLICE_READS = 64
+
+
+def _stamp(instant: datetime) -> str:
+    return instant.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 _RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULING_ON})
@@ -207,6 +179,19 @@ class HandlerWorkLedgerReader:
             )
         age = max(0, round((now - answer.watermark).total_seconds()))
         parity = self._parity(now) if request.read_parity else EnumReaderParity.UNREAD
+        if is_closed_read(request, now, bound):
+            status, reason, probe_age = judge_closed_read(
+                self._read, self._overlay.parity.window_hours, now, bound
+            )
+            unreadable = status is EnumReaderStatus.UNREADABLE
+            return self._finish(
+                request,
+                status,
+                reason,
+                answer=None if unreadable else answer,
+                age=probe_age,
+                parity=parity,
+            )
         if age > bound:
             return self._finish(
                 request,
@@ -232,11 +217,68 @@ class HandlerWorkLedgerReader:
         not end within max_pages is an error, never a cut-short answer. A rows read names its
         window: since is the injected clock's now minus window_hours, read once at the start
         of handle and used for every page. An open-claims read names its window the same way:
-        claims_since is now minus window_hours, so only claims opened inside it are sent."""
+        claims_since is now minus window_hours, so only claims opened inside it are sent.
+
+        A rows window the query node refuses for its row bound is cut in half by [since, until], each half
+        read the same way and the halves merged in time order without a repeat (OMN-27273). A slice under
+        MIN_SLICE, or the MAX_SLICE_READS-th read, ends as a typed refusal naming the window.
+        """
+        since, until = self._range(request, now)
+        return self._read_slice(request, now, since, until, [0])
+
+    def _read_slice(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+        reads: list[int],
+    ) -> ModelPointAnswer:
+        reads[0] += 1
+        answer = self._read_pages(request, now, since, until)
+        if (
+            answer.error is None
+            or request.query is not EnumReaderQuery.ROWS
+            or since is None
+            or _OVER_ROWS.search(answer.error) is None
+        ):
+            return answer
+        end = (until or now).astimezone(UTC)
+        start = since.astimezone(UTC)
+        window = f"{_stamp(start)}/{_stamp(end)}"
+        if end - start < 2 * MIN_SLICE or reads[0] >= MAX_SLICE_READS:
+            return ModelPointAnswer(error=f"read-window-over-row-bound:{window}")
+        mid = (start + (end - start) / 2).replace(microsecond=0)
+        halves = [
+            self._read_slice(request, now, start, mid, reads),
+            self._read_slice(request, now, mid, until, reads),
+        ]
+        for half in halves:
+            if half.error is not None:
+                return half
+        seen: set[str] = set()
+        lines: list[str] = []
+        for half in halves:
+            fresh = [line for line in half.lines if line not in seen]
+            seen.update(half.lines)
+            lines.extend(fresh)
+        marks = [h.watermark for h in halves if h.watermark is not None]
+        return ModelPointAnswer(
+            lines=tuple(lines),
+            matched=len(lines),
+            watermark=min(marks) if len(marks) == len(halves) else None,
+        )
+
+    def _read_pages(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+    ) -> ModelPointAnswer:
         pages: list[ModelPointAnswer] = []
         cursor: str | None = None
         is_rows = request.query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT)
-        since, until = self._range(request, now)
         max_pages = self._overlay.max_pages
         if (
             request.query is EnumReaderQuery.ROWS
@@ -247,19 +289,26 @@ class HandlerWorkLedgerReader:
         page_size = self._overlay.page_size_by_query.get(
             request.query, self._overlay.page_size
         )
+        if request.limit is not None:
+            page_size = min(page_size, request.limit)
         # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
         while len(pages) < max_pages:
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
+                    lane=request.lane
+                    if request.query is EnumReaderQuery.OPEN_CLAIMS
+                    else None,
                     lanes=(request.lane,)
                     if request.query is EnumReaderQuery.INBOX and request.lane
                     else request.lanes,
+                    limit=request.limit,
                     ticket=request.ticket
                     if request.query is EnumReaderQuery.OPEN_RULINGS
                     else None,
                     since=since,
                     until=until,
+                    repo=request.repo,
                     claims_since=(
                         now - timedelta(hours=request.window_hours)
                         if request.query is EnumReaderQuery.OPEN_CLAIMS
@@ -286,7 +335,8 @@ class HandlerWorkLedgerReader:
                 continue
             pages.append(page)
             cursor = page.next_cursor
-            if cursor is None:
+            # A limited read is one page (OMN-17427), even from a node that predates the limit and answers a cursor.
+            if cursor is None or request.limit is not None:
                 return merge_pages(request.query, pages)
         return ModelPointAnswer(error=f"open-set-longer-than-{max_pages}-pages")
 
@@ -318,6 +368,13 @@ class HandlerWorkLedgerReader:
         (a row-at read: the query node's window is inclusive at both ends)."""
         if request.query is EnumReaderQuery.ROW_AT:
             return request.at, request.at
+        if request.query is EnumReaderQuery.INBOX and request.window_hours is not None:
+            return now - timedelta(hours=request.window_hours), None
+        if request.query in WINDOW_POINT_READS:
+            if request.since is not None:
+                return request.since, None
+            assert request.window_hours is not None
+            return now - timedelta(hours=request.window_hours), None
         if request.query is not EnumReaderQuery.ROWS:
             return None, None
         if request.since is not None:

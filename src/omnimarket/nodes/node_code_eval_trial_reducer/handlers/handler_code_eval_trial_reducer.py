@@ -66,6 +66,7 @@ from omnimarket.models.enum_code_score import (
     EnumCodeScoreVerdict,
 )
 from omnimarket.models.eval_item.model_eval_item_traced import ModelEvalCheckTrace
+from omnimarket.models.model_factor_arm import EnumArmLabel
 
 _PASS = EnumCodeScoreVerdict.PASS
 _UNSCORABLE = EnumCodeScoreVerdict.UNSCORABLE
@@ -107,15 +108,18 @@ class CodeEvalConfigurationError(ValueError):
 
 
 def unit_id_for(
-    run_id: object, task_key: str, model: str, ordinal: int, retry: int = 0
+    run_id: object,
+    task_key: str,
+    model: str,
+    ordinal: int,
+    retry: int = 0,
+    *,
+    context_arm: EnumArmLabel = EnumArmLabel.OFF,
+    replicate: int = 0,
 ) -> str:
-    """A fixed-length hash of run, sequence, ordinal and retry: a plain name the unit contract accepts.
-
-    The first attempt of an ordinal hashes as it always did; a regenerated attempt adds its retry.
-    """
-    suffix = f"|{retry}" if retry else ""
+    """A stable unit for one assignment, ordinal and infrastructure attempt."""
     digest = hashlib.sha256(
-        f"{run_id}|{task_key}|{model}|{ordinal}{suffix}".encode()
+        f"{run_id}|{task_key}|{model}|{context_arm.value}|{replicate}|{ordinal}|{retry}".encode()
     ).hexdigest()
     return f"lw-{digest[:24]}"
 
@@ -182,6 +186,7 @@ class HandlerCodeEvalTrialReducer:
                     ModelCodeEvalTaskRow(
                         task_key=resolved.task_key,
                         band=resolved.band,
+                        held_diff_sha256=resolved.held_diff_sha256,
                         control_queued_seq=len(tasks) + 1,
                     )
                 )
@@ -305,12 +310,25 @@ class HandlerCodeEvalTrialReducer:
         return "unit_failed"
 
     def _score_answered(self, leg: _Leg, msg: ModelScoreAnsweredMessage) -> str:
+        assignment = leg.row.request
+        if (
+            msg.correlation_id != leg.row.run_id
+            or msg.replicate != assignment.replicate
+        ):
+            return "dropped:score_assignment_mismatch"
         verdict = ModelCodeEvalVerdict(verdict=msg.verdict, source=msg.source)
         if not msg.model_arm:
             task = self._task(leg.row, msg.task_key)
             if (
                 task is None
                 or task.control_slot is not EnumCodeEvalSlot.SCORE_IN_FLIGHT
+                or msg.context_arm != "held"
+                or msg.try_ordinal != 1
+                or msg.attempt != 0
+                or (
+                    task.held_diff_sha256
+                    and msg.draft_diff_sha256 != task.held_diff_sha256
+                )
             ):
                 return "dropped:score_not_in_flight"
             self._record_control(leg, task, verdict)
@@ -321,7 +339,11 @@ class HandlerCodeEvalTrialReducer:
                 for s in leg.row.sequences
                 if s.task_key == msg.task_key
                 and s.model == msg.model_arm
+                and msg.context_arm == assignment.context_arm
+                and msg.attempt == s.retries_used
                 and s.slot is EnumCodeEvalSlot.SCORE_IN_FLIGHT
+                and msg.draft_diff_sha256
+                == hashlib.sha256(s.draft_diff.encode()).hexdigest()
                 and len(s.verdicts) + 1 == msg.try_ordinal
             ),
             None,
@@ -404,6 +426,12 @@ class HandlerCodeEvalTrialReducer:
             ModelVerdictRow(
                 task_key=seq.task_key,
                 model_arm=seq.model,
+                context_arm=leg.row.request.context_arm,
+                context_pack_hash=leg.row.request.context_pack_hash,
+                replicate=leg.row.request.replicate,
+                engine=next(
+                    a.engine for a in leg.row.request.arms if a.model == seq.model
+                ),
                 try_ordinal=ordinal,
                 is_control=False,
                 verdict=verdict.verdict,
@@ -445,7 +473,6 @@ class HandlerCodeEvalTrialReducer:
     ) -> None:
         """Keep the ordinal: score the same draft again, or generate it again when there is none."""
         seq.retries_used += 1
-        seq.model_revision = ""
         if rescore:
             seq.slot = EnumCodeEvalSlot.SCORE_QUEUED
             seq.queued_seq = leg.row.next_seq
@@ -453,6 +480,7 @@ class HandlerCodeEvalTrialReducer:
             return
         seq.draft_diff, seq.timed_out_with_diff = "", False
         seq.limit_stopped = False
+        seq.model_revision = ""
         seq.slot = EnumCodeEvalSlot.PENDING
 
     def _queue_score(
@@ -517,6 +545,7 @@ class HandlerCodeEvalTrialReducer:
                 ModelScoreToSend(
                     task_key=item.task_key,
                     context_arm="held",
+                    replicate=row.request.replicate,
                     try_ordinal=1,
                 )
             )
@@ -527,7 +556,9 @@ class HandlerCodeEvalTrialReducer:
             ModelScoreToSend(
                 task_key=item.task_key,
                 model_arm=item.model,
-                context_arm="off",
+                context_arm=row.request.context_arm,
+                replicate=row.request.replicate,
+                attempt=item.retries_used,
                 try_ordinal=len(item.verdicts) + 1,
                 draft_diff=item.draft_diff,
                 timed_out_with_diff=item.timed_out_with_diff,
@@ -551,7 +582,13 @@ class HandlerCodeEvalTrialReducer:
             host = leg.hosts.pop(0)
             seq.slot = EnumCodeEvalSlot.TRY_IN_FLIGHT
             seq.unit_id = unit_id_for(
-                leg.row.run_id, seq.task_key, seq.model, ordinal, seq.retries_used
+                leg.row.run_id,
+                seq.task_key,
+                seq.model,
+                ordinal,
+                seq.retries_used,
+                context_arm=leg.row.request.context_arm,
+                replicate=leg.row.request.replicate,
             )
             seq.host = host
             seq.sent_at = leg.now

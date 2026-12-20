@@ -9,7 +9,9 @@ file), never from a typed command line: ``ONEX_AGENT_HUB_URL``, ``ONEX_AGENT_HUB
 and ``ONEX_AGENT_HUB_THREAD`` are required, ``ONEX_AGENT_HUB_INTERVAL`` (seconds, default 5) and
 ``ONEX_AGENT_MESSAGE_BUS_LANE`` (default ``dev``) are optional, and the registered relay sender is ``$ONEX_LANE``. The
 relay cursors live in ``<state dir>/relay-state.json``. A missing required variable ends the run with exit 2 naming each,
-so the unit's ``Restart=on-failure`` shows it. ``--probe`` names the missing variables without reading a file or the bus.
+so the unit's ``Restart=on-failure`` shows it. A hub that refuses connections is not a failure: the relay waits inside
+the one process, doubling the wait from the interval up to 300 seconds and saying so on stderr, then resumes from its
+cursor (OMN-27631). ``--probe`` names the missing variables without reading a file or the bus.
 """
 
 from __future__ import annotations

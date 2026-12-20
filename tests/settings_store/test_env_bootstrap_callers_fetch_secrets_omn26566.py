@@ -13,7 +13,6 @@ Exemplar followed: tests/settings_store/test_store_wiring.py (the recording back
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
 
 import pytest
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
@@ -77,16 +76,11 @@ def _secret_given(backend: _RecordingBackend) -> None:
 def test_command_door_builds_the_store_with_the_environment_secret(
     backend: _RecordingBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: dict[str, Any] = {}
-
-    def _capture(*args: object, **kwargs: Any) -> object:
-        seen["store"] = kwargs.get("store")
-        return command_door_overlay.closed_overlay()
-
-    monkeypatch.setattr(command_door_overlay, "load_structured_overlay", _capture)
-    command_door_overlay.load_overlay(dict(ENV))
+    built = command_door_overlay.load_overlay(
+        dict(ENV), default=command_door_overlay.closed_overlay()
+    )
     _secret_given(backend)
-    assert isinstance(seen["store"], InMemoryOverlayStore)
+    assert built.tenants == ()
 
 
 def test_alarm_post_policy_builds_the_store_with_the_environment_secret(

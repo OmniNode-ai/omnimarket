@@ -18,9 +18,6 @@ import pytest
 import yaml
 
 from omnimarket.nodes.node_gateway_batch_ingest_effect import asgi
-from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
-    OVERLAY_FILE_ENV,
-)
 from tests.nodes.node_gateway_batch_ingest_effect.fakes import overlay_document
 
 _CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
@@ -63,7 +60,6 @@ def runtime_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     registry.mkdir()
     for name in (
         _CONFIG_ROOT_ENV,
-        OVERLAY_FILE_ENV,
         "KAFKA_SASL_USERNAME",
         "KAFKA_SASL_PASSWORD",
     ):

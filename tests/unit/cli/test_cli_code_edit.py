@@ -17,6 +17,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 )
 
 from omnimarket.cli import cli_code_edit
+from tests.unit.cli._delegate_run import write_run
 
 pytestmark = pytest.mark.unit
 
@@ -43,11 +44,7 @@ def _tree(tmp_path: Path) -> Path:
 def _scripted(state: Path, replies: list[dict[str, object]], seen: list[list[str]]):  # type: ignore[no-untyped-def]
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         seen.append(argv)
-        run_id = str(uuid.uuid4())
-        run_dir = state / "runs" / run_id
-        run_dir.mkdir(parents=True)
-        (run_dir / "result.txt").write_text(json.dumps(replies[len(seen) - 1]))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return write_run(state, argv, json.dumps(replies[len(seen) - 1]))
 
     return runner
 

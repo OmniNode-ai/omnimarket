@@ -10,7 +10,9 @@ class ModelHookRefusalRowResult(BaseModel):
 
     guard: str = Field(description="Redacted guard id, at most 64 characters.")
     reason: str = Field(description="Low-cardinality dedupe token for the reason.")
-    detail: str = Field(description="Redacted detail, at most 240 characters.")
+    detail: str = Field(
+        description="The refusal text exactly as the guard stated it (OMN-27212)."
+    )
     key: str = Field(description="Twelve-character dedupe key of the refusal class.")
     class_key: str = Field(
         description="Stable error class, independent of lane/session."

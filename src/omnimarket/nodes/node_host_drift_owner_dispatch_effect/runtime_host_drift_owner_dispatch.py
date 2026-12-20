@@ -19,6 +19,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_ad
     InMemoryLiveLanes,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
+    CommandParkNotice,
     FileDispatchRecord,
     FileDriftOpenItems,
     LaneBriefPreparer,
@@ -115,6 +116,7 @@ def _build_runtime(
             overlay.live_lanes.row_limit,
             overlay.live_lanes.timeout_seconds,
             clock,
+            read_budget_seconds=overlay.pass_budget_seconds / 2,
         ),
         record=FileDispatchRecord(root / overlay.dispatch_record_path),
         briefs=LaneBriefPreparer(
@@ -129,6 +131,9 @@ def _build_runtime(
         runner_path=runner_path,
         claude_dir=claude_dir,
         clock=clock,
+        notices=CommandParkNotice(
+            overlay.park_notice_command, overlay.live_lanes.timeout_seconds, clock
+        ),
     )
 
 
@@ -187,7 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         f"dry_run={str(args.dry_run).lower()}\n"
     )
     for lane in result.lanes:
-        if not lane.brief_checked:
+        if lane.deferred:
+            state = "deferred"
+        elif not lane.brief_checked:
             state = "brief-refused"
         else:
             state = (
@@ -204,7 +211,8 @@ def main(argv: list[str] | None = None) -> int:
     failed = [
         lane
         for lane in result.lanes
-        if not lane.brief_checked or (not lane.dry_run and not lane.started)
+        if not lane.deferred
+        and (not lane.brief_checked or (not lane.dry_run and not lane.started))
     ]
     return EXIT_PLACEMENT_FAILED if failed else 0
 

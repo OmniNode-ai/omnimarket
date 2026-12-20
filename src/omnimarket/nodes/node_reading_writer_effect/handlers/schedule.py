@@ -16,6 +16,7 @@ import re
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -25,10 +26,17 @@ from omnimarket.handlers.rules_unit_roots import (
     UnitRootRefusedError,
     refuse_worktree_roots,
 )
+from omnimarket.nodes.node_reading_writer_effect.handlers.route_check import (
+    mis_wired_sources,
+    read_command_binary_absent,
+)
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     NODE_NAME,
     ModelCommandLedgerReadRoute,
     ModelReadingOverlay,
+)
+from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ProtocolLedgerRowSource,
 )
 
 NODE_MODULE = f"omnimarket.nodes.{NODE_NAME}"
@@ -216,11 +224,28 @@ class ReadingScheduler:
         self.timer_name = f"{schedule.unit_name}.timer"
         self.unit_dir = home / ".config/systemd/user"
 
-    def check(self) -> ModelScheduleResult:
+    def check(
+        self,
+        *,
+        source: ProtocolLedgerRowSource | None = None,
+        now: datetime | None = None,
+    ) -> ModelScheduleResult:
+        """The declared hosts, the read command's executable and, with a ``source``, each source's cell filter (OMN-23588)."""
         if not self.overlay.schedule_hosts:
             return ModelScheduleResult(
                 exit_code=1, stderr="GAP no schedule host is declared\n"
             )
+        absent = read_command_binary_absent(self.overlay, self.overlay.unit_environment)
+        if absent is not None:
+            return ModelScheduleResult(
+                exit_code=3, stderr=f"read-command-binary-absent:{absent}\n"
+            )
+        if source is not None and now is not None:
+            wired = mis_wired_sources(self.overlay, source, now)
+            if wired:
+                return ModelScheduleResult(
+                    exit_code=1, stderr="".join(f"{line}\n" for line in wired)
+                )
         names = ", ".join(host.name for host in self.overlay.schedule_hosts)
         return ModelScheduleResult(exit_code=0, stdout=f"OK schedule hosts: {names}\n")
 

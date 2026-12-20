@@ -267,36 +267,37 @@ class ModelClaudeHookEventWire(BaseModel):
     lineage: ModelClaudeHookLineageWire
     payload: dict[str, JsonValue]
     content_refs: tuple[ModelClaudeHookContentRefWire, ...]
+    #: OMN-27212: every top-level key the producer or the emit seam stamped that the
+    #: contract does not name as a field (workspace_path, lane_source, lane_ticket,
+    #: turn_id, cwd, hook_input, ...). Stored with the row, never dropped.
+    envelope: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
-    def _drop_transport_keys(cls, data: Any) -> Any:
-        """Strip what the transport added; keep everything the event states.
+    def _lift_envelope_keys(cls, data: Any) -> Any:
+        """Keep every key the event carries; lift what is not a field into ``envelope``.
 
-        The shared runtime injects ``_db``, ``_topic``, ``_event_type``,
-        ``_partition``, ``_offset``, ``_envelope_id``, ``_envelope_timestamp``
-        and ``_tenant_id``; the standalone unwrapper adds ``_envelope``. No event
-        field starts with an underscore, so the prefix is an exact
-        discriminator. The emit seam's stamps are dropped by name
-        (``TRANSPORT_STAMP_KEYS``).
+        OMN-27212, RULING 2026-12-06T22:19:23Z: nothing is dropped by name and no
+        key is refused for being undeclared. The shared runtime injects ``_db``,
+        ``_topic``, ``_event_type``, ``_partition``, ``_offset``, ``_envelope_id``,
+        ``_envelope_timestamp`` and ``_tenant_id``, and the standalone unwrapper adds
+        ``_envelope``: those are delivery coordinates, not event fields, and no event
+        field starts with an underscore. Every other key that is not a declared
+        field of this model is the emit seam's or the producer's envelope stamp.
         """
         if not isinstance(data, dict):
             return data
-        return {
-            k: v
-            for k, v in data.items()
-            if not str(k).startswith("_") and k not in TRANSPORT_STAMP_KEYS
-        }
+        fields = set(cls.model_fields) - {"envelope"}
+        kept: dict[str, Any] = {}
+        envelope: dict[str, Any] = dict(data.get("envelope") or {})
+        for key, value in data.items():
+            if str(key).startswith("_") or key == "envelope":
+                continue
+            (kept if key in fields else envelope)[key] = value
+        return {**kept, "envelope": envelope}
 
     @model_validator(mode="after")
     def _payload_is_declared_metadata(self) -> ModelClaudeHookEventWire:
-        undeclared = sorted(set(self.payload) - ALLOWED_PAYLOAD_KEYS)
-        if undeclared:
-            raise ValueError(
-                "payload carries keys the capture contract does not declare for "
-                f"the metadata topic: {undeclared}; refusing rather than storing "
-                "possible content"
-            )
         if self.payload.get("hook_event_name") != self.hook_event_name.value:
             raise ValueError(
                 "payload.hook_event_name must equal the event's hook_event_name"
@@ -318,6 +319,10 @@ class ModelClaudeHookEventWire(BaseModel):
         payload_refs: list[ModelClaudeHookContentRefWire] = []
         for key, value in self.payload.items():
             if not key.endswith(_REF_SUFFIX) or value is None:
+                continue
+            if key not in ALLOWED_PAYLOAD_KEYS and not (
+                isinstance(value, dict) and "content_record_id" in value
+            ):
                 continue
             payload_refs.append(ModelClaudeHookContentRefWire.model_validate(value))
         declared_ids = [ref.content_record_id for ref in self.content_refs]

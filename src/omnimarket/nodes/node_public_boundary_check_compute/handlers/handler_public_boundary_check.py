@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Refuse new lab machinery and lab host names in this public repository (OMN-27154).
+"""Refuse private values in what a change adds to this public repository (OMN-27154).
 
-The lab's own tooling belongs in the private operator tooling repository. Two rules keep
-it from growing here while it is moved out. A change may not add a line that names a lab
-host, and may not add a node package whose name falls under the lab-only patterns. The
-check judges only what the change adds against its base, so it keeps no baseline file:
-what already exists is left for the move, and a move only removes lines.
+RULING 2026-12-13T00:01:19Z: factory and lab-tooling work moves into omnimarket as marketplace
+workflows like everything else, so a node is no longer refused for its name. RULING
+2026-12-11T22:33:08Z: settings are read only through the injected settings store.
 
-Host names are built by join so this module does not name them itself.
+What the check still protects is the private value, in any file and any node: a lab host name,
+a private network address, an account name, a credential, a private repository name, and, in
+a node package, a setting read from the process environment instead of the settings store. The
+check judges only what the change adds against its base, so it keeps no baseline file.
+
+Patterns that name private values are built by join so this module does not carry them itself.
 """
 
 from __future__ import annotations
@@ -20,62 +23,82 @@ from omnimarket.nodes.node_public_boundary_check_compute.models.model_public_bou
     ModelBoundaryResult,
 )
 
+RULING_LANDING = "2026-12-13T00:01:19Z"
+RULING_SETTINGS = "2026-12-11T22:33:08Z"
+CITATION = (
+    f"RULING {RULING_LANDING}: factory and lab-tooling nodes belong in omnimarket when they "
+    f"carry no private value; RULING {RULING_SETTINGS}: settings are read only through the "
+    "injected settings store"
+)
+
+_NODES_PREFIX = "src/omnimarket/nodes/"
+
 LAB_HOSTS = tuple("h" + digits for digits in ("051", "053", "201", "202", "101", "105"))
 HOST_REGEX = re.compile(r"\b(" + "|".join(LAB_HOSTS) + r")\b")
 
-LAB_ONLY_NODE_PATTERNS = tuple(
-    re.compile(p)
-    for p in (
-        r"node_lab_.*",
-        r"node_host_.*",
-        r"node_landing_.*",
-        r"node_pr_landing_.*",
-        r"node_remote_lane_.*",
-        r"node_floor_fill_.*",
-        r"node_lane_host_.*",
-        r"node_lane_placement_.*",
-        r"node_claude_pool_.*",
-        r"node_claude_token_pool_effect",
-        r"node_pool_.*",
-        r"node_runner_pool_.*",
-        r"node_overlay_drift.*",
-        r"node_projection_lab_.*",
-        r"node_projection_host_disk",
-        r"node_projection_pr_landing",
-        r"node_work_ledger_host_mirror_effect",
-        r"node_work_ledger_landing_mirror",
-        r"node_volume_config_drift_sweep",
-        r"node_tart_host_admission_compute",
-        r"node_idle_slot_fill_effect",
-        r"node_job_log_filler_effect",
-        r"node_pipeline_fill",
-        r"node_rsd_fill_compute",
-        r"node_refill_sprint_orchestrator",
-        r"node_codex_landing_compute",
-        r"node_pytest_full_suite_host_guard",
-        r"node_private_hosted_minutes_watch_effect",
-        r"node_omnidash_host_effect",
-        r"node_operator_.*",
-        r"node_cloud_session_placement_effect",
-    )
+_PRIVATE_REPOS = (
+    "omninode" + "_infra",
+    "omnibase" + "_internal",
+    "knowledge" + "_base_internal",
+    "knowledge" + "-base-internal",
+    "omni" + "_home",
 )
+_TOKEN_PREFIXES = (
+    "gh" + "[pousr]_[A-Za-z0-9]{20,}",
+    "github" + "_pat_[A-Za-z0-9_]{20,}",
+    "s" + "k-[A-Za-z0-9_-]{20,}",
+    "AK" + "IA[0-9A-Z]{16}",
+    "xo" + "x[abp]-[A-Za-z0-9-]{10,}",
+    "lin" + "_api_[A-Za-z0-9]{20,}",
+    "-----BEGIN [A-Z ]*PRIVATE" + " KEY-----",
+)
+
+# kind label -> pattern. The label is the word the refusal names.
+_VALUE_KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "address",
+        re.compile(
+            r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))"
+            r"\.\d{1,3}\.\d{1,3}(?![\d.]*\d)"
+        ),
+    ),
+    (
+        "account",
+        re.compile(
+            r"(?:/home|/Users)/(?!runner\b|user\b|<)[A-Za-z][\w.-]*|\bonex-lab-[A-Za-z0-9][\w-]*"
+        ),
+    ),
+    ("credential", re.compile("|".join(_TOKEN_PREFIXES))),
+    (
+        "private repository name",
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:" + "|".join(_PRIVATE_REPOS) + r")(?![A-Za-z0-9])"
+        ),
+    ),
+)
+_SETTING_REGEX = re.compile(r"\bos\.(?:environ|getenv)\b")
+
+
+def _kinds(path: str, text: str) -> list[str]:
+    found = [kind for kind, rx in _VALUE_KINDS if rx.search(text)]
+    if HOST_REGEX.search(text):
+        found.insert(0, "lab host name")
+    if path.startswith(_NODES_PREFIX) and _SETTING_REGEX.search(text):
+        found.append("setting read outside the injected settings store")
+    return found
 
 
 class HandlerPublicBoundaryCheck:
     """One pure decision over the lines and node packages a change adds."""
 
     def handle(self, request: ModelBoundaryRequest) -> ModelBoundaryResult:
-        counts: dict[str, int] = {}
+        counts: dict[tuple[str, str], int] = {}
         for line in request.added_lines:
-            if HOST_REGEX.search(line.text):
-                counts[line.path] = counts.get(line.path, 0) + 1
+            for kind in _kinds(line.path, line.text):
+                key = (line.path, kind)
+                counts[key] = counts.get(key, 0) + 1
         found = [
-            f"{path}: adds {n} line(s) naming a lab host; lab host names stay out of this public repository"
-            for path, n in sorted(counts.items())
+            f"{path}: adds {n} line(s) carrying a private value ({kind}); it stays out of this public repository"
+            for (path, kind), n in sorted(counts.items())
         ]
-        for name in sorted(set(request.added_node_names)):
-            if any(p.fullmatch(name) for p in LAB_ONLY_NODE_PATTERNS):
-                found.append(
-                    f"src/omnimarket/nodes/{name}: new lab-only node; it belongs in the private operator tooling repository"
-                )
         return ModelBoundaryResult(violations=tuple(found))

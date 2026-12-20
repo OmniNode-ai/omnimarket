@@ -114,7 +114,7 @@ def test_a_stored_document_still_wins_over_the_closed_default() -> None:
     )
 
     overlay = load_overlay(
-        {}, store=_store(_store_document()), default=closed_overlay(), files=False
+        {}, store=_store(_store_document()), default=closed_overlay()
     )
     assert len(overlay.tenants) == 1
     assert len(overlay.claims.jwks_keys) == 1

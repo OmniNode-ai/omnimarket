@@ -23,6 +23,7 @@ __all__ = [
     "CONTRACT_PATH",
     "OVERLAY_ID",
     "account_optional_for_local_use",
+    "browser_login_required",
     "read_sign_in_settings",
 ]
 
@@ -43,18 +44,31 @@ def account_optional_for_local_use() -> bool:
     process that declares no store, leaves the contract's default. Files are never read (the customer path).
     Any trouble reading means no: the account stays asked for, as before.
     """
-    from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+    from omnimarket.handlers.overlay_store.customer_path_settings import (
+        load_store_setting,
+    )
     from omnimarket.models.overlay_documents.model_onex_sign_in_overlay import (
         ModelOnexSignInOverlay,
     )
 
     try:
         default = read_sign_in_settings().account_optional_for_local_use
-        return load_structured_overlay(
+        return load_store_setting(
             OVERLAY_ID,
             ModelOnexSignInOverlay,
-            files=False,
             default=ModelOnexSignInOverlay(account_optional_for_local_use=default),
         ).account_optional_for_local_use
     except Exception:  # fail closed: the account stays asked for
         return False
+
+
+def browser_login_required() -> bool:
+    """Whether signing in needs a browser (OMN-26044); the contract's ``require_browser_login``.
+
+    False (the contract's default): an API key is a complete sign-in and nothing opens a browser. A contract
+    that cannot be read fails closed to true, the browser path as it was, never a silent skip of the sign-in.
+    """
+    try:
+        return read_sign_in_settings().require_browser_login
+    except Exception:  # fail closed: the sign-in stays as it was
+        return True

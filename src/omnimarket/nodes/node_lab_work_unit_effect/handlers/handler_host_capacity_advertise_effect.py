@@ -41,6 +41,7 @@ from omnibase_infra.errors import RuntimeHostError
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.lane_toolchain import load_lane_toolchain_table
 from omnimarket.models.model_host_capacity import (
     ModelHostCapacityLimits,
     ModelHostCapacityReading,
@@ -106,7 +107,9 @@ class HandlerHostCapacityAdvertiseEffect:
     def handle(
         self, request: ModelHostCapacityProbeRequest
     ) -> ModelHostCapacityAdvertisement:
-        reading = self._reader.read(list(request.tools))
+        # The declared advertised tools (node and pnpm) are always probed, whatever the host overlay's probe list names (OMN-20266).
+        declared = load_lane_toolchain_table().advertised
+        reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
         if self._watermark(request.host_name) == "page":
             tools.add(DISK_WATERMARK_PAGE_TOOL)
@@ -132,6 +135,8 @@ class HandlerHostCapacityAdvertiseEffect:
             mem_total_bytes=reading.mem_total_bytes,
             swap_in_kb_s=reading.swap_in_kb_s,
             swap_out_kb_s=reading.swap_out_kb_s,
+            cpu_psi_avg60=reading.cpu_psi_avg60,
+            io_psi_avg60=reading.io_psi_avg60,
             slot_cap_record=record,
             capacity_refusal=refusal,
         )
@@ -173,6 +178,8 @@ class HandlerHostCapacityAdvertiseEffect:
                     swap_out_kb_s=reading.swap_out_kb_s,
                     load_one_minute=reading.load1,
                     running_lanes=request.running_units,
+                    cpu_psi_avg60=reading.cpu_psi_avg60,
+                    io_psi_avg60=reading.io_psi_avg60,
                 ),
                 limits=limits,
             )

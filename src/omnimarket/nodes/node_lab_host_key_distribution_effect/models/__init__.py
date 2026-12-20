@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from .model_lab_host_declared_host_keys_install import (
     ModelLabHostDeclaredHostKeysInstallRequest,
+    ModelLabHostSshAliasesInstallRequest,
 )
 from .model_lab_host_key_distribution import (
     EnumPairStatus,
@@ -35,5 +36,6 @@ __all__ = [
     "ModelLabHostPublicKeysInstallRequest",
     "ModelLabHostPublicKeysInstallResult",
     "ModelLabHostPublicKeysOverlay",
+    "ModelLabHostSshAliasesInstallRequest",
     "ModelPairResult",
 ]

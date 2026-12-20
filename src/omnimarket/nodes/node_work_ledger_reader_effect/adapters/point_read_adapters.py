@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import uuid
@@ -60,14 +61,18 @@ def _request(
     correlation_id: str,
     *,
     deadline: datetime | None = None,
+    sender: str | None = None,
 ) -> dict[str, object]:
-    """The wire request; ``deadline`` is the instant this caller stops waiting (OMN-26609)."""
+    """The wire request; ``deadline`` is the instant this caller stops waiting (OMN-26609) and
+    ``sender`` names the caller for the member's counting line (OMN-27953)."""
     request: dict[str, object] = {
         "correlation_id": correlation_id,
         "query": query.query,
     }
     if deadline is not None:
         request["deadline"] = _stamp(deadline)
+    if sender is not None:
+        request["sender"] = sender
     if query.lanes:
         request["lanes"] = list(query.lanes)
     if query.lane:
@@ -94,6 +99,8 @@ def _request(
         request["lines_only"] = True
     if query.claims_since is not None:
         request["claims_since"] = _stamp(query.claims_since)
+    if query.repo:
+        request["repo"] = query.repo
     return request
 
 
@@ -145,6 +152,24 @@ def answer_from_json(
     )
 
 
+_REFUSAL_LINE = re.compile(r"^Error: .+$", re.MULTILINE)
+_CAUSE_CHARS = 400
+
+
+def _stderr_cause(stderr: str) -> str:
+    """The cause a failed read command printed, as a ``:<line>`` suffix, or nothing when it printed none.
+
+    The read command ends ``Error: Work-ledger read refused (<ExceptionClass>): <reason>`` on stderr and exits 1 for a refusal, a bus
+    timeout and an answer over the node's byte bound alike. Keeping only the exit code hid which of the three it was: the pool snapshot
+    read ``read-command-exit-1`` for hours with no cause (OMN-27528), and the friction rollup's smaller-page retry matches the bound
+    text, which the exit code alone never carried (OMN-22987).
+    """
+    found = _REFUSAL_LINE.search(stderr)
+    if found is None:
+        return ""
+    return ":" + found.group(0)[:_CAUSE_CHARS]
+
+
 class CommandPointRead:
     """The real backend: one typed request on stdin of the bus read command, one JSON answer."""
 
@@ -156,12 +181,14 @@ class CommandPointRead:
         *,
         stamp_deadline: bool = False,
         clock: Callable[[], datetime] = _now,
+        sender: str | None = None,
     ) -> None:
         self._argv = list(argv)
         self._timeout = timeout_seconds
         self._new_id = new_id
         self._stamp_deadline = stamp_deadline
         self._clock = clock
+        self._sender = sender
 
     def read(self, query: ModelPointQuery) -> ModelPointAnswer:
         correlation_id = self._new_id()
@@ -173,7 +200,11 @@ class CommandPointRead:
         try:
             done = subprocess.run(
                 self._argv,
-                input=json.dumps(_request(query, correlation_id, deadline=deadline)),
+                input=json.dumps(
+                    _request(
+                        query, correlation_id, deadline=deadline, sender=self._sender
+                    )
+                ),
                 capture_output=True,
                 text=True,
                 timeout=self._timeout,
@@ -182,7 +213,9 @@ class CommandPointRead:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelPointAnswer(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
-            return ModelPointAnswer(error=f"read-command-exit-{done.returncode}")
+            return ModelPointAnswer(
+                error=f"read-command-exit-{done.returncode}{_stderr_cause(done.stderr)}"
+            )
         for line in reversed(done.stdout.splitlines()):
             line = line.strip()
             if not line.startswith("{"):
@@ -311,6 +344,8 @@ def resolve_bus_session_config(
 def build_point_read(
     route: ModelCommandReadRoute | ModelInMemoryReadRoute | ModelBusSessionReadRoute,
     environ: Mapping[str, str] | None = None,
+    *,
+    sender: str | None = None,
 ) -> ProtocolLedgerPointRead:
     if isinstance(route, ModelInMemoryReadRoute):
         return InMemoryPointRead()
@@ -333,7 +368,10 @@ def build_point_read(
             )
 
         return BusSessionPointRead(
-            factory, route.timeout_seconds, stamp_deadline=route.stamp_deadline
+            factory,
+            route.timeout_seconds,
+            stamp_deadline=route.stamp_deadline,
+            sender=sender,
         )
     env = os.environ if environ is None else environ
     argv = shlex.split(env.get(route.command_env, ""))
@@ -342,7 +380,7 @@ def build_point_read(
             f"{route.command_env} is not set; the overlay names it as the bus read command"
         )
     return CommandPointRead(
-        argv, route.timeout_seconds, stamp_deadline=route.stamp_deadline
+        argv, route.timeout_seconds, stamp_deadline=route.stamp_deadline, sender=sender
     )
 
 

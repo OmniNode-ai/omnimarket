@@ -24,6 +24,7 @@ BootSetRule = Literal[
     "LOADED_OUTSIDE_DECLARED_SET",
     "SUBSCRIBED_OUTSIDE_DECLARED_SET",
     "DECLARED_NOT_LOADED",
+    "TOPIC_HAS_MANY_OWNERS",
     "BOOT_NOT_READ",
 ]
 
@@ -36,6 +37,8 @@ class ModelBootCatalogEntry(BaseModel):
     contract: str = Field(min_length=1)
     subscribe_topics: tuple[str, ...] = ()
     publish_topics: tuple[str, ...] = ()
+    # Topics this contract only records: it subscribes to them and owns none of them (OMN-27660).
+    passive_topics: tuple[str, ...] = ()
 
 
 class ModelBootSetDeclaration(BaseModel):
@@ -99,6 +102,8 @@ class ModelRuntimeBootSetVerdict(BaseModel):
     excess_topics: tuple[str, ...]
     missing_contracts: tuple[str, ...]
     unannounced_contracts: tuple[str, ...]
+    # Each subscribed topic's owners among the attached contracts that do not only record it; the boot names one (OMN-27660).
+    topic_owners: dict[str, str] = Field(default_factory=dict)
     # The value the deployment overlay hands the runtime as ONEX_RUNTIME_NODE_SELECTION; empty when nothing is declared.
     selection_env: str
     time_to_healthy_seconds: float | None = None

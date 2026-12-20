@@ -817,8 +817,19 @@ def _payload_with_envelope_timestamp(
 ) -> dict[str, object]:
     normalized = {key: value for key, value in payload.items() if key != "_envelope"}
     if not _has_timestamp(normalized):
+        # OMN-27552: the runtime-kernel seam injects the envelope time as the
+        # typed key ``_envelope_timestamp`` and attaches no ``_envelope``
+        # (OMN-18326). Reading only ``_envelope`` let every terminal on that
+        # pod fall back to the wall clock.
+        injected = payload.get("_envelope_timestamp")
         envelope = payload.get("_envelope")
-        if isinstance(envelope, Mapping):
+        if injected is not None:
+            metadata = ModelProjectionEnvelopeMetadata.model_validate(
+                {"envelope_timestamp": injected}
+            )
+            if metadata.envelope_timestamp is not None:
+                normalized["emitted_at"] = metadata.envelope_timestamp
+        elif isinstance(envelope, Mapping):
             metadata = ModelProjectionEnvelopeMetadata.model_validate(envelope)
             if metadata.envelope_timestamp is not None:
                 normalized["emitted_at"] = metadata.envelope_timestamp

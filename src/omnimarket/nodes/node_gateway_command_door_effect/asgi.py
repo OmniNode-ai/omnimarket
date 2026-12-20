@@ -17,7 +17,7 @@ from urllib.parse import parse_qs
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.models.model_gateway_tenant import (
     ModelTenantBinding,
 )
@@ -225,7 +225,7 @@ def create_app(
 ) -> CommandDoorApp | UnconfiguredApp:
     """The factory the contract's `http_mount` names; with no arguments everything comes from the overlay."""
     try:
-        loaded = overlay or load_overlay(environ, default=closed_overlay(), files=False)
+        loaded = overlay or load_overlay(environ, default=closed_overlay())
     except NodeOverlayNotFoundError:
         return UnconfiguredApp()
     prefix, ceiling = mount_ceiling()

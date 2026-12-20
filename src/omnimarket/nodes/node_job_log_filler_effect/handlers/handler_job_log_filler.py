@@ -139,7 +139,21 @@ def _record_text(
     return "".join(parts)
 
 
-def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
+class WatcherStateStaleError(ValueError):
+    """The watcher state's ``last_tick`` is older than the overlay's ``max_state_age_seconds`` (OMN-27139)."""
+
+    def __init__(self, path: str, age_seconds: int, bound: int) -> None:
+        super().__init__(
+            f"the PR watcher state {path} is {age_seconds} s old (last_tick), "
+            f"over max_state_age_seconds {bound}; its writer has stopped"
+        )
+        self.path = path
+        self.age_seconds = age_seconds
+
+
+def read_watcher_state(
+    overlay: ModelJobLogFillerOverlay, now: float | None = None
+) -> Mapping[str, Any]:
     path = os.environ.get(overlay.watcher_state_env, "").strip()
     if not path:
         raise ValueError(
@@ -147,6 +161,20 @@ def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
             "and it is unset on this host"
         )
     state: Mapping[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    bound = overlay.max_state_age_seconds
+    if bound is not None:
+        stamp = state.get("last_tick")
+        try:
+            ticked = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(
+                f"the PR watcher state {path} has no readable last_tick ({stamp!r})"
+            ) from None
+        if ticked.tzinfo is None:
+            ticked = ticked.replace(tzinfo=UTC)
+        age = max(0, int((time.time() if now is None else now) - ticked.timestamp()))
+        if age > bound:
+            raise WatcherStateStaleError(path, age, bound)
     return state
 
 
@@ -296,7 +324,7 @@ class HandlerJobLogFiller:
             state = (
                 self._state_reader()
                 if self._state_reader
-                else read_watcher_state(overlay)
+                else read_watcher_state(overlay, self._clock())
             )
             reader = (
                 self._reader_factory(request.profile)
@@ -305,6 +333,7 @@ class HandlerJobLogFiller:
             )
             store = self._record_store or RedFactsStore.from_overlay(overlay)
         except Exception as exc:
+            stale_exc = exc if isinstance(exc, WatcherStateStaleError) else None
             return ModelJobLogFillResult(
                 correlation_id=request.correlation_id,
                 status=EnumJobLogFillStatus.FAILED,
@@ -315,6 +344,8 @@ class HandlerJobLogFiller:
                 failed=0,
                 deferred=0,
                 stale_skipped=0,
+                state_file=stale_exc.path if stale_exc else None,
+                state_age_seconds=stale_exc.age_seconds if stale_exc else None,
                 error=f"{type(exc).__name__}: {exc}"[-2000:],
             )
         owned = self._owned_reader() if self._owned_reader else read_owned_prs(overlay)
@@ -601,6 +632,7 @@ class HandlerJobLogFiller:
 
 __all__ = [
     "HandlerJobLogFiller",
+    "WatcherStateStaleError",
     "build_reader",
     "load_overlay",
     "read_owned_prs",

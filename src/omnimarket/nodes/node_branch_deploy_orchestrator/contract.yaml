@@ -23,8 +23,11 @@ description: >
   runtime recreated mid-deploy resumes the deploy. A result or record for a deploy it does not know, for a finished
   deploy, or in the wrong phase, is ignored. Every setting comes from the node overlay.
 
+# The lane-side entry (OMN-24027) is run from the command line, so the runtime dispatches none of it; default_handler
+# binds the entry handler to this contract.
 handler_routing:
   routing_strategy: topic_match
+  default_handler: omnimarket.nodes.node_branch_deploy_orchestrator.handlers.handler_branch_deploy_request_entry:HandlerBranchDeployRequestEntry
   handlers:
     - topic: onex.cmd.omnimarket.branch-deploy-requested.v1
       message_category: command
@@ -142,6 +145,13 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-install-step.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-install-step.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: DESCRIBE}
+  # The lane-side entry (OMN-24027): the lane principal writes the request and reads the terminal event of its own deploy.
+  - principal: "${ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: DESCRIBE}
 state_io:
   database: "omnibase_infra"

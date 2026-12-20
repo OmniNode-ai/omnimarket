@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from omnimarket.handlers.delivery_timing import AcknowledgingDelivery
 from omnimarket.handlers.runtime_delivery_host import RuntimeDeliveryHost
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.projection.runner import (
@@ -15,7 +16,7 @@ from omnimarket.projection.runner import (
 )
 
 
-class RuntimeProjectionWriter:
+class RuntimeProjectionWriter(AcknowledgingDelivery):
     """One runtime delivery, with all asynchronous resources scoped to its loop.
 
     Composition keeps the Kafka ``run()`` entrypoint out of handler routing.
@@ -40,11 +41,10 @@ class RuntimeProjectionWriter:
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         """Apply one delivery; never start a consumer or retain a pool."""
-        data = dict(request)
         # The runtime's synchronous adapter is not an event payload or the
         # asynchronous writer's pool. Per-binding connections below are
         # resolved and attested by the same topology as that injected adapter.
-        data.pop("_db", None)
+        data = {k: v for k, v in request.items() if k != "_db"}
         delivery = ModelProjectionRequest.from_injected(data).require_delivery_context()
         topic = str(delivery.topic)
         meta = MessageMeta(
@@ -54,8 +54,8 @@ class RuntimeProjectionWriter:
             fallback_id=delivery.fallback_id
             or deterministic_correlation_id(topic, delivery.partition, delivery.offset),
         )
-        projected = self._host.deliver(
-            topic, self.event_payload(delivery.payload), meta
+        projected = self.deliver_acknowledging(
+            self._host, topic, self.event_payload(delivery.payload), meta
         )
         return {"projected": projected}
 

@@ -28,7 +28,7 @@ broker_acl_reconcile:
     declared_overlay_scope_prefix: broker_acls_
 # The rows. DELETE on GROUP resources only, one PREFIXED row per reapable family of the
 # consumer-group guard contract (node_consumer_group_guard_effect, reap.reapable_patterns).
-# Four of the ten rows are also declared in the lab broker's own declaration and are
+# Four of the twelve rows are also declared in the lab broker's own declaration and are
 # already live; declaring them here keeps the coverage test self-contained, and the
 # reconcile command creates only what is missing. The connection fields are the
 # declaration format's required cells; the broker address comes from the ssh target
@@ -57,6 +57,8 @@ broker_acl_declaration:
         - {resource_type: GROUP, pattern: PREFIXED, name: gateway-canary-probe-, operation: DELETE}
         - {resource_type: GROUP, pattern: PREFIXED, name: "local.${ONEX_ACL_FLEET_PACKAGE}.host_drift_fleet.h", operation: DELETE}
         - {resource_type: GROUP, pattern: PREFIXED, name: onex.gateway-session., operation: DELETE}  # consumer-group name prefix, not a topic
+        - {resource_type: GROUP, pattern: PREFIXED, name: node_overlay_setting_set_effect.live., operation: DELETE}
+        - {resource_type: GROUP, pattern: PREFIXED, name: node_floor_emissions_publish_effect., operation: DELETE}
 broker_topics:
   - name: onex.cmd.omnimarket.host-layer-requested.v1
     cleanup_policy: delete

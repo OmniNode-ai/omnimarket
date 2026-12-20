@@ -20,4 +20,7 @@ class ModelSignInSettings(BaseModel):
 
     require_cloud_sign_in_for_local_commands: bool
     account_optional_for_local_use: bool
+    require_browser_login: bool
     cloud_delegate_api_key_env_var: str = Field(min_length=1)
+    long_lived_token_scope: str = Field(min_length=1)
+    offer_long_lived_token_at_setup: bool

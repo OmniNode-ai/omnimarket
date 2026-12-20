@@ -153,12 +153,19 @@ class ModelDriftOwnerOverlay(_Frozen):
     alarm: ModelAlarmCells
     policy: ModelAlarmOwnerPolicy
     live_lanes: ModelLiveLanesSettings
+    #: The command (argv) that appends one MSG row to the orchestrator; the node adds the row text as its last argument.
+    #: Empty: a parked cause is recorded and reported in the pass result only (OMN-27384).
+    park_notice_command: tuple[str, ...] = ()
     dispatch: ModelDispatchSettings
     brief: ModelBriefSettings
     #: The secret store the brief environment's values are read from when the unit's environment has none.
     secret_store: ModelSecretStoreOverlay
     #: The environment names the brief check reads and where their values come from when the unit's environment has none.
     brief_environment: ModelBriefEnvironment
+    #: What one pass spends preparing briefs and placing lanes. The unit ends a pass at its ``run_timeout_s`` (600 s),
+    #: and a pass that ran into it was killed with no record saved (exit 143 on 2026-12-18, OMN-24239): a lane whose
+    #: brief cannot be checked inside what is left waits for the next pass.
+    pass_budget_seconds: float = Field(default=480, gt=0)
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDriftOwnerOverlay:

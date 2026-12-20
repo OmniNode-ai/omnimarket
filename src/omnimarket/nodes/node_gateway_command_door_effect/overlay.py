@@ -8,7 +8,6 @@ overrides one key at a time); ``claims`` and ``tenants`` are the contract's ``ov
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -16,11 +15,8 @@ import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.handlers.overlay_store.store_wiring import (
-    KIND_INPUT,
-    build_overlay_store,
-    environ_secrets,
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
 )
 from omnimarket.models.model_gateway_tenant import (
     ModelTenantBinding,
@@ -30,7 +26,6 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
 )
 
 NODE_NAME = "node_gateway_command_door_effect"
-OVERLAY_FILE_ENV = "GATEWAY_COMMAND_DOOR_OVERLAY_FILE"
 _CONTRACT = Path(__file__).with_name("contract.yaml")
 
 
@@ -103,26 +98,20 @@ def load_overlay(
     explicit: object | None = None,
     store: ProtocolOverlayStore | None = None,
     default: ModelCommandDoorOverlay | None = None,
-    files: bool = True,
 ) -> ModelCommandDoorOverlay:
-    env = os.environ if environ is None else environ
-    if store is None and env.get(KIND_INPUT, "").strip():
-        store = build_overlay_store(env, fetch_secrets=environ_secrets(env))
-    return load_structured_overlay(
+    """The settings document from an explicit value or the settings store; ``default`` when the store holds none."""
+    return load_store_setting(
         NODE_NAME,
         ModelCommandDoorOverlay,
         environ,
         explicit=explicit,
-        file_env=OVERLAY_FILE_ENV,
         store=store,
         default=default,
-        files=files,
     )
 
 
 __all__ = [
     "NODE_NAME",
-    "OVERLAY_FILE_ENV",
     "ModelCommandDoorOverlay",
     "ModelCommandLimits",
     "closed_overlay",

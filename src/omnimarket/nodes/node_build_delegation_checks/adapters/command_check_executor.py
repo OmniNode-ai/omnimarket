@@ -9,6 +9,7 @@ fail: a lab failure is not a regression (operator ruling 2026-11-23T16:21:00Z).
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -27,6 +28,16 @@ def _probe_name(argv: tuple[str, ...]) -> str:
     return argv[0]
 
 
+CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
+_REASON_LIMIT = 240
+
+
+def _stderr_reason(stderr: str | None) -> str:
+    """The probe's own last diagnostic line, so an exit the probe explains is not read as an unexplained one."""
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    return f" ({lines[-1][:_REASON_LIMIT]})" if lines else ""
+
+
 class CommandCheckExecutor:
     """Placeholders in a route: ``{build_id}`` the build's sha, ``{python}`` the interpreter running this handler and
     ``{registry_root}`` the registry root the handler was built with and ``{state_root}`` the runtime's declared writable state
@@ -39,10 +50,12 @@ class CommandCheckExecutor:
         *,
         registry_root: Path | None = None,
         state_root: Path | None = None,
+        workspace_config_root: str | None = None,
     ) -> None:
         self._routes = routes
         self._registry_root = str(registry_root) if registry_root is not None else ""
         self._state_root = str(state_root) if state_root is not None else ""
+        self._config_root = workspace_config_root or ""
 
     def run(
         self, check_id: str, build_id: str, timeout_seconds: float
@@ -74,6 +87,7 @@ class CommandCheckExecutor:
                 text=True,
                 timeout=timeout_seconds,
                 check=False,
+                env=self._environment(),
             )
         except subprocess.TimeoutExpired:
             return ModelCheckOutcome(
@@ -98,8 +112,18 @@ class CommandCheckExecutor:
         return ModelCheckOutcome(
             probe=probe,
             reading=EnumCheckReading.UNAVAILABLE,
-            detail=f"the probe could not measure the check: exit {done.returncode}",
+            detail=(
+                f"the probe could not measure the check: exit {done.returncode}"
+                + _stderr_reason(done.stderr)
+            ),
         )
+
+    def _environment(self) -> dict[str, str]:
+        """The process environment, with the declared config root named for the probe's bus lane when the environment names none."""
+        env = dict(os.environ)
+        if self._config_root and not env.get(CONFIG_ROOT_ENV, "").strip():
+            env[CONFIG_ROOT_ENV] = self._config_root
+        return env
 
 
 __all__ = ["CommandCheckExecutor"]

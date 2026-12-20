@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27896"
+title: "Ledger cut-over: every reader reads the database and the writer stops writing the file"
+summary: >-
+  The work ledger read node is what every reader asks once the file is gone, so it must answer a point query fast.
+  A read process now parses the node contract once, skips the SPI protocol import and asks point pages for lines
+  only. This change is part of AC1; the reader default flip and the end of the file write land in their own changes.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27896-reader-reads-db"
+    statement: >-
+      Every ledger reader answers from the database by default, so the file can be renamed aside without a reader
+      failing.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every reader (inbox.sh, the inbox hook, the hold hook, open-claims, open-rulings, the handoff gate, the lane brief, ledger-ask) reads --source db by default -- falsifier: rename the file aside on a test host and run each reader; each answers from the database with no file open, uv run pytest tests -q -k source_db_default"
+  - id: "req-omn27896-loader-overlay-setting"
+    statement: >-
+      The rows loader overlay is a declared setting of the overlay setter, so a pod that holds no overlay file holds
+      it from the settings store.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the overlay setter accepts a set of the rows loader overlay as a whole-document setting -- falsifier: set the loader overlay with the setter at the merge base and it is refused as undeclared, uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27896-read-process-start"
+    description: >-
+      A read process parses the node contract once and imports no SPI protocol package, and a point page asked for
+      lines only carries no row bodies. The start test file is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_read_process_start_omn27756.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_lines_only.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the read process start and lines-only tests run through the lab work unit.
+      It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27896 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_read_process_start_omn27756.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_lines_only.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-inbox-window-open-claims-lane"
+    description: >-
+      The inbox point query takes a since window and a limit, each inbox line carries its row stamp and receipt cell,
+      an inbox read prints its open entries as ledger rows with --as-rows, and the open-claims read takes one lane,
+      on indexes of the state table (migration 0016). The new tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_point_query_since_limit_omn17427.py tests/unit/nodes/node_work_ledger_query_effect/test_inbox_line_cells_omn17427.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_inbox_as_rows_omn17427.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_inbox_window_limit_omn17427.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_open_claims_window.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-window-point-queries"
+    description: >-
+      catchup's window digest and pause_check's repo rows are point kinds of the query node (window-digest,
+      repo-rows) answered in one answer from the store's narrowed rows of a window of at most 72 hours, the reader
+      node asks them with --query window-digest and --query repo-rows --repo, and the bus-binding guard reads only
+      its lane's rows. The new tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_window_point_reads_omn27896.py tests/handlers/bus_binding/test_bus_binding_outbox_refused_wired.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-request-kind-count"
+    description: >-
+      The ledger-query member logs one line per request that names the kind, the status and the request's shape
+      (which filter it carries, never the filter's value), so requests per interval by kind are countable from the
+      member's own log. The test file is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-repo-rows-paged"
+    description: >-
+      repo-rows is answered in pages cut by the rows keyset with a next_cursor, a later page reads to the window end
+      its cursor names, a bad cursor answers a typed error, and window-digest still refuses a cursor. The paging tests
+      fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-rows-loader-overlay-setting"
+    description: >-
+      The overlay setter declares the rows loader overlay (node_ledger_rows_loader_effect, whole document) as a
+      settable setting, so a pod holds it from the store. The test file is absent at the merge base, so the check
+      fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."

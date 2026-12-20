@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_cloud_run_local_record_effect
+version: 0.1.0
+description: Adds a run the cloud gateway answered to the local onex dashboard's Runs page.
+omnibase_core_compat: '>=0.47.31,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_cloud_run_local_record_effect: omnimarket.nodes.node_cloud_run_local_record_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+- click>=8.1.0
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- effect
+- delegation
+- dashboard
+- in_process
+pack: operator_tooling
+display_name: Cloud Run Local Record Effect
+node_role: effect

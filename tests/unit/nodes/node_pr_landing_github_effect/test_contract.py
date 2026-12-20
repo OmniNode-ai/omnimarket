@@ -143,7 +143,7 @@ def test_only_the_effect_and_the_orchestrator_claim_the_topics() -> None:
     }
 
 
-def test_contract_declares_the_seven_operations_and_two_modes() -> None:
+def test_contract_declares_the_thirteen_operations_and_two_modes() -> None:
     contract = _load(_CONTRACT)
     assert [op["name"] for op in contract["operations"]] == [
         op.value for op in EnumPrLandingGithubOperation
@@ -157,6 +157,12 @@ def test_contract_declares_the_seven_operations_and_two_modes() -> None:
         "disarm",
         "read_head_checks",
         "read_pr_state",
+        "close",
+        "comment",
+        "retarget",
+        "rerun_cancelled_job",
+        "rerun_summary_job",
+        "rerun_check_copy",
     ]
 
 
@@ -165,9 +171,10 @@ def test_contract_version_is_bumped_for_the_wiring() -> None:
 
     1.3.0 (OMN-20866): an arm of a PR GitHub reports mergeable now merges it.
     1.4.0 (OMN-23777): the mutations are sent as the writer App.
+    1.5.0 (OMN-27675): close, comment, retarget and three re-run operations.
     """
     contract = _load(_CONTRACT)
-    assert contract["contract_version"] == {"major": 1, "minor": 4, "patch": 0}
+    assert contract["contract_version"] == {"major": 1, "minor": 5, "patch": 0}
 
 
 def test_contract_models_resolve_to_the_seam_models() -> None:

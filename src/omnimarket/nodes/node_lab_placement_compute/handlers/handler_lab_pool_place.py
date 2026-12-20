@@ -146,12 +146,19 @@ class HandlerLabPoolPlace:
                 detail=str(exc),
             )
         table_verdicts = judged.by_host()
-        need = frozenset(request.need_tools)
+        # OMN-20266: a repo's declared toolchain (node and pnpm for the node repos) is a need of every unit in it, so such a line
+        # places only on a host whose advertisement carries each tool and is otherwise refused by name.
+        repo_tools = (
+            document.repo_tools.get(repo_name(request.repo), ()) if request.repo else ()
+        )
+        need = frozenset(request.need_tools) | frozenset(repo_tools)
         verdicts: list[ModelHostVerdict] = []
         eligible: list[ModelHostCapacityAdvertisement] = []
         fresh_seen = False
         tools_refused = False
         capacity_refused = False
+        gate_causes: dict[str, EnumRefusalReason] = {}
+        fresh_hosts: set[str] = set()
         for ad in newest_per_host(request.advertisements):
             age = (request.evaluated_at - ad.advertised_at).total_seconds()
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
@@ -165,6 +172,7 @@ class HandlerLabPoolPlace:
                 reason = "not the requested host"
             else:
                 fresh_seen = True
+                fresh_hosts.add(ad.host_name)
                 until = draining_until_from_tools(ad.tools)
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
@@ -207,7 +215,12 @@ class HandlerLabPoolPlace:
                     )
                 elif not need <= set(ad.tools):
                     tools_refused = True
-                    reason = f"missing tools {sorted(need - set(ad.tools))}"
+                    missing = sorted(need - set(ad.tools))
+                    reason = f"missing tools {missing}" + (
+                        f" ({repo_name(request.repo)} needs {sorted(repo_tools)}: the lab hosts table repo_tools)"
+                        if set(missing) & set(repo_tools)
+                        else ""
+                    )
                 else:
                     bar = (
                         int(table.min_free_gb * 1024**3)
@@ -237,6 +250,12 @@ class HandlerLabPoolPlace:
                         )
                     elif ad.running_units >= ad.max_units:
                         reason = f"all {ad.max_units} unit slots busy"
+            if reason.startswith("disk watermark:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.DISK_WATERMARK
+            elif reason.startswith("run root:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.RUN_ROOT
+            elif reason.startswith("clone:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.CLONE
             if not reason:
                 eligible.append(ad)
             verdicts.append(
@@ -278,6 +297,30 @@ class HandlerLabPoolPlace:
                 host_name=best.host_name,
                 verdicts=verdicts,
                 detail=detail,
+                replaced_from=replaced_from,
+            )
+        if fresh_hosts and fresh_hosts == set(gate_causes):
+            # OMN-27764: every fresh host is refused for disk, run root or clone: name that cause and each host's reason.
+            causes = set(gate_causes.values())
+            gate_refusal = next(
+                c
+                for c in (
+                    EnumRefusalReason.DISK_WATERMARK,
+                    EnumRefusalReason.RUN_ROOT,
+                    EnumRefusalReason.CLONE,
+                )
+                if c in causes
+            )
+            per_host = "; ".join(
+                f"{v.host_name}: {v.reason}"
+                for v in verdicts
+                if v.host_name in gate_causes
+            )
+            return ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED,
+                refusal=gate_refusal,
+                verdicts=verdicts,
+                detail="; ".join(p for p in (detail, per_host) if p),
                 replaced_from=replaced_from,
             )
         if not fresh_seen:

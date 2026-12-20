@@ -30,12 +30,21 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
-from omnimarket.nodes.node_lab_alarm.overlay import ModelEscalationSettings
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    ModelDevImageReadings,
+    ModelRunningWorkload,
+)
+from omnimarket.nodes.node_lab_alarm.overlay import (
+    ModelEscalationSettings,
+    ModelHygieneHost,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
+    DevImageSourceUnreadableError,
     EffectsGroupReadError,
     GroupNeverCommittedError,
     GroupUnreadableError,
     HeartbeatUnreadableError,
+    HygieneSourceUnreadableError,
     LaneDispatchError,
     LedgerUnreadableError,
     ListenerRefusedError,
@@ -190,6 +199,193 @@ class SshUserUnitStateSource:
                 f"systemctl --user show {self._unit} printed no {missing[0]}"
             )
         return fields["LoadState"], fields["ActiveState"]
+
+
+class SshDevImageSource:
+    """The dev runtime's image, the registry's tags and the newest dev merge, each read through the overlay's argv prefix (OMN-27647).
+
+    Four fixed read-only commands run without a shell on the host the prefix reaches, each remote word
+    shell-quoted as ``SshUserUnitStateSource`` does: the namespace's deployments (declared replicas and the
+    image tag), its pods (the image digest each runs), the registry's ``tags/list`` and the newest commit time
+    of the clone's branch. A timeout, an OSError, a non-zero exit, bad JSON or an empty answer raises
+    ``DevImageSourceUnreadableError`` naming the source (``workloads``, ``registry`` or ``merge``); nothing here
+    prints a credential or an env value.
+    """
+
+    def __init__(
+        self,
+        host_command: Sequence[str],
+        namespace: str,
+        workload_selector: str,
+        registry_tags_url: str,
+        clone_path: str,
+        branch: str,
+        timeout: float,
+    ) -> None:
+        self._prefix = list(host_command)
+        self._namespace = namespace
+        self._selector = workload_selector
+        self._registry_url = registry_tags_url
+        self._clone = clone_path
+        self._branch = branch
+        self._timeout = timeout
+
+    def _run(self, source: str, remote: list[str]) -> str:
+        if self._prefix:
+            argv = [*self._prefix, *(shlex.quote(part) for part in remote)]
+        else:
+            argv = list(remote)
+        try:
+            result = subprocess.run(
+                argv, capture_output=True, text=True, check=False, timeout=self._timeout
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise DevImageSourceUnreadableError(
+                source, f"{remote[0]} failed ({type(exc).__name__})"
+            ) from None
+        if result.returncode != 0:
+            raise DevImageSourceUnreadableError(
+                source,
+                f"{remote[0]} exited {result.returncode}: "
+                f"{(result.stderr or '').strip()[:200]}",
+            )
+        return result.stdout or ""
+
+    def _json(self, source: str, remote: list[str]) -> Mapping[str, Any]:
+        try:
+            document = json.loads(self._run(source, remote))
+        except ValueError:
+            raise DevImageSourceUnreadableError(
+                source, f"{remote[0]} printed no JSON"
+            ) from None
+        if not isinstance(document, dict):
+            raise DevImageSourceUnreadableError(
+                source, f"{remote[0]} printed no JSON object"
+            )
+        return document
+
+    def read(self) -> ModelDevImageReadings:
+        kubectl = ["kubectl", "-n", self._namespace, "get"]
+        selector = ["-l", self._selector, "-o", "json"]
+        deployments = self._json("workloads", [*kubectl, "deployments", *selector])
+        pods = self._json("workloads", [*kubectl, "pods", *selector])
+        items = deployments.get("items")
+        if not isinstance(items, list) or not items:
+            raise DevImageSourceUnreadableError("workloads", "no deployment was listed")
+        pod_items = pods.get("items")
+        pod_list = pod_items if isinstance(pod_items, list) else []
+        workloads: list[ModelRunningWorkload] = []
+        try:
+            for item in items:
+                name = str(item["metadata"]["name"])
+                spec = item["spec"]
+                image = str(spec["template"]["spec"]["containers"][0]["image"])
+                _, colon, tag = image.rpartition(":")
+                if not colon or "/" in tag or "@" in image.rpartition("/")[2]:
+                    raise ValueError(f"deployment {name} image carries no tag")
+                image_id = ""
+                for pod in pod_list:
+                    if not str(pod["metadata"]["name"]).startswith(f"{name}-"):
+                        continue
+                    for status in pod.get("status", {}).get("containerStatuses", []):
+                        if status.get("imageID"):
+                            image_id = str(status["imageID"])
+                            break
+                    if image_id:
+                        break
+                workloads.append(
+                    ModelRunningWorkload(
+                        name=name,
+                        tag=tag,
+                        image_id=image_id,
+                        replicas=int(spec.get("replicas", 1)),
+                    )
+                )
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise DevImageSourceUnreadableError(
+                "workloads", f"a deployment is malformed ({type(exc).__name__})"
+            ) from None
+        registry = self._json(
+            "registry",
+            ["curl", "-fsS", "--max-time", str(int(self._timeout)), self._registry_url],
+        )
+        tags = registry.get("tags")
+        if not isinstance(tags, list) or not tags:
+            raise DevImageSourceUnreadableError(
+                "registry", "the registry listed no tag"
+            )
+        committed = self._run(
+            "merge",
+            ["git", "-C", self._clone, "log", "-1", "--format=%cI", self._branch],
+        ).strip()
+        try:
+            newest = datetime.fromisoformat(committed)
+        except ValueError:
+            raise DevImageSourceUnreadableError(
+                "merge", "git printed no commit time"
+            ) from None
+        if newest.tzinfo is None:
+            newest = newest.replace(tzinfo=UTC)
+        return ModelDevImageReadings(
+            workloads=tuple(workloads),
+            registry_tags=tuple(str(tag) for tag in tags),
+            newest_merge_at=newest,
+        )
+
+
+class SshHygieneLastRunSource:
+    """One host's hygiene evidence file mtime and that host's own clock, read through the overlay's argv prefix (OMN-20712).
+
+    One fixed read-only ``sh -c`` word list runs without a shell on the host the host's prefix reaches, each remote
+    word shell-quoted as ``SshUserUnitStateSource`` does. It prints ``missing`` or the file's integer mtime on the
+    first line and the host's integer clock on the second, so the age is a difference of two readings of one clock and
+    skew between hosts never enters it. A timeout, an OSError, a non-zero exit or any other output raises
+    ``HygieneSourceUnreadableError`` naming the host; a missing file is an answer, not a failure.
+    """
+
+    SCRIPT = 'if [ -e "$1" ]; then stat -c %Y "$1"; else echo missing; fi; date +%s'
+
+    def __init__(
+        self,
+        hosts: Sequence[ModelHygieneHost],
+        evidence_file: str,
+        timeout: float,
+    ) -> None:
+        self._hosts = {host.name: tuple(host.host_command) for host in hosts}
+        self._evidence = evidence_file
+        self._timeout = timeout
+
+    def read(self, host: str) -> tuple[bool, int, int]:
+        prefix = self._hosts.get(host)
+        if prefix is None:
+            raise HygieneSourceUnreadableError(host, "the overlay lists no such host")
+        remote = ["sh", "-c", self.SCRIPT, "sh", self._evidence]
+        argv = [*prefix, *(shlex.quote(part) for part in remote)]
+        try:
+            result = subprocess.run(
+                argv, capture_output=True, text=True, check=False, timeout=self._timeout
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise HygieneSourceUnreadableError(
+                host, f"the read failed ({type(exc).__name__})"
+            ) from None
+        if result.returncode != 0:
+            raise HygieneSourceUnreadableError(
+                host,
+                f"the read exited {result.returncode}: {(result.stderr or '').strip()[:200]}",
+            )
+        lines = (result.stdout or "").split()
+        try:
+            if len(lines) != 2:
+                raise ValueError("expected two lines")
+            now = int(lines[1])
+            if lines[0] == "missing":
+                return True, 0, now
+            return False, int(lines[0]), now
+        except ValueError:
+            raise HygieneSourceUnreadableError(
+                host, "the read printed no mtime and clock"
+            ) from None
 
 
 class HttpManifest:
@@ -720,6 +916,8 @@ __all__ = [
     "HttpManifest",
     "KafkaEffectsGroups",
     "KafkaLag",
+    "SshDevImageSource",
+    "SshHygieneLastRunSource",
     "SshUserUnitStateSource",
     "TcpApiVersionsProbe",
     "lane_client_kwargs",

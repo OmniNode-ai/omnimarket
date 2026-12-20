@@ -111,6 +111,24 @@ class ModelDevMergeUnit(BaseModel):
         return self
 
 
+class ModelDevMergeFeed(BaseModel):
+    """The lab's feed of watcher-read merges into the bus (OMN-27597)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    watcher_state: str = Field(
+        min_length=1,
+        description="The PR watcher's state file on the serving host; its merges map holds each merge.",
+    )
+    sent_file: str = Field(
+        min_length=1,
+        description="Where the feed records what it published, so a restart repeats none.",
+    )
+    interval_seconds: float = Field(
+        gt=0, description="Seconds between reads of the state."
+    )
+
+
 class ModelDevMergeRedeployPolicy(BaseModel):
     """The node overlay: ``<root>/node_dev_merge_redeploy_trigger_effect/overlay.yaml``."""
 
@@ -139,6 +157,10 @@ class ModelDevMergeRedeployPolicy(BaseModel):
         gt=0,
         description="From publishing the command to a receipt; a missed deadline is a receipt.",
     )
+    merge_feed: ModelDevMergeFeed | None = Field(
+        default=None,
+        description="Present where this host feeds the watcher's merges to the bus.",
+    )
     unit: ModelDevMergeUnit | None = Field(
         default=None,
         description=(
@@ -160,6 +182,7 @@ class ModelDevMergeRedeployPolicy(BaseModel):
 
 __all__ = [
     "EnumDevMergeMode",
+    "ModelDevMergeFeed",
     "ModelDevMergeRedeployPolicy",
     "ModelDevMergeRepoPolicy",
     "ModelDevMergeUnit",

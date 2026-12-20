@@ -28,6 +28,10 @@ from typing import TYPE_CHECKING, Protocol
 from pydantic import JsonValue, ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.keep_list import (
+    KEEP_LIST_OVERLAY_ID,
+    kept_policies,
+)
 from omnimarket.handlers.overlay_store.kept_set import require_no_cut_over_overlay
 from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
@@ -40,6 +44,7 @@ from omnimarket.models.overlay_store import (
     ModelOverlayDocumentRead,
     ModelOverlayReadPolicy,
     ModelOverlaySnapshotStamp,
+    ModelOverlayStoreKeepList,
     ModelOverlayStoreReading,
     ModelOverlayStoreRecord,
 )
@@ -95,10 +100,17 @@ class HandlerOverlayStoreRead:
         self._snapshot = snapshot
         self._reporter = reporter
         self._host = host
-        self._policies = policies
+        # ``policies`` is the overlay file's own list; the store's keep-list joins it (OMN-20804).
+        self._file_policies = policies
         self._clock = clock
         self._source_head = source_head
         self._ring_receipts = ring_receipts
+
+    @property
+    def _policies(self) -> Mapping[str, ModelOverlayReadPolicy]:
+        """The file's list with the keep-list this host's snapshot holds, read as it stands now: a refresh that writes the keep-list
+        changes it for the rest of the same refresh."""
+        return kept_policies(self._file_policies, self._snapshot)
 
     def ring_hosts(self) -> dict[str, str]:
         """The ring host of each overlay whose policy names one."""
@@ -160,6 +172,9 @@ class HandlerOverlayStoreRead:
                     raise ValueError(
                         f"asked for {overlay_id}, the store answered {loaded.overlay_id}"
                     )
+                if overlay_id == KEEP_LIST_OVERLAY_ID:
+                    # A keep-list that names an invalid policy is never written over the one this host holds.
+                    ModelOverlayStoreKeepList.model_validate(loaded.document)
                 if self._snapshot_is_newer(overlay_id, loaded):
                     # A window that is still catching up delivers old versions first; they never replace a newer snapshot.
                     return self.read(overlay_id)
@@ -211,8 +226,36 @@ class HandlerOverlayStoreRead:
         return held.loaded_at > loaded.loaded_at
 
     async def refresh_all(self) -> tuple[ModelOverlayStoreReading, ...]:
-        """One refresh of every overlay this host keeps."""
-        return tuple([await self.handle(overlay_id) for overlay_id in self._policies])
+        """One refresh of every overlay this host keeps: the store's keep-list first, then each overlay it and the file name.
+
+        The keep-list reading comes last, and only when the store holds a record of it or this host holds a snapshot of one: a store
+        with no keep-list yet leaves the file's list as it stands and is no failure."""
+        keep_reading = await self._refresh_keep_list()
+        kept = self._policies
+        require_no_cut_over_overlay(kept)
+        readings = [
+            await self.handle(overlay_id)
+            for overlay_id in kept
+            if overlay_id != KEEP_LIST_OVERLAY_ID
+        ]
+        if keep_reading is not None:
+            readings.append(keep_reading)
+        return tuple(readings)
+
+    async def _refresh_keep_list(self) -> ModelOverlayStoreReading | None:
+        """The store's keep-list into the snapshot, or ``None`` when there is nothing of it to report.
+
+        No revision of the overlay home's main applies to a record only a set writes, so the read asks for the newest and no more. A
+        host that holds no snapshot of it reports nothing unless the store's record was refused as invalid: no keep-list yet, or a
+        store that did not answer (every kept overlay's own reading says so), leaves the file's list as it stands."""
+        reading = await self._refresh(KEEP_LIST_OVERLAY_ID, None)
+        refused = (reading.store_error or "").startswith(
+            "the store's overlay is invalid"
+        )
+        if reading.state is EnumOverlayReadState.UNREADABLE and not refused:
+            return None
+        await self._report(reading)
+        return reading
 
     def read(
         self, overlay_id: str, *, store_error: str | None = None

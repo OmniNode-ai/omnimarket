@@ -7,3 +7,5 @@ schema_version: service_writers.v1
 writers:
   - principal: example-service-login
     why: a service login that appends to the ledger and has no person login
+# The login that may write RULING and OPERATOR-CONSENT rows, and that mirrored receipts are attributed to (OMN-19609).
+operator_principal: example-operator-login

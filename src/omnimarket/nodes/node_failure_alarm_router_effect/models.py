@@ -10,6 +10,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 class ModelFailureAlarmRequest(BaseModel):
     """One fire of the router: where to read failure rows from and where to deliver an alarm.
 
+    ``job_runs_command`` is an argv whose stdout is the recent runs of each scheduled workflow, one JSON object per
+    line (the Temporal CLI's ``workflow list --output jsonl`` shape, or ``job``/``status``/``close_time``/``error``);
+    ``unit_journal_command`` is an argv whose stdout is the worker unit's journal as JSON lines
+    (``journalctl --output json``, or ``unit``/``at``/``message``). An empty command is a named gap, not a clean read.
+
     ``ledger_rows_file`` (or ``ledger_rows_command``, an argv whose stdout is the rows) is the ledger the
     failure classes are read from. ``controller_ticks_path`` is the landing controller's ticks.jsonl. The
     operator push channel is ``alert_command``, the command field the host reconcile alarm already uses:
@@ -24,6 +29,8 @@ class ModelFailureAlarmRequest(BaseModel):
     ledger_rows_file: str = ""
     ledger_rows_command: str = ""
     controller_ticks_path: str = ""
+    job_runs_command: str = ""
+    unit_journal_command: str = ""
     controller_tick_tail: int = Field(default=500, ge=3)
     controller_subject: str = "landing-controller"
     consecutive_refusals: int = Field(default=3, ge=2)

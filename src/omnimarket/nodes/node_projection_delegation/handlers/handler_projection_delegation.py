@@ -51,11 +51,15 @@ from omnimarket.events.topics import (
     DELEGATE_SKILL_COMPLETED_TOPIC_V1,
     DELEGATE_SKILL_FAILED_TOPIC_V1,
 )
+from omnimarket.handlers.delivery_timing import log_delivery_duration
 from omnimarket.handlers.handler_modelled_terminal_savings import (
     apply_modelled_terminal_savings,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_declared_price_per_1m,
+)
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
 )
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
@@ -204,6 +208,8 @@ AGGREGATE_READ_RELATIONS: frozenset[str] = frozenset(
         "projection_delegation_token_usage",
         # OMN-21970: the per-day view, read and republished the same way.
         "projection_delegation_daily",
+        # OMN-26623: the weekly delegation-quality view, read and republished the same way.
+        "projection_delegation_quality_weekly",
     }
 )
 
@@ -782,7 +788,23 @@ class HandlerProjectionDelegation:
 
         Delegates to project() with a ModelTaskDelegatedEvent and
         a DatabaseAdapter from input_data['_db'].
+
+        OMN-27557: a boundary failure terminal (a failure_code and no
+        task_type) is counted and acknowledged here, before the database
+        adapter is read, a model is built or the dispatch can raise into the
+        dead letter route. Every other delivery is timed.
         """
+        if acknowledge_boundary_failure_terminal(
+            input_data, node="node_projection_delegation_dispatch"
+        ):
+            return ModelProjectionResult().model_dump(mode="json")
+        with log_delivery_duration(
+            "node_projection_delegation_dispatch",
+            str(input_data.get("_event_type", "")),
+        ):
+            return self._handle_delivery(input_data)
+
+    def _handle_delivery(self, input_data: dict[str, object]) -> dict[str, object]:
         payload = dict(input_data)
         db_raw = payload.pop("_db", None)
         if not isinstance(db_raw, DatabaseAdapter):
@@ -1822,7 +1844,13 @@ def _canonical_result_to_task_delegated_payload(
         "tokens_output": payload.get("completion_tokens") or 0,
         "tokens_to_compliance": payload.get("tokens_to_compliance") or 0,
         "compliance_attempts": payload.get("compliance_attempts") or 1,
-        "required_bar": payload.get("required_bar"),
+        # OMN-27474 r6 AC27 (G3): the canonical ModelDelegationResult names the bar required_quality_bar; reading
+        # only required_bar dropped it on every cloud run. An explicit required_bar (a compat producer) still wins.
+        "required_bar": (
+            payload.get("required_bar")
+            if payload.get("required_bar") is not None
+            else payload.get("required_quality_bar")
+        ),
         "actual_score": (
             None
             if construction_failed

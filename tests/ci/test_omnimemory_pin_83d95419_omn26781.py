@@ -11,6 +11,13 @@ tests failed. Both the pin and the lock must name the new tag.
 OMN-25070: omnimemory#762 moved omnimemory's core pin to 0.47.91
 (dev-20261208172827-e5ce777be567), the core tag omnimarket now pins, so the
 pin moves on to that change's dev merge tag, dev-20261209104941-09830d9ac799.
+
+OMN-26992: omnimemory OMN-27462 moved omnimemory's core pin to 0.47.93
+(dev-20261213081718-8dc4baccc994), the core tag omnimarket now pins beside
+omnibase_infra 0.38.105, so the pin moves on to dev-20261214164137-dcb24b4d17f6.
+
+OMN-27474: omnimemory moves on to dev-20261220124953-e5760e8df0f5, which locks the core tag
+dev-20261219161842-18a7f14ef3f6.
 """
 
 from __future__ import annotations
@@ -23,8 +30,8 @@ import pytest
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MEMORY_TAG = "dev-20261209104941-09830d9ac799"
-MEMORY_COMMIT = "09830d9ac799658812267d312a55e350a0a34cc0"
+MEMORY_TAG = "dev-20261220124953-e5760e8df0f5"
+MEMORY_COMMIT = "e5760e8df0f50d179304e1cc7bed356b5738ca1e"
 
 
 def test_the_source_pin_names_the_omnimemory_dev_tag() -> None:

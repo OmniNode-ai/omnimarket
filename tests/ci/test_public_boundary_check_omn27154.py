@@ -29,6 +29,8 @@ pytestmark = pytest.mark.unit
 _ROOT = Path(__file__).resolve().parents[2]
 _NODE = "omnimarket.nodes.node_public_boundary_check_compute"
 _HOSTS = tuple("h" + d for d in ("051", "053", "201", "202"))
+_RULING_A = "2026-12-13T00:01:19Z"
+_RULING_B = "2026-12-11T22:33:08Z"
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -91,10 +93,9 @@ def test_host_name_inside_a_longer_token_is_not_a_host(repo: Path) -> None:
     assert _run(repo) == 0
 
 
-def test_added_lab_only_node_is_refused(repo: Path, capsys) -> None:
+def test_added_lab_only_node_with_no_private_value_passes(repo: Path) -> None:
     _put(repo, "src/omnimarket/nodes/node_lab_new_effect/handler.py", "x = 1\n")
-    assert _run(repo) == 1
-    assert "node_lab_new_effect" in capsys.readouterr().out
+    assert _run(repo) == 0
 
 
 def test_added_file_in_an_existing_node_is_not_a_new_node(repo: Path) -> None:
@@ -142,7 +143,7 @@ def test_handler_names_each_refusal() -> None:
             added_node_names=("node_operator_thing_effect", "node_fine_compute"),
         )
     )
-    assert len(result.violations) == 2
+    assert len(result.violations) == 1
     assert not result.clean
 
 
@@ -162,3 +163,105 @@ def test_required_lint_job_runs_the_check_on_pull_requests() -> None:
     assert len(steps) == 1
     assert "--base-ref" in steps[0]["run"]
     assert steps[0].get("continue-on-error") is not True
+
+
+# OMN-27154 ruling change: a factory or lab-tooling node is allowed when it carries no private value.
+_NODE_FILE = "src/omnimarket/nodes/node_lab_placement_compute/handler.py"
+_CLEAN_LAB_NODES = (
+    "node_lab_placement_compute",
+    "node_landing_controller_effect",
+    "node_operator_thing_effect",
+    "node_pool_slots_compute",
+)
+
+_HOST = "".join(("h", "051"))
+_ADDRESS = ".".join(("10", "0", "0", "7"))
+_ACCOUNT_PATH = "".join(("/home/", "jonah"))
+_ACCOUNT_NAME = "".join(("onex", "-la", "b-ops"))
+_CREDENTIAL = "".join(("gh", "p_", "A" * 36))
+_REPO_NAME = "".join(("omninode", "_infra"))
+_SETTING_LINE = "".join(("os.environ[", '"X_DSN"', "]"))
+_SETTING_LINE_GETENV = "".join(("os.getenv(", '"X_DSN"', ")"))
+
+_PRIVATE_KINDS = (
+    pytest.param("host", f"target = {_HOST!r}", id="host"),
+    pytest.param("address", f"addr = {_ADDRESS!r}", id="address"),
+    pytest.param("account", f"home = {_ACCOUNT_PATH!r}", id="account-path"),
+    pytest.param("account", f"name = {_ACCOUNT_NAME!r}", id="account-name"),
+    pytest.param("credential", f"token = {_CREDENTIAL!r}", id="credential"),
+    pytest.param("repository", f"repo = {_REPO_NAME!r}", id="repository"),
+    pytest.param("setting", f"value = {_SETTING_LINE}", id="setting-environ"),
+    pytest.param("setting", f"value = {_SETTING_LINE_GETENV}", id="setting-getenv"),
+)
+
+
+@pytest.mark.parametrize("node_name", _CLEAN_LAB_NODES)
+def test_clean_lab_tooling_node_passes(repo: Path, node_name: str) -> None:
+    _put(
+        repo,
+        f"src/omnimarket/nodes/{node_name}/handler.py",
+        "x = 1\n",
+    )
+    assert _run(repo) == 0
+
+
+@pytest.mark.parametrize(("kind", "line"), _PRIVATE_KINDS)
+def test_private_value_in_lab_node_is_refused(
+    repo: Path, kind: str, line: str, capsys
+) -> None:
+    node_name = "node_lab_placement_compute"
+    _put(
+        repo,
+        f"src/omnimarket/nodes/{node_name}/handler.py",
+        f"{line}\n",
+    )
+    assert _run(repo) == 1
+    out = capsys.readouterr().out
+    assert node_name in out
+    assert kind in out.lower()
+    assert "handler.py" in out
+
+
+def test_refusal_cites_both_rulings(repo: Path, capsys) -> None:
+    _put(
+        repo,
+        "src/omnimarket/nodes/node_lab_placement_compute/handler.py",
+        f"target = {_HOST!r}\n",
+    )
+    assert _run(repo) == 1
+    out = capsys.readouterr().out
+    assert _RULING_A in out
+    assert _RULING_B in out
+
+
+def test_handler_lab_node_name_alone_yields_no_violation() -> None:
+    result = HandlerPublicBoundaryCheck().handle(
+        ModelBoundaryRequest(
+            added_lines=(),
+            added_node_names=("node_lab_placement_compute",),
+        )
+    )
+    assert result.violations == ()
+
+
+@pytest.mark.parametrize(("kind", "line"), _PRIVATE_KINDS)
+def test_handler_private_kind_yields_violation(kind: str, line: str) -> None:
+    result = HandlerPublicBoundaryCheck().handle(
+        ModelBoundaryRequest(
+            added_lines=(ModelAddedLine(path=_NODE_FILE, text=line),),
+            added_node_names=("node_lab_placement_compute",),
+        )
+    )
+    assert len(result.violations) > 0
+
+
+def test_handler_injected_settings_store_passes() -> None:
+    result = HandlerPublicBoundaryCheck().handle(
+        ModelBoundaryRequest(
+            added_lines=(
+                ModelAddedLine(path="handler.py", text='value = settings.get("x")'),
+            ),
+            added_node_names=("node_lab_placement_compute",),
+        )
+    )
+    assert result.violations == ()

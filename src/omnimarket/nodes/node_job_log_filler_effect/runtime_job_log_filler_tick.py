@@ -109,6 +109,22 @@ def coverage_alarm(
     }
 
 
+def stale_state_alarm(
+    result: ModelJobLogFillResult, bound: int | None, ran_at: str
+) -> dict[str, Any] | None:
+    """One alarm row when the pass refused a watcher state older than the overlay's bound (OMN-27139)."""
+    if result.state_file is None or result.state_age_seconds is None:
+        return None
+    return {
+        "alarm": "job_log_watcher_state_stale",
+        "node": NODE,
+        "ran_at": ran_at,
+        "state_file": result.state_file,
+        "age_seconds": result.state_age_seconds,
+        "max_state_age_seconds": bound,
+    }
+
+
 def read_held(path: Path) -> dict[int, float]:
     """The job ids the last passes confirmed cached, with when; an absent or unreadable file is an empty memo
     (every run is probed again), never a failed tick."""
@@ -216,7 +232,9 @@ def run_pass(
         + "\n",
     )
     reading = evidence_for(result, stamp)
-    alarm = coverage_alarm(reading, pass_handler.overlay.coverage_floor)
+    alarm = stale_state_alarm(
+        result, pass_handler.overlay.max_state_age_seconds, reading["ran_at"]
+    ) or coverage_alarm(reading, pass_handler.overlay.coverage_floor)
     if alarm is not None:
         args.state_dir.mkdir(parents=True, exist_ok=True)
         with (args.state_dir / ALARM_FILE).open("a", encoding="utf-8") as handle:
@@ -240,6 +258,7 @@ __all__ = [
     "read_held",
     "read_not_found",
     "single_run",
+    "stale_state_alarm",
 ]
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.6",
+  "onex_version": "0.0.8",
   "commands": [
     {
       "name": "/config",
@@ -157,6 +157,14 @@
         {
           "key": "esc",
           "does": "close the / menu, or stop a task"
+        },
+        {
+          "key": "shift+tab",
+          "does": "local or cloud for the next task"
+        },
+        {
+          "key": "ctrl+t",
+          "does": "the cloud task type"
         }
       ]
     },
@@ -392,10 +400,32 @@
   ],
   "changelog": [
     {
-      "version": "0.0.6",
-      "summary": "onex now installs the latest omnibase-infra release.",
+      "version": "0.0.8",
+      "summary": "Local routing reads true on a clean install.",
       "changes": [
-        "onex now installs omnibase-infra 0.38.102, the latest release."
+        "A delegated call now counts the requests it sends to the model and names the file tools it used, so the local routing check on a clean onex install reads what really ran.",
+        "onex now installs omnimarket 0.4.357."
+      ]
+    },
+    {
+      "version": "0.0.7",
+      "summary": "Ten providers everywhere, a sign-in that lasts, and the cloud picks the task type.",
+      "changes": [
+        "The onex CLI and the onex TUI offer the same ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible.",
+        "Local Provider is a server you run, with or without a key, and its window shows example addresses for Ollama, LM Studio, vLLM, llama.cpp and another machine. OpenAI-Compatible is any hosted address with a key.",
+        "Hopscotch and the other providers outside the ten are no longer offered, and onex setup refuses them before asking for a key. A key you saved for one earlier still reads.",
+        "A wrong key in onex models add now says the provider refused it, and onex no longer suggests a key option to a Local Provider that has none.",
+        "The onex TUI offers the long-lived sign-in, so you stay signed in, and tells you when a sign-in has ended.",
+        "Signed out, the welcome line says local work runs and that signing in adds the cloud.",
+        "Cloud work no longer needs a task type: onex picks one from your prompt, the same way local work does, and says which it picked.",
+        "A cloud run from the onex CLI or the onex TUI also shows on your local onex dashboard Runs page, with its tokens and cost."
+      ]
+    },
+    {
+      "version": "0.0.6",
+      "summary": "pip and pipx install the newest onex.",
+      "changes": [
+        "pip install omninode-onex and pipx install omninode-onex now install the newest onex instead of the release before it."
       ]
     },
     {
@@ -404,7 +434,7 @@
       "changes": [
         "onex uninstall also switches off the Claude Code plugin when it was installed under its older name.",
         "In a basic terminal, onex uninstall prints plain lines.",
-        "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
+        "onex now installs omnibase-infra 0.38.105 and omnimarket 0.4.348."
       ]
     },
     {

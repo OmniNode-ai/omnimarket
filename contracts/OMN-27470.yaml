@@ -39,6 +39,14 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py -q -n 0 --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: "dod-omn27470-account-optional-wiring"
+    description: "tests/ci/test_account_optional_wiring_omn27470.py: the sign-in node contract declares account_optional_for_local_use and require_browser_login off by default, and both the lint-group-2 CI step and the account-optional-flag pre-commit hook name the two falsifier tests; a config that names neither is refused."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_account_optional_wiring_omn27470.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
   - id: "dod-omn27470-integration-proof-no-account"
     description: "Run the flag test at the PR head on a lab host through onex lab-work: the launcher, with the flag on, hands a delegate command over on a clean home with no sign-in line and no identity provider request. The identity provider is a request stub that fails the test when contacted; no inference is claimed. Hosted CI cannot reach the lab, so this unbound check runs only at the local Done gate."
     source: "manual"

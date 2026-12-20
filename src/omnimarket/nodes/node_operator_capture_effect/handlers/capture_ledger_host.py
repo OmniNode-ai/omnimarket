@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 def ledger_host_capture(
     bus: ProtocolLabRunBus,
     *,
-    ledger: Path,
-    append_runner: ProtocolLedgerAppendRunner,
+    ledger: Path | None,
+    append_runner: ProtocolLedgerAppendRunner | None,
     append_handler: ProtocolCaptureLedgerHandler,
     bus_lane: str | None,
     retry_seconds: float = DEFAULT_RETRY_SECONDS,
@@ -55,6 +55,10 @@ def ledger_host_capture(
     if principal:
         append = accepted_ledger_appender(
             append_handler, principal=principal, host_name=host_name
+        )
+    elif append_runner is None:
+        raise ValueError(
+            "operator capture on a serve with no ledger file needs the operator principal"
         )
     else:
         logger.warning(

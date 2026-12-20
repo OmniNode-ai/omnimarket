@@ -31,3 +31,14 @@ class ModelHostDriftDeclaration(BaseModel):
     ticket: str = Field(min_length=1)
     plist_dir: str = Field(min_length=1)
     hosts: tuple[ModelHostDriftDeclaredHost, ...] = ()
+
+
+class ModelFleetReadOnlyHosts(BaseModel):
+    """The ``read_only_hosts`` setting of the host-drift fleet overlay, the one the fold's required set honours.
+
+    Other keys of that overlay belong to the fold and are ignored here.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    read_only_hosts: tuple[str, ...] = ()

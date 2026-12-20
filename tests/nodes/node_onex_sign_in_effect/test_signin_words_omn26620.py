@@ -35,7 +35,8 @@ from tests.nodes.node_onex_sign_in_effect.fake_sign_in_realm import (
 pytestmark = pytest.mark.unit
 
 _SERVICE = "the OmniNode development service"
-_NEXT = "Run onex login to sign in."
+# OMN-27629: the run is `onex --dev`, so the next step is dev's own sign-in.
+_NEXT = "Run onex --dev login to sign in."
 
 
 @pytest.fixture
@@ -46,6 +47,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     environments.write_text(yaml.safe_dump(document))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("ONEX_ENVIRONMENTS_FILE", str(environments))
+    # OMN-27629: these words are dev's, so the run is `onex --dev`.
+    monkeypatch.setenv("ONEX_ENV", "dev")
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
     monkeypatch.delenv("SSH_TTY", raising=False)
@@ -59,6 +62,8 @@ def _said(command: object, *args: str) -> str:
 def _no_bare_dev(text: str) -> None:
     """``dev`` may appear in an address, or beside what it means."""
     rest = re.sub(r"https?://\S+", "", text)
+    # OMN-27629: the flag a person types to reach dev is the command, not a bare word.
+    rest = rest.replace("onex --dev ", "")
     rest = rest.replace(f"dev ({_SERVICE})", "").replace(f"dev is {_SERVICE}", "")
     if f"dev is {_SERVICE}" in text:
         # The values a person types, explained on the same screen.

@@ -67,6 +67,14 @@ runtime_dispatch:
     command: onex run-node node_integration_reading_publish_effect with one ModelIntegrationReadingBatch, or python -m omnimarket.nodes.node_integration_reading_publish_effect --home <registry home> from the hourly integration pass
     owner: OmniNode Platform Team
 
+# OMN-22478: the one request an exerciser unit may send to show this node running. The principal is a reference
+# into the settings store, never a value.
+smoke_request:
+  topic: onex.cmd.omnimarket.integration-reading-publish-requested.v1
+  tenant_role: smoke
+  payload_shape: {as_of: datetime, origin: str, readings: list}
+  service_principal_ref: settings:smoke/integration-reading-publish
+
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.integration-reading-publish-requested.v1

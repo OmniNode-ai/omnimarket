@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_draft_pr_triage_effect
+version: 1.0.0
+description: "Classify open drafts stale or live by a measured rule; close stale, mark live ready."
+pack: operator_tooling
+node_role: effect
+display_name: Draft PR Triage Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_draft_pr_triage_effect: omnimarket.nodes.node_draft_pr_triage_effect
+capabilities:
+  standalone: false
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external_write
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- draft-pr-triage-effect
+- OMN-25668

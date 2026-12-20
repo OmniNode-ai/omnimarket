@@ -18,12 +18,18 @@ from typing import IO, Any
 import click
 import yaml
 
-from omnimarket.models.work_ledger_append import ModelAppendIfAbsentPolicy
+from omnimarket.models.work_ledger_append import (
+    EnumLedgerAppendMode,
+    ModelAppendIfAbsentPolicy,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
     export_watermark_path,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.handlers.ledger_flip_fence import (
+    LedgerFlipFence,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     LocalLedgerAppendCommand,
@@ -80,6 +86,32 @@ def local_serve_handler(
     )
 
 
+class NoLedgerFile:
+    """The reader of a serve that has no ledger file; the handler reads an absent file as empty."""
+
+    def read_text(self) -> str:
+        raise FileNotFoundError(
+            "this serve has no ledger file: the database is the ledger"
+        )
+
+
+def database_serve_handler(
+    host_name: str,
+    writer_principals: Iterable[str],
+    operator_principal: str | None,
+) -> HandlerWorkLedgerAppendEffect:
+    """The handler of a serve on the database alone, with no file to judge, append to or roll back to (OMN-19609)."""
+    return HandlerWorkLedgerAppendEffect(
+        None,
+        NoLedgerFile(),
+        host_name,
+        writer_principals=writer_principals,
+        operator_principal=operator_principal,
+        append_if_absent=load_append_if_absent_policy(),
+        fence=LedgerFlipFence(EnumLedgerAppendMode.BUS),
+    )
+
+
 _HELD_SERVE_LOCKS: list[IO[str]] = []
 
 
@@ -91,6 +123,7 @@ def take_serve_lock(ledger: Path) -> None:
     """
     lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
     try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock_file = lock_path.open("a+")
     except OSError as exc:
         click.echo(f"serve lock {lock_path}: {exc}", err=True)

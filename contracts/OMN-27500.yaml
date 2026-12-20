@@ -1,33 +1,38 @@
 schema_version: 1.0.0
 ticket_id: OMN-27500
 title: "The installed copy of the central test harness on the lab host is behind the lab's omnimarket, so every harness run reads receipts it cannot parse"
-summary: "The settings-store setter declares the units list of node_unit_tree_install_effect as a settable key, so the central test harness unit row can be written to the store. It proves AC3 only, not AC1 or AC2, which need the reinstall and a harness run."
-delivers: [AC3]
+summary: "One run of the central test harness service on the lab host reads WORKING after its unit was reinstalled from the lab's omnimarket landing branch through the unit tree installer. It proves AC2 only: AC1 names the registry root by its lowercase directory name, which the public-repo hygiene gate refuses in a contract, so AC1 stays unbound. The units-list setter that carries the unit row merged earlier and stays as an unbound integration item."
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: req-omn27500-units-settable
-    statement: The setter accepts a set of the units list on the unit tree install overlay and refuses an empty list.
+  - id: req-omn27500-harness-reads-working
+    statement: After the reinstall one run of the central test harness service reads WORKING.
     acceptance:
-      - id: AC3
-        statement: "AC3: the settings-store setter accepts the units list of the unit tree install overlay and refuses an empty list or an undeclared sibling key -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_unit_tree_install_units.py, whose contract-declaration test fails at the merge base"
-evidence_requirements:
-  - kind: tests
-    description: The units-key setter tests pass at the pushed head.
-    command: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_unit_tree_install_units.py -q --no-cov -n 0 -p no:randomly
+      - id: AC2
+        statement: "AC2: after the reinstall, one run of the onex-central-test-harness service on the lab host reads WORKING with a publish time inside the schedule interval -- falsifier: systemctl --user start onex-central-test-harness.service, then uv run python -m omnimarket.nodes.node_lab_test_harness_effect read exits 0"
+evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn27500-units-settable
-    description: 'The setter refuses the units key of node_unit_tree_install_effect at the merge base (keys declared for this overlay are []) and accepts it with the change, replaces the list, refuses an empty list and an undeclared sibling key, and creates the first record.'
-    binds_ac: [AC3]
+  - id: dod-omn27500-ac2-harness-reads-working
+    description: 'On the lab host the harness reading is WORKING and the read exits 0. It runs only at the local Done gate and binds no criterion; the hosted binding of AC2 is dod-omn27500-ac2-contract-binding. Run schedule-20261214T023957Z, started by systemctl --user start onex-central-test-harness.service, exited 0 and published a WORKING reading at 2026-12-14T02:41Z.'
     source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env -u PYTHONPATH OMNIBASE_PATH="$OMNI_HOME" ONEX_SKILL_OVERLAY_ROOTS="$OMNI_HOME/.onex_state/installed-units/lab-test-harness/overlays-aee1df8" "$OMNI_HOME/.onex_state/installed-units/lab-test-harness/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_lab_test_harness_effect read'
+        cwd: .
+  - id: dod-omn27500-ac2-contract-binding
+    description: "AC2: the hosted reading of the part a hosted job can run. A receipt carrying diff, diff_truncated and code_edit_result parses, which the harness unit's old installed copy could not do. The test fails at the parent of the merged fix that added the three fields to the receipt model and passes at the fix. The WORKING reading itself is the local Done gate's item above."
+    source: manual
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_unit_tree_install_units.py -q --no-cov -n 0 -p no:randomly
+        check_value: uv run pytest tests/ci/test_omn27500_receipt_model_parses_current_fields.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn27500-integration-proof
     description: On a lab host, at the pushed sha, the units-key setter tests pass outside the lane's own tree. It binds no acceptance criterion.

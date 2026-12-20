@@ -125,3 +125,27 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
     # Tests run as the beta install, the one that asks for a sign-in.
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Mark every test of a module that drives a Textual pilot as ``tui_pilot``.
+
+    A pilot test waits on the app's own timers, and a few of them hold a wall-clock
+    limit (the timing tests read one second); under ``--cov=src`` on the shared CI
+    shards they lose it. CI deselects the marker from the coverage shards and runs it
+    in its own uncovered job, so a module is marked by what it does (it calls
+    ``run_test``) and a new pilot module needs no list to join.
+    """
+    del config
+    folder = Path(__file__).parent
+    pilot_modules: dict[Path, bool] = {}
+    for item in items:
+        path = Path(str(item.path))
+        if folder not in path.parents:
+            continue
+        if path not in pilot_modules:
+            pilot_modules[path] = "run_test" in path.read_text(encoding="utf-8")
+        if pilot_modules[path]:
+            item.add_marker(pytest.mark.tui_pilot)

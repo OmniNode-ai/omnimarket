@@ -5,7 +5,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
+    ContainerDumper,
+    DailyReporter,
+    ReplicaHost,
+    ScratchRestorer,
+    StoreHost,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import (
     AppendReporter,
     DockerDrill,
@@ -25,12 +33,19 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_snapshot im
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_copy import (
     HandlerWorkLedgerCopy,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily import (
+    HandlerWorkLedgerDaily,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily_freshness import (
+    HandlerWorkLedgerDailyFreshness,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_snapshot import (
     HandlerWorkLedgerRestoreDrill,
     HandlerWorkLedgerSnapshot,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelCopyOverlay,
+    ModelDailyOverlay,
     ModelSnapshotOverlay,
 )
 
@@ -102,8 +117,37 @@ def create_handler_work_ledger_restore_drill(
     )
 
 
+def create_handler_work_ledger_daily(
+    overlay: ModelDailyOverlay,
+) -> HandlerWorkLedgerDaily:
+    return HandlerWorkLedgerDaily(
+        source_host=overlay.source.ssh_target,
+        store_host=overlay.store.ssh_target,
+        dumper=ContainerDumper(overlay),
+        store=StoreHost(overlay),
+        restorer=ScratchRestorer(overlay),
+        reporter=DailyReporter(overlay),
+        keep=overlay.store.keep,
+        min_free_bytes=overlay.store.min_free_bytes,
+        replica_host=overlay.replica.ssh_target,
+        replicator=ReplicaHost(overlay),
+    )
+
+
+def create_handler_work_ledger_daily_freshness(
+    overlay: ModelDailyOverlay,
+) -> HandlerWorkLedgerDailyFreshness:
+    return HandlerWorkLedgerDailyFreshness(
+        store=StoreHost(overlay),
+        reporter=DailyReporter(overlay),
+        max_age=timedelta(hours=overlay.freshness_max_age_hours),
+    )
+
+
 __all__ = [
     "create_handler_work_ledger_copy",
+    "create_handler_work_ledger_daily",
+    "create_handler_work_ledger_daily_freshness",
     "create_handler_work_ledger_restore_drill",
     "create_handler_work_ledger_snapshot",
 ]

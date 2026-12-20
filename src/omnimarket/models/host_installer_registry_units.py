@@ -21,6 +21,12 @@ class ModelRegistryUnitsRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     unit: str
+    # A held unit is one an operator stopped on purpose (OMN-27660): an install writes its files and reloads the manager
+    # but never enables or restarts its timer while the timer is stopped, so a drift run leaves the hold in place.
+    held: bool = False
+    # When a branch install of this unit stops being protected from the host reconcile (ISO 8601, UTC); empty
+    # records no branch install. The reconcile reads it back from the install record.
+    branch_install_expires_at: str = ""
     mode: Literal[
         "dry-run", "install", "status", "kickstart", "uninstall", "rollback"
     ] = "dry-run"
@@ -48,10 +54,22 @@ class ModelRegistryUnitsRequest(BaseModel):
     # with neither reproduces the configuration. Empty defers to the installing shell, then to the last install.
     appender_root: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     host_table_path: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
+    # The psql invocation (command and connection arguments, no query) on the runtime host that opens the database the alarm
+    # reads hook events from. Host data, persisted in the alarm unit's install record; empty defers to the installing shell's
+    # ONEX_ALARM_HOOK_EVENTS_PSQL, then to the last install. A single line.
+    hook_events_psql: str = Field(default="", pattern=r"^[^\r\n]*$")
     # The name the ledger knows the installing host by, persisted in a unit that declares this input (the factory floor
     # publisher's join J5 step and its ledger reads name it). Empty defers to the installing shell's ONEX_LEDGER_HOST_NAME.
     ledger_host_name: str = Field(
         default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$"
+    )
+    # The loopback upstream a tailnet_serve_fronts unit front names by `target_input` (the principal issuer's local URL is host data,
+    # never a contract literal). A front whose input is absent applies nothing.
+    serve_upstreams: dict[str, str] = Field(default_factory=dict)
+    # The host that serves the PR watcher: the source a watcher_state_sync unit copies the first-path state file from.
+    # Empty defers to the installing shell's ONEX_PR_WATCHER_SERVE_HOST; a state-sync install with none is refused.
+    watcher_serve_host: str = Field(
+        default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.@-]*)?$"
     )
     # The lab host-table row name of the dev host, persisted in the R8 and R9 scenario units (OMN-25878): their scheduled tick
     # waits for that host's /ready before it runs and exits 65 when the name is unset. Empty defers to the installing shell's
@@ -65,6 +83,11 @@ class ModelRegistryUnitsRequest(BaseModel):
     # The folder the host retention unit's archive entries copy into (ONEX_RETENTION_ARCHIVE_ROOT, OMN-26097). Optional: with none,
     # an archive entry removes nothing and is kept as archive_unavailable. An install refuses a value that is not an existing directory.
     retention_archive_root: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
+    # The secret store folder the Linear snapshot unit reads LINEAR_API_KEY from (OMN-22361). A setting of the installing shell
+    # (ONEX_LINEAR_SNAPSHOT_STORE_FOLDER), never spelled in the contract; the unit refuses an install that names none.
+    snapshot_store_folder: str = Field(
+        default="", pattern=r"^(?:/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)?$"
+    )
     # The remote-lane runner script the alarm starts for each episode it opens. Optional: a configuration that has no
     # value for it carries no dispatch_command, and the alarm sends no lane (it says so in its row).
     remote_lane_runner: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")

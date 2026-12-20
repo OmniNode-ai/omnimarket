@@ -149,3 +149,61 @@ def test_build_point_read_carries_the_route_field_to_the_port() -> None:
     port = build_point_read(route)
     assert isinstance(port, BusSessionPointRead)
     assert port.stamps_deadline is True
+
+
+# A failed read command keeps the cause it printed on stderr (OMN-27528): the read command exits 1 for a refusal, its own bus time
+# limit and an answer over the node's byte bound alike, and the pool snapshot read only ``read-command-exit-1`` for hours.
+_OMN27528_WARNING = "<frozen runpy>:128: RuntimeWarning: found in sys.modules\n"
+
+
+def _failing_command(monkeypatch: pytest.MonkeyPatch, code: int, stderr: str) -> None:
+    def fake_run(*_: Any, **__: Any) -> SimpleNamespace:
+        return SimpleNamespace(returncode=code, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+
+def test_omn27528_a_refusal_line_is_kept_as_the_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _failing_command(
+        monkeypatch,
+        1,
+        _OMN27528_WARNING
+        + "Error: Work-ledger read refused (TimeoutError): no answer\n",
+    )
+    answer = CommandPointRead(["read"], 30).read(ModelPointQuery(query="open-claims"))
+    assert (
+        answer.error
+        == "read-command-exit-1:Error: Work-ledger read refused (TimeoutError): no answer"
+    )
+
+
+def test_omn27528_an_exit_with_no_error_line_keeps_the_bare_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _failing_command(monkeypatch, 2, _OMN27528_WARNING)
+    answer = CommandPointRead(["read"], 30).read(ModelPointQuery(query="open-claims"))
+    assert answer.error == "read-command-exit-2"
+
+
+def test_omn27528_an_answer_over_the_bound_reaches_the_smaller_page_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_tick_bus import (
+        _is_over_bound,
+        smaller_page_size,
+    )
+
+    _failing_command(
+        monkeypatch,
+        1,
+        "Error: Work-ledger read refused (WorkLedgerQueryError): the rows answer would be 1077290 bytes "
+        "against the bound of 917516 bytes, so it was not sent\n",
+    )
+    answer = CommandPointRead(["read"], 30).read(ModelPointQuery(query="rows"))
+    assert answer.error is not None
+    assert _is_over_bound(answer.error)
+    smaller = smaller_page_size(answer.error, 200)
+    assert smaller is not None
+    assert smaller < 200

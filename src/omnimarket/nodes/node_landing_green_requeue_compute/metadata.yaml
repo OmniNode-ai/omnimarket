@@ -1,0 +1,22 @@
+name: node_landing_green_requeue_compute
+version: "0.1.0"
+description: "a green head the merge queue dropped is re-admitted with no fix worker"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_landing_green_requeue_compute: "omnimarket.nodes.node_landing_green_requeue_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "pr-landing", "landing-controller", "merge-queue", "pure"]
+pack: "pr_lifecycle"
+display_name: "Landing Green Requeue"
+node_role: "compute"

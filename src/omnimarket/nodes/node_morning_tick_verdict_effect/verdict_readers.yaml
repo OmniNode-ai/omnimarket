@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The reader table of the morning tick (OMN-20689): which channel carries each workflow's
+# verdict. A workflow absent from this table is refused at fire time (exit 78). A declared
+# reader whose channel is absent or unreadable ends the fire result_invalid (exit 65).
+# `exit-code` is a choice, never a default: each such row states why no other channel exists.
+degraded_exit: 70
+invalid_exit: 65
+refused_exit: 78
+truncated_marker: WORKFLOW_RESULT_TRUNCATED
+log_failure_prefixes:
+  - "BUNDLE_FAILED"
+  - "Traceback (most recent call last):"
+  - "RuntimeLocal DEGRADED BUS"
+readers:
+  # Workflow scripts run by an agent: the agent writes the Workflow return to the result file.
+  dod-closeout-sweep: {kind: workflow-result-file}
+  friction-classify: {kind: workflow-result-file}
+  lane-brief-regenerate: {kind: workflow-result-file}
+  linear-comments-hourly: {kind: workflow-result-file}
+  # Nodes the tick runs itself, each with a receipt of its own.
+  morning-ground-state:
+    kind: node-json-receipt
+    node_name: node_morning_ground_state_orchestrator
+  hourly-tick: {kind: tick-result-json}
+  adopt-merged: {kind: adoption-log}
+  # The snapshot node's final line `linear-snapshot | <status> ...`: a stale serve or a
+  # partial write is degraded, a failed read is failed.
+  linear-snapshot:
+    kind: status-line
+    line_prefix: linear-snapshot
+    ok_statuses: [written]
+    degraded_statuses: [partial, stale]
+  # Unattended runner modules with no result file and no receipt line of their own.
+  morning-friction-sweep:
+    kind: exit-code
+    reason: unattended runner module; it prints no result file or receipt line, so its process exit code is the only channel it declares
+  morning-worktree-prune:
+    kind: exit-code
+    reason: unattended runner module; it prints no result file or receipt line, so its process exit code is the only channel it declares
+  merged-worktree-reaper:
+    kind: exit-code
+    reason: unattended runner run with --check; it fails the process itself when a merged worktree is left, so its exit code is the verdict
+  worktree-reconcile:
+    kind: exit-code
+    reason: unattended runner module; it prints no result file or receipt line, so its process exit code is the only channel it declares
+  hygiene-vocab-refresh:
+    kind: exit-code
+    reason: unattended runner module; it prints no result file or receipt line, so its process exit code is the only channel it declares
+  linear-ticket-triage:
+    kind: exit-code
+    reason: unattended runner module; it prints no result file or receipt line, so its process exit code is the only channel it declares
+  ledger-reconcile:
+    kind: exit-code
+    reason: unattended runner run with --json --workflow; it declares no status channel the tick reads, so its process exit code is the verdict
+  architecture-work-discovery:
+    kind: exit-code
+    reason: unattended bus caller; it prints no result file or receipt line, so its process exit code is the only channel it declares
+  delegate-fanout:
+    kind: exit-code
+    reason: bus node run by the driver; its process exit code is the only channel the tick reads

@@ -177,6 +177,15 @@ def _emit(answer: ModelScmAnswer, *, attempts: int | None = None) -> int:
     if attempts is not None:
         payload["attempts"] = attempts
     click.echo(json.dumps(payload, separators=(",", ":")))
+    number, url = answer.result.get("pr_number"), answer.result.get("html_url")
+    if (
+        answer.operation == EnumRepoWriteOperation.PR_CREATE
+        and answer.outcome == "completed"
+        and answer.result.get("mode") != "dry_run"
+        and isinstance(number, int)
+        and url
+    ):
+        click.echo(f"PR-OPENED {answer.repo}#{number} {url}", err=True)
     return EXIT_FAILED if answer.outcome == "failed" else 0
 
 
@@ -523,8 +532,6 @@ def verbs_command() -> None:
     )
 
 
-# ------------------------------------------------------------------- reads
-
 # Reads that take a pull request or a branch: the target may or may not name a PR.
 _PR_OR_REPO_READS: Final[frozenset[str]] = frozenset({"code_scanning_alerts"})
 
@@ -586,6 +593,25 @@ def _recorded_job_log(
     except (NodeOverlayError, ValueError, OSError):
         return None
     return cast("dict[str, JsonValue] | None", answer)
+
+
+def _run_id_red_jobs(
+    repo: str, given: dict[str, object], source: str, watcher: Path | None
+) -> tuple[int, ...] | None:
+    """The red job ids of the run a job-log ``--job-id`` really names (OMN-27139), else None.
+
+    ``ci.red_facts[2]`` is a workflow run id, shared by every red job of the run; lanes passed it as a job id and
+    each read spent a miss-fill before the 404 fallback could name the jobs. The lane's local watcher state
+    answers first, so the id never reaches the cache, the budget or GitHub.
+    """
+    job_id = given.get("job_id")
+    if source == "bus" or not isinstance(job_id, int):
+        return None
+    from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
+        run_id_red_job_ids,
+    )
+
+    return run_id_red_job_ids(repo=repo, run_id=job_id, watcher_state_path=watcher)
 
 
 def _clamp_log_sizes(given: dict[str, object]) -> None:
@@ -739,6 +765,37 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
             raise click.UsageError(f"{spec.verb} has no local answer; use the bus")
         given = {name: value for name, value in fields.items() if value is not None}
         if spec.verb == "job-log":
+            run_jobs = _run_id_red_jobs(
+                repo,
+                given,
+                source,
+                Path(watcher_state) if watcher_state else default_watcher_state_path(),
+            )
+            if run_jobs is not None and len(run_jobs) == 1:
+                given["job_id"] = run_jobs[0]
+            elif run_jobs is not None:
+                ids = ", ".join(str(job) for job in run_jobs)
+                sys.exit(
+                    _emit(
+                        ModelScmAnswer(
+                            verb=spec.verb,
+                            node=spec.node,
+                            operation=spec.operation,
+                            repo=repo,
+                            source="watcher",
+                            outcome="failed",
+                            result={
+                                "status": "run_id",
+                                "run_id": cast("int", given["job_id"]),
+                                "red_job_ids": list(run_jobs),
+                                "reason": (
+                                    f"{given['job_id']} is a workflow run id, not a job id; "
+                                    f"its red jobs are: {ids}. No GitHub read or fill was made."
+                                ),
+                            },
+                        )
+                    )
+                )
             recorded = _recorded_job_log(repo, given, source)
             if recorded is not None:
                 sys.exit(
@@ -785,8 +842,6 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
 
     return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(command)
 
-
-# ------------------------------------------------------- clone-only reads
 
 # The options each clone-only verb takes, beyond the target and the common ones.
 _LOCAL_OPTIONS: Final[dict[EnumScmLocalRead, tuple[str, ...]]] = {
@@ -896,8 +951,6 @@ def _local_command(spec: ModelScmLocalVerb) -> click.Command:
     decorated = click.argument("target")(decorated)
     return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(decorated)
 
-
-# ------------------------------------------------------------------ writes
 
 # The options each write verb takes, beyond the target and the common ones.
 _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
@@ -1336,9 +1389,6 @@ def _watcher_head(repo: str, number: int | None, watcher_state: str | None) -> s
             f"({local.unanswered_reason or 'no head recorded'})"
         )
     return head
-
-
-# ----------------------------------------------------------------- refused
 
 
 def _refused_command(verb_name: str, handled_by: str) -> click.Command:

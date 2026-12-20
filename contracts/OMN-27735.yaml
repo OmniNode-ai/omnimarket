@@ -1,0 +1,53 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-27735"
+title: "Emit a valid stable identifier for each delegated quality gate attempt"
+summary: "Derive a stable spool-safe identifier from the run correlation and attempt. Preserve the gate decision key in the event payload and the existing partition. Register the existing contract topic and exercise the temporary outbox through an isolated recording transport."
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+  - "events"
+requirements:
+  - id: "req-omn27735-gate-event"
+    statement: "Deliver valid, stable, distinct gate record identifiers at the emitter boundary."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the quality gate producer emits an identifier accepted by the real ModelEmitRequest for valid correlations and attempts while preserving the payload record key and partition key -- falsifier: uv run pytest tests/unit/delegation/test_port_gate_record.py -q -m 'not kafka'"
+      - id: "AC2"
+        statement: "AC2: replaying an attempt keeps its event identity and distinct attempts and correlations remain distinct -- falsifier: uv run pytest tests/unit/delegation/test_port_gate_record.py -q -k identity"
+      - id: "AC3"
+        statement: "AC3: integrated: on a lab host the pushed publisher reaches a recording effect via the actual emit request boundary without external sends -- falsifier: the lab host readback of uv run pytest tests/unit/delegation/test_port_gate_record.py -q -m 'not kafka' at the pushed head fails or does not reach the effect"
+evidence_requirements:
+  - kind: "tests"
+    description: "The real request validator accepts the publisher arguments. Replays keep their identity and distinct attempts remain distinct."
+    command: "uv run --frozen pytest tests/unit/delegation/test_port_gate_record.py -q --no-cov -m 'not kafka'"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27735-gate-event"
+    description: "Exercise the local dispatcher and real publish request with an isolated recording effect. Lab execution evidence is collected independently."
+    source: manual
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_port_gate_record.py -q --no-cov -k emit_identity"
+        cwd: "."
+  - id: "dod-omn27735-integration-proof"
+    description: >-
+      Run the real publisher, request validation, registry and temporary outbox at the pushed
+      revision on a lab host. The recording transport captures the result without a live broker.
+      The lab receipt identifies the revision and host for AC3.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27735 --kind test --timeout 540 --
+          env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q --no-cov --color=no -m "not kafka"
+          tests/unit/delegation/test_port_gate_record.py tests/unit/delegation/test_port_gate_record_consumer.py
+          tests/unit/nodes/node_event_emit_effect/test_topic_resolver.py
+          tests/unit/nodes/node_event_emit_effect/test_contract_compliance.py
+        cwd: "."

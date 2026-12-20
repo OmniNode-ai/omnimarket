@@ -4,24 +4,24 @@
 
 RULING 2026-11-20T11:37:47Z: stability is based on released packages. Dev keeps
 the dev-tag locks of RULING 2026-10-16 (internal siblings are consumed from the
-dev merge tag); a *release commit* locks ``omnibase-infra``, ``omnibase-core``
-and ``omnibase-compat`` from the package index instead.
+dev merge tag); a *release commit* locks ``omnibase-infra`` and ``omnibase-core``
+from the package index instead.
 
 The ``release`` job of ``.github/workflows/release-cut.yml`` is the one step
 that builds a release commit (the tag names it, ``sync-main`` fast-forwards main
 to it). It runs, in order::
 
-    strip_pyproject(root)             # drop the three [tool.uv.sources] pins
+    strip_pyproject(root)             # drop the two [tool.uv.sources] pins
     uv lock                           # resolve them from the index
     git checkout -- pyproject.toml    # restore the dev-tag pins byte for byte
-    verify(root)                      # the lock reads registry for all three
+    verify(root)                      # the lock reads registry for both
 
 and commits ``uv.lock`` plus the marker file (``write_marker``), so ``pyproject.toml`` (the only
 file the Internal Sibling Pins check reads) is identical to dev and the check's
 finding codes for dev stand. The reopen-dev job checks out ``dev`` and never
 calls this module, so dev and the reopen-dev commit keep their dev-tag locks.
 
-``verify`` is also the test of the pair rule: with the marker present the three
+``verify`` is also the test of the pair rule: with the marker present the two
 siblings must read ``registry``; without it none of them may.
 """
 
@@ -34,9 +34,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-SIBLINGS: frozenset[str] = frozenset(
-    {"omnibase-infra", "omnibase-core", "omnibase-compat"}
-)
+SIBLINGS: frozenset[str] = frozenset({"omnibase-infra", "omnibase-core"})
 MARKER_NAME = ".release-commit.json"
 
 CODE_GIT_ON_RELEASE = "git_source_on_release"
@@ -76,7 +74,7 @@ def check_lock(lock_text: str, *, release_commit: bool) -> list[Finding]:
 
 
 def strip_sources(pyproject_text: str) -> str:
-    """Drop the three siblings' lines from ``[tool.uv.sources]``, nothing else."""
+    """Drop the two siblings' lines from ``[tool.uv.sources]``, nothing else."""
     out: list[str] = []
     in_sources = False
     for line in pyproject_text.splitlines(keepends=True):

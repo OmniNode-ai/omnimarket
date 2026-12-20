@@ -43,6 +43,7 @@ from omnibase_core.models.validation.model_validation_finding import (
     ModelValidationFinding,
 )
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.models.contract_projection_check import (
     ModelProjectionNodeSources,
 )
@@ -219,7 +220,7 @@ def _render_runner(
 
 def _check_node(node: ModelProjectionNodeSources) -> list[ModelValidationFinding]:
     try:
-        raw = yaml.safe_load(node.contract_text)
+        raw = load_yaml_text(node.contract_text)
     except yaml.YAMLError as exc:
         return [
             make_finding(

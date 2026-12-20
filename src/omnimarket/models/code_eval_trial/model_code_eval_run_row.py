@@ -77,6 +77,7 @@ class ModelCodeEvalTaskRow(BaseModel):
 
     task_key: str
     band: str
+    held_diff_sha256: str = ""
     control_slot: EnumCodeEvalSlot = EnumCodeEvalSlot.SCORE_QUEUED
     control_queued_seq: int = 0
     control_sent_at: datetime | None = None

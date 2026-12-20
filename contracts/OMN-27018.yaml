@@ -19,6 +19,8 @@ requirements:
         statement: "AC1: the lane brief check refuses a brief whose text cites a report path that exists only on the launching host and names the path in its refusal -- falsifier: uv run pytest on the brief check's test for a brief citing a launching-host-only report path, which fails on the merge base and passes on the fix"
       - id: "AC2"
         statement: "AC2: a brief that carries the report's sections inline passes the same check -- falsifier: uv run pytest on the paired passing case in the same test file"
+      - id: "AC3"
+        statement: "AC3: a brief whose prose tells the lane to read an integration-ledger line is refused unless it carries a Ledger lines block or a Host-local inputs line -- falsifier: uv run pytest on the brief check's ledger tests, which fail on the merge base and pass on the fix"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -47,6 +49,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_brief_prerequisites_compute/test_brief_prerequisites.py -q --no-cov -k inline_sections_turn_a_refused_report_path_into_a_pass"
+        cwd: "."
+  - id: "dod-omn27018-ledger-reading-refused"
+    description: >-
+      A brief whose prose tells the lane to read an integration-ledger line, or a ledger line named by repo and number,
+      is refused with a ValueError naming the phrase unless it carries a 'Ledger lines:' block (non-empty, at most 6000
+      characters) or a Host-local inputs line; a brief naming no ledger passes. The refusal cases fail at the merge base
+      (DID NOT RAISE) and pass on the head.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_brief_prerequisites_compute/test_brief_prerequisites.py -q --no-cov -k ledger"
         cwd: "."
   - id: "dod-omn27018-integration-proof"
     description: >-

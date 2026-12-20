@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -75,17 +76,21 @@ class HandlerWorkLedgerHostMirror:
         partial = False
         detail = ""
         failed = False
+        slowest = 0.0
         while True:
             if pages == request.max_pages:
                 partial = True
                 break
+            started = time.monotonic()
             try:
                 page = self._reader.read_rows(
                     since=since, cursor=cursor, page_size=request.page_size
                 )
             except LedgerReadError as exc:
+                slowest = max(slowest, time.monotonic() - started)
                 failed, detail = True, str(exc)
                 break
+            slowest = max(slowest, time.monotonic() - started)
             pages += 1
             record_newest = page.record_newest_row_ts or record_newest
             fresh = sorted(
@@ -119,6 +124,9 @@ class HandlerWorkLedgerHostMirror:
             status = EnumHostMirrorStatus.PARTIAL
         else:
             status = EnumHostMirrorStatus.MIRRORED
+        if pages or failed:
+            read_note = f"slowest read {slowest:.1f} s"
+            detail = f"{detail}; {read_note}" if detail else read_note
         return ModelHostMirrorResult(
             status=status,
             rows_appended=appended,

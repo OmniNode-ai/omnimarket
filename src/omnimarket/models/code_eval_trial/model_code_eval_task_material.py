@@ -37,7 +37,9 @@ class ModelCodeEvalTaskMaterial(BaseModel):
     base_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     #: Title, description and each item's description of the contract; never a check value.
     task_text: str
-    #: The held answer's changed paths: what the loop may write (never a check file).
+    #: Digest of the prepared context, empty for the task alone.
+    context_pack_hash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
+    #: What the loop may write. A frozen experiment supplies its pre-resolution scope.
     writable_globs: tuple[str, ...]
     contract: ModelCodeScoreContractRef
     check_files: tuple[ModelCodeScoreCheckFile, ...] = ()

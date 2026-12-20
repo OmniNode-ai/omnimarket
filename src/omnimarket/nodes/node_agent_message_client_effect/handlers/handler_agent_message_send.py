@@ -8,10 +8,12 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from omnimarket.enums.enum_agent_message_kind import TARGETED_KINDS
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
     EnumAgentMessageKind,
     EnumAgentMessagePlatform,
     ModelAgentMessage,
+    ModelAgentMessageQuery,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageSendRequest,
@@ -26,6 +28,8 @@ from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_mess
 )
 
 _PLATFORM_PREFIX_SEPARATOR = ":"
+#: How many messages a lookup of a target, or a read, takes from the node (the node caps it at its own maximum).
+READ_WINDOW = 1000
 
 
 def _utc_now() -> datetime:
@@ -67,6 +71,10 @@ def kind_names() -> str:
     return ", ".join(k.value for k in EnumAgentMessageKind)
 
 
+def targeted_kind_names() -> str:
+    return ", ".join(sorted(k.value for k in TARGETED_KINDS))
+
+
 class HandlerAgentMessageSend:
     """Send one message; every refusal is raised before the node is called."""
 
@@ -88,6 +96,52 @@ class HandlerAgentMessageSend:
                 "HandlerAgentMessageSend was built without an agent message node"
             )
         return self._node_or_none
+
+    def _check_target(
+        self,
+        kind: EnumAgentMessageKind,
+        sender: str,
+        to: str,
+        thread: str,
+        target: str,
+    ) -> ModelAgentMessage | None:
+        """Refuse an unknown target, or a retract by anyone but the target's sender.
+
+        Returns the earlier message of the same sender when this retract or upvote was already made, so the
+        caller sends nothing a second time.
+        """
+        report = self._node.read(
+            ModelAgentMessageQuery(to=to, thread=thread, limit=READ_WINDOW)
+        )
+        found = next(
+            (
+                m
+                for m in report.messages
+                if m.message_id == target and m.kind not in TARGETED_KINDS
+            ),
+            None,
+        )
+        if found is None:
+            raise AgentMessageRefusalError(
+                EnumAgentMessageRefusal.UNKNOWN_TARGET,
+                f"no message {target!r} to {to!r} on thread {thread!r}; "
+                "--to and --thread are the target's, as `read` shows them",
+            )
+        if kind is EnumAgentMessageKind.RETRACT and found.sender != sender:
+            raise AgentMessageRefusalError(
+                EnumAgentMessageRefusal.NOT_ORIGINAL_SENDER,
+                f"{sender!r} did not send {target!r}; only its sender {found.sender!r} may remove it",
+            )
+        return next(
+            (
+                m
+                for m in report.messages
+                if m.kind is kind
+                and m.sender == sender
+                and m.target_message_id == target
+            ),
+            None,
+        )
 
     def handle(
         self, request: ModelAgentMessageSendRequest
@@ -113,13 +167,32 @@ class HandlerAgentMessageSend:
                 EnumAgentMessageRefusal.UNKNOWN_PLATFORM,
                 f"{request.platform!r} is not a platform; one of {platform_names()}",
             ) from None
-        if not request.text.strip():
+        target = request.target_message_id.strip()
+        if kind in TARGETED_KINDS:
+            if not target:
+                raise AgentMessageRefusalError(
+                    EnumAgentMessageRefusal.MISSING_TARGET,
+                    f"a {kind.value} names the message it acts on; --id was empty",
+                )
+        elif target:
+            raise AgentMessageRefusalError(
+                EnumAgentMessageRefusal.UNEXPECTED_TARGET,
+                f"a {kind.value} message takes no target id; only {targeted_kind_names()} do",
+            )
+        text = request.text
+        if kind in TARGETED_KINDS and not text.strip():
+            text = kind.value
+        if not text.strip():
             raise AgentMessageRefusalError(
                 EnumAgentMessageRefusal.EMPTY_TEXT, "the message text is empty"
             )
         sender = (request.sender or "").strip() or (
             f"{platform.value}{_PLATFORM_PREFIX_SEPARATOR}{platform.value}"
         )
+        if kind in TARGETED_KINDS:
+            existing = self._check_target(kind, sender, to, thread, target)
+            if existing is not None:
+                return ModelAgentMessageSendResult(message=existing, duplicate=True)
         message = ModelAgentMessage(
             message_id=self._new_message_id(),
             sender=sender,
@@ -127,7 +200,8 @@ class HandlerAgentMessageSend:
             thread=thread,
             kind=kind,
             platform=platform,
-            text=request.text,
+            text=text,
+            target_message_id=target or None,
             sent_at=self._clock().astimezone(UTC),
         )
         event_id = self._node.send(message)

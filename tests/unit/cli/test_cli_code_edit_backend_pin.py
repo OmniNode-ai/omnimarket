@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +29,7 @@ from omnimarket.delegated_code_edit.loop_ports import (
     resolve_delegate_pin,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator import ModelDelegatePin
+from tests.unit.cli._delegate_run import write_run
 
 pytestmark = pytest.mark.unit
 
@@ -89,22 +89,20 @@ def _tree(tmp_path: Path) -> Path:
     return root
 
 
-def _write_receipt(
-    run_dir: Path,
+def _receipt_fields(
     *,
     backend_id: str | None,
     attempt_hosts: tuple[str, ...],
     honoured: bool | None = None,
-) -> None:
+) -> dict[str, object]:
     attempts = [{"backend_id": backend_id, "host": host} for host in attempt_hosts]
-    receipt: dict[str, object] = {
+    return {
         "backend_id": backend_id,
         "backend_pin_honoured": honoured,
         "receipt": {
             "result": {"terminal_payload": {"payload": {"attempts": attempts}}}
         },
     }
-    (run_dir / "receipt.json").write_text(json.dumps(receipt))
 
 
 class _Delegate:
@@ -123,12 +121,12 @@ class _Delegate:
         self.pre_run_seen.append(
             json.loads(pre_run[0].read_text()) if pre_run else None
         )
-        run_id = str(uuid.uuid4())
-        run_dir = self.state / "runs" / run_id
-        run_dir.mkdir(parents=True)
-        (run_dir / "result.txt").write_text(json.dumps(REPLY))
-        _write_receipt(run_dir, backend_id=self.backend_id, attempt_hosts=self.hosts)
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return write_run(
+            self.state,
+            argv,
+            json.dumps(REPLY),
+            _receipt_fields(backend_id=self.backend_id, attempt_hosts=self.hosts),
+        )
 
 
 def _invoke(

@@ -12,7 +12,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 class ModelControllerMergesRequest(BaseModel):
     """Counts over the window before ``now`` read from the controller's own decisions.jsonl.
 
-    None is a decisions file the caller could not read. ``window_minutes`` is how long the
+    ``merged_in_window`` counts what the controller acted on (merged plus enqueued: a queue repo's
+    merge is an enqueue). ``deferred_in_window`` counts distinct PRs held on controller-route gates
+    only; the PR-route holds (CRITERIA_DRIFT, needs-proof) are the controller rightly holding a PR
+    that has to change, and are not counted. None is a decisions file the caller could not read. ``window_minutes`` is how long the
     controller may merge nothing while it holds merge decisions deferred.
     """
 
@@ -23,6 +26,8 @@ class ModelControllerMergesRequest(BaseModel):
     deferred_in_window: int | None = Field(default=None, ge=0)
     # The detail of the newest kind=merge outcome=deferred row of the window, when there is one.
     newest_deferral_detail: str = ""
+    # The controller-route gates of the held PRs, as "gate xN" cells, most frequent first.
+    gate_mix: str = ""
     window_minutes: int = Field(default=60, ge=0)
 
 

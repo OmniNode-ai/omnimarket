@@ -70,6 +70,8 @@ WIRE_FIELDS: Final = frozenset(
         "content",
         "latency_ms",
         "total_tokens",
+        "prompt_tokens",
+        "completion_tokens",
         "failure_reason",
         "terminal_failure_reason",
         "rule_evaluations",
@@ -124,6 +126,13 @@ def _count(payload: dict[str, Any], key: str) -> int:
     ):
         raise _MalformedError(EnumGatewayTerminalDeadLetterReason.MALFORMED_PAYLOAD)
     return value
+
+
+def _optional_count(payload: dict[str, Any], key: str) -> int | None:
+    """A non-negative integer count when the payload carries the key, else None."""
+    if payload.get(key) is None:
+        return None
+    return _count(payload, key)
 
 
 def _refusal_topics(contract_path: Path | None = None) -> frozenset[str]:
@@ -274,6 +283,8 @@ class HandlerGatewayWorkflowTerminal:
             )
         total_tokens = _count(payload, "total_tokens")
         latency_ms = _count(payload, "latency_ms")
+        prompt_tokens = _optional_count(payload, "prompt_tokens")
+        completion_tokens = _optional_count(payload, "completion_tokens")
         route = _optional_text(payload, "route") or None
         provider = _optional_text(payload, "provider") or None
         if (route is None) != (provider is None):
@@ -301,6 +312,8 @@ class HandlerGatewayWorkflowTerminal:
             status=status,
             model_used=model,
             total_tokens=total_tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             latency_ms=latency_ms,
             route=route,
             provider=provider,

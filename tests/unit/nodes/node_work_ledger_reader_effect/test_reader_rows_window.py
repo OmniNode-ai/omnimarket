@@ -213,9 +213,7 @@ def test_window_hours_rules() -> None:
     with pytest.raises(ValidationError, match="window_hours"):
         ModelReaderRequest(reader="rows", query=EnumReaderQuery.ROWS)
     with pytest.raises(ValidationError, match="window_hours"):
-        ModelReaderRequest(
-            reader="inbox", query=EnumReaderQuery.INBOX, lane="lane-x", window_hours=24
-        )
+        ModelReaderRequest(reader="holds", query=EnumReaderQuery.HOLDS, window_hours=24)
 
 
 # The seam test reads test_rows_page_size's own rows (stamped 2026-11-09) plus one stamped

@@ -32,6 +32,7 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
+    serve_ledger,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     LocalLedgerAppendCommand,
@@ -546,7 +547,7 @@ def test_serve_resolves_writer_list_and_optional_operator(
     def unavailable(**kwargs: object) -> UnavailableBus:
         return UnavailableBus()
 
-    monkeypatch.setattr(cli, "local_serve_handler", handler)
+    monkeypatch.setattr(serve_ledger, "local_serve_handler", handler)
     monkeypatch.setattr(cli, "open_lab_run_bus", unavailable)
     result = CliRunner().invoke(
         work_ledger_group,

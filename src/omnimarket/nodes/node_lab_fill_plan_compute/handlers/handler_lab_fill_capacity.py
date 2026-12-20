@@ -39,6 +39,10 @@ def host_capacity(
         "load_per_core": None,
         "reason": "",
     }
+    advertised = get(reading, "tools")
+    if isinstance(advertised, (list, tuple)):
+        # OMN-20266: the tools the host's advertisement carries; left unset (and out of the answer) when the reading names none.
+        out["tools"] = tuple(t for t in advertised if isinstance(t, str))
     if isinstance(reading, list):
         # An array is an object with none of a reading's keys, so it is incomplete, not absent.
         return ModelLabFillHostCapacity(**{**out, "reason": "incomplete-reading"})
