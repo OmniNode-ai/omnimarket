@@ -292,6 +292,11 @@ class ModelPrLandingObservation(BaseModel):
         if self.kind is EnumPrLandingObservationKind.HEAD_CHECKS and not self.head_sha:
             msg = "a head_checks observation must name the head it read"
             raise ValueError(msg)
+        if (
+            self.kind is EnumPrLandingObservationKind.GATE_WITHHELD
+            and not self.head_sha
+        ):
+            raise ValueError("a gate_withheld observation must name the refused head")
         return self
 
     @model_validator(mode="after")

@@ -63,6 +63,9 @@ from omnimarket.events.pr_landing_companion import (
     EnumPrLandingCompanionOp,
     EnumPrLandingCompanionOutcomeKind,
 )
+from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason import (
+    EnumPrLandingGithubFailureReason,
+)
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
     EnumPrLandingGithubMode,
 )
@@ -81,6 +84,7 @@ from omnimarket.events.pr_state import EnumPrState
 from omnimarket.events.topics import (
     PR_LANDING_COMPANION_OUTCOME_TOPIC_V1,
     PR_LANDING_GITHUB_COMPLETED_TOPIC_V1,
+    PR_LANDING_GITHUB_FAILED_TOPIC_V1,
     PR_MERGED_TOPIC_V1,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
@@ -155,6 +159,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
     add_intents,
     companion_command_id,
     effect_correlation_id,
+    is_product_arm,
     next_sendable,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
@@ -237,6 +242,12 @@ class PrLandingGateFactsConfig:
     hold_state_relation: str
     ledger_rows_relation: str
     lab_proof_receipts_relation: str
+
+    def requires_lab_proof(self, repository: str) -> bool:
+        """GitHub identifies a repository independently of owner and name casing."""
+        return any(
+            repo.casefold() == repository.casefold() for repo in self.lab_proof_repos
+        )
 
     def __post_init__(self) -> None:
         for name in (
@@ -524,7 +535,7 @@ class _Leg:
         return decide_gate(
             facts,
             now=self.now,
-            lab_proof_required=landing.repository in gate.lab_proof_repos,
+            lab_proof_required=gate.requires_lab_proof(landing.repository),
             ledger_freshness_bound=gate.ledger_freshness_bound,
         )
 
@@ -1113,10 +1124,21 @@ def _answered_command_id(row: ModelPrLandingWorkflowRow, correlation_id: UUID) -
 
 
 def _answers_in_flight(
-    row: ModelPrLandingWorkflowRow, correlation_id: UUID
+    row: ModelPrLandingWorkflowRow,
+    message: ModelPrLandingGithubCompletedIngress | ModelPrLandingGithubFailedIngress,
 ) -> ModelPrLandingInFlight | None:
+    """Match the command as sent, including the requested head on a PR read."""
     in_flight = row.effect_in_flight
-    if in_flight is None or in_flight.correlation_id != correlation_id:
+    if in_flight is None or in_flight.correlation_id != message.correlation_id:
+        return None
+    intent = in_flight.intent
+    head = intent.head_sha or (row.landing.head_sha if row.landing else None)
+    if (
+        message.repository != row.repository
+        or message.pr_number != row.pr_number
+        or message.operation is not _OPERATION_BY_KIND.get(intent.kind)
+        or message.head_sha != head
+    ):
         return None
     return in_flight
 
@@ -1150,7 +1172,7 @@ async def _on_github_completed(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    in_flight = _answers_in_flight(row, message.correlation_id)
+    in_flight = _answers_in_flight(row, message)
     if in_flight is None:
         return PrLandingStepResult(
             row=None, dropped_reason="not the effect in flight (duplicate or stale)"
@@ -1296,19 +1318,47 @@ async def _on_github_failed(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    in_flight = _answers_in_flight(row, message.correlation_id)
+    in_flight = _answers_in_flight(row, message)
     if in_flight is None:
         return PrLandingStepResult(
             row=None, dropped_reason="not the effect in flight (duplicate or stale)"
         )
-    # A failed effect frees the PR. Nothing is retried here: a failed read is
-    # re-read by the next tick, and a failed arm leaves the row to its bound.
+    withheld = message.reason is EnumPrLandingGithubFailureReason.GATE_WITHHELD
+    if withheld and (
+        not is_product_arm(in_flight.intent)
+        or row.landing is None
+        or row.landing.head_sha != message.head_sha
+        or message.detail not in EnumPrLandingWithheldReason
+    ):
+        return PrLandingStepResult(row=None, dropped_reason="not the current arm")
+    # Only an explicit pre-send refusal can retract the provisional arm.
+    # A lost reply may mean GitHub already accepted the operation.
     leg = _Leg(
         row.model_copy(update={"effect_in_flight": None}),
         now=in_flight.sent_at,
         config=config,
         ports=ports,
     )
+    if withheld:
+        moved = await leg.apply(
+            ModelPrLandingObservation(
+                repository=row.repository,
+                pr_number=row.pr_number,
+                landing_key=row.landing_key,
+                head_sha=message.head_sha,
+                kind=EnumPrLandingObservationKind.GATE_WITHHELD,
+                observed_at=leg.now,
+                source_topic=PR_LANDING_GITHUB_FAILED_TOPIC_V1,
+                source_event_id=str(message.correlation_id),
+            ),
+            withheld_reason=message.detail,
+        )
+        if moved:
+            # A release or new proof need not change GitHub's ETags.
+            leg.row = leg.row.model_copy(
+                update={"pr_state_etag": None, "head_checks_etag": None}
+            )
+        return _finish(leg, row)
     leg.dispatch()
     return _finish(leg, row)
 

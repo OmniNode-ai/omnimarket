@@ -38,8 +38,11 @@
 # the re-runs keep GITHUB_TOKEN. handlers/ghops_rows.py folds their results,
 # and the class plan's deferred actions, into the controller's row kinds and
 # outcome words.
+#
+# 1.6.0 (OMN-20866): the final check uses the orchestrator contract's
+# landing_gate_facts block, including on delivery of a recovered command.
 name: node_pr_landing_github_effect
-contract_version: {major: 1, minor: 5, patch: 0}
+contract_version: {major: 1, minor: 6, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -51,7 +54,11 @@ description: >
   request. An arm or enqueue first reads the PR's head, draft flag, hold
   markers, open state and the repository's live merge policy in one call, and
   refuses on a draft, a hold, a moved head or a policy that does not fit; its
-  mutation carries the expected head. dry_run records the requests it would
+  mutation carries the expected head. Before a new arm, immediate merge or
+  enqueue, read current ledger holds and required proof for that head.
+  Recheck the active lane policy even for a command recovered after restart.
+  A withdrawn authorization or missing, stale or unreadable facts produce
+  gate_withheld with only the reason code and no mutation. dry_run records the requests it would
   send and calls nothing; enforce sends them. Every result carries a
   ModelGithubQuotaReading parsed from the response's x-ratelimit-* headers,
   and a call is refused with the typed reason quota_floor when the last

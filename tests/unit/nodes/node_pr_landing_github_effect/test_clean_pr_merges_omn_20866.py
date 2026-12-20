@@ -35,6 +35,9 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
     load_scenario,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    passing_gate_facts,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -69,7 +72,9 @@ def test_the_policy_read_carries_the_merge_state_in_lower_case() -> None:
 async def test_a_clean_unarmed_pr_is_merged_at_its_head_not_armed() -> None:
     transport = FakeGithubLandingTransport.for_scenario(_CLEAN)
     command = _command(_CLEAN)
-    result = await HandlerPrLandingGithubEffect(transport).handle(command)
+    result = await HandlerPrLandingGithubEffect(
+        transport, gate_facts_factory=lambda _: passing_gate_facts()
+    ).handle(command)
     transport.assert_drained()
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     policy_read, mutation = transport.sent
@@ -88,9 +93,9 @@ async def test_a_clean_unarmed_pr_is_merged_at_its_head_not_armed() -> None:
 
 async def test_a_pr_with_no_merge_state_read_is_still_armed() -> None:
     transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
-    result = await HandlerPrLandingGithubEffect(transport).handle(
-        _command("arm_auto_merge_200")
-    )
+    result = await HandlerPrLandingGithubEffect(
+        transport, gate_facts_factory=lambda _: passing_gate_facts()
+    ).handle(_command("arm_auto_merge_200"))
     transport.assert_drained()
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     _, mutation = transport.sent

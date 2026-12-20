@@ -36,6 +36,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubOperation,
     ModelGithubPrStateFact,
     ModelPrLandingGithubCompleted,
+    ModelPrLandingGithubFailed,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.handlers import (
     HandlerPrLandingOrchestrator,
@@ -46,7 +47,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingGithubCompletedIngress,
+    ModelPrLandingGithubFailedIngress,
     ModelPrLandingMergedIngress,
+    ModelPrLandingObservedPrompt,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
@@ -63,6 +66,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedClassifier,
+    FixedGateFacts,
     answer,
     only_request,
     passing_gate_facts,
@@ -86,7 +90,7 @@ def _records() -> dict[tuple[str, int], dict[str, Any]]:
     }
 
 
-def _route_model() -> type[BaseModel]:
+def _route_model() -> type[ModelPrLandingObservedPrompt]:
     """The event model the contract routes the watcher's topic to, as the runtime does."""
     contract = yaml.safe_load(_CONTRACT.read_text("utf-8"))
     assert _TOPIC in contract["event_bus"]["subscribe_topics"]
@@ -99,7 +103,7 @@ def _route_model() -> type[BaseModel]:
         route["event_model"]["name"],
     )
     assert isinstance(model, type)
-    assert issubclass(model, BaseModel)
+    assert issubclass(model, ModelPrLandingObservedPrompt)
     return model
 
 
@@ -139,7 +143,10 @@ async def test_real_watcher_records_prompt_a_read_through_the_contract_route() -
     assert await handler.handle(model.model_validate(other)) == []
 
 
-async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed() -> None:
+@pytest.mark.parametrize("proof_lost", [False, True])
+async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
+    proof_lost: bool,
+) -> None:
     """Watcher record, PR read, green head, enforce arm; the effect merges it."""
     model = _route_model()
     value = _records()[("omnimarket", 3538)]
@@ -175,13 +182,31 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed() -> None:
 
     # The GitHub landing effect, on GitHub's answers for a clean, unarmed PR.
     transport = FakeGithubLandingTransport.for_scenario(_CLEAN)
-    result = await HandlerPrLandingGithubEffect(transport).handle(arm)
+    facts = FixedGateFacts() if proof_lost else passing_gate_facts(value["head_sha"])
+    result = await HandlerPrLandingGithubEffect(
+        transport, gate_facts_factory=lambda _: facts
+    ).handle(arm)
+    assert facts.reads == [(arm.repository, arm.pr_number, value["head_sha"])]
+    if proof_lost:
+        assert len(transport.sent) == 1
+        assert isinstance(result, ModelPrLandingGithubFailed)
+        assert result.detail == "lab_pass_missing"
+        failed = ModelPrLandingGithubFailedIngress.model_validate_json(
+            result.model_dump_json()
+        )
+        assert _states(await handler.handle(failed)) == [
+            EnumPrLandingState.CHECKS_PENDING
+        ]
+        assert await handler.handle(failed) == []
+        return
     transport.assert_drained()
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     mutation = transport.sent[-1]
     assert mutation.body is not None
     assert mutation.body["query"] == MERGE_AT_HEAD_MUTATION
-    assert mutation.body["variables"]["head"] == value["head_sha"]
+    variables = mutation.body["variables"]
+    assert isinstance(variables, dict)
+    assert variables["head"] == value["head_sha"]
 
     completed = ModelPrLandingGithubCompletedIngress.model_validate(result.model_dump())
     assert _states(await handler.handle(completed)) == [EnumPrLandingState.ARMED]

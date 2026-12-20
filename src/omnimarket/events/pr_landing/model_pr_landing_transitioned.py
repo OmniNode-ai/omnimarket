@@ -42,7 +42,8 @@ class ModelPrLandingTransitioned(BaseModel):
         default=None,
         description=(
             "Why a green head was not armed on its ledger gate facts (OMN-20866): "
-            "'<code>: <detail>', the code one of ledger_hold_in_force, "
+            "'<code>: <detail>' at decision time or just '<code>' at write time. "
+            "The code is one of mutation_not_authorized, ledger_hold_in_force, "
             "ledger_holds_unknown, lab_pass_missing or lab_pass_unknown."
         ),
     )

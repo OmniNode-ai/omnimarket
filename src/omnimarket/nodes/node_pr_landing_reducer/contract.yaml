@@ -25,7 +25,7 @@ contract_name: "node_pr_landing_reducer"
 node_name: "node_pr_landing_reducer"
 contract_version:
   major: 0
-  minor: 2
+  minor: 3
   patch: 0
 node_version:
   major: 0
@@ -35,6 +35,9 @@ node_type: "REDUCER_GENERIC"
 # Experimental until the orchestrator (wave 2, T7) calls this handler in the
 # runtime. The node-drift and state-coverage gates read this annotation.
 lifecycle: experimental
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_orchestrator/container/container_inmemory.py
 description: >
   Pure definition-B reducer for the PR landing workflow. Maps the stored
   landing row and one observation to the next row, the trigger taken and the

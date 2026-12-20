@@ -15,6 +15,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.events.pr_landing.enum_pr_landing_withheld_reason import (
+    EnumPrLandingWithheldReason,
+)
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason import (
     EnumPrLandingGithubFailureReason,
 )
@@ -62,4 +65,16 @@ class ModelPrLandingGithubFailed(BaseModel):
     @model_validator(mode="after")
     def _reason_rules(self) -> Self:
         check_failure_reason_rules(self)
+        if self.reason is EnumPrLandingGithubFailureReason.GATE_WITHHELD:
+            # A consumer may return to polling only when the policy read
+            # matches the command and the effect withheld the mutation.
+            if (
+                self.pr_state is None
+                or self.pr_state.pr_number != self.pr_number
+                or self.pr_state.head_sha != self.head_sha
+            ):
+                raise ValueError(
+                    "gate_withheld needs the policy read for this PR and head"
+                )
+            EnumPrLandingWithheldReason(self.detail)
         return self

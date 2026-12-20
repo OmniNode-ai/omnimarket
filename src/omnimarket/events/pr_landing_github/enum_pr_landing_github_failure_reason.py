@@ -34,6 +34,8 @@ class EnumPrLandingGithubFailureReason(StrEnum):
     TRANSPORT_ERROR = "transport_error"
     DRAFT = "draft"
     HELD = "held"
+    # The ledger or proof gate stopped the operation before a mutation.
+    GATE_WITHHELD = "gate_withheld"
     PR_NOT_OPEN = "pr_not_open"
     MERGE_QUEUE_REQUIRED = "merge_queue_required"
     # Contract 1.4.0 (OMN-23777): refusals made before any request. A mutation is

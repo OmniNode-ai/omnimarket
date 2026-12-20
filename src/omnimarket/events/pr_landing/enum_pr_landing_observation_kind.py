@@ -33,6 +33,7 @@ class EnumPrLandingObservationKind(StrEnum):
     COMPANION_CLOSED = "companion_closed"
     HEAD_CHECKS = "head_checks"
     ARMED_CONFIRMED = "armed_confirmed"
+    GATE_WITHHELD = "gate_withheld"
     DISARMED = "disarmed"
     MERGED = "merged"
     CLOSED = "closed"

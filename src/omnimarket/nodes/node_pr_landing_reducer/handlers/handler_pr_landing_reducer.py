@@ -244,6 +244,11 @@ def _decide(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
         return _verdict(row, obs)
     if kind is _K.ARMED_CONFIRMED and row.state is _S.READY:
         return _Move("armed_confirmed", _S.ARMED)
+    if kind is _K.GATE_WITHHELD and row.state is _S.READY and row.armed is not None:
+        # The writer refused before mutation. Recheck this head after the poll
+        # interval, without disarming GitHub or retrying the original command.
+        read = _intent(row, _I.GITHUB_READ_HEAD_CHECKS, detail=_POLL)
+        return _Move("gate_withheld", _S.CHECKS_PENDING, {"armed": None}, (read,))
     if kind is _K.DISARMED and row.state is _S.ARMED:
         return _Move("disarmed", _S.CHECKS_PENDING, {"armed": None})
     return _Drop(DROP_NO_ROW, f"no row for {kind} in {row.state}")

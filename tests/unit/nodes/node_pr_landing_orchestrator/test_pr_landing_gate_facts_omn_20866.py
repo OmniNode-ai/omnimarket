@@ -590,7 +590,7 @@ _DSN = "postgresql://reader:" + _PASSWORD + "@db:5432/x"
 
 
 class _FakeConnection:
-    """asyncpg's fetch/fetchval/close, answering by which relation a query reads."""
+    """asyncpg's fetch/close, answering by which relation a query reads."""
 
     def __init__(
         self,
@@ -604,20 +604,123 @@ class _FakeConnection:
         self._newest = newest
         self._receipts = receipts
         self._readbacks = readbacks
+        self.queries: list[tuple[str, tuple[object, ...]]] = []
         self.closed = False
 
     async def fetch(self, query: str, *args: object) -> list[dict[str, Any]]:
+        self.queries.append((query, args))
         if "lab_proof_receipts" in query:
             return self._receipts
         if "work_ledger_state" in query:
-            return self._holds
+            return [
+                {**hold, "newest": self._newest}
+                for hold in self._holds or [{"entity_key": None}]
+            ]
         return self._readbacks
-
-    async def fetchval(self, query: str, *args: object) -> datetime | None:
-        return self._newest
 
     async def close(self) -> None:
         self.closed = True
+
+
+async def test_reader_cannot_pair_a_new_watermark_with_an_old_empty_hold_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = load_contract_config().gate_facts
+    assert config is not None
+    monkeypatch.setenv(config.dsn_env, _DSN)
+
+    class HoldAfterFirstRead(_FakeConnection):
+        async def fetch(self, query: str, *args: object) -> list[dict[str, Any]]:
+            rows = await super().fetch(query, *args)
+            if not self._holds:
+                # A new HOLD commits as the first statement returns. It is also
+                # the row that makes the previously stale projection look fresh.
+                self._holds = [
+                    {
+                        "entity_key": "hold:arrived",
+                        "repo": "omnimarket",
+                        "pr": "omnimarket#3639",
+                        "scope_surface": None,
+                        "until_at": None,
+                        "raw_row": "",
+                    }
+                ]
+                self._newest = NOW
+            return rows
+
+    conn = HoldAfterFirstRead(
+        holds=[],
+        newest=NOW - timedelta(days=1),
+        receipts=[
+            {
+                "receipt_key": "passed",
+                "head_sha": "a" * 40,
+                "result": "PASS",
+                "verifier_token": "PASS",
+            }
+        ],
+        readbacks=[],
+    )
+
+    async def connect(_: str) -> _FakeConnection:
+        return conn
+
+    facts = await ProjectionGateFactsReader(config, connect=connect).read(
+        CANARY, 3639, "a" * 40, NOW
+    )
+    assert conn.closed
+    assert facts.ledger_newest_projected_at == NOW
+    decision = _decide(facts)
+    assert decision.withheld is EnumPrLandingWithheldReason.LEDGER_HOLD_IN_FORCE
+    assert decision.hold_ids == ("arrived",)
+    receipts, readbacks, snapshot = conn.queries
+    assert receipts[1] == (CANARY, 3639)
+    assert readbacks[1] == ("%LAB PROOF PASS: %omnimarket#3639 head %",)
+    assert "max(projected_at)" in snapshot[0]
+    assert f"LEFT JOIN {config.hold_state_relation}" in snapshot[0]
+
+
+@pytest.mark.parametrize(
+    ("newest", "head", "expected"),
+    [
+        (NOW, "a" * 40, None),
+        (NOW, "b" * 40, EnumPrLandingWithheldReason.LAB_PASS_MISSING),
+        (None, "a" * 40, EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN),
+    ],
+)
+async def test_reader_empty_hold_set_keeps_the_watermark_and_checks_the_head(
+    monkeypatch: pytest.MonkeyPatch,
+    newest: datetime | None,
+    head: str,
+    expected: EnumPrLandingWithheldReason | None,
+) -> None:
+    config = load_contract_config().gate_facts
+    assert config is not None
+    monkeypatch.setenv(config.dsn_env, _DSN)
+    conn = _FakeConnection(
+        holds=[],
+        newest=newest,
+        receipts=[
+            {
+                "receipt_key": "passed",
+                "head_sha": "a" * 40,
+                "result": "PASS",
+                "verifier_token": "PASS",
+            }
+        ],
+        readbacks=[],
+    )
+
+    async def connect(_: str) -> _FakeConnection:
+        return conn
+
+    facts = await ProjectionGateFactsReader(config, connect=connect).read(
+        CANARY, 3639, head, NOW
+    )
+    assert (facts.repository, facts.pr_number, facts.head_sha) == (CANARY, 3639, head)
+    assert facts.holds == ()
+    assert facts.ledger_newest_projected_at == newest
+    assert _decide(facts).withheld is expected
 
 
 # ------------------------------------------------------------------ the contract
@@ -716,8 +819,22 @@ def test_config_a_hand_built_gate_facts_config_refuses_a_bad_relation(
 ) -> None:
     config = load_contract_config().gate_facts
     assert config is not None
+
+    def invalid_config() -> None:
+        match field:
+            case "hold_state_relation":
+                replace(config, hold_state_relation=value)
+            case "ledger_rows_relation":
+                replace(config, ledger_rows_relation=value)
+            case "lab_proof_receipts_relation":
+                replace(config, lab_proof_receipts_relation=value)
+            case "dsn_env":
+                replace(config, dsn_env=value)
+            case _:
+                pytest.fail(f"unknown gate field {field}")
+
     with pytest.raises(ValueError, match=field):
-        replace(config, **{field: value})
+        invalid_config()
 
 
 def test_a_withheld_reason_rides_only_the_observation_it_was_read_for() -> None:
