@@ -43,21 +43,37 @@ class SessionRuntimeDirectory:
         self._topic = topic
         self._window = timedelta(seconds=window_s)
 
-    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
+    async def _attached(self, tenant_id: str) -> dict[str, ModelRuntimeSessionEvent]:
+        """The newest attached event of each machine the tenant holds, by machine name."""
         latest: dict[str, ModelRuntimeSessionEvent] = {}
         since = datetime.now(UTC) - self._window
         for record in await self._reader.read_since(self._topic, since):
             event = session_event(record.value)
-            if (
-                event is None
-                or event.tenant_id != tenant_id
-                or event.edge_instance_id != runtime_id
-            ):
+            if event is None or event.tenant_id != tenant_id:
                 continue
             seen = latest.get(event.session_id)
             if seen is None or event.emitted_at >= seen.emitted_at:
                 latest[event.session_id] = event
-        return any(event.event_type in _ATTACHED_EVENTS for event in latest.values())
+        newest: dict[str, ModelRuntimeSessionEvent] = {}
+        for event in latest.values():
+            if event.event_type not in _ATTACHED_EVENTS:
+                continue
+            held = newest.get(event.edge_instance_id)
+            if held is None or event.emitted_at >= held.emitted_at:
+                newest[event.edge_instance_id] = event
+        return newest
+
+    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
+        return runtime_id in await self._attached(tenant_id)
+
+    async def runtimes_for(self, tenant_id: str) -> frozenset[str]:
+        """The machines the tenant holds."""
+        return frozenset(await self._attached(tenant_id))
+
+    async def models_for(self, tenant_id: str, runtime_id: str) -> frozenset[str]:
+        """The models the machine serves, from its newest attached event; none when it is not held or sent no list."""
+        event = (await self._attached(tenant_id)).get(runtime_id)
+        return frozenset(event.served_models) if event is not None else frozenset()
 
 
 __all__ = ["SessionRuntimeDirectory", "session_event"]

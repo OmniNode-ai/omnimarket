@@ -7,9 +7,9 @@ summary: >-
   The result applier the delegation plugin builds takes the tenant model list and publishes an inference request for a
   model a tenant machine serves addressed to that machine. wire_delegation_dispatchers now takes the tenant model list and registers the routing-decision dispatcher for the
   routing-decision event alone, so a request for a model one of the tenant's connected machines serves is published
-  addressed to that machine and every request is published once. TenantRuntimeModels answers the model list from an
-  injected per-tenant list gated by the machine directory.
-delivers: ["AC6"]
+  addressed to that machine and every request is published once. TenantRuntimeModels answers the model list from the
+  models each machine's newest attached gateway session event carries, read through the machine directory.
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +24,8 @@ requirements:
         statement: "AC2: runtime_for answers None for a machine of another tenant, a machine whose session ended or never attached, a model the machine does not serve, and an absent tenant -- falsifier: uv run pytest tests -q -k user_runtime_models_scope fails at the merge base and passes on the change"
       - id: "AC3"
         statement: "AC3: wire_delegation_dispatchers hands every routing-decision event to exactly one dispatcher, so each inference request is published once -- falsifier: uv run pytest tests -q -k routing_decision_published_once fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: a tenant machine's served-model list comes from the gateway session events, not from an injected map: ModelRuntimeSessionEvent carries the models the machine serves, SessionRuntimeDirectory answers the models a machine holds from its newest attached event, and a machine that attached with no list serves none -- falsifier: uv run pytest tests -q -k runtime_served_models_from_session fails at the merge base and passes on the change"
   - id: "req-omn27803-overlay-prefers-tenant-machine-model"
     statement: >-
       A routing decision for a tenant that holds a connected machine serving a model of its own selects that model.
@@ -103,6 +105,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_user_runtime_models_wired_live_applier.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27803-served-models-from-session"
+    description: >-
+      SessionRuntimeDirectory answers the models a machine serves from its newest attached session event: the list the event
+      carries, none for another tenant, an ended session or an event with no list, and an event without the field still parses.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_batch_pull_effect -q -k runtime_served_models_from_session --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27803-integration-proof"
     description: >-
