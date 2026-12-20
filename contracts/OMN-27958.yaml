@@ -43,7 +43,7 @@ dod_evidence:
       The focused test file searches through the real ticket handler and the consumer effect: one entry per match with a null
       assignee and parent read as empty, the team filter always sent, state, parent and assignee filters built, the limit
       honoured, a blank query and a limit of 0 or 101 refused, and no replay of a search. It fails at the merge base, where
-      the operation does not exist.
+      the operation does not exist. Second-lane acceptance of AC1 is recorded in context.ac_binding_provenance.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
@@ -54,6 +54,7 @@ dod_evidence:
     description: >-
       The CLI search command publishes the query, the filters and the limit, defaults to no filter and a limit of 20, and
       refuses a limit outside 1 to 100 before it publishes. It fails at the merge base, where the subcommand does not exist.
+      Second-lane acceptance of AC2 is recorded in context.ac_binding_provenance.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
