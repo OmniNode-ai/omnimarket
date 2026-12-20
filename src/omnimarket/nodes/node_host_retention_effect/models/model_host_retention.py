@@ -128,6 +128,10 @@ class ModelAgeClass(_Frozen):
     plain_delete_consent: NonEmptyStr | None = (
         None  # the operator consent row that names this root's run folders removable
     )
+    # Files of a run folder (globs relative to it) copied under the archive root before a plain delete removes it, each read back
+    # by checksum, at most evidence_max_bytes in all; a secret-named file and a symlink are never copied (OMN-27964).
+    evidence_globs: tuple[NonEmptyStr, ...] = ()
+    evidence_max_bytes: int = Field(default=5_000_000, gt=0)
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -161,6 +165,15 @@ class ModelAgeClass(_Frozen):
             and self.terminal.finished_ignores_age
         ):
             raise ValueError("finished_ignores_age is not for an archive class")
+        if self.evidence_globs and self.plain_delete_consent is None:
+            raise ValueError(
+                "evidence_globs need plain_delete_consent: an archive class already holds the whole entry"
+            )
+        for glob in self.evidence_globs:
+            if glob.startswith("/") or ".." in glob.split("/"):
+                raise ValueError(
+                    f"evidence_globs entry {glob!r} must be relative to the run folder and hold no '..'"
+                )
         if self.plain_delete_consent is not None:
             if self.kind != "lane_results":
                 raise ValueError("plain_delete_consent is only for lane_results")

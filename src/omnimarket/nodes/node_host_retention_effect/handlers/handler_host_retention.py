@@ -443,7 +443,7 @@ def _age_class(
     unit_held = _held_names(root, unit_refs)
     device = root.lstat().st_dev
     protected = [re.compile(pattern) for pattern in age.protected_name_patterns]
-    archive_root = archive.root() if age.archive else None
+    archive_root = archive.root() if (age.archive or age.evidence_globs) else None
     archive_unavailable_reported = False
     unarchived_count = 0
     unarchived_bytes = 0
@@ -498,7 +498,8 @@ def _age_class(
             out.keep(age.name, path, reason)
             continue
         dest: Path | None = None
-        if age.archive:
+        evidence_dir: Path | None = None
+        if age.archive or age.evidence_globs:
             if archive_root is None:
                 # One error per class, not per entry. The dry run says a real run would remove
                 # nothing; the real run counts what it kept after the entry loop.
@@ -513,12 +514,14 @@ def _age_class(
                     unarchived_count += 1
                     unarchived_bytes += tree_bytes(entry)
                     continue
-            else:
+            elif age.archive:
                 suffix = ".tar.gz" if entry.is_dir() else ".gz"
                 stamp = datetime.fromtimestamp(scan.newest, UTC).strftime(
                     "%Y%m%dT%H%M%SZ"
                 )
                 dest = archive_root / host / age.name / f"{entry.name}.{stamp}{suffix}"
+            else:
+                evidence_dir = archive_root / host / age.name / f"{entry.name}.evidence"
         size = tree_bytes(entry)
         out.propose(
             ModelRetentionItem(
@@ -540,6 +543,14 @@ def _age_class(
                 continue
             if result == "locked":
                 out.keep(age.name, path, "store_locked")
+                continue
+        if evidence_dir is not None:
+            try:
+                archive.save_evidence(
+                    entry, evidence_dir, age.evidence_globs, age.evidence_max_bytes
+                )
+            except OSError as exc:
+                out.errors.append(f"{entry}: evidence {describe_error(exc)}")
                 continue
         if age.archive and dest is not None:
             try:

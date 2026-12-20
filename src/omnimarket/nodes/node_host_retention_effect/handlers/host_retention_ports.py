@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -241,6 +242,80 @@ class ArchivePort(Protocol):
 
     def archivable(self, source: Path) -> bool:
         """True when everything under ``source`` goes into the copy: no symlink and nothing the archive code leaves out."""
+
+    def save_evidence(
+        self, source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+    ) -> int:
+        """Copy the small evidence files of ``source`` named by ``globs`` into ``dest_dir``, read back; return the bytes copied."""
+
+
+_SECRET_NAME_PARTS = (
+    "secret",
+    "token",
+    "credential",
+    "password",
+    "passwd",
+    "id_rsa",
+    ".pem",
+    ".key",
+    ".env",
+)
+
+
+def _secret_named(name: str) -> bool:
+    """True for a file name that may hold a secret: such a file is never copied as evidence."""
+    lowered = name.lower()
+    return any(part in lowered for part in _SECRET_NAME_PARTS)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def copy_evidence(
+    source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+) -> int:
+    """Copy the regular files of ``source`` that ``globs`` name into ``dest_dir``, each read back by checksum.
+
+    A glob is relative to ``source``. A symlink, a file under a symlinked folder, a file whose name may hold a secret and a
+    file that would take the total past ``max_bytes`` are left out; a copy whose read-back differs raises ``OSError`` and the
+    caller keeps the folder. Returns the bytes copied.
+    """
+    real_source = Path(os.path.realpath(source))
+    seen: set[Path] = set()
+    total = 0
+    for pattern in globs:
+        for candidate in sorted(source.glob(pattern)):
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            if (
+                candidate.is_symlink()
+                or not candidate.is_file()
+                or _secret_named(candidate.name)
+                or Path(os.path.realpath(candidate)).parent.parts[
+                    : len(real_source.parts)
+                ]
+                != real_source.parts
+            ):
+                continue
+            size = candidate.stat().st_size
+            if total + size > max_bytes:
+                continue
+            target = dest_dir / candidate.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial = target.with_name(target.name + ".partial")
+            shutil.copyfile(candidate, partial)
+            if _sha256(partial) != _sha256(candidate):
+                partial.unlink(missing_ok=True)
+                raise OSError(f"{candidate}: evidence copy differs on read-back")
+            os.replace(partial, target)
+            total += size
+    return total
 
 
 def _is_gitlink_file(path: Path) -> bool:
@@ -880,6 +955,11 @@ class RetentionCleanupArchive:
 
     def verify(self, source: Path, dest: Path) -> None:
         _verify_archive(source, dest)
+
+    def save_evidence(
+        self, source: Path, dest_dir: Path, globs: Sequence[str], max_bytes: int
+    ) -> int:
+        return copy_evidence(source, dest_dir, globs, max_bytes)
 
     def archivable(self, source: Path) -> bool:
         """The archive code copies regular files and leaves out symlinks and its own protected names (.git, memory,
