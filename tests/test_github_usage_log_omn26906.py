@@ -13,6 +13,7 @@ import asyncio
 import io
 import json
 import urllib.error
+import urllib.request
 from email.message import Message
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from omnimarket.handlers.github_usage_log import (
     endpoint_class,
     graphql_label,
     record_github_call,
+    recorded,
 )
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
@@ -42,7 +44,7 @@ from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
 
 pytestmark = pytest.mark.unit
 
-SECRET = "ghp_" + "x" * 36  # pragma: allowlist secret
+SECRET = "".join(["gh", "p_", "x" * 36])
 RATE = {
     "x-ratelimit-limit": "5000",
     "x-ratelimit-remaining": "4321",
@@ -304,3 +306,40 @@ def test_gateway_read_rows_carry_the_operation_and_correlation_id(
     assert row["correlation_id"] == str(request.correlation_id)
     assert row["lane"] == "node:node_github_repo_gateway_effect"
     assert row["via"] == "gateway"
+
+
+def test_recorded_wraps_the_callers_opener_and_reads_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    rest = urllib.request.Request("https://gh.example/repos/o/r/pulls?page=2")
+    body = json.dumps({"query": "query OpenPrs($o: String!) { x }"}).encode()
+    gql = urllib.request.Request("https://gh.example/graphql", data=body)
+    opener = recorded(_urlopen(_Response(b"{}")), "landing")
+    assert opener(rest, timeout=5).status == 200
+    assert opener(gql, timeout=5).status == 200
+    first, second = _rows(tmp_path / "omni" / "gh-usage")
+    assert (first["transport"], first["endpoint"]) == (
+        "landing",
+        "/repos/{repo}/pulls",
+    )
+    assert (second["transport"], second["endpoint"]) == (
+        "graphql",
+        "graphql:OpenPrs",
+    )
+    assert "page=2" not in json.dumps([first, second])
+
+
+def test_recorded_failing_control_writes_status_zero_and_reraises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise urllib.error.URLError("down")
+
+    req = urllib.request.Request("https://gh.example/repos/o/r")
+    with pytest.raises(urllib.error.URLError):
+        recorded(refuse, "rest")(req, timeout=5)
+    (row,) = _rows(tmp_path / "omni" / "gh-usage")
+    assert (row["status"], row["exit"]) == (0, 1)

@@ -32,6 +32,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -45,6 +46,8 @@ __all__: list[str] = [
     "endpoint_class",
     "graphql_label",
     "record_github_call",
+    "recorded",
+    "urlopen_recorded",
 ]
 
 _NODE_MODULE = re.compile(r"^omnimarket\.nodes\.(node_[a-z0-9_]+)(?:\.|$)")
@@ -249,6 +252,37 @@ def urlopen_recorded(
             transport=transport,
             graphql_label=graphql_label,
         )
+
+
+def recorded(opener: Callable[..., Any], transport: Transport) -> Callable[..., Any]:
+    """Wrap a caller's own ``opener`` (``urlopen`` or ``OpenerDirector.open``) so each call writes its usage row.
+
+    The method, path and GraphQL label come from the request itself, a path of
+    ``/graphql`` is recorded as the ``graphql`` transport, and the wrapped call
+    takes and returns what ``opener`` does (the response comes back open).
+    """
+
+    def _open(req: urllib.request.Request, timeout: float) -> Any:
+        path = urllib.parse.urlsplit(req.full_url).path
+        label = None
+        if path == "/graphql":
+            body = req.data if isinstance(req.data, bytes | str) else b"{}"
+            try:
+                query = json.loads(body).get("query")
+            except (ValueError, AttributeError):
+                query = None
+            label = graphql_label(query) if isinstance(query, str) else "query"
+        return urlopen_recorded(
+            req,
+            opener=opener,
+            timeout=timeout,
+            method=req.get_method(),
+            path=path,
+            transport="graphql" if label else transport,
+            graphql_label=label,
+        )
+
+    return _open
 
 
 def _append_row(
