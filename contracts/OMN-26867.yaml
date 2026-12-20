@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26867
 title: "A local model added by URL in setup is written where its test reads"
 summary: Setup writes a local URL model to the overlay file the test's resolver reads (the BIFROST_OVERLAY_PATH binding, else the install overlay) and refuses, naming the path, when the resolver would read no overlay file.
+delivers: ["AC12"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +15,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a local model added by URL in setup is the one its test calls, with BIFROST_OVERLAY_PATH bound or not, and setup refuses with the path when the resolver would read no overlay -- falsifier: uv run pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py (red before the change with 'No delegation backend local-url ...', green after)"
+  - id: req-omn26867-lane-closeout-review-triggers
+    statement: Each of twelve lane brief, lane closeout and review budget nodes declares a trigger the check accepts or is listed as a dead candidate.
+    acceptance:
+      - id: AC12
+        statement: "AC12: each of the 12 nodes of the lane brief, lane closeout and review budget group (see this change) either declares a trigger the node trigger declaration check accepts or is listed in the pull request body as a dead candidate with the grep that found no caller -- falsifier: `uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --all-nodes --root . | grep -c -E 'refused (node_lane_brief_draft_compute|node_lane_brief_gate_orchestrator|node_lane_brief_parse_compute|node_lane_brief_pr_gate_compute|node_lane_brief_section_compute|node_lane_closeout_effect|node_lane_closeout_orchestrator|node_lane_closeout_sweep_effect|node_claude_review_batch_effect|node_claude_review_budget_admission_effect|node_claude_review_budget_compute|node_claude_review_budget_reducer) '` prints 12 at the merge base and, at the head, only the number of listed dead candidates"
 evidence_requirements:
   - kind: tests
     description: The local URL model setup tests pass at the pushed head.
@@ -30,6 +36,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26867-ac12-lane-closeout-review-triggers
+    description: "AC12: five of the twelve nodes (lane closeout sweep, lane closeout, lane brief parse, review budget compute, review budget reducer) pass the node trigger declaration check by a host unit or a caller file that names them; the other seven stay refused and are listed as dead candidates. Red at the merge base (ten of the focused tests fail), green at the head."
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_lane_trigger_group_omn26867.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn26867-integration-proof
     description: "The change runs on a lab host at the pushed head: the setup tests (add_local against a stub OpenAI-compatible server with BIFROST_OVERLAY_PATH bound) pass there; hosted CI cannot reach the lab, so the local Done gate runs this unbound check."

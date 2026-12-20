@@ -45,6 +45,9 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.lane-closeout-completed.v1
 runtime_dispatch:
+  # The lane closeout sweep builds this node's handler and calls it for each ended lane tree.
+  callers:
+    - path: src/omnimarket/nodes/node_lane_closeout_sweep_effect/handlers/handler_lane_closeout_sweep.py
   command_topic: onex.cmd.omnimarket.lane-closeout-requested.v1
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-closeout-completed.v1

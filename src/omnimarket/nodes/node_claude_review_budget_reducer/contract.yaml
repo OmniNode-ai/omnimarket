@@ -28,6 +28,9 @@ handler_routing:
         name: HandlerClaudeReviewBudgetReducer
         module: omnimarket.nodes.node_claude_review_budget_reducer.handlers.handler_review_budget_reducer
 runtime_dispatch:
+  # The review budget admission handler builds this node's handler to reduce each reservation.
+  callers:
+    - path: src/omnimarket/nodes/node_claude_review_budget_admission_effect/handlers/handler_review_budget_admission.py
   command_topic: onex.cmd.omnimarket.claude-review-budget-reduce-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.claude-review-budget-reduce-completed.v1

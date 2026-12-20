@@ -45,6 +45,9 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.lane-closeout-sweep-completed.v1
 runtime_dispatch:
+  # The lane-closeout-sweep-systemd unit of the host installer registry runs this node's module every 300 s on a lab host.
+  host_unit:
+    unit: lane-closeout-sweep-systemd
   command_topic: onex.cmd.omnimarket.lane-closeout-sweep-requested.v1
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-closeout-sweep-completed.v1

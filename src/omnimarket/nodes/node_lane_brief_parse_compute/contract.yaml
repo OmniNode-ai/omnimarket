@@ -75,4 +75,7 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  # The lane brief gate's run handler looks this node up by name and calls its parse operation.
+  callers:
+    - path: src/omnimarket/nodes/node_lane_brief_gate_orchestrator/handlers/handler_lane_brief_gate_run.py
   command_topic: onex.cmd.omnimarket.lane-brief-parse-requested.v1

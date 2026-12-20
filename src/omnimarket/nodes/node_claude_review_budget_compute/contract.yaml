@@ -70,6 +70,9 @@ handler_routing:
 # The review gateway asks before each upstream call; the decided event is what
 # a budget readback shows (each key's spend this cycle, and the key chosen).
 runtime_dispatch:
+  # The review budget admission handler builds this node's handler to quote and price a call.
+  callers:
+    - path: src/omnimarket/nodes/node_claude_review_budget_admission_effect/handlers/handler_review_budget_admission.py
   command_topic: "onex.cmd.omnimarket.claude-review-budget-decide-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.claude-review-budget-decided.v1"
