@@ -166,6 +166,15 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
+  # OMN-24901: the whole document, so one set writes {hosts, merge_sha_cache} as the overlay's first record (the model requires a
+  # non-empty hosts, so neither key row can make that record alone). The hosts and merge_sha_cache rows then set one key of it.
+  - overlay_id: node_prove_running_workflow
+    loader_asserted: false
+    key: prove_running
+    path: prove_running
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27798: the four root lists the approved-folder write guard admits a Write, Edit or NotebookEdit under (RULING
   # 2026-12-10T14:20:16Z). The guard reads them at hook time through a cache a detached refresher fills from this record and refuses
   # every write outside a temp directory when the record cannot be read. The value is the whole document.
@@ -321,13 +330,17 @@ settable_settings:
     first_document: {}
     whole_document: true
   # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
-  # touch. The list is operational, so a new variable is set here, never added to the overlay file, which the overlay home's bootstrap-only
-  # check refuses. An entry may carry its value inline (`value`, no `source`), so the record alone holds it. A set replaces the whole
-  # repo_variables block (entries and both marker lists) and is validated against the whole document; the record must exist, the loader
-  # publishes it. The node still refuses a name carrying a refuse name marker and a value carrying a refuse value marker. No value is a secret.
+  # touch. The list is operational: a new variable is set here, never added to the overlay file (its bootstrap-only check refuses).
+  # An entry may carry its value inline (`value`, no `source`). A set replaces the whole repo_variables block and is validated against
+  # the whole document; the record must exist. The node still refuses a refused name or value marker. No value is a secret.
   - overlay_id: node_github_repo_write_effect
     key: repo_variables
     path: repo_variables
+    document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+  # OMN-27927: logins whose comments count as the pull request's own; operational, so a new login is set here, never added to the overlay file.
+  - overlay_id: node_github_repo_write_effect
+    key: comment_author_logins
+    path: comment_author_logins
     document_model: "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
   # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
   # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
@@ -341,19 +354,16 @@ settable_settings:
     whole_document: true
   # OMN-27589: node_branch_deploy_command_effect's settings are no longer settable. It deployed a branch to the Docker dev
   # copy, which is removed; a branch reaches the lab dev namespace through node_lab_rollout_scheduled_effect's branch deploy.
-  # OMN-27327: the bus lane of the stability refresh serve tick. The overlay reader lays the store's serve.bus_lane over the
-  # file's serve block on every start, so a value set here is the next run's lane with no file edit. The store holds this key
-  # alone; the host's other facts stay in the overlay file. The row holds no secret: the lane's credentials are the host's.
+  # OMN-27327: the bus lane of the stability refresh serve tick. The reader lays the store's serve.bus_lane over the file's
+  # serve block on every start; the host's other facts stay in the overlay file. The row holds no secret.
   - overlay_id: node_stability_lane_refresh_effect
     loader_asserted: false
     key: serve.bus_lane
     path: serve/bus_lane
     document_model: "omnimarket.models.overlay_documents.model_stability_lane_refresh_overlay:ModelStabilityLaneRefreshSettingsOverlay"
     first_document: {schema_version: 1, serve: {}}
-  # OMN-27693: the lab-fill unit's work sources. The tick lays the store's work_sources.integration_rows (the floor_integration_rows
-  # snapshot topic, its age bound and read window) over the overlay file's work_sources, and a null integration_ledger removes the
-  # retired ledger file source, so the pass stops refusing with work-source:integration-rows. The store holds these keys alone;
-  # the unit's other facts stay in the overlay file. A declared setting holds no secret.
+  # OMN-27693: the lab-fill unit's work sources. The tick lays the store's work_sources.integration_rows over the overlay file's
+  # work_sources, and a null integration_ledger removes the retired ledger file source. The unit's other facts stay in the file.
   - overlay_id: node_lab_fill_effect
     loader_asserted: false
     key: work_sources.integration_rows

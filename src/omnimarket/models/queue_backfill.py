@@ -56,6 +56,17 @@ class ModelExceptionClass(BaseModel):
     has_mechanize_lane: bool = False
 
 
+class ModelReadingAnswer(BaseModel):
+    """The newest answer a reading lane gave for one ticket."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket: str
+    outcome: Literal["done", "blocked", "partial"]
+    # A pull request merged after the answer was given.
+    merged_since: bool = False
+
+
 class ModelTrackerRow(BaseModel):
     """One row of the orchestrator's work tracker (label STALLED, DROPPED or other text)."""
 
@@ -70,6 +81,9 @@ class ModelTrackerRow(BaseModel):
     prs_terminal: bool = False
     area: str = ""
     next_step: str = ""
+    # The newest answer to the reading this row owes; None when none was given.
+    reading_answer: Literal["done", "blocked", "partial"] | None = None
+    merged_since_answer: bool = False
 
 
 class ModelQueueBackfillRequest(BaseModel):
@@ -81,6 +95,8 @@ class ModelQueueBackfillRequest(BaseModel):
     sprint_tickets: list[ModelTicketFact] = Field(default_factory=list)
     # Ticket facts the tracker rows join on by ticket id.
     tickets: list[ModelTicketFact] = Field(default_factory=list)
+    # Newest reading answers, joined to tracker rows by ticket id (the last one per ticket wins).
+    reading_answers: list[ModelReadingAnswer] = Field(default_factory=list)
     rulings: list[ModelRulingFact] = Field(default_factory=list)
     exception_classes: list[ModelExceptionClass] = Field(default_factory=list)
     live_claim_tickets: list[str] = Field(default_factory=list)
