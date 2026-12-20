@@ -97,6 +97,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_inference_call_budget import (
     INFERENCE_TIMEOUT_LOG_TOKEN,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
+    provider_reported_cost,
+)
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 logger = logging.getLogger(__name__)
@@ -363,6 +366,21 @@ def _parse_usage(data: dict[str, Any]) -> tuple[int, int, int]:
         prompt_tokens + completion_tokens
     )
     return prompt_tokens, completion_tokens, total_tokens
+
+
+def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """The charge the provider stated for this call, as a response kwarg, if the wire carries one.
+
+    OMN-27474 r6: OpenRouter states each call's charge as ``usage.cost`` (USD). The local call path
+    already reads it (``provider_usage_cost.provider_reported_cost``, OMN-23756); this boundary
+    dropped it, so a paid cloud run was re-priced from tokens and read as unknown spend. A missing,
+    non-numeric or negative figure is no charge (absent), never $0. Guarded on the pinned omnibase_core
+    declaring the field, as the tenant round-trip is.
+    """
+    if "provider_reported_cost_usd" not in ModelInferenceResponseData.model_fields:
+        return {}
+    charge = provider_reported_cost(data)
+    return {} if charge is None else {"provider_reported_cost_usd": charge}
 
 
 def _tenant_round_trip_fields(intent: ModelInferenceIntent) -> dict[str, Any]:
@@ -1354,6 +1372,7 @@ class HandlerInferenceIntent:
             **_attempt_round_trip_fields(intent),
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
+            **_reported_charge_fields(data),
         )
 
 
