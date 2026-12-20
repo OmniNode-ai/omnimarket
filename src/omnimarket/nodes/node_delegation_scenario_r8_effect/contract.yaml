@@ -62,6 +62,7 @@ externally_consumed_topics:
 
 runtime:
   dev_readiness:
+    # Declared in the settings overlay below (settings_overlay_relpath): the tick fills it from the host environment file or the store.
     host_env: ONEX_DEV_READINESS_HOST
     port: 8085
     wait_seconds: 850
