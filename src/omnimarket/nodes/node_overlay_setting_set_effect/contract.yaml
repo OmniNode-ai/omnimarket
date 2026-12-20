@@ -166,6 +166,15 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
+  # OMN-24901: the whole document, so one set writes {hosts, merge_sha_cache} as the overlay's first record (the model requires a
+  # non-empty hosts, so neither key row can make that record alone). The hosts and merge_sha_cache rows then set one key of it.
+  - overlay_id: node_prove_running_workflow
+    loader_asserted: false
+    key: prove_running
+    path: prove_running
+    document_model: "omnimarket.nodes.node_prove_running_workflow.models.model_prove_running:ModelProveRunningHostsOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-27798: the four root lists the approved-folder write guard admits a Write, Edit or NotebookEdit under (RULING
   # 2026-12-10T14:20:16Z). The guard reads them at hook time through a cache a detached refresher fills from this record and refuses
   # every write outside a temp directory when the record cannot be read. The value is the whole document.
