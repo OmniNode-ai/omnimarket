@@ -14,7 +14,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from omnimarket.models.model_source_read_cache import (
-    EnumSourceCacheOutcome,
     ModelSourceCacheKey,
 )
 from omnimarket.nodes.node_beta_board_effect.models.model_beta_board import (
@@ -41,8 +40,12 @@ from omnimarket.nodes.node_source_read_cache_effect.handlers.repo_revision impor
     cached_repo_head,
 )
 from omnimarket.nodes.node_source_read_cache_effect.handlers.schedule_revision import (
-    SLOT_STAMP,
     schedule_slot,
+)
+from omnimarket.nodes.node_source_read_cache_effect.handlers.slot_read import (
+    SlotReadShape,
+    declared_runtime_int,
+    read_through_slot,
 )
 
 CommandRunner = Callable[[Sequence[str], int], tuple[int, str, str]]
@@ -325,6 +328,16 @@ def _encode_probe_read(value: ModelSourceRead) -> str:
     return value.model_dump_json()
 
 
+# How the shared slot read judges, stamps and marks a beta probe's read.
+_PROBE_SHAPE: SlotReadShape[ModelSourceRead] = SlotReadShape(
+    is_current=probe_read_is_current,
+    is_storable=lambda value: value.read == "read",
+    read_time=lambda value: value.read_at,
+    mark_pending=lambda value: value.model_copy(update={"pending": True}),
+    stamp=lambda value, at: value.model_copy(update={"read_at": at}),
+)
+
+
 def _read_probe_through_cache(
     probe: ModelBetaProbe,
     rt: ModelBetaBoardRuntime,
@@ -351,7 +364,10 @@ def _read_probe_through_cache(
     )
     if absent_key is not None:
         remembered = cache.lookup(
-            absent_key, ModelSourceRead.model_validate_json, usable=probe_is_missing
+            absent_key,
+            ModelSourceRead.model_validate_json,
+            usable=probe_is_missing,
+            absent=True,
         )
         if remembered is not None:
             return remembered.model_copy(update={"read_at": clock()})
@@ -366,26 +382,18 @@ def _read_probe_through_cache(
             cache.store(absent_key, fresh, _encode_probe_read)
         return fresh
 
-    def current(value: ModelSourceRead) -> bool:
-        return probe_read_is_current(value, slot)
-
-    read, outcome = cache.read(
-        ModelSourceCacheKey(
-            source_id=f"beta-probe:{probe.repository}:{probe.workflow}",
-            params_digest=ModelSourceCacheKey.digest(
-                {"limit": rt.probe_run_limit, "events": list(probe.events)}
-            ),
-            revision=slot.strftime(SLOT_STAMP),
-        ),
-        fetch,
-        _encode_probe_read,
-        ModelSourceRead.model_validate_json,
-        usable=current,
-        store_if=current,
+    read = read_through_slot(
+        cache,
+        source_id=f"beta-probe:{probe.repository}:{probe.workflow}",
+        params={"limit": rt.probe_run_limit, "events": list(probe.events)},
+        slot=slot,
+        fetch=fetch,
+        encode=_encode_probe_read,
+        decode=ModelSourceRead.model_validate_json,
+        shape=_PROBE_SHAPE,
+        now=clock,
+        recheck_seconds=declared_runtime_int("pending_recheck_seconds"),
     )
-    # A hit is current by its key (the same slot, the slot's run finished): it carries this cycle's read time.
-    if outcome == EnumSourceCacheOutcome.HIT:
-        return read.model_copy(update={"read_at": clock()})
     if absent_key is not None and probe_is_missing(read):
         cache.store(absent_key, read, _encode_probe_read)
     return read

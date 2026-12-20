@@ -60,8 +60,11 @@ class CachedSourceReader:
         decode: Callable[[str], T],
         *,
         usable: Callable[[T], bool] = lambda _value: True,
+        absent: bool = False,
     ) -> T | None:
-        """The cached value for ``key`` when the cache holds one the caller still accepts, else ``None`` (counted as a hit, miss or bypass)."""
+        """The cached value for ``key`` when the cache holds one the caller still accepts, else ``None`` (counted as a hit, miss or bypass).
+
+        ``absent`` marks the missing-workflow lookup: its hits and misses are counted apart, so ``misses`` means source misses."""
         if self._handler is None:
             self.tally.bypassed += 1
             return None
@@ -75,13 +78,22 @@ class CachedSourceReader:
             try:
                 cached = decode(looked.payload)
             except (ValueError, ValidationError):
-                self.tally.misses += 1
+                self._count_miss(absent)
                 return None
             if usable(cached):
-                self.tally.hits += 1
+                if absent:
+                    self.tally.absent_hits += 1
+                else:
+                    self.tally.hits += 1
                 return cached
-        self.tally.misses += 1
+        self._count_miss(absent)
         return None
+
+    def _count_miss(self, absent: bool) -> None:
+        if absent:
+            self.tally.absent_misses += 1
+        else:
+            self.tally.misses += 1
 
     def store[T](
         self,
