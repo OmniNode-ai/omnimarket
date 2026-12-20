@@ -33,7 +33,7 @@ import os
 import re
 import urllib.error
 import urllib.request
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -214,19 +214,23 @@ def record_github_call(
 def urlopen_recorded(
     req: urllib.request.Request,
     *,
+    opener: Callable[..., Any],
     timeout: float,
     method: str,
     path: str,
     transport: Transport,
     graphql_label: str | None = None,
 ) -> Any:
-    """Open ``req`` and append the usage row for its outcome; the response comes back open.
+    """Open ``req`` with ``opener`` and append the usage row for its outcome; the response comes back open.
+
+    ``opener`` is the caller's own transport (``urllib.request.urlopen`` from the
+    allowlisted ``omnimarket.github_api``), so this module makes no raw HTTP call.
 
     A refusal writes the row with the HTTP status the server gave, a transport failure
     with status 0, and both are raised again unchanged.
     """
     try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
+        resp = opener(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         status, headers = exc.code, exc.headers
         raise

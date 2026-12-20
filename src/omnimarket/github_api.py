@@ -135,6 +135,7 @@ def _rest_raw(
     try:
         with urlopen_recorded(
             req,
+            opener=urllib.request.urlopen,
             timeout=_REQUEST_TIMEOUT,
             method=method,
             path=path,
@@ -251,6 +252,7 @@ def rest_no_content(
     try:
         with urlopen_recorded(
             req,
+            opener=urllib.request.urlopen,
             timeout=_REQUEST_TIMEOUT,
             method=method,
             path=path,
@@ -291,6 +293,7 @@ def graphql(
     try:
         with urlopen_recorded(
             req,
+            opener=urllib.request.urlopen,
             timeout=_REQUEST_TIMEOUT,
             method="POST",
             path="/graphql",
