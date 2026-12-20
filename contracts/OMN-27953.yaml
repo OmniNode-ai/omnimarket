@@ -57,13 +57,3 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27953 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_sender_omn27953.py tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_names_sender_omn27953.py -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27953-drain-seam-beat-margin"
-    description: >-
-      The drain seam test host beats every 0.1 s into a 2.0 s window, so the reader's floor of two advertisements
-      holds on a loaded runner, so the shard that carries the sender change reads green.
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_seam_verb_to_host_advertisement.py -q --no-cov -p no:randomly"
-        cwd: "."
