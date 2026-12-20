@@ -158,6 +158,9 @@ event_bus:
     # OMN-20154: one observation per metered provider call on the live route,
     # folded by node_projection_provider_quota into provider_quota_state.
     - "onex.evt.omnimarket.provider-quota-observed.v1"
+    # OMN-27474 AC28: the steps of a run this orchestrator finished, so a run
+    # that entered through the gateway reaches the run-trace writer.
+    - "onex.evt.omnimarket.delegation-run-step.v1"
 published_events:
   - event_type: "RoutingIntent"
     topic: "onex.cmd.omnibase-infra.delegation-routing-request.v1"
@@ -199,6 +202,11 @@ published_events:
   - event_type: "DelegationTerminalFailedUnroutedV2"
     topic: "onex.evt.omnibase-infra.delegation-failed-unrouted.v2"
     description: "Delegation terminal that never selected a backend, carrying a closed unrouted_reason and no routed identity."
+  # OMN-27474 AC28: each step of a run this orchestrator finished, numbered from
+  # its terminal; the run-trace writer consumes it.
+  - event_type: "DelegationRunStep"
+    topic: "onex.evt.omnimarket.delegation-run-step.v1"
+    description: "One numbered step of a finished delegation run, for the run trace."
   # OMN-13140: maps the typed escalation event returned from the escalation
   # branches of HandlerDelegationWorkflow to its declared topic, so the runtime
   # DispatchResultApplier publishes it to the canonical escalation topic. The
@@ -576,3 +584,10 @@ metadata:
     - llm
   related_tickets:
     - "OMN-7040"
+
+# OMN-27474 AC28: the orchestrator publishes a finished run's steps for the run-trace writer.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: DESCRIBE}

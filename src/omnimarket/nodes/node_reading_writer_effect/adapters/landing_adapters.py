@@ -261,6 +261,7 @@ class ProjectionLandingSource:
         return ModelLandingRead(
             snapshot=ModelLandingSnapshot(
                 age_seconds=max(int((now - newest).total_seconds()), 0),
+                newest_at=newest,
                 heads=tuple(sorted(heads, key=lambda h: -h.waiting_seconds)),
                 merges_in_window=merges,
             )
