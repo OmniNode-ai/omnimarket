@@ -69,6 +69,8 @@ class ModelLiveLanes(_Frozen):
     covered_lanes: tuple[str, ...]
     #: Cause key -> the blocker text of the newest lane for that cause that stopped (a blocked TERMINAL), OMN-27384.
     stopped_blockers: dict[str, str] = {}
+    #: Cause keys whose lane read timed out or had no time (OMN-27916): neither covered nor free, held back this pass.
+    unread_causes: tuple[str, ...] = ()
 
 
 class ModelPlaceOutcome(_Frozen):
@@ -88,6 +90,9 @@ class ModelBriefPrepared(_Frozen):
     sha256: str
     #: The check's own refusal reasons when ``passed`` is false; empty when it passed.
     detail: str
+    #: True when the pass's remaining time ran out before the brief was checked: the brief neither passed nor was
+    #: refused, the next pass prepares it again (OMN-24239).
+    deferred: bool = False
 
 
 class ModelDriftLanePlaced(_Frozen):
@@ -103,6 +108,9 @@ class ModelDriftLanePlaced(_Frozen):
     started: bool
     dry_run: bool
     detail: str
+    #: True when the pass's time budget ended before this lane's brief was checked; nothing was refused, nothing is
+    #: recorded, and the next pass places it (OMN-24239).
+    deferred: bool = False
 
 
 class ModelDriftParked(_Frozen):

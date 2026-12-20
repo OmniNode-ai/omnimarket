@@ -35,7 +35,7 @@ from omnimarket.handlers.delegation_routing_order_reader import (
 from omnimarket.handlers.delegation_step_order_overlay import (
     load_delegation_step_order_overlay,
 )
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.delegation.model_delegation_step_order import (
     ModelDelegationStepOrder,
 )

@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from omnimarket.models.model_alarm_owner_responder import (
     ModelAlarmOwnerRequest,
 )
+from omnimarket.models.model_stall_cause import ModelCauseDispatch
 from omnimarket.nodes.node_alarm_owner_responder_compute.handlers.handler_alarm_owner_responder import (
     HandlerAlarmOwnerResponder,
 )
@@ -208,7 +209,8 @@ class HandlerHostDriftOwnerDispatch:
 
     def handle(self, request: ModelDriftOwnerRequest) -> ModelDriftOwnerResult:
         overlay = self._overlay
-        now = self._clock().astimezone(UTC).strftime(_STAMP)
+        began = self._clock()
+        now = began.astimezone(UTC).strftime(_STAMP)
         state = self._items.read()
         read = state.items
         excluded_kinds = frozenset(overlay.excluded_kinds)
@@ -290,7 +292,9 @@ class HandlerHostDriftOwnerDispatch:
                 now=now,
                 policy=overlay.policy,
                 dispatched=dispatched,
-                covered_causes=live.covered_causes,
+                # A cause whose lane read timed out is held back, never dispatched blind: a second lane for a cause
+                # that may have one running is the worse miss (OMN-27916).
+                covered_causes=(*live.covered_causes, *live.unread_causes),
                 covered_lanes=live.covered_lanes,
             )
         )
@@ -298,14 +302,22 @@ class HandlerHostDriftOwnerDispatch:
         recorded = recorded_parked
         for dispatch in answer.dispatches:
             item = by_cause[dispatch.cause_key]
+            left = overlay.pass_budget_seconds - (self._clock() - began).total_seconds()
+            if left <= 0:
+                lanes.append(self._deferred(dispatch, request, ""))
+                continue
             prepared = self._briefs.prepare(
                 lane=dispatch.lane,
                 name=f"{dispatch.lane}-brief.md",
                 text=render_brief(
                     item, dispatch.cause_key, dispatch.lane, now, overlay.brief.sections
                 ),
+                budget_seconds=left,
             )
             argv = self._argv(prepared.path, dispatch.lane, dispatch.cause_key)
+            if prepared.deferred:
+                lanes.append(self._deferred(dispatch, request, prepared.path))
+                continue
             if not prepared.passed:
                 lanes.append(
                     ModelDriftLanePlaced(
@@ -360,6 +372,10 @@ class HandlerHostDriftOwnerDispatch:
                     detail=outcome.detail,
                 )
             )
+            if outcome.started and not request.dry_run:
+                # A started lane is recorded the moment it starts: a pass the unit ends later in this loop must not
+                # lose it, or the next pass dispatches the cause again (OMN-24239).
+                self._record.save(recorded)
         if not request.dry_run and (any(lane.started for lane in lanes) or notices):
             self._record.save(recorded)
         return ModelDriftOwnerResult(
@@ -370,6 +386,29 @@ class HandlerHostDriftOwnerDispatch:
             skipped=answer.skipped,
             refusals=answer.refusals,
             parked=tuple(notices),
+        )
+
+    def _deferred(
+        self,
+        dispatch: ModelCauseDispatch,
+        request: ModelDriftOwnerRequest,
+        brief_path: str,
+    ) -> ModelDriftLanePlaced:
+        """A lane the pass ran out of time for: not refused, not recorded, placed by the next pass."""
+        return ModelDriftLanePlaced(
+            cause_key=dispatch.cause_key,
+            lane=dispatch.lane,
+            argv=self._argv(brief_path, dispatch.lane, dispatch.cause_key),
+            brief_path=brief_path,
+            brief_checked=False,
+            brief_sha256="",
+            started=False,
+            dry_run=request.dry_run,
+            deferred=True,
+            detail=(
+                f"deferred: the pass budget of {self._overlay.pass_budget_seconds:g} s ended before this brief "
+                "was checked; the next pass places it"
+            ),
         )
 
     def _argv(self, brief_path: str, lane: str, cause_key: str) -> tuple[str, ...]:

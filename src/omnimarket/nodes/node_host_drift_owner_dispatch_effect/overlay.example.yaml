@@ -73,3 +73,5 @@ brief_environment:
   folder: /example/lane-env
   settings:
     - {env: EXAMPLE_LINEAR_KEY, secret: EXAMPLE_LINEAR_KEY}
+# What one pass spends on briefs and placements; the unit ends a pass at 600 s (OMN-24239).
+pass_budget_seconds: 480
