@@ -816,10 +816,6 @@ EXEMPT_CONTEXTS: dict[tuple[str, str], str] = {
         "sweep exclusion admits the red row a head that ran the old "
         "pull_request caller still carries."
     ),
-    ("omn20025-ac1-postgres-proof.yml", "ac1-postgres16"): (
-        "advisory read-only PostgreSQL 16 proof scoped to one PR; emits "
-        "evidence but is not a merge gate."
-    ),
     # --- duplicate-name internal "wait for repo-evidence / dod-verify"
     # precondition jobs. Each produces a check-run literally named "Repo
     # Evidence Dependency" (same display name as ci.yml's own STRICT gate),
@@ -2068,10 +2064,11 @@ class TestExternalSweepExclusions:
 
     def test_registry_has_exactly_measured_valid_entries(self) -> None:
         shipped = gate.load_resolved_registry(gate.REGISTRY_FILE)[0]
-        assert set(shipped) == {
-            "AC1 exact revision row on PostgreSQL 16",
-            "auto-tag",
-        }
+        # OMN-27971: the two entries that expired 2026-12-20 (the AC1 PostgreSQL 16
+        # proof row and the auto-tag row) are deleted, not renewed. The workflows
+        # that produced those skipped rows no longer produce them, so nothing is
+        # excluded and every unregistered row is judged.
+        assert set(shipped) == set()
         assert gate.validate_sweep_exclusions(shipped) == []
         active, expired = gate.active_sweep_exclusions(shipped, now=self.NOW)
         assert active == frozenset(shipped)
@@ -2095,31 +2092,49 @@ class TestExternalSweepExclusions:
     @pytest.mark.parametrize(
         "name", ["AC1 exact revision row on PostgreSQL 16", "auto-tag"]
     )
-    def test_shipped_exclusions_admit_skips_and_report_them(self, name: str) -> None:
+    def test_a_skipped_row_of_a_retired_exclusion_is_swept(self, name: str) -> None:
+        # OMN-27971: the sweep judges only success. With the dated entries deleted a
+        # skipped row under either name reads red, so the workflows must not emit one.
         rows = [_check_run(name, conclusion="skipped")]
         code, report = gate.evaluate_external_sweep(rows, now=self.NOW)
-        assert code == EXIT_SUCCESS, report
-        assert f"exclusions applied: {name}" in report
-        rows.append(_check_run("Unregistered Gate", conclusion="failure"))
-        assert gate.evaluate_external_sweep(rows, now=self.NOW)[0] == EXIT_FAILURE
+        assert code == EXIT_FAILURE, report
+        assert f"{name} (skipped)" in report
+        assert "exclusions applied" not in report
 
-    def test_shipped_reasons_match_workflow_conditions(self) -> None:
-        proof = yaml.safe_load(
-            (WORKFLOWS_DIR / "omn20025-ac1-postgres-proof.yml").read_text()
-        )
+    def test_the_ac1_proof_workflow_is_retired(self) -> None:
+        # Its one job ran for PR 3094 only, so every other pull request head carried
+        # its skipped row. The real-PostgreSQL proofs run in nightly-full-suite.yml.
+        assert not (WORKFLOWS_DIR / "omn20025-ac1-postgres-proof.yml").exists()
+        nightly = (WORKFLOWS_DIR / "nightly-full-suite.yml").read_text()
+        assert "test_omn20025_" in nightly
+
+    def test_the_auto_tag_jobs_never_skip_on_a_closed_pull_request(self) -> None:
+        # A closed pull request that is no release must end its run green, not with a
+        # skipped job row the sweep reads as red. The release predicate is decided by
+        # a step, and every effect step is gated on that step's output.
         tagging = yaml.safe_load((WORKFLOWS_DIR / "auto-tag-on-merge.yml").read_text())
-        assert "pull_request" in proof.get("on", proof.get(True, {}))
-        assert (
-            "github.event.pull_request.number == 3094"
-            in proof["jobs"]["ac1-postgres16"]["if"]
-        )
         assert tagging.get("on", tagging.get(True, {}))["pull_request"]["types"] == [
             "closed"
         ]
-        condition = tagging["jobs"]["auto-tag"]["if"]
+        for job_id in ("auto-tag", "reopen-dev"):
+            job = tagging["jobs"][job_id]
+            assert "if" not in job, job_id
+            assert "continue-on-error" not in job, job_id
+        decide = tagging["jobs"]["auto-tag"]["steps"][0]
+        assert decide["id"] == "release"
+        condition = " ".join(decide["env"]["IS_RELEASE_PR"].split())
         assert "github.event.pull_request.merged == true" in condition
         assert "'release'" in condition
         assert "github.event.pull_request.title" in condition
+        for job_id, gating in (
+            ("auto-tag", "steps.release.outputs.release == 'true'"),
+            ("reopen-dev", "needs.auto-tag.outputs.release == 'true'"),
+        ):
+            steps = tagging["jobs"][job_id]["steps"]
+            gated = [s for s in steps if s.get("id") != "release"]
+            assert gated, job_id
+            for step in gated:
+                assert gating in str(step.get("if", "")), (job_id, step)
 
     @pytest.mark.parametrize(
         ("fields", "fragment"),
@@ -2307,7 +2322,23 @@ class TestSweepIsWiredIntoProductionPoller:
                 return observation
 
         monkeypatch.setattr(gate, "datetime", FixedClock)
-        rows = [*_healthy_check_runs(), _check_run("auto-tag", conclusion="skipped")]
+        # OMN-27971: the shipped registry is empty, so this test carries its own dated
+        # entry to prove that main() hands the gate a clock.
+        entry = {
+            "reason": "A dated exception that only this test reads.",
+            "ticket": "OMN-27971",
+            "added": "2026-10-17",
+            "expires": "2026-12-20",
+        }
+        monkeypatch.setattr(
+            gate,
+            "REGISTRY_FILE",
+            write_resolved(
+                tmp_path / "dated_registry.json",
+                shipped_request(sweep_exclusions={"Dated Gate": entry}),
+            ),
+        )
+        rows = [*_healthy_check_runs(), _check_run("Dated Gate", conclusion="skipped")]
         assert gate.evaluate_external_sweep(rows)[0] == EXIT_FAILURE
         assert self._main(tmp_path, rows, []) == EXIT_SUCCESS
         row = {
