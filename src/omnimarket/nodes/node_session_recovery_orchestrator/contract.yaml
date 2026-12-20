@@ -49,6 +49,9 @@ priority: [hold, ruling, consent, open_question, overdue_promise, promise, unrul
 ports:
   capture_reader: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolCaptureReader, plan_task: RC.3}
   promise_reader: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolPromiseReader, plan_task: RC.5}
+dependency_ownership:
+  capture_reader: "Owned by the caller that invokes the handler; it registers ProtocolCaptureReader in the container."
+  promise_reader: "Owned by the caller that invokes the handler; it registers ProtocolPromiseReader in the container."
 inputs:
   ledger_text: {type: str, required: true, description: The ledger rows of the window.}
   session_lane: {type: str, required: true, description: The session lane whose promises are read.}
