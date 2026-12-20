@@ -54,6 +54,8 @@ handler_routing:
 # Addressable the way the other directly-invoked compute nodes are; nothing publishes the command yet (the caller
 # invokes the handler in process).
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_review_gate_context_orchestrator/runtime_review_gate_context_sweep.py
   command_topic: "onex.cmd.omnimarket.review-gate-context-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.review-gate-context-completed.v1"

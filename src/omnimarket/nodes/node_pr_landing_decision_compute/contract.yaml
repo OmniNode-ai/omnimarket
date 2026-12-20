@@ -126,6 +126,8 @@ handler_routing:
 # terminal as runtime_dispatch.terminal_events.success.
 terminal_event: "onex.evt.omnimarket.pr-landing-decision-completed.v1"
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_tick_compute/handlers/handler_pr_landing_tick.py
   command_topic: "onex.cmd.omnimarket.pr-landing-decision-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-decision-completed.v1"

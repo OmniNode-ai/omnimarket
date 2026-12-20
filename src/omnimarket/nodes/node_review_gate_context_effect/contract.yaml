@@ -55,6 +55,8 @@ output_model:
 terminal_event: onex.evt.omnimarket.review-gate-context-post-completed.v1
 
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_review_gate_context_orchestrator/runtime_review_gate_context_sweep.py
   command_topic: onex.cmd.omnimarket.review-gate-context-post-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.review-gate-context-post-completed.v1

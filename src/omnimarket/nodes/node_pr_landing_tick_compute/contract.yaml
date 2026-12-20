@@ -59,6 +59,8 @@ handler_routing:
 # Addressable the way the other directly-invoked compute nodes are; the topics are
 # declared here and no caller publishes the command until the controller switches.
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_landing_tick_orchestrator/handlers/tick_ports.py
   command_topic: "onex.cmd.omnimarket.pr-landing-tick-decision-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-tick-decision-completed.v1"
