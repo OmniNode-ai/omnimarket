@@ -21,11 +21,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers import delegation_step_order as mod
 from omnimarket.handlers.delegation_routing_order_reader import (
     DelegationRoutingOrderError,
+)
+from omnimarket.handlers.delegation_step_order_overlay import (
+    load_delegation_step_order_overlay,
 )
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.delegation.model_delegation_step_order import (
@@ -273,55 +277,71 @@ def test_the_module_runs_as_a_command_and_refuses_a_bad_kind(tmp_path: Path) -> 
     assert "kind must be one of" in done.stderr
 
 
-def test_the_command_answers_the_code_order_from_a_real_overlay(tmp_path: Path) -> None:
-    """The control: before the change the module exited 0 and printed nothing, so the step kept its old default."""
-    write_overlay(tmp_path, LAB_THEN_GLM)
-    done = run_module(["code", "code_generation"], command_env(tmp_path))
-    assert done.returncode == 0
-    answer = answer_of(done.stdout)
+class _StoreServing:
+    """The injected settings store: it serves one document of the step order overlay (OMN-27465)."""
+
+    def __init__(self, document: object) -> None:
+        self.document = document
+
+    async def write_version(self, record: object) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, object]:
+        return {"document": self.document}
+
+
+def store_overlay(
+    document: str,
+) -> Callable[[], ModelDelegationStepOrderOverlay | None]:
+    """The overlay loader of a process whose settings store holds ``document`` (YAML text) as the step order overlay."""
+    served = _StoreServing(yaml.safe_load(document))
+    return lambda: load_delegation_step_order_overlay({}, store=served)
+
+
+def test_the_command_answers_the_code_order_from_the_store_document() -> None:
+    code, out, err = run_main(
+        ["code", "code_generation"], overlay=store_overlay(LAB_THEN_GLM)
+    )
+    assert (code, err) == (0, "")
+    answer = answer_of(out)
     assert answer["choice"] == "last"
     fields = answer["fields"]
     assert isinstance(fields, dict)
     assert fields["order_source"] == "overlay"
 
 
-def test_the_command_names_an_engine_whose_program_the_host_lacks(
-    tmp_path: Path,
-) -> None:
-    write_overlay(
-        tmp_path,
+def test_the_command_names_an_engine_whose_program_the_host_lacks() -> None:
+    document = (
         "code_engine_order: [lab, glm]\n"
-        "engine_programs: {lab: null, glm: no-such-program-omn24507}\n",
+        "engine_programs: {lab: null, glm: no-such-program-omn24507}\n"
     )
-    done = run_module(["code", "code_generation"], command_env(tmp_path))
-    assert done.returncode == 0
-    answer = answer_of(done.stdout)
+    code, out, _ = run_main(
+        ["code", "code_generation"], overlay=store_overlay(document)
+    )
+    assert code == 0
+    answer = answer_of(out)
     assert answer["choice"] == "last"
     fields = answer["fields"]
     assert isinstance(fields, dict)
     assert fields["engines_absent"] == ["glm"]
 
 
-def test_the_command_answers_glm_first_when_the_overlay_orders_it(
-    tmp_path: Path,
-) -> None:
-    write_overlay(
-        tmp_path,
-        "code_engine_order: [glm, lab]\nengine_programs: {lab: null, glm: sh}\n",
+def test_the_command_answers_glm_first_when_the_store_document_orders_it() -> None:
+    document = "code_engine_order: [glm, lab]\nengine_programs: {lab: null, glm: sh}\n"
+    code, out, _ = run_main(
+        ["code", "code_generation"], overlay=store_overlay(document)
     )
-    done = run_module(["code", "code_generation"], command_env(tmp_path))
-    assert done.returncode == 0
-    assert answer_of(done.stdout)["choice"] == "before-lab"
+    assert code == 0
+    assert answer_of(out)["choice"] == "before-lab"
 
 
-def test_the_command_refuses_an_invalid_overlay(tmp_path: Path) -> None:
-    write_overlay(
-        tmp_path,
-        "code_engine_order: []\nengine_programs: {lab: null, glm: sh}\n",
+def test_the_command_refuses_an_invalid_store_document() -> None:
+    document = "code_engine_order: []\nengine_programs: {lab: null, glm: sh}\n"
+    code, out, err = run_main(
+        ["code", "code_generation"], overlay=store_overlay(document)
     )
-    done = run_module(["code", "code_generation"], command_env(tmp_path))
-    assert done.returncode == 3
-    assert "STEP-ORDER-REFUSED reason=overlay_invalid" in done.stderr
+    assert (code, out) == (3, "")
+    assert "STEP-ORDER-REFUSED reason=overlay_invalid" in err
 
 
 def test_the_command_keeps_the_text_default_with_no_routing_overlay(

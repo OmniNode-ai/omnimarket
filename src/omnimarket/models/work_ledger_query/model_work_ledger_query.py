@@ -61,8 +61,8 @@ POINT_QUERY_KINDS = frozenset(
         EnumWorkLedgerQueryKind.OPEN_RULINGS,
     }
 )
-#: The window reads the point lane answers from the store's narrowed rows (OMN-27896): one answer, no
-#: cursor, a window of at most WINDOW_POINT_MAX_HOURS.
+#: The window reads the point lane answers from the store's narrowed rows (OMN-27896): a window of at most
+#: WINDOW_POINT_MAX_HOURS. A window-digest is one answer; a repo-rows read is paged by the rows keyset cursor.
 WINDOW_POINT_KINDS = frozenset(
     {EnumWorkLedgerQueryKind.WINDOW_DIGEST, EnumWorkLedgerQueryKind.REPO_ROWS}
 )
@@ -188,7 +188,10 @@ class ModelWorkLedgerQueryRequest(BaseModel):
         if self.query in WINDOW_POINT_KINDS:
             if self.since is None:
                 raise ValueError(f"a {self.query.value} read names its since")
-            if self.history is not None or self.cursor is not None:
+            if self.history is not None or (
+                self.cursor is not None
+                and self.query is not EnumWorkLedgerQueryKind.REPO_ROWS
+            ):
                 raise ValueError(f"a {self.query.value} read is one answer of a window")
         if self.query is EnumWorkLedgerQueryKind.REPO_ROWS and not self.repo:
             raise ValueError("a repo-rows read names its repo")
@@ -252,6 +255,7 @@ class ModelWorkLedgerQueryRequest(BaseModel):
             self.cursor is not None
             and self.query not in POINT_QUERY_KINDS
             and self.query is not EnumWorkLedgerQueryKind.LATEST_STATE
+            and self.query is not EnumWorkLedgerQueryKind.REPO_ROWS
             and not paged_rows
         ):
             raise ValueError("cursor requires a history range or a paged query")
