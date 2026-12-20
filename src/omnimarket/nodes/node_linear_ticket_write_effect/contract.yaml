@@ -4,7 +4,7 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
-  EFFECT: create, read, comment, transition and append criteria to Linear tickets over the bus.
+  EFFECT: create, read, search, comment, transition and append criteria to Linear tickets over the bus.
   All create calls run node_create_ticket's installed ticket-creation guard,
   requiring Gate, labelled criteria with falsifiers, parent or epic, Backlog,
   no project and the first-line lane stamp. Free-text descriptions are sent
@@ -30,6 +30,11 @@ operations:
     description: >
       Read up to 200 tickets in one request through one Linear client; one result per ticket in
       request order, a ticket that cannot be read is marked unread and the others are unaffected.
+  - name: search
+    description: >
+      Search the team's tickets by text, any state, with optional state, parent and assignee
+      filters and a limit of 1 to 100; one entry per match, best match first. The duplicate check
+      before a create. Read-only: never replayed.
   - name: comment
     description: Post a comment through the Linear adapter.
   - name: transition
@@ -87,7 +92,7 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.linear-ticket-write-completed.v1
     failure: onex.evt.omnimarket.linear-ticket-write-failed.v1
-  external_trigger: A lane or the fill tick runs one ticket operation, a read_batch included, through the onex ticket command over the bus.
+  external_trigger: A lane or the fill tick runs one ticket operation, a read_batch or a search included, through the onex ticket command over the bus.
   on_demand:
     command: uv run python -m omnimarket.handlers.ticket.ticket_cli read-batch --help
     owner: OmniNode Platform Team
