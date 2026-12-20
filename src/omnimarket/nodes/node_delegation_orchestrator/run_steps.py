@@ -20,7 +20,7 @@ import logging
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid5
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
@@ -52,6 +52,7 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_termi
 )
 
 if TYPE_CHECKING:
+    from omnibase_core.protocols.event_bus import ProtocolEventEnvelope
     from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
 
     from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
@@ -159,7 +160,7 @@ async def publish_run_steps(
                 tenant_id=tenant_id,
             )
             await bus.publish_envelope(
-                envelope=envelope,  # type: ignore[arg-type]
+                envelope=cast("ProtocolEventEnvelope[object]", envelope),
                 topic=TOPIC_ID_DELEGATION_RUN_STEP,
             )
         except Exception:

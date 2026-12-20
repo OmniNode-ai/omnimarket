@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
@@ -43,6 +44,8 @@ import pytest
 import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
+from omnibase_infra.models.dispatch.model_dispatch_result import ModelDispatchResult
+from pydantic import BaseModel
 
 from omnimarket.models.model_delegation_run_step import ModelDelegationRunStep
 from omnimarket.nodes.node_delegate_skill_orchestrator.run_step_recorder import (
@@ -88,16 +91,20 @@ _ENDPOINT = "http://delegation-llm.test:8000"
 _MODEL = "model-under-test"
 
 
-def _contract(node: str) -> dict[str, object]:
-    return yaml.safe_load((_NODES / node / "contract.yaml").read_text(encoding="utf-8"))
+def _contract(node: str) -> dict[str, Any]:
+    loaded = yaml.safe_load(
+        (_NODES / node / "contract.yaml").read_text(encoding="utf-8")
+    )
+    assert isinstance(loaded, dict), node
+    return loaded
 
 
 def _run_step_topic() -> str:
     """The topic the run-trace WRITER consumes, read from its own contract."""
-    topics = _contract("node_projection_run_trace")["event_bus"]["subscribe_topics"]  # type: ignore[index]
+    topics = _contract("node_projection_run_trace")["event_bus"]["subscribe_topics"]
     matches = [t for t in topics if t.endswith("delegation-run-step.v1")]
     assert len(matches) == 1, topics
-    return matches[0]
+    return str(matches[0])
 
 
 class _Bus:
@@ -130,17 +137,17 @@ def _envelope(payload: object, correlation_id: UUID) -> ModelEventEnvelope[objec
 
 async def _run_to_terminal(
     bus: _Bus | None, *, tenant_id: str | None, passed: bool
-) -> tuple[HandlerDelegationWorkflow, UUID, object]:
+) -> tuple[HandlerDelegationWorkflow, UUID, ModelDispatchResult]:
     """Drive the real dispatchers from the gateway's request to the terminal."""
     handler = HandlerDelegationWorkflow()
     wired = bus.mock if bus is not None else None
-    dispatcher = DispatcherDelegationWorkflow(handler, event_bus=wired)  # type: ignore[arg-type]
+    dispatcher = DispatcherDelegationWorkflow(handler, event_bus=wired)
     correlation_id = uuid4()
     await dispatcher.handle(
         _envelope(
             ModelDelegationRequest(
                 prompt="Summarise the deploy",
-                task_type="summarization",  # type: ignore[arg-type]
+                task_type="summarization",
                 correlation_id=correlation_id,
                 emitted_at=datetime.now(UTC),
                 tenant_id=tenant_id,
@@ -191,7 +198,7 @@ async def _run_to_terminal(
         failure_reasons=() if passed else ("answer too short",),
         fallback_recommended=False,
     )
-    result = await DispatcherQualityGateResult(handler, event_bus=wired).handle(  # type: ignore[arg-type]
+    result = await DispatcherQualityGateResult(handler, event_bus=wired).handle(
         _envelope(verdict, correlation_id)
     )
     return handler, correlation_id, result
@@ -268,7 +275,8 @@ class TestGatewayRunSteps:
             bus, tenant_id=_TENANT, passed=True
         )
         terminal = bus.on(TOPIC_ID_DELEGATION_COMPLETED)[0].payload
-        flat = flatten_terminal_payload(terminal.model_dump(mode="json"))  # type: ignore[attr-defined]
+        assert isinstance(terminal, BaseModel)
+        flat = flatten_terminal_payload(terminal.model_dump(mode="json"))
         buffer = BufferedRunStepPublisher()
         workflow = handler.workflows[correlation_id]
         record_bus_run(
@@ -288,17 +296,20 @@ class TestGatewayRunSteps:
             ModelDelegationRunStep.model_validate(p.payload) for p in buffer.pending
         ]
         ours = _steps(bus)
-        shape = lambda xs: [  # noqa: E731
-            (
-                s.step_sequence,
-                s.step_kind,
-                s.outcome,
-                s.backend_id,
-                s.model_id,
-                s.failure_cause,
-            )
-            for s in xs
-        ]
+
+        def shape(xs: list[ModelDelegationRunStep]) -> list[tuple[object, ...]]:
+            return [
+                (
+                    s.step_sequence,
+                    s.step_kind,
+                    s.outcome,
+                    s.backend_id,
+                    s.model_id,
+                    s.failure_cause,
+                )
+                for s in xs
+            ]
+
         assert shape(ours) == shape(client)
 
     async def test_a_run_with_no_tenant_publishes_no_steps_but_still_its_terminal(
@@ -332,10 +343,9 @@ class TestGatewayRunSteps:
         assert returned, [type(e).__name__ for e in result.output_events]
         assert {s.correlation_id for s in returned} == {correlation_id}
         contract = _contract("node_delegation_orchestrator")
-        bus_block = contract["event_bus"]  # type: ignore[index]
-        assert _run_step_topic() in bus_block["publish_topics"]  # type: ignore[index]
+        bus_block = contract["event_bus"]
+        assert _run_step_topic() in bus_block["publish_topics"]
         declared = {
-            row["event_type"]: row["topic"]
-            for row in contract["published_events"]  # type: ignore[union-attr]
+            row["event_type"]: row["topic"] for row in contract["published_events"]
         }
         assert declared.get("DelegationRunStep") == _run_step_topic()
