@@ -159,7 +159,14 @@ def main(
     parser.add_argument(
         "--limit",
         type=int,
-        help="an inbox read only: list at most this many entries, as one page",
+        help=(
+            "an inbox read: list at most this many entries, as one page; "
+            "a window-digest read: the rows each section prints"
+        ),
+    )
+    parser.add_argument(
+        "--repo",
+        help="a repo-rows read only: the repository whose rows, with the window's pause rows, are read",
     )
     parser.add_argument(
         "--as-rows",
@@ -237,6 +244,7 @@ def main(
             kinds=tuple(args.kind),
             lanes=tuple(args.row_lane),
             term=args.term,
+            repo=args.repo,
         )
     )
     answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)

@@ -129,6 +129,8 @@ def _runner(
     def run(
         argv: Sequence[str], env: dict[str, str] | None
     ) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "kubectl" and "jobs" in argv:
+            return subprocess.CompletedProcess(list(argv), 0, "", "")
         if argv[0] == "kubectl":
             name = argv[-2].split("/", 1)[1]
             code = 1 if name in not_rolled else 0
