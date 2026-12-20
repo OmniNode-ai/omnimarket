@@ -22,6 +22,8 @@ class EnumDockerEngineOperation(StrEnum):
     STOP_DESKTOP = "stop_desktop"
     QUIT_DESKTOP_APP = "quit_desktop_app"
     RUNNING_CONTAINERS = "running_containers"
+    BUILD_IMAGE = "build_image"
+    PUSH_IMAGE = "push_image"
 
 
 class ModelDockerEngineRequest(BaseModel):
@@ -30,7 +32,20 @@ class ModelDockerEngineRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     operation: EnumDockerEngineOperation
-    timeout_s: int = Field(default=30, ge=1, le=600)
+    timeout_s: int = Field(default=30, ge=1, le=3600)
+    reference: str | None = Field(
+        default=None,
+        description="The image reference to tag (build_image) or push (push_image).",
+    )
+    dockerfile: str | None = Field(
+        default=None, description="build_image: the Dockerfile path."
+    )
+    context: str | None = Field(
+        default=None, description="build_image: the build context directory."
+    )
+    build_args: tuple[str, ...] = Field(
+        default=(), description="build_image: each NAME=value build argument."
+    )
 
 
 class ModelDockerEngineResult(BaseModel):

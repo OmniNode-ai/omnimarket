@@ -47,7 +47,7 @@ from ..models.model_mac_step_surface import (
     ModelMacStepSurfaceRequest,
     ModelMacStepSurfaceResult,
 )
-from ..protocols import ProtocolMacStepJudge
+from ..protocols import ProtocolMacStepJudge, ProtocolMacStepRunHandler
 
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
@@ -59,6 +59,7 @@ _MAX_OPEN = 10_000
 _KEY_ProtocolLabFillStatusAppender: type[Any] = ProtocolLabFillStatusAppender
 _KEY_ProtocolLabFillClock: type[Any] = ProtocolLabFillClock
 _KEY_ProtocolMacStepJudge: type[Any] = ProtocolMacStepJudge
+_KEY_ProtocolMacStepRunHandler: type[Any] = ProtocolMacStepRunHandler
 
 
 def _cell(value: str) -> str:
@@ -105,6 +106,11 @@ class HandlerMacStepSurface:
     def handle(self, request: ModelMacStepSurfaceRequest) -> ModelMacStepSurfaceResult:
         if request.operation == "record_step":
             return self._record(request)
+        if request.operation == "run_open":
+            run_pass: ProtocolMacStepRunHandler = self._container.get_service(
+                _KEY_ProtocolMacStepRunHandler
+            )
+            return run_pass.handle(request)
         return self._surface(request)
 
     def _record(self, request: ModelMacStepSurfaceRequest) -> ModelMacStepSurfaceResult:
@@ -133,6 +139,7 @@ class HandlerMacStepSurface:
                 repo=request.repo,
                 terms=(request.reason,),
                 brief=request.brief,
+                command=request.command,
                 ledger_id=request.ledger_id,
                 requested_by_lane=request.surfacing_lane,
             ),

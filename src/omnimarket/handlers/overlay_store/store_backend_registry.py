@@ -7,11 +7,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from importlib.metadata import entry_points
-from typing import Protocol
-
-from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from typing import TYPE_CHECKING, Protocol
 
 from omnimarket.models.overlay_store.model_store_backend import ModelStoreBackendSpec
+
+if TYPE_CHECKING:
+    # Annotation only: importing the SPI protocol package costs a read process about a second (OMN-27756).
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 BACKENDS_GROUP = "onex.backends"
 

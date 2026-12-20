@@ -211,6 +211,17 @@ def _sign_in_command(environment: _Environment) -> str:
     return f"onex{flag} login"
 
 
+def _sign_in_first(environment: _Environment, onex_home: Path) -> str:
+    """The refusal for a saved key with no account sign-in; names what a key sign-in does not cover (OMN-27813)."""
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+        KEY_NOT_CLOUD,
+        api_key_sign_in_present,
+    )
+
+    line = f"Cloud work needs you to sign in to {_where(environment)} first: run {_sign_in_command(environment)}."
+    return f"{line} {KEY_NOT_CLOUD}" if api_key_sign_in_present(onex_home) else line
+
+
 def _login_command(environment: _Environment) -> str:
     flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return f"onex{flag} cloud login --api-key-stdin"
@@ -276,6 +287,7 @@ def _write_run_files(
     workflow_id: str,
     prompt: str,
     task_type: str,
+    task_type_resolution: str,
     max_tokens: int | None,
     base_url: str,
     terminal_status: str,
@@ -305,6 +317,7 @@ def _write_run_files(
                 "base_url": base_url,
                 "prompt": prompt,
                 "task_type": task_type,
+                "task_type_resolution": task_type_resolution,
                 "max_tokens": max_tokens,
                 "terminal_status": terminal_status,
                 "model_used": receipt.terminal_model_used,

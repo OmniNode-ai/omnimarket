@@ -34,6 +34,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers.page_merge import 
     merge_pages,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models import (
+    WINDOW_POINT_READS,
     EnumReaderEventKind,
     EnumReaderParity,
     EnumReaderQuery,
@@ -288,19 +289,26 @@ class HandlerWorkLedgerReader:
         page_size = self._overlay.page_size_by_query.get(
             request.query, self._overlay.page_size
         )
+        if request.limit is not None:
+            page_size = min(page_size, request.limit)
         # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
         while len(pages) < max_pages:
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
+                    lane=request.lane
+                    if request.query is EnumReaderQuery.OPEN_CLAIMS
+                    else None,
                     lanes=(request.lane,)
                     if request.query is EnumReaderQuery.INBOX and request.lane
                     else request.lanes,
+                    limit=request.limit,
                     ticket=request.ticket
                     if request.query is EnumReaderQuery.OPEN_RULINGS
                     else None,
                     since=since,
                     until=until,
+                    repo=request.repo,
                     claims_since=(
                         now - timedelta(hours=request.window_hours)
                         if request.query is EnumReaderQuery.OPEN_CLAIMS
@@ -327,7 +335,8 @@ class HandlerWorkLedgerReader:
                 continue
             pages.append(page)
             cursor = page.next_cursor
-            if cursor is None:
+            # A limited read is one page (OMN-17427), even from a node that predates the limit and answers a cursor.
+            if cursor is None or request.limit is not None:
                 return merge_pages(request.query, pages)
         return ModelPointAnswer(error=f"open-set-longer-than-{max_pages}-pages")
 
@@ -359,6 +368,13 @@ class HandlerWorkLedgerReader:
         (a row-at read: the query node's window is inclusive at both ends)."""
         if request.query is EnumReaderQuery.ROW_AT:
             return request.at, request.at
+        if request.query is EnumReaderQuery.INBOX and request.window_hours is not None:
+            return now - timedelta(hours=request.window_hours), None
+        if request.query in WINDOW_POINT_READS:
+            if request.since is not None:
+                return request.since, None
+            assert request.window_hours is not None
+            return now - timedelta(hours=request.window_hours), None
         if request.query is not EnumReaderQuery.ROWS:
             return None, None
         if request.since is not None:

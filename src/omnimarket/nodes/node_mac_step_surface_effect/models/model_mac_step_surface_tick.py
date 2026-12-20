@@ -32,3 +32,10 @@ class ModelMacStepSurfaceTickSettings(BaseSettings):
     page_size: int = Field(default=200, ge=1)
     max_pages: int = Field(default=50, ge=1)
     page_timeout_seconds: int = Field(default=60, ge=1)
+    # ONEX_MAC_STEP_RUN_INSTALL_REPOS: the repositories the branch installer accepts, comma separated; the run pass has no default.
+    install_repos: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "ONEX_MAC_STEP_RUN_INSTALL_REPOS", "install_repos"
+        ),
+    )

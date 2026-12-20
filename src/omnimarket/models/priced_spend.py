@@ -9,9 +9,13 @@ run is unpriced (None): the metering fold counts it in runs_unknown_spend and
 gives it no saving. Stored rows are classified here, at read time, and never
 rewritten (D1).
 
-OMN-27474 AC2 (operator rulings 2026-12-17): a zero or missing cost on a free
-model (":free", or zero in the manifest) or on a ``free_local`` route is
-measured spend $0, so the run folds as measured with its saving.
+OMN-27474 AC2 (operator rulings 2026-12-17, limited by Jonah on 2026-12-18): a
+zero or missing cost is measured spend $0 only on a route the routing settings
+declare free or local, so the run folds as measured with its saving. A ":free"
+model id, or a $0 price in the provider catalogue or models.dev, does not make a
+run on any other route measured (spec r5 AC15); a model the pricing manifest
+lists at $0 is priced from the manifest, as projection_delegation_savings prices
+it.
 """
 
 from __future__ import annotations
@@ -336,8 +340,13 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
             )
             if priced is not None:
                 prices, _, _ = priced
-                free = prices == (Decimal("0"), Decimal("0"))
-                return None if free and spend > 0 else spend
+                # OMN-27474 spec r5 AC15: a catalogue "free" price prices nothing. A
+                # positive cost on it is a tier's flat rate, and a zero cost reaches
+                # here only on a route that is not free (a free route returned
+                # above), where Jonah's limit leaves it unmeasured -- as the
+                # savings view, which prices only from the manifest, leaves it.
+                catalogue_free = prices == (Decimal("0"), Decimal("0"))
+                return None if catalogue_free else spend
         return _projection_priced_overlay_spend(row, spend)
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
     return None if free and spend > 0 else spend

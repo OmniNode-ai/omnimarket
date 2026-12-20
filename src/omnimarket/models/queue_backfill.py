@@ -79,6 +79,8 @@ class ModelQueueBackfillRequest(BaseModel):
     readiness_reds: list[ModelReadinessRed] = Field(default_factory=list)
     tracker_rows: list[ModelTrackerRow] = Field(default_factory=list)
     sprint_tickets: list[ModelTicketFact] = Field(default_factory=list)
+    # Ticket facts the tracker rows join on by ticket id.
+    tickets: list[ModelTicketFact] = Field(default_factory=list)
     rulings: list[ModelRulingFact] = Field(default_factory=list)
     exception_classes: list[ModelExceptionClass] = Field(default_factory=list)
     live_claim_tickets: list[str] = Field(default_factory=list)

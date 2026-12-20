@@ -198,7 +198,7 @@ def add_spare_command(account: str, dry_run: bool) -> None:
 )
 @click.option("--dry-run", is_flag=True)
 def rotate_limited_command(host_name: str | None, dry_run: bool) -> None:
-    """Move each host placement benched (``.limited-<host>``) onto a spare account with headroom."""
+    """Move each host placement benched (.limited-<host>) onto a spare account with headroom."""
     directory = placement_dir()
     if host_name:
         names = [host_name]

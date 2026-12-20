@@ -130,10 +130,13 @@ def test_error_chain_lines_only_without_a_page_size_or_on_another_query_is_refus
     with pytest.raises(ValidationError, match="lines_only"):
         ModelWorkLedgerQueryRequest(
             correlation_id=uuid4(),
-            query=K.HOLDS,
-            page_size=10,
+            query=K.NEWEST_PER_LANE,
             lines_only=True,
         )
+    # A point query takes lines_only since OMN-27756: its page then carries no typed sections.
+    assert ModelWorkLedgerQueryRequest(
+        correlation_id=uuid4(), query=K.HOLDS, page_size=10, lines_only=True
+    ).lines_only
 
 
 def test_error_chain_a_lines_only_page_over_the_node_fault_is_never_an_empty_answer() -> (

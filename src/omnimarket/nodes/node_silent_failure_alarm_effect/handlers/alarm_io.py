@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +19,7 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_range_via_node,
     read_ledger_rows_via_node,
 )
+from omnimarket.nodes.node_silent_failure_alarm_compute import host_id
 
 CONTROLLER_STALE = timedelta(minutes=20)
 #: The reader name the rows loader answers this alarm's window under (the reader overlay lists it).
@@ -154,19 +155,27 @@ def count_healthy_tick(entry: dict[str, object], healthy: bool) -> int:
     return seen
 
 
+def _table_row(name: str, hosts: Mapping[str, str | Sequence[str]]) -> str | None:
+    """The table row id a unit's own name stands for: a row id as is, else the row listing it as an alias."""
+    return name if name in hosts else host_id(name, hosts)
+
+
 def lab_wide_sends(
     host: str | None,
     declared: str | None,
-    hosts: Mapping[str, object],
+    hosts: Mapping[str, str | Sequence[str]],
     unavailable: frozenset[str],
 ) -> bool:
     """Whether this host records and sends a lab-wide alarm.
 
     A declared sender decides. With none declared and more than one available host in the host table, the
     first sorted host id sends and the rest, a named host the table does not list included, report
-    not-sender; a lone host, a table with fewer than two available hosts, or a tick with no host id sends
+    not-sender; a unit's own name resolves through the table's aliases first; a lone host, a table with fewer than two available hosts, or a tick with no host id sends
     (OMN-27751).
     """
+    if host is not None:
+        # A name the table does not list stays a name no row matches, so it is never the sender.
+        host = _table_row(host, hosts) or f"unlisted:{host}"
     if declared is not None:
         return host == declared
     available = sorted(set(hosts) - unavailable)
