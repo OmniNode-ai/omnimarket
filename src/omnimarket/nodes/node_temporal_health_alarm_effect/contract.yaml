@@ -107,6 +107,7 @@ server:
 # Each task queue is the one its schedule starts its workflow on (read from the schedule on the host, never a proof queue).
 worker:
   module: omnimarket.nodes.node_prove_running_workflow
+  task_queue: onex-prove-running
   project_environment: ONEX_TEMPORAL_WORKER_PROJECT
   address: 127.0.0.1:7233
   namespace: default

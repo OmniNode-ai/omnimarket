@@ -160,3 +160,89 @@ def test_recorded_thirteen_person_held_rows() -> None:
     assert got["A79"].action == "ROUTE_OTHER"
     assert got["A8"].action == "WORKER"
     assert got["A154"].action == "WORKER"
+
+
+def _writer_ask(ts: str, ticket: str, ask_id: str = "ask-w1") -> dict[str, object]:
+    """The ask as the ask writer builds it: a ticket cell and a question, no row cell."""
+    return {
+        "ts": ts,
+        "type": "MSG",
+        "id": ask_id,
+        "to": "operator",
+        "ticket": ticket,
+        "question": "q?",
+    }
+
+
+def test_operator_ask_matches_ticket_bound_ask() -> None:
+    rows = [_row("R1", ticket="OMN-26887"), _row("R2", ticket="OMN-30000")]
+    ledger = [_writer_ask("2026-12-18T09:00:00Z", "OMN-26887")]
+    result = _run(rows, ledger, "2026-12-18T10:00:00Z")
+    got = {a.row_id: a for a in result.actions}
+    assert got["R1"].action == "WAITING"
+    assert got["R1"].asked_at == "2026-12-18T09:00:00Z"
+    assert got["R1"].due_at == "2026-12-19T09:00:00Z"
+    assert got["R2"].action == "ASK"
+    # the ticket is shared by two person-held rows: the ask names no one of them
+    twins = [_row("R1", ticket="OMN-26887"), _row("R3", ticket="OMN-26887")]
+    both = _run(twins, ledger, "2026-12-18T10:00:00Z")
+    assert [a.action for a in both.actions] == ["ASK", "ASK"]
+    # past the window the same ask is asked again
+    late = _run(rows[:1], ledger, "2026-12-19T09:00:00Z")
+    assert late.actions[0].action == "RE_ASK"
+
+
+def test_operator_ask_answer_names_the_row() -> None:
+    ask = _ask_row("2026-12-15T10:00:00Z", row_id="R1")
+    named = {
+        "ts": "2026-12-15T18:09:31Z",
+        "type": "RULING",
+        "ticket": "OMN-27016",
+        "answers_rows": ["R1"],
+    }
+    for ticket in ("OMN-26887", ""):
+        closed = _run([_row("R1", ticket=ticket)], [ask, named], "2026-12-18T10:00:00Z")
+        assert closed.actions[0].action == "CLOSE"
+        assert closed.actions[0].cites == "2026-12-15T18:09:31Z"
+    consent = {**named, "type": "OPERATOR-CONSENT"}
+    closed = _run([_row("R1", ticket="")], [ask, consent], "2026-12-18T10:00:00Z")
+    assert closed.actions[0].action == "CLOSE"
+    # a row the answer does not name stays open
+    other = _run([_row("R9", ticket="")], [ask, named], "2026-12-18T10:00:00Z")
+    assert other.actions[0].action == "ASK"
+    # with no ask at all, an answer naming the row is its standing answer
+    derived = _run([_row("R1", ticket="")], [named], "2026-12-18T10:00:00Z")
+    assert derived.actions[0].action == "DERIVED"
+
+
+def test_recorded_answered_and_asked_rows() -> None:
+    """The 2026-12-18T10:50Z read: the writer's ask for a reply row, and the 2026-12-15T18:09:31Z ruling."""
+    rows = [
+        _row("A-reply", ticket="OMN-26887"),
+        _row("A-workflow", ticket=""),
+    ]
+    ledger = [
+        _writer_ask("2026-12-18T09:50:00Z", "OMN-26887"),
+        _ask_row("2026-12-15T12:00:00Z", "ask-wf", "A-workflow"),
+        {
+            "ts": "2026-12-15T18:09:31Z",
+            "type": "RULING",
+            "ticket": "OMN-27016",
+            "answers_rows": ["A-workflow"],
+            "text": "the customer workflow-file answer",
+        },
+    ]
+    got = {a.row_id: a for a in _run(rows, ledger, "2026-12-18T10:50:00Z").actions}
+    assert got["A-reply"].action == "WAITING"
+    assert got["A-workflow"].action == "CLOSE"
+
+
+def test_operator_ask_action_carries_ledger_cells() -> None:
+    first = _run([_row("A1")]).actions[0]
+    ledger = [_ask_row("2026-12-16T10:00:00Z")]
+    again = _run([_row("A1", last_ask_id="ask-1")], ledger, "2026-12-17T10:00:00Z")
+    for action, kind in ((first, "ASK"), (again.actions[0], "RE_ASK")):
+        assert action.action == kind
+        assert action.row_id == "A1"
+        assert action.asked_at
+        assert action.due_at

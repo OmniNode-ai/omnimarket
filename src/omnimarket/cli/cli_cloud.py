@@ -123,7 +123,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _named_by_gateway,
     _needs_a_key,
     _same_gateway,
-    _sign_in_command,
+    _sign_in_first,
     _where,
     _write_receipt_files,
     _write_run_files,
@@ -333,10 +333,7 @@ def _resolve_credential(
         # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
         # OmniNode environment for a signed-in person only, as in the onex TUI.
         # Explicit flags, machine credentials and self-hosted gateways are unchanged.
-        raise _fail(
-            f"Cloud work needs you to sign in to {_where(environment)} first: "
-            f"run {_sign_in_command(environment)}."
-        )
+        raise _fail(_sign_in_first(environment, _onex_root(onex_home)))
     # An explicit --base-url still wins over the stored one, so a customer can
     # point a stored key at a second environment without re-running login.
     return base_url or credential.base_url, credential.api_key
@@ -658,9 +655,6 @@ def cloud_delegate(
 
     transport_factory = _transport_factory_from_context(ctx)
 
-    # OMN-18296: an unset --timeout resolves to the contract-declared bound the
-    # runtime itself enforces. Passing a value still wins, and the error the
-    # poll raises names which of the two it spent.
     if timeout is None:
         declared_bound = read_declared_completion_bound()
         budget_seconds = declared_bound.max_wall_seconds
@@ -695,9 +689,7 @@ def cloud_delegate(
     except ModelOnexError as exc:
         raise _fail(_refusal_line(exc, onex_home)) from exc
 
-    # Both envelopes, before the first byte is written: the status carries the
-    # terminal disposition that lands in run.json, the receipt carries the
-    # route and the hashes.
+    # Both envelopes bind to the submission before the first byte is written.
     _assert_binds_to_submission(status, kind="terminal status", ack=ack)
     _assert_binds_to_submission(receipt, kind="receipt", ack=ack)
 
@@ -765,12 +757,6 @@ def cloud_delegate(
         for line in _failure_attribution_lines(receipt):
             click.echo(line, err=True)
 
-        # A terminal failure with no content used to be reported as the
-        # quota-dead shape unconditionally: the submit was accepted, the
-        # runtime could not answer. That is still the honest reading when the
-        # gateway named no cause -- but when it DID, the remediation is the
-        # detail, because "returned no content" is true of our pipeline and
-        # false of the customer's problem.
         detail = (
             receipt.terminal_remediation
             if receipt.terminal_remediation is not None

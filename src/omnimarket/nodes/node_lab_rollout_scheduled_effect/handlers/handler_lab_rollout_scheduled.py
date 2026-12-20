@@ -5,7 +5,10 @@
 Shape of HandlerBusLoginExposureScheduled: handle takes the runtime tick. A tick inside the settings' interval returns
 nothing; the tick that is due reads the registry tags and the running images through the ports, asks the shared
 rollout decision, applies the one roll it returns, checks sign-in and answer, rolls back when the check fails, and
-writes one STATUS row (from-tag, to-tag, verdict). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
+writes one STATUS row (from-tag, to-tag, verdict). While a branch deploy's pin is in force the run rolls nothing and says
+which branch holds the namespace until when; a lapsed pin is removed and the run rolls as usual. A roll that leaves a workload on another tag (a Deployment the overlay
+does not carry) is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
+change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 """
 
@@ -28,10 +31,12 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutCommandError,
     LabRolloutConfigError,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
+    ModelLabBranchPin,
     ModelLabRolloutSettings,
     ModelRolloutStatusRow,
 )
@@ -61,6 +66,7 @@ class HandlerLabRolloutScheduled:
         )
         self._clock = clock
         self._noted = False
+        self._held: ModelRoll | None = None
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -115,6 +121,14 @@ class HandlerLabRolloutScheduled:
             return self._event(
                 request, "failed", "the rollout ports are not bound: nothing was read"
             )
+        pinned = self._branch_pin(ports, now)
+        if pinned is not None:
+            return self._event(
+                request,
+                "completed",
+                f"no roll; branch pin {pinned.tag} holds {pinned.namespace} until"
+                f" {pinned.until.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+            )
         try:
             tags = ports.registry.read_tags()
         except Exception as exc:
@@ -137,6 +151,16 @@ class HandlerLabRolloutScheduled:
             )
         )
         roll = decision.roll
+        held = self._read_hold(ports)
+        if held is not None and roll != held:
+            self._write_hold(ports, None)
+        if roll is not None and roll == held:
+            return self._event(
+                request,
+                "failed",
+                f"no roll; {roll.from_tag} -> {roll.to_tag} was applied and is held until a newer build lands:"
+                f" its check failed, or workloads on {roll.from_tag} sit outside the overlay",
+            )
         if roll is None:
             if decision.alarms:
                 return self._event(
@@ -155,7 +179,7 @@ class HandlerLabRolloutScheduled:
                 overlay,
                 roll,
                 EnumRolloutVerdict.FAILED,
-                f"the roll was refused: {type(exc).__name__}{self._named(exc)}",
+                f"the roll was refused at step apply: {type(exc).__name__}{self._named(exc)}",
             )
         try:
             check = ports.check.check(overlay.namespace)
@@ -165,17 +189,47 @@ class HandlerLabRolloutScheduled:
                 overlay,
                 roll,
                 EnumRolloutVerdict.ROLLED_BACK,
-                f"the check could not run: {type(exc).__name__}",
+                f"the check could not run at step check: {type(exc).__name__}{self._named(exc)}",
             )
         if not (check.signin_ok and check.answer_ok):
+            failing = ", ".join(
+                name
+                for name, ok in (
+                    ("sign-in", check.signin_ok),
+                    ("answer", check.answer_ok),
+                )
+                if not ok
+            )
+            reason = (
+                f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok};"
+                f" failing step: {failing}; "
+                + (
+                    f"detail: {check.detail}"
+                    if check.detail
+                    else "the check gave no detail"
+                )
+            )
             return self._rolled_back(
                 request,
                 overlay,
                 roll,
                 EnumRolloutVerdict.ROLLED_BACK,
-                f"check failed: signin_ok={check.signin_ok} answer_ok={check.answer_ok}",
+                reason,
+                hold=True,
             )
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
+        if self._left_behind(overlay, roll, tags, now):
+            self._write_hold(ports, roll)
+            detail = (
+                f"{detail}; workloads still run {roll.from_tag}, outside the overlay,"
+                " so the roll is not applied again"
+            )
+            wrote = self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail)
+            return self._event(
+                request,
+                "failed",
+                detail if wrote else f"{detail}; no STATUS row written",
+            )
         try:
             ports.status.write(
                 self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail)
@@ -188,10 +242,99 @@ class HandlerLabRolloutScheduled:
             )
         return self._event(request, "completed", detail)
 
+    def _branch_pin(
+        self, ports: LabRolloutPorts, now: datetime
+    ) -> ModelLabBranchPin | None:
+        """The branch pin in force, or ``None``; a lapsed pin is removed so this run rolls to the newest merge build (OMN-27589)."""
+        if ports.pin is None:
+            return None
+        try:
+            pin = ports.pin.read()
+        except Exception:
+            return None
+        if pin is None:
+            return None
+        if pin.until.astimezone(UTC) > now:
+            return pin
+        try:
+            ports.pin.write(None)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the lapsed branch pin %s could not be removed", NODE_NAME, pin.tag
+            )
+        return None
+
+    def _read_hold(self, ports: LabRolloutPorts) -> ModelRoll | None:
+        """The held roll: the port's when a run keeps one between processes, else this handler's own."""
+        if ports.hold is None:
+            return self._held
+        try:
+            return ports.hold.read()
+        except Exception:
+            return None
+
+    def _write_hold(self, ports: LabRolloutPorts, roll: ModelRoll | None) -> None:
+        if ports.hold is None:
+            self._held = roll
+            return
+        try:
+            ports.hold.write(roll)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the held roll could not be kept; the next run may apply it again",
+                NODE_NAME,
+            )
+
+    def _left_behind(
+        self,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        tags: tuple[str, ...],
+        now: datetime,
+    ) -> bool:
+        """True when the namespace, read again after the apply, still asks for the very roll just applied.
+
+        A workload the overlay does not carry keeps the oldest tag, so the decision returns the same roll on every
+        tick. A workload that moved to its own repository's newest tag changes the roll's from-tag, so it is not this.
+        An unreadable namespace is not a finding.
+        """
+        assert self._ports is not None
+        try:
+            images = self._ports.workloads.read_images(overlay.namespace)
+        except Exception:
+            return False
+        again = decide_lab_rollout(
+            ModelLabRolloutDecisionRequest(
+                registry_tags=tags,
+                workload_images=images,
+                now=now,
+                namespace=overlay.namespace,
+                max_age_hours=overlay.max_age_hours,
+            )
+        )
+        return again.roll == roll
+
+    def _write_row(
+        self,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        verdict: EnumRolloutVerdict,
+        detail: str,
+    ) -> bool:
+        assert self._ports is not None
+        try:
+            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+        except Exception:
+            return False
+        return True
+
     @staticmethod
     def _named(exc: Exception) -> str:
-        """The settings-store key a config error names; its message carries a key name, never a value."""
-        return f" ({exc})" if isinstance(exc, LabRolloutConfigError) else ""
+        """The key a config error names or the command a command error ran and how it exited, first line only; never a value."""
+        if not isinstance(exc, LabRolloutConfigError | LabRolloutCommandError):
+            return ""
+        first = next((ln.strip() for ln in str(exc).splitlines() if ln.strip()), "")
+        return f" ({first})" if first else ""
 
     def _failed_read(
         self,
@@ -231,14 +374,25 @@ class HandlerLabRolloutScheduled:
         roll: ModelRoll,
         verdict: EnumRolloutVerdict,
         cause: str,
+        *,
+        hold: bool = False,
     ) -> ModelScheduleRunEvent:
+        """Roll back, write the one row and, when the roll's own check failed, hold the roll.
+
+        A roll whose check failed would fail the same check on the next tick, so it is not applied again until a newer
+        build changes the roll: re-applying it every tick restarted every workload in the namespace each time.
+        """
         assert self._ports is not None
+        if hold:
+            self._write_hold(self._ports, roll)
         try:
             self._ports.applier.roll_back(roll)
             detail = f"{cause}; rolled back to {roll.from_tag}"
         except Exception as exc:
             verdict = EnumRolloutVerdict.FAILED
-            detail = f"{cause}; the rollback failed: {type(exc).__name__}"
+            detail = (
+                f"{cause}; the rollback failed: {type(exc).__name__}{self._named(exc)}"
+            )
         try:
             self._ports.status.write(self._row(overlay, roll, verdict, detail))
         except Exception as exc:
