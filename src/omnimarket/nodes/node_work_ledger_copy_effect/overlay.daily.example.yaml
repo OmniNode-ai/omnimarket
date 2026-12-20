@@ -31,4 +31,11 @@ report:
 # a copy whose newest verified run is older than this raises the alert
 freshness_max_age_hours: 26
 container_engine: docker
+# When the database runs in the lab cluster, name the engine kubectl, drop source.container and declare where the database
+# runs; the dump and the restore drill then run through this wrapper instead of a container engine:
+# container_engine: kubectl
+# kubernetes:
+#   wrapper: example-kubectl-wrapper
+#   namespace: example-namespace
+#   workload: example-database
 timeout_seconds: 900

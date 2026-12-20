@@ -13,11 +13,21 @@ import re
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+KUBECTL_ENGINE = "kubectl"
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 #: The ledger tables the snapshot holds, each with the SQL that names its newest row. The key of a
@@ -63,7 +73,8 @@ class ModelDailySource(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ssh_target: str = Field(min_length=1)
-    container: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    # Named by a container-engine overlay (docker, podman); a kubectl overlay names its workload in ``kubernetes``.
+    container: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     database: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
     db_user: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
     schema_name: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
@@ -118,6 +129,20 @@ class ModelDailyReport(BaseModel):
     actor: str = Field(min_length=1)
 
 
+class ModelDailyKubernetes(BaseModel):
+    """Where the database runs when the engine is kubectl: the lab wrapper, a namespace and a workload.
+
+    The wrapper is a program name on the database host; it holds the cluster login itself, so no credential
+    is named here.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    wrapper: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    workload: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
+
+
 class ModelDailyOverlay(BaseModel):
     """Every deployment fact of the daily snapshot. No key has a default and none is a password."""
 
@@ -131,7 +156,30 @@ class ModelDailyOverlay(BaseModel):
     freshness_max_age_hours: int = Field(ge=1)
     # The program that enters and starts containers on both hosts is a deployment fact, like the host names.
     container_engine: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    # Required when the engine is kubectl: the dump and the restore drill run through this wrapper.
+    kubernetes: ModelDailyKubernetes | None = None
     timeout_seconds: int = Field(ge=1)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_kubernetes(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """A container-engine overlay serialises as it did before the kubectl engine: no ``kubernetes`` key."""
+        data: dict[str, Any] = handler(self)
+        if data.get("kubernetes") is None:
+            data.pop("kubernetes", None)
+        return data
+
+    @model_validator(mode="after")
+    def _engine_names_its_target(self) -> ModelDailyOverlay:
+        if self.container_engine == KUBECTL_ENGINE:
+            if self.kubernetes is None:
+                raise ValueError(
+                    "a kubectl engine needs the kubernetes namespace and workload"
+                )
+        elif self.source.container is None:
+            raise ValueError(f"a {self.container_engine} engine needs source.container")
+        return self
 
 
 class ModelTableFacts(BaseModel):

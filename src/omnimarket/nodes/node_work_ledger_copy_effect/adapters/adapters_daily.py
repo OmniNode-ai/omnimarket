@@ -10,6 +10,7 @@ built here from names the overlay model validated; no credential is read, passed
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import subprocess
@@ -23,6 +24,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import
     run_command,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
+    KUBECTL_ENGINE,
     LEDGER_TABLES,
     ModelDailyManifest,
     ModelDailyOverlay,
@@ -59,14 +61,37 @@ def _trigger_functions_sql(schema: str) -> str:
     )
 
 
+def _exec_in_database(overlay: ModelDailyOverlay, *, interactive: bool) -> str:
+    """The command prefix that runs a program inside the database: the engine's own ``exec`` into the container,
+    or, for the kubectl engine, the overlay's wrapper against its namespace and workload."""
+    flag = " -i" if interactive else ""
+    k8s = overlay.kubernetes
+    if overlay.container_engine == KUBECTL_ENGINE and k8s is not None:
+        return f"{k8s.wrapper} -n {k8s.namespace} exec{flag} deploy/{k8s.workload} --"
+    return f"{overlay.container_engine} exec{flag} {overlay.source.container}"
+
+
+def _kubernetes_quantity(limit: str) -> str:
+    """A container engine's memory limit (``4g``) as the cluster's own quantity (``4Gi``)."""
+    match = re.fullmatch(r"([0-9]+)([kmg]?)", limit.lower())
+    if not match:
+        return limit
+    return match.group(1) + {"": "", "k": "Ki", "m": "Mi", "g": "Gi"}[match.group(2)]
+
+
 def build_dump_script(overlay: ModelDailyOverlay, run_id: str) -> str:
     """The script the database host runs: one exported database snapshot feeds both the manifest queries
     and the dump, so the manifest describes exactly the rows the dump holds."""
     if not _RUN_ID.match(run_id):
         raise ValueError("run id is not a plain stamp")
     s, t = overlay.source, overlay.store
-    eng = overlay.container_engine
-    psql = f"{eng} exec -i {s.container} psql -U {s.db_user} -d {s.database} -X -q -At -v ON_ERROR_STOP=1"
+    inside, inside_i = (
+        _exec_in_database(overlay, interactive=False),
+        _exec_in_database(overlay, interactive=True),
+    )
+    psql = (
+        f"{inside_i} psql -U {s.db_user} -d {s.database} -X -q -At -v ON_ERROR_STOP=1"
+    )
     tables = " ".join(f"-t {s.schema_name}.{name}" for name, _o, _k in LEDGER_TABLES)
     run_dir = f"{t.directory}/{run_id}"
     lines = [
@@ -86,12 +111,12 @@ def build_dump_script(overlay: ModelDailyOverlay, run_id: str) -> str:
         f'send() {{ ssh -o BatchMode=yes -o ConnectTimeout=10 {shlex.quote(t.ssh_target)} "$1"; }}',
         f"remote={shlex.quote(f'mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(run_dir + chr(47) + DUMP_NAME)}')}",
         (
-            f'{eng} exec {s.container} pg_dump -U {s.db_user} -d {s.database} -Fc -Z 6 --snapshot="$SNAP" {tables} '
+            f'{inside} pg_dump -U {s.db_user} -d {s.database} -Fc -Z 6 --snapshot="$SNAP" {tables} '
             '| tee >(sha256sum | cut -d" " -f1 > "$T/sha") >(wc -c > "$T/n") '
             '| send "$remote"'
         ),
         # pg_dump of named tables leaves out the functions their triggers call; the restore needs them
-        f"{eng} exec {s.container} psql -U {s.db_user} -d {s.database} -X -q -At -c {shlex.quote(_trigger_functions_sql(s.schema_name))} "
+        f"{inside} psql -U {s.db_user} -d {s.database} -X -q -At -c {shlex.quote(_trigger_functions_sql(s.schema_name))} "
         f"| send {shlex.quote(f'cat > {shlex.quote(run_dir + chr(47) + FUNCTIONS_NAME)}')}",
         'for i in $(seq 1 100); do [ -s "$T/sha" ] && [ -s "$T/n" ] && break; sleep 0.1; done',
         'echo "DUMP|$(cat "$T/sha")|$(tr -d " \\n" < "$T/n")"',
@@ -325,8 +350,15 @@ class ScratchRestorer:
         eng = self._o.container_engine
         if not _RUN_ID.match(run_id):
             raise CopyStepError("drill", "run id is not a plain stamp")
-        name, db = f"ledger-daily-drill-{run_id}", t.scratch_database
+        db = t.scratch_database
         run_dir = f"{t.directory}/{run_id}"
+        queries = " ".join(
+            "-c " + shlex.quote(_newest_sql(schema, table, order, key).rstrip(";"))
+            for table, order, key in LEDGER_TABLES
+        )
+        if eng == KUBECTL_ENGINE and self._o.kubernetes is not None:
+            return self._restore_in_cluster(run_id, run_dir, queries)
+        name = f"ledger-daily-drill-{run_id}"
         psql = f"{eng} exec {name} psql -U postgres -d {db} -X -At -v ON_ERROR_STOP=1"
         start = (
             f"{eng} run -d --rm --name {name} --memory {shlex.quote(t.drill_memory_limit)} "
@@ -337,10 +369,6 @@ class ScratchRestorer:
             f"for i in $(seq 1 {t.drill_timeout_seconds}); do "
             f"[ \"$({eng} logs {name} 2>&1 | grep -c 'ready to accept connections')\" -ge 2 ] && exit 0; "
             f"sleep 1; done; exit 1"
-        )
-        queries = " ".join(
-            "-c " + shlex.quote(_newest_sql(schema, table, order, key).rstrip(";"))
-            for table, order, key in LEDGER_TABLES
         )
         try:
             self._must(start)
@@ -354,21 +382,90 @@ class ScratchRestorer:
                 f"{eng} exec {name} pg_restore -U postgres -d {db} --no-owner --no-privileges "
                 f"--exit-on-error /in/{DUMP_NAME}"
             )
-            out = self._must(f"{psql} {queries}")
-            facts = []
-            for line in out.splitlines():
-                table, _, rest = line.partition("|")
-                count, _, newest = rest.partition("|")
-                facts.append(
-                    ModelTableFacts(table=table, row_count=int(count), newest=newest)
-                )
-            return tuple(facts)
+            return self._read_facts(self._must(f"{psql} {queries}"))
         except ValueError as exc:
             raise CopyStepError(
                 "drill", f"a restore read could not be parsed: {exc}"
             ) from exc
         finally:
             self._ssh(f"{eng} rm -f {name} >/dev/null 2>&1; true")
+
+    def _restore_in_cluster(
+        self, run_id: str, run_dir: str, queries: str
+    ) -> tuple[ModelTableFacts, ...]:
+        """The drill through the overlay's kubectl wrapper: a throwaway postgres pod that is always deleted."""
+        t, schema = self._o.store, self._o.source.schema_name
+        k8s = self._o.kubernetes
+        assert k8s is not None
+        kube = f"{k8s.wrapper} -n {k8s.namespace}"
+        name, db = f"ledger-daily-drill-{run_id.lower()}", t.scratch_database
+        psql = (
+            f"{kube} exec {name} -- psql -U postgres -d {db} -X -At -v ON_ERROR_STOP=1"
+        )
+        overrides = json.dumps(
+            {
+                "spec": {
+                    "containers": [
+                        {
+                            "name": name,
+                            "image": t.drill_image,
+                            "resources": {
+                                "limits": {
+                                    "memory": _kubernetes_quantity(t.drill_memory_limit)
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+            separators=(",", ":"),
+        )
+        start = (
+            f"{kube} run {name} --image {shlex.quote(t.drill_image)} --restart=Never "
+            f"--env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB={db} "
+            f"--overrides {shlex.quote(overrides)}"
+        )
+        wait = (
+            f"for i in $(seq 1 {t.drill_timeout_seconds}); do "
+            f"[ \"$({kube} logs {name} 2>&1 | grep -c 'ready to accept connections')\" -ge 2 ] && exit 0; "
+            f"sleep 1; done; exit 1"
+        )
+        try:
+            self._must(start)
+            self._must(wait)
+            self._must(f"{psql} -c {shlex.quote(f'create schema {schema}')}")
+            self._must(
+                f"{kube} exec -i {name} -- psql -U postgres -d {db} -X -q -v ON_ERROR_STOP=1 < "
+                f"{shlex.quote(run_dir + '/' + FUNCTIONS_NAME)}"
+            )
+            self._must(
+                f"{kube} exec -i {name} -- sh -c 'cat > /tmp/{DUMP_NAME}' < "
+                f"{shlex.quote(run_dir + '/' + DUMP_NAME)}"
+            )
+            self._must(
+                f"{kube} exec {name} -- pg_restore -U postgres -d {db} --no-owner --no-privileges "
+                f"--exit-on-error /tmp/{DUMP_NAME}"
+            )
+            return self._read_facts(self._must(f"{psql} {queries}"))
+        except ValueError as exc:
+            raise CopyStepError(
+                "drill", f"a restore read could not be parsed: {exc}"
+            ) from exc
+        finally:
+            self._ssh(
+                f"{kube} delete pod {name} --ignore-not-found --wait=false >/dev/null 2>&1; true"
+            )
+
+    @staticmethod
+    def _read_facts(out: str) -> tuple[ModelTableFacts, ...]:
+        facts = []
+        for line in out.splitlines():
+            table, _, rest = line.partition("|")
+            count, _, newest = rest.partition("|")
+            facts.append(
+                ModelTableFacts(table=table, row_count=int(count), newest=newest)
+            )
+        return tuple(facts)
 
 
 class DailyReporter:
@@ -381,6 +478,7 @@ class DailyReporter:
         environ: Mapping[str, str] | None = None,
     ) -> None:
         self._r = overlay.report
+        self._engine = overlay.container_engine
         self._timeout = overlay.timeout_seconds
         self._run = run
         self._environ = environ
@@ -401,6 +499,7 @@ class DailyReporter:
                 "model=none",
                 f"run={result.run_id}",
                 f"outcome={result.outcome.value}",
+                f"engine={self._engine}",
                 f"alert={'raised' if result.alert else 'none'}",
                 f"work_ledger_rows={rows}",
                 f"differences={len(result.mismatches)}",
