@@ -34,6 +34,9 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.nodes.node_factory_floor_publish_effect.handlers.cache_tally_status import (
+    cache_tally_status,
+)
 from omnimarket.nodes.node_factory_floor_publish_effect.handlers.handler_delegation_report import (
     HandlerDelegationReport,
 )
@@ -534,6 +537,7 @@ class HandlerFactoryFloorPublish:
             "phase_seconds": {k: round(v, 3) for k, v in phases.items()},
             "published_at": now.astimezone(UTC).isoformat(),
             "steps": [r.model_dump(exclude={"diagnostic"}) for r in results],
+            "cache_tally": cache_tally_status(home, now),
             "simple_floor": "published" if simple_data is not None else "absent",
             "floor_compare": "published" if compare_data is not None else "absent",
             "delegation_tracker": "published" if tracker_data is not None else "absent",
