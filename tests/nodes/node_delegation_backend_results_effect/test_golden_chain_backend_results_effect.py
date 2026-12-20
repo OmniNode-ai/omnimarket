@@ -31,6 +31,7 @@ pytestmark = pytest.mark.unit
 
 SETTINGS = ModelBackendResultsSettings(
     ssh_host_env="TEST_LAB_SSH",
+    remote_shell=("ssh",),
     remote_command=("kubectl", "exec", "-i", "pod-x", "--", "psql", "-X", "-tA"),
 )
 ENV = {"TEST_LAB_SSH": "user@lab"}
@@ -219,7 +220,7 @@ def test_a_failed_command_is_a_failed_read_and_never_an_empty_table() -> None:
 def _settings_file(tmp_path: Path) -> Path:
     path = tmp_path / "settings.yaml"
     path.write_text(
-        "ssh_host_env: TEST_LAB_SSH\nremote_command: [kubectl, exec, -i, pod-x, --, psql, -X, -tA]\n",
+        "ssh_host_env: TEST_LAB_SSH\nremote_shell: [ssh]\nremote_command: [kubectl, exec, -i, pod-x, --, psql, -X, -tA]\n",
         encoding="utf-8",
     )
     return path

@@ -64,7 +64,7 @@ event_bus:
   publish_topics: []
 
 # The one setting: ModelBackendResultsSettings in the settings store under this node's name, or a YAML document of the same shape
-# named by --settings-file. It names the variable that holds the ssh target and the remote database command; the node holds neither.
+# named by --settings-file. It names the remote shell launcher, the variable that holds its target and the remote database command; the node holds neither.
 settings:
   overlay_id: node_delegation_backend_results_effect
 

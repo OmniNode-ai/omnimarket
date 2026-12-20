@@ -200,6 +200,10 @@ class ModelCompareRunner:
             )
         return runs
 
+    def handle(self, request: ModelModelCompareRequest) -> ModelModelCompareResult:
+        """The dispatch entrypoint: the comparison over the shipped quality set."""
+        return self.run(request, load_quality_set())
+
     def run(
         self, request: ModelModelCompareRequest, tasks: Sequence[ModelQualityTask]
     ) -> ModelModelCompareResult:

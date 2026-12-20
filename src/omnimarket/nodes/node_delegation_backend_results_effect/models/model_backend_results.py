@@ -12,16 +12,17 @@ DataSourceName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 
 
 class ModelBackendResultsSettings(BaseModel):
-    """Where the delegation projection is read: the variable that holds the ssh target and the remote database command.
+    """Where the delegation projection is read: the remote shell launcher, the variable that holds its target and the remote database command.
 
     ``remote_command`` is the argument list of a command that reads SQL on its standard input and prints rows unaligned
     and tuples only (a ``psql -tA`` session on the projection database, wherever it runs). The read never names a host:
-    the ssh target is the value of the environment variable ``ssh_host_env`` names.
+    the remote target is the value of the environment variable ``ssh_host_env`` names.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ssh_host_env: str = Field(min_length=1)
+    remote_shell: tuple[str, ...] = Field(min_length=1)
     remote_command: tuple[str, ...] = Field(min_length=1)
     ssh_connect_timeout_seconds: int = Field(default=10, gt=0)
     read_timeout_seconds: int = Field(default=90, gt=0)

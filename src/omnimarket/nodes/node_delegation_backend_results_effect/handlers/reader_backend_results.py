@@ -75,7 +75,7 @@ def ssh_argv(
     settings: ModelBackendResultsSettings, target: str, script: str
 ) -> list[str]:
     return [
-        "ssh",
+        *settings.remote_shell,
         "-o",
         "BatchMode=yes",
         "-o",
@@ -162,13 +162,17 @@ class DelegationBackendResultsReader:
         self._runner = runner
         self._environ = environ
 
+    def handle(self, request: ModelBackendResultsRequest) -> ModelBackendResultsResult:
+        """The dispatch entrypoint: the same read as ``read``."""
+        return self.read(request)
+
     def read(self, request: ModelBackendResultsRequest) -> ModelBackendResultsResult:
         target = self._environ.get(self._settings.ssh_host_env, "").strip()
         if not target:
             return ModelBackendResultsResult(
                 ok=False,
                 window_hours=request.window_hours,
-                reason=f"ssh target variable {self._settings.ssh_host_env} is unset",
+                reason=f"remote target variable {self._settings.ssh_host_env} is unset",
             )
         script = remote_script(self._settings, results_sql(request))
         code, out, err = self._runner(
