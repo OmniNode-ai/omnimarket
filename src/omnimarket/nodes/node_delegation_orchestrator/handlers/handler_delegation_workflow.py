@@ -192,6 +192,9 @@ from omnimarket.models.delegation.model_escalation_transitions import (
     EnumEscalationCause,
     EnumTransitionKind,
 )
+from omnimarket.models.delegation.model_handback_request import (
+    load_handback_request,
+)
 from omnimarket.models.delegation.model_secret_request_refusal import (
     load_secret_request_refusal,
 )
@@ -286,6 +289,9 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     is_quality_accepted,
     resolve_required_bar_authority,
     with_executed_check_verdict,
+)
+from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
+    run_steps_for_terminal,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_input import (
     ModelQualityGateInput,
@@ -4957,7 +4963,16 @@ class HandlerDelegationWorkflow:
         # right answer and no costlier rung improves it, so it ends the run on the
         # bus as it does on the local port: the declared lists make the cause
         # terminal and the typed reason is the contract's own.
-        policy_refusal = (
+        # OMN-27471: a declined prompt that needs files, a tool or the web is
+        # the same kind of terminal, with the typed hand-back reason.
+        handback_reason = (
+            load_handback_request().refused_reason(
+                workflow.request.prompt, result.failure_reasons
+            )
+            if workflow.request is not None and not quality_accepted
+            else None
+        )
+        policy_refusal = handback_reason is not None or (
             workflow.request is not None
             and not quality_accepted
             and load_secret_request_refusal().refuses(
@@ -5174,7 +5189,9 @@ class HandlerDelegationWorkflow:
             # same refusal.
             error_retryable=not no_rung_can_satisfy,
             non_retryable_reason=(
-                load_secret_request_refusal().terminal_failure_reason
+                handback_reason.value
+                if handback_reason is not None
+                else load_secret_request_refusal().terminal_failure_reason
                 if policy_refusal
                 else "repeated_deterministic_floor"
                 if repeated_deterministic_floor
@@ -7120,11 +7137,23 @@ class HandlerDelegationWorkflow:
         deleted; a legitimate missing correlation must fail, not be papered over.
         """
         events = await self.handle(request)
+        # OMN-27474 AC28: the runtime routes every delegation event here (the
+        # contract's handler_routing), never through the orchestrator's dispatcher
+        # classes, and the kernel's result applier publishes what this returns by
+        # class name. So a terminal's run steps ride out beside it from here, as
+        # ModelDelegationRunStep (published_events: DelegationRunStep). The per-step
+        # ``handle`` the dispatchers call stays step-free, so nothing doubles.
+        steps = run_steps_for_terminal(
+            events,
+            handler=self,
+            correlation_id=request.correlation_id,
+            tenant_id=self.recorded_tenant_id(request.correlation_id),
+        )
         return ModelHandlerOutput.for_orchestrator(
             input_envelope_id=uuid4(),
             correlation_id=request.correlation_id,
             handler_id="node_delegation_orchestrator.workflow",
-            events=tuple(events),
+            events=(*events, *steps),
         )
 
     @staticmethod

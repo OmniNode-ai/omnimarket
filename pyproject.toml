@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.359"
+version = "0.4.360"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -654,6 +654,7 @@ node_delegation_check_probe_effect = "omnimarket.nodes.node_delegation_check_pro
 node_delegation_check_regression_effect = "omnimarket.nodes.node_delegation_check_regression_effect"
 node_delegation_check_transition_effect = "omnimarket.nodes.node_delegation_check_transition_effect"
 node_delegation_client_verdict_compute = "omnimarket.nodes.node_delegation_client_verdict_compute"
+node_delegation_cloud_forward_effect = "omnimarket.nodes.node_delegation_cloud_forward_effect"
 node_delegation_code_budget_compute = "omnimarket.nodes.node_delegation_code_budget_compute"
 node_delegation_completion_rate_compute = "omnimarket.nodes.node_delegation_completion_rate_compute"
 node_delegation_completion_rate_effect = "omnimarket.nodes.node_delegation_completion_rate_effect"
@@ -706,6 +707,7 @@ node_delegation_size_band_compute = "omnimarket.nodes.node_delegation_size_band_
 node_delegation_split_compute = "omnimarket.nodes.node_delegation_split_compute"
 node_delegation_synthetic_probe_compute = "omnimarket.nodes.node_delegation_synthetic_probe_compute"
 node_delegation_task_kind_guard_compute = "omnimarket.nodes.node_delegation_task_kind_guard_compute"
+node_delegation_tenant_fold_effect = "omnimarket.nodes.node_delegation_tenant_fold_effect"
 node_delegation_tier_comparison_compute = "omnimarket.nodes.node_delegation_tier_comparison_compute"
 node_delivery_replay_projection_compute = "omnimarket.nodes.node_delivery_replay_projection_compute"
 node_demo_cost_compute = "omnimarket.nodes.node_demo_cost_compute"
