@@ -331,3 +331,35 @@ def test_automation_liveness_installer_scan_ignores_a_reader_that_writes_a_brief
         "def report(brief, text):\n    brief.write_text(text)\n"
     )
     assert classify_source(REPOSITORY, "a/handler_host_drift_run.py", text) is None
+
+
+_RETIRE_HANDLER = (
+    "USER = 'dir=\"$HOME/.config/systemd/user\"; '\n"
+    "def remove(name):\n"
+    '    lines = [f"systemctl --user stop {name} || true"]\n'
+    '    lines.append(f"systemctl --user disable {name} || true")\n'
+    "    lines.append(f'rm -f \"$dir\"/{name}')\n"
+    '    lines.append("systemctl --user daemon-reload")\n'
+    "    return lines\n"
+)
+
+
+def test_automation_liveness_installer_scan_retire_handler_is_not_an_installer() -> (
+    None
+):
+    """A handler whose only unit action is removal installs nothing (OMN-27965)."""
+    assert (
+        classify_source(REPOSITORY, "a/handler_host_unit_retire.py", _RETIRE_HANDLER)
+        is None
+    )
+
+
+def test_automation_liveness_installer_scan_retire_still_finds_a_remover_that_writes_a_unit() -> (
+    None
+):
+    text = _RETIRE_HANDLER + "def put(p, t):\n    p.write_text(t)\n"
+    found = classify_source(REPOSITORY, "a/handler_host_unit_replace.py", text)
+    assert found is not None
+    assert found.source_class is _Class.INSTALLER_CODE
+    linked = _RETIRE_HANDLER + 'run(["systemctl", "--user", "link", p])\n'
+    assert classify_source(REPOSITORY, "a/x.py", linked) is not None
