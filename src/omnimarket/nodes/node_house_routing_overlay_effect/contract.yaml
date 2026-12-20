@@ -70,6 +70,10 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.house-routing-overlay-write.v1
   terminal_events:
     success: onex.evt.omnimarket.house-routing-overlay-written.v1
+  # An operator declares or retires a house routing overlay with the node's own publisher, which validates the command first.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_house_routing_overlay_effect.publish_house_overlay_command --command <command.json> --bootstrap-servers <host:port>
+    owner: OmniNode Platform Team
 
 terminal_event: onex.evt.omnimarket.house-routing-overlay-written.v1
 

@@ -37,6 +37,10 @@ runtime_dispatch:
     failure: onex.evt.omnimarket.experiment-arm-result-refused.v1
   default_timeout_ms: 30000
   max_timeout_ms: 30000
+  # An operator records one experiment arm result with the bus run command; the dev lane's overlay names the broker.
+  on_demand:
+    command: uv run onex run-node node_experiment_result_record_compute --input <request.json>
+    owner: OmniNode Platform Team
 
 terminal_event: onex.evt.omnimarket.experiment-arm-result-recorded.v1
 

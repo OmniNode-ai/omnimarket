@@ -36,6 +36,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct typed handler invocation or package command entry point.
+  # The routing tier bindability workflow runs the package entry point on every change that touches the catalogue.
+  callers:
+    - path: .github/workflows/routing-tier-bindability.yml
 descriptor:
   node_archetype: effect
   purity: impure
