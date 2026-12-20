@@ -261,7 +261,8 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # record event, held byte-identical by the same assertion: 110 -> 111.
     # OMN-26905 registers delegation.harness.attempt.recorded, held
     # byte-identical by the same assertion: 114 -> 115.
-    assert len(event_types) == 115, (
+    # 115 -> 116: OMN-27735 registers the port's quality gate observation.
+    assert len(event_types) == 116, (
         f"registry drifted to {len(event_types)} event types; update the "
         "expected parity count deliberately, do not auto-follow it"
     )
@@ -311,7 +312,8 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # 114 -> 116: OMN-19966's two probe run events each fan out to exactly one topic.
     # 116 -> 117: OMN-25630's work.ledger.row_accepted fans out to exactly one topic.
     # 117 -> 118: OMN-26905's delegation.harness.attempt.recorded fans out to exactly one topic.
-    assert total_old == total_new == 118
+    # 118 -> 119: OMN-27735 adds one single-topic publication.
+    assert total_old == total_new == 119
     enriched = sum(
         1
         for msgs in new_by_event.values()
@@ -322,7 +324,7 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     keyed = sum(1 for msgs in new_by_event.values() for m in msgs if m.key is not None)
     # 65 -> 70: every published record is unconditionally enriched, so this
     # count tracks total_new exactly (OMN-17019 C9 registry growth).
-    assert enriched == 118, f"only {enriched}/118 new-path messages were enriched"
+    assert enriched == 119, f"only {enriched}/119 new-path messages were enriched"
     # 2 of the 67 registered events declare no partition_key_field; the daemon
     # publishes those with a null key, so 68 is the correct non-null count.
     # All five OMN-17019 obligation kinds declare partition_key_field:
@@ -354,7 +356,8 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # 111 -> 113: OMN-19966 publishes the C30 and C31 probe run events keyed (criterion).
     # 113 -> 114: OMN-25630's work.ledger.row_accepted is published keyed (ledger_id).
     # 114 -> 115: OMN-26905's delegation.harness.attempt.recorded is published keyed (request_id).
-    assert keyed == 115, f"only {keyed}/115 new-path messages carried a partition key"
+    # 115 -> 116: OMN-27735 keys the observation by correlation_id.
+    assert keyed == 116, f"only {keyed}/116 new-path messages carried a partition key"
 
 
 # ---------------------------------------------------------------------------

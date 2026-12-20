@@ -95,7 +95,11 @@ def test_the_runtime_entry_reads_the_overlay_through_the_declared_store(
 
 def test_the_overlay_is_declared_settable_as_a_whole_document() -> None:
     rows = yaml.safe_load(SET_CONTRACT.read_text())["settable_settings"]
-    (row,) = [r for r in rows if r["overlay_id"] == NODE_NAME]
+    (row,) = [
+        r
+        for r in rows
+        if r["overlay_id"] == NODE_NAME and r.get("whole_document") is True
+    ]
     assert row["whole_document"] is True
     assert row["loader_asserted"] is False
     module, _, name = str(row["document_model"]).partition(":")

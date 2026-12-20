@@ -33,17 +33,19 @@ CONTRACT = (
 
 def _store_value(monkeypatch: pytest.MonkeyPatch, value: bool | None) -> None:
     """The settings store answers with ``value`` (None: it holds no record, the contract default stands)."""
-    reader = importlib.import_module("omnimarket.handlers.node_overlay_reader")
-    real = reader.load_structured_overlay
+    reader = importlib.import_module(
+        "omnimarket.handlers.overlay_store.customer_path_settings"
+    )
+    real = reader.load_store_setting
 
     def fake(overlay_id: str, model: type, *args: object, **kw: object) -> object:
         assert overlay_id == "node_onex_sign_in_effect"
-        assert kw.get("files") is False  # the customer path never opens an overlay file
+        assert "files" not in kw  # the customer-path read has no file source at all
         if value is None:
             return kw["default"]
         return ModelOnexSignInOverlay(account_optional_for_local_use=value)
 
-    monkeypatch.setattr(reader, "load_structured_overlay", fake)
+    monkeypatch.setattr(reader, "load_store_setting", fake)
     assert real is not None
 
 

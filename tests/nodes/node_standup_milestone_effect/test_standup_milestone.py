@@ -937,3 +937,49 @@ def test_read_p0_answers_a_dict_that_does_not_pass_as_configured_without_a_list(
     p0 = read_p0({})
     assert isinstance(p0, dict)
     assert p0.get("configured") is not True
+
+
+def hand_run_runner(conclusion: str | None, at: str = "2026-12-06T20:00:00Z") -> Any:
+    """A listing empty for the declared event, holding one hand run without it."""
+
+    def runner(args: list[str]) -> tuple[int, str, str]:
+        if "event=" in args[1] or conclusion is None:
+            return 0, '{"workflow_runs": []}', ""
+        run = {"created_at": at, "conclusion": conclusion, "event": "workflow_dispatch"}
+        return 0, json.dumps({"workflow_runs": [run]}), ""
+
+    return runner
+
+
+def test_workflow_check_hand_run_failed_dispatch_reads_fails() -> None:
+    result = node._check_workflow(
+        wf(event="schedule"), hand_run_runner("failure"), NOW, "t"
+    )
+    assert result["state"] == "fails"
+    assert "workflow_dispatch" in result["reason"]
+    assert "2026-12-06T20:00:00Z" in result["reason"]
+    assert "the proof fails" in result["reason"]
+
+
+def test_workflow_check_hand_run_passed_dispatch_reads_not_built() -> None:
+    result = node._check_workflow(
+        wf(event="schedule"), hand_run_runner("success"), NOW, "t"
+    )
+    assert result["state"] == "not_built"
+    assert "workflow_dispatch" in result["reason"]
+
+
+def test_workflow_check_hand_run_empty_branch_reads_not_built() -> None:
+    result = node._check_workflow(wf(event="schedule"), hand_run_runner(None), NOW, "t")
+    assert result["state"] == "not_built"
+
+
+def test_workflow_check_hand_run_failed_but_older_than_max_age_reads_error() -> None:
+    result = node._check_workflow(
+        wf(event="schedule", max_age_hours=1),
+        hand_run_runner("failure", "2026-12-06T18:00:00Z"),
+        NOW,
+        "t",
+    )
+    assert result["state"] == "error"
+    assert "older than 1 hours" in result["reason"]

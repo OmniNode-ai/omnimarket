@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_session_recovery_orchestrator
+node_type: orchestrator
+lifecycle: experimental
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  The session recovery renderer (OMN-27484). From the ledger text of a window and two typed ports (the operator
+  capture reader and the promise due reader) it renders one bounded block of every in-force HOLD, RULING,
+  OPERATOR-CONSENT, open question to the operator, overdue, pending and conditional promise and unruled capture, each
+  by stamp, and none of the closed, released, expired or superseded. "In force" is the shared work-ledger fold's
+  reading. A soft budget cuts the discretionary kinds (open claims) to a count; a render ceiling degrades every item
+  to its stamp and first 80 characters; a hard limit drops items lowest priority first, oldest first, and prints the
+  count by kind. The block ends with a trailer whose reviewed: line is the first and last operator prompt id of the
+  window, the form the operator-ruling --reviewed validator accepts. Pure: no file, clock, bus or ledger write.
+input_model:
+  name: ModelSessionRecoveryRequest
+  module: omnimarket.nodes.node_session_recovery_orchestrator.models
+output_model:
+  name: ModelSessionRecoveryResult
+  module: omnimarket.nodes.node_session_recovery_orchestrator.models
+handler:
+  module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery
+  class: HandlerSessionRecovery
+  input_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelSessionRecoveryRequest
+  output_model: omnimarket.nodes.node_session_recovery_orchestrator.models.ModelSessionRecoveryResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery:HandlerSessionRecovery
+  handlers:
+    - operation: render_recovery_block
+      handler:
+        name: HandlerSessionRecovery
+        module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery
+descriptor:
+  node_archetype: orchestrator
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 8000
+window: {from: session_claim, floor_hours: 12}
+budget_tokens: 6000
+render_ceiling_tokens: 12000
+hard_limit_tokens: 20000
+deadline_ms: 8000
+priority: [hold, ruling, consent, open_question, overdue_promise, promise, unruled_capture, open_claim]
+ports:
+  capture_reader: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolCaptureReader, plan_task: RC.3}
+  promise_reader: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolPromiseReader, plan_task: RC.5}
+dependency_ownership:
+  capture_reader: "Owned by the caller that invokes the handler; it registers ProtocolCaptureReader in the container."
+  promise_reader: "Owned by the caller that invokes the handler; it registers ProtocolPromiseReader in the container."
+inputs:
+  ledger_text: {type: str, required: true, description: The ledger rows of the window.}
+  session_lane: {type: str, required: true, description: The session lane whose promises are read.}
+  window_from: {type: datetime, required: true, description: The start of the window.}
+  now: {type: datetime, required: true, description: The time to read at.}
+outputs:
+  block: {type: str}
+  trailer: {type: str}
+  dropped: {type: dict}
+  stamps: {type: list}
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python invocation of the handler with the two ports injected; no topic is declared, so no broker permission row is owed. The command topic and the SessionStart route are a later task."
+  # Until the SessionStart route exists the renderer is exercised by its focused test, which a person or a lane runs on demand.
+  on_demand:
+    command: uv run pytest tests/nodes/node_session_recovery_orchestrator -q
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: local
+  description: one bounded session recovery block with a reviewed trailer
+  author: OmniNode Team
+  created: "2026-12-19"
+  related_tickets: [OMN-27484]

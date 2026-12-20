@@ -52,7 +52,10 @@ from omnimarket.events.pr_arm_gate import (
     ModelArmGatePolicy,
     ModelArmGateRequest,
 )
-from omnimarket.events.repo_health import EnumFailureOrigin
+from omnimarket.events.repo_health import (
+    EnumFailureOrigin,
+    ModelRepoHealthClassification,
+)
 from omnimarket.handlers.runtime_paths import runtime_path
 from omnimarket.merge_control.model_outage_breaker_policy import (
     ModelOutageBreakerPolicy,
@@ -3645,7 +3648,8 @@ class HandlerPrLifecycleOrchestrator:
           - Publish ``onex.cmd.omnimarket.repo-health-classify.v1`` (all non-None
             origins) so node_repo_health_classify_compute can record the origin.
           - Additionally publish ``onex.cmd.omnimarket.repo-health-repair-start.v1``
-            only when origin is REPO_BASELINE (the repair lane is triggered).
+            only when origin is REPO_BASELINE (the repair lane is triggered, run by
+            node_repo_health_repair_effect).
 
         Decision rules per plan §3.3 (OMN-13586):
           - repo_baseline  → classify cmd + repair-start cmd
@@ -3665,7 +3669,15 @@ class HandlerPrLifecycleOrchestrator:
             if origin is None:
                 continue
 
-            # Emit the classify command for all non-None origins.
+            # Emit the classify command for all non-None origins. The failure
+            # evidence the triage record carries rides in the command's own
+            # fields; what is unset is left out and refused by name downstream.
+            evidence = pr.failure_evidence
+            evidence_fields = (
+                evidence.model_dump(mode="json", exclude_none=True)
+                if evidence is not None
+                else {}
+            )
             classify_payload = json.dumps(
                 {
                     "pr_number": pr.pr_number,
@@ -3674,6 +3686,7 @@ class HandlerPrLifecycleOrchestrator:
                     "block_reason": pr.block_reason or "",
                     "failed_check_names": list(pr.failed_check_names),
                     "correlation_id": str(correlation_id),
+                    **evidence_fields,
                 }
             ).encode()
             try:
@@ -3697,16 +3710,29 @@ class HandlerPrLifecycleOrchestrator:
             if origin is not EnumFailureOrigin.REPO_BASELINE:
                 continue
 
-            repair_payload = json.dumps(
-                {
-                    "pr_number": pr.pr_number,
-                    "repo": pr.repo,
-                    "failure_origin": origin.value,
-                    "block_reason": pr.block_reason or "",
-                    "failed_check_names": list(pr.failed_check_names),
-                    "correlation_id": str(correlation_id),
-                }
-            ).encode()
+            repair_body: dict[str, object] = {
+                "pr_number": pr.pr_number,
+                "repo": pr.repo,
+                "failure_origin": origin.value,
+                "block_reason": pr.block_reason or "",
+                "failed_check_names": list(pr.failed_check_names),
+                "correlation_id": str(correlation_id),
+            }
+            # The repair command carries the classification the triage record
+            # reported. It is built only when the failing command is known; an
+            # absent classification is refused by name by the repair node.
+            if evidence is not None and evidence.failing_command is not None:
+                repair_body["classification"] = ModelRepoHealthClassification(
+                    origin=origin,
+                    reason=pr.block_reason
+                    or "triage reported a repo-baseline failure origin",
+                    matched_paths=evidence.failing_paths,
+                    correlation_id=correlation_id,
+                    repo=pr.repo,
+                    pr_number=pr.pr_number,
+                    failing_command=evidence.failing_command,
+                ).model_dump(mode="json")
+            repair_payload = json.dumps(repair_body).encode()
             try:
                 await self._event_bus.publish(
                     topic=TOPIC_REPO_HEALTH_REPAIR_START,

@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27947"
+title: "The lane PR-open tick appends over the bus command named once and one failing pr-list does not end the pass"
+summary: >-
+  The shared bus append helper runs the host's bus append command once when a caller names that variable, stamping a
+  req= cell on every row, and the PR-open tick records a failing pr-list for its repository and goes on with the rest.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27947-bus-append-and-isolation"
+    statement: >-
+      The PR-open tick appends through the bus append command named once with a req= cell on every row, and a
+      failing pr-list for one repository does not end the pass.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the PR-open tick appends its rows through the bus append command named once, every row it writes carries a req= cell, and a failed append returns the failure without a second append -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect -q -k bus_append fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: a pr-list that fails for one repository (an HTTP 502 through the gateway) is recorded for that repository and the pass still handles the other repositories and rows -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect -q -k pr_list_failure_isolated fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27947-bus-append-and-isolation"
+    description: >-
+      The focused test file runs the tick main over a fake bus command and run_tick over a pr-list that raises for one
+      repository. Both falsifier selections fail at the merge base and pass on the change.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick_bus_append.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27947-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the focused test file runs through the lab work unit (hosted CI holds no lab bus,
+      so only the local Done gate runs this unbound check). It binds no acceptance criterion; AC3 to AC5 of the ticket
+      are read after the merge on the running lab cluster.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27947 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick_bus_append.py -q --no-cov -p no:randomly"
+        cwd: "."

@@ -45,6 +45,7 @@ class ModelRuntimeSessionEvent(BaseModel):
     tenant_id: str
     edge_instance_id: str
     emitted_at: datetime
+    served_models: tuple[str, ...] = ()
 
 
 __all__ = [

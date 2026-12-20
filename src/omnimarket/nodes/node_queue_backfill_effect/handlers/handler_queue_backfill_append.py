@@ -40,9 +40,13 @@ class HandlerQueueBackfillAppend:
                 if existing and not existing.endswith("\n"):
                     fh.write("\n")
                 fh.write(body)
-        printed = [line.tsv for line in result.lines] + result.unread_lines
+        printed = (
+            [line.tsv for line in result.lines]
+            + result.printed_lines
+            + result.unread_lines
+        )
         if result.queue_empty_line:
             printed.append(result.queue_empty_line)
         return ModelQueueBackfillAppendResult(
-            appended=len(result.lines), printed=printed
+            appended=len(result.lines), printed=printed, skipped=result.skipped
         )

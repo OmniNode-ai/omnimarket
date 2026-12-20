@@ -63,6 +63,7 @@ def _host(monkeypatch: pytest.MonkeyPatch) -> None:
         "ONEX_RUNTIME_SSH_HOST",
         "ONEX_ALARM_APPENDER_ROOT",
         "ONEX_ALARM_HOST_TABLE",
+        "ONEX_ALARM_HOOK_EVENTS_PSQL",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -76,6 +77,7 @@ def _request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "runtime_ssh_host": "lab-user@runtime.example.test",
         "appender_root": str(tmp_path / "appender"),
         "host_table_path": str(tmp_path / "hosts.yaml"),
+        "hook_events_psql": "psql-under-test -U reader -d events",
         # The alarm reads the lab host table through the overlay roots, which the unit declares (OMN-23950).
         "path_overrides": {
             "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays" / "overlays")
@@ -111,6 +113,9 @@ def test_alarm_config_dry_run_renders_the_declared_document(tmp_path: Path) -> N
         "ConnectTimeout=10",
         "lab-user@runtime.example.test",
     ]
+    assert document["hook_events_command"][6].startswith(
+        "psql-under-test -U reader -d events -Atc "
+    )
     assert "claude_hook_events" in document["hook_events_command"][6]
     assert document["drainer"]["home"] == str(tmp_path / "home")
     assert result.config_path == str(
@@ -180,7 +185,9 @@ def test_alarm_config_loads_as_options(tmp_path: Path) -> None:
     assert options.hook_events_command is not None
     assert options.hook_events_command[0] == "ssh"
     assert options.drainer is not None
-    assert options.drainer.host == "h200"
+    assert (
+        options.drainer.host == ""
+    )  # the options loader sets this host's own id (OMN-27826)
     assert options.host_table is not None
 
 
@@ -254,3 +261,29 @@ def test_config_ledger_path_placeholder_is_not_a_built_in_and_is_refused(
     assert result.exit_code == 1
     assert "{ledger_path}" in result.stderr
     assert result.config == ""
+
+
+def test_hook_events_command_names_no_host_command_literal_in_the_contract() -> None:
+    """The read's host command is a declared host input, never a literal of the public contract (OMN-27962)."""
+    declared = load_units()[UNIT]["config_file"]
+    remote = declared["document"]["hook_events_command"][-1]
+    assert remote.startswith("{hook_events_psql} ")
+    for forbidden in ("docker", "kubectl", "k3s", "exec "):
+        assert forbidden not in remote
+    assert declared["inputs"]["hook_events_psql"]["env"] == (
+        "ONEX_ALARM_HOOK_EVENTS_PSQL"
+    )
+
+
+def test_hook_events_command_input_falls_back_to_the_shell_and_is_refused_when_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unset = _handler().handle(_request(tmp_path, hook_events_psql=""))
+    assert unset.exit_code == 1
+    assert "{hook_events_psql}" in unset.stderr
+    monkeypatch.setenv("ONEX_ALARM_HOOK_EVENTS_PSQL", "env-psql -d x")
+    shell = _handler().handle(_request(tmp_path, hook_events_psql=""))
+    assert shell.exit_code == 0, shell.stderr
+    assert json.loads(shell.config)["hook_events_command"][6].startswith(
+        "env-psql -d x -Atc "
+    )

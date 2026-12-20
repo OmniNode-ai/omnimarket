@@ -23,10 +23,11 @@ TREE = frozenset({"src/pkg/mod.py", "src/pkg/sub/other.py"})
 CRITERIA = frozenset(
     {"AC1: the door refuses an unsited row -- falsifier: pytest -k door"}
 )
-QUOTE = (
+QUOTE_ONLY = (
     "ticket-criteria: OMN-1\n"
     "> AC1: the  door refuses an unsited row -- falsifier: pytest -k door"
 )
+QUOTE = QUOTE_ONLY + "\nproves: AC1"
 SITE = "fix-site: pkg@dev:src/pkg/mod.py"
 LAB_NODE = "node_lab_" + "fill_effect"
 LAB_HOST = "h" + "2" + "02"
@@ -120,7 +121,7 @@ def test_fill_line_site_door_public_repo_lab_names() -> None:
     quote = f"AC1: the door refuses an unsited row {LAB_NODE}"
     brief = (
         f"fix-site: pubrepo@dev:src/pkg/{LAB_NODE}/mod.py\n"
-        f"ticket-criteria: OMN-1\n> {quote}"
+        f"ticket-criteria: OMN-1\n> {quote}\nproves: AC1"
     )
     kw: dict[str, Any] = {
         "repo": "pubrepo",
@@ -153,7 +154,7 @@ def test_fill_line_site_door_scratch_path_is_mac_bound() -> None:
     path = "/scratch/work/reports/report.md"
     assert _has(_verdict(f"{SITE}\n{QUOTE}\nsee {path}"), "MAC-BOUND")
     quoted = frozenset({f"AC1: see {path}"})
-    brief = f"{SITE}\nticket-criteria: OMN-1\n> AC1: see {path}"
+    brief = f"{SITE}\nticket-criteria: OMN-1\n> AC1: see {path}\nproves: AC1"
     assert not _has(_verdict(brief, live_criteria=quoted), "MAC-BOUND")
 
 
@@ -181,3 +182,83 @@ def test_fill_line_site_door_batch_returns_one_pair_per_row() -> None:
     assert _has(result[5][1], "SITE-UNDECLARED")
     assert result[6][1] == ()
     assert result[7][1]
+
+
+APPEND = "onex ticket append-criteria OMN-1 --label AC2 --line-file f.txt"
+
+
+def test_fit_missing_proves_is_refused() -> None:
+    result = _verdict(f"{SITE}\n{QUOTE_ONLY}")
+    assert len(result) == 1
+    assert result[0].startswith("CRITERIA-FIT")
+    for text in (
+        "OMN-1",
+        "proves: AC<n>",
+        "`appends-criterion: ACn`",
+        "onex ticket append-criteria OMN-1 --label ACn --line-file",
+    ):
+        assert text in result[0]
+
+
+def test_fit_declared_is_accepted() -> None:
+    assert _verdict(f"{SITE}\n{QUOTE}") == ()
+    assert not _has(
+        _verdict(f"{SITE}\n{QUOTE_ONLY}\nappends-criterion: AC2\n{APPEND}"),
+        "CRITERIA-FIT",
+    )
+    assert _verdict("kind: analysis\n" + QUOTE_ONLY) == ()
+    assert _has(
+        _verdict(f"{SITE}\n{QUOTE_ONLY}\nappends-criterion: AC2"), "CRITERIA-FIT"
+    )
+
+
+def test_fit_unquoted_label_is_refused() -> None:
+    result = _verdict(f"{SITE}\n{QUOTE_ONLY}\nproves: AC1, AC9")
+    assert len(result) == 1
+    assert result[0].startswith("CRITERIA-FIT")
+    assert "AC9" in result[0]
+    assert "not a label of the quote (AC1)" in result[0]
+    assert not _has(_verdict(f"{SITE}\n{QUOTE_ONLY}\nproves: AC1"), "CRITERIA-FIT")
+
+
+def test_fit_recorded_six_lines() -> None:
+    texts = [f"AC{n}: criterion {n} -- falsifier: pytest -k c{n}" for n in range(1, 6)]
+    quote = "ticket-criteria: OMN-1\n" + "\n".join(f"> {t}" for t in texts)
+
+    def rows(extra: str) -> list[list[str]]:
+        brief = f"{SITE}\n{quote}{extra}".replace("\n", "\\n")
+        return [[f"q-{n}", "OMN-1", "pkg", "-", "-", brief, "sonnet"] for n in range(6)]
+
+    kw = _kw(live_criteria=frozenset(texts))
+    bare = batch_verdicts(rows(""), **kw)
+    assert [sum(i.startswith("CRITERIA-FIT") for i in r) for _, r in bare] == [1] * 6
+    assert all(r == () for _, r in batch_verdicts(rows("\nproves: AC1"), **kw))
+
+
+SCRATCH_PATH = "/scratch/work/reports/failure.md"
+
+
+def test_ac1_a_lab_bound_brief_citing_a_scratch_path_is_refused_naming_the_path() -> (
+    None
+):
+    result = row_verdict(
+        "OMN-1",
+        "pkg",
+        "-",
+        f"{SITE}\n{QUOTE}\nread {SCRATCH_PATH} first",
+        host="lab",
+        **_kw(),
+    )
+    assert _has(result, "MAC-BOUND")
+    assert any(SCRATCH_PATH in item for item in result)
+
+
+def test_ac2_a_lab_bound_brief_pasting_the_failure_lines_inline_is_sent() -> None:
+    brief = f"{SITE}\n{QUOTE}\nfailure lines:\nAssertionError: 1 != 2"
+    assert row_verdict("OMN-1", "pkg", "-", brief, host="lab", **_kw()) == ()
+
+
+@pytest.mark.parametrize("host", ["mac", "Mac", "launching"])
+def test_ac3_a_mac_bound_brief_citing_a_scratch_path_is_not_refused(host: str) -> None:
+    brief = f"{SITE}\n{QUOTE}\nread {SCRATCH_PATH} first"
+    assert row_verdict("OMN-1", "pkg", "-", brief, host=host, **_kw()) == ()

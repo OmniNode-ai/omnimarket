@@ -19,24 +19,15 @@ from omnimarket.nodes.node_metering_summary_compute import (
     ModelMeteringSummaryRequest,
     ModelMeteringWindow,
 )
+from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
+    RUN_SAVINGS_INPUT_COLUMNS as RUN_SAVINGS_INPUT_COLUMNS,
+)
 from omnimarket.nodes.node_projection_metering_summary import (
     baseline as baseline_pricing,
 )
 from omnimarket.projection import sqlite_metering_summary
 from omnimarket.projection.sqlite_metering_reader import normalise_occurred_at
 
-RUN_SAVINGS_INPUT_COLUMNS: Final[tuple[str, ...]] = (
-    "tenant_id",
-    "created_at",
-    "timestamp",
-    "task_type",
-    "delegated_to",
-    "model_name",
-    "tokens_input",
-    "tokens_output",
-    "cost_usd",
-    "terminal_failure_cause",
-)
 RUN_SAVINGS_DERIVED_COLUMNS: Final[tuple[str, ...]] = (
     "modelled_savings_usd",
     "savings_baseline_model",

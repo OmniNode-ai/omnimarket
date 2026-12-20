@@ -101,6 +101,14 @@ class ProtocolLabFillOwnerReader(Protocol):
         """Ticket -> the live lanes the work-state projection attributes to it, or None when none is published."""
         ...
 
+    def ended_lanes(self, ticket: str) -> Sequence[str]:
+        """The lanes that wrote a TERMINAL for the ticket (OMN-27768); unread raises LabFillPortError."""
+        ...
+
+    def ticket_state(self, ticket: str) -> str:
+        """The ticket's Linear workflow state type (OMN-27768); unread raises LabFillPortError."""
+        ...
+
 
 class ProtocolLabFillTicketFacts(Protocol):
     """A ticket's workflow state type and assignee id, read through node_ticket_query."""

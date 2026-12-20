@@ -81,6 +81,11 @@ class ModelTerminalGuard(_Frozen):
 
     loader: ModelLedgerLoader
     terminal_keep_days: float = Field(gt=0)
+    # A longer window for an entry whose name ends in a listed suffix (a run folder's context folder holds its logs).
+    terminal_keep_days_by_suffix: dict[NonEmptyStr, float] = Field(default_factory=dict)
+    # True: an entry whose lane is finished by the ledger or its receipts goes without the age class's keep_days check, so a run folder
+    # may go within hours of its TERMINAL. Not with archive (the archive name carries the entry's newest change time).
+    finished_ignores_age: bool = False
     lane_pattern: NonEmptyStr
     receipt: ModelReceiptEvidence
 
@@ -123,6 +128,10 @@ class ModelAgeClass(_Frozen):
     plain_delete_consent: NonEmptyStr | None = (
         None  # the operator consent row that names this root's run folders removable
     )
+    # Files of a run folder (globs relative to it) copied under the archive root before a plain delete removes it, each read back
+    # by checksum, at most evidence_max_bytes in all; a secret-named file and a symlink are never copied (OMN-27964).
+    evidence_globs: tuple[NonEmptyStr, ...] = ()
+    evidence_max_bytes: int = Field(default=5_000_000, gt=0)
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -150,6 +159,21 @@ class ModelAgeClass(_Frozen):
             raise ValueError("terminal is only for lane_results")
         if self.archive and self.kind != "lane_results":
             raise ValueError("archive is only for lane_results")
+        if (
+            self.archive
+            and self.terminal is not None
+            and self.terminal.finished_ignores_age
+        ):
+            raise ValueError("finished_ignores_age is not for an archive class")
+        if self.evidence_globs and self.plain_delete_consent is None:
+            raise ValueError(
+                "evidence_globs need plain_delete_consent: an archive class already holds the whole entry"
+            )
+        for glob in self.evidence_globs:
+            if glob.startswith("/") or ".." in glob.split("/"):
+                raise ValueError(
+                    f"evidence_globs entry {glob!r} must be relative to the run folder and hold no '..'"
+                )
         if self.plain_delete_consent is not None:
             if self.kind != "lane_results":
                 raise ValueError("plain_delete_consent is only for lane_results")
@@ -467,6 +491,9 @@ class ModelRetentionBounds(_Frozen):
     """What an overlay may not exceed, owned by the contract."""
 
     min_keep_days: float = Field(gt=0)
+    # The youngest a terminal guard may declare its window: an ended lane's run folder may go within hours of its TERMINAL,
+    # while the age classes keep min_keep_days. Unset: the terminal window is bound by min_keep_days too.
+    min_terminal_keep_days: float | None = Field(default=None, gt=0)
     root_leaf_names: Annotated[
         dict[
             Literal[
@@ -499,7 +526,7 @@ class ModelHostRetentionRequest(_Frozen):
 
     ``overlay_file`` pins the overlay document; when empty the node reads the environment
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
-    nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
+    nothing. ``classes`` restricts which classes run; empty runs all. ``age_class_names`` keeps only the age classes of those names (empty: every age class). ``lane_run_roots_only`` keeps, among the
     lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
     folders); every other class kind is unaffected. ``class_budget_seconds`` is the most one pass may
     spend (0 is no limit): an age class stops between entries once it is spent and says so in ``errors``,
@@ -521,6 +548,7 @@ class ModelHostRetentionRequest(_Frozen):
         ...,
     ] = ()
     lane_run_roots_only: bool = False
+    age_class_names: tuple[NonEmptyStr, ...] = ()
     class_budget_seconds: float = Field(default=0, ge=0)
 
 

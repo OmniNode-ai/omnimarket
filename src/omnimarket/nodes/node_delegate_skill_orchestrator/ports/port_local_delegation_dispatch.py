@@ -277,6 +277,9 @@ from omnimarket.models.delegation.model_escalation_transitions import (
     EnumMoveKind,
     EnumTransitionKind,
 )
+from omnimarket.models.delegation.model_handback_request import (
+    load_handback_request,
+)
 from omnimarket.models.delegation.model_paid_rung_decision import (
     ModelPaidRungRequest,
 )
@@ -1004,6 +1007,30 @@ def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
         + ("ok" if c["ok"] else f"refused: {c['error']}")
         for c in result.file_tool_calls
     )
+
+
+def file_tool_attempt_fields(result: ModelLlmDelegationCallResult) -> dict[str, Any]:
+    """OMN-26043: the POSTs a rung sent and each read-only file tool call it made.
+
+    ``inference_posts`` is the number of chat-completion POSTs the call sent, so
+    a reader of the receipt can account for a second POST that is a tool round
+    and tell it from a call nothing recorded. A result that sent none adds no
+    key: absent is "not measured", never a zero to compare against.
+    """
+    if not result.inference_posts:
+        return {}
+    return {
+        "inference_posts": result.inference_posts,
+        "file_tool_calls": [
+            {
+                "name": str(call.get("name", "")),
+                "path": (call.get("arguments") or {}).get("path"),
+                "ok": bool(call.get("ok")),
+                "error": call.get("error"),
+            }
+            for call in result.file_tool_calls
+        ],
+    }
 
 
 def _is_local_ladder_rung(backend_id: str) -> bool:
@@ -4096,13 +4123,27 @@ class LocalDelegationDispatchPort:
             # OMN-22212: a refused secret or exfiltration request is terminal.
             # The refusal is the right answer and no other rung improves it, so
             # the ladder stops here and the request never leaves this rung.
+            handback_reason = (
+                None
+                if quality_passed
+                else load_handback_request().refused_reason(
+                    prompt, gate_result.failure_reasons
+                )
+            )
             secret_request_refused = (
                 not quality_passed
                 and load_secret_request_refusal().refuses(
                     prompt, gate_result.failure_reasons
                 )
-            )
-            if secret_request_refused:
+            ) or handback_reason is not None
+            if handback_reason is not None:
+                acceptance_decision = EnumDelegationAcceptanceDecision.TERMINATE
+                acceptance_detail = (
+                    f"{acceptance_detail} handback_reason={handback_reason.value} "
+                    "(a declined prompt that needs files, a tool or the web is "
+                    "handed back once and is not sent to another rung)"
+                )
+            elif secret_request_refused:
                 acceptance_decision = EnumDelegationAcceptanceDecision.TERMINATE
                 acceptance_detail = (
                     f"{acceptance_detail} secret_request_refusal=true (a refused "
@@ -4222,6 +4263,8 @@ class LocalDelegationDispatchPort:
                     ),
                     "size_band": attempt_size_band,
                     "http_status": result.http_status,
+                    # OMN-26043: the POSTs this rung sent and its file tool calls.
+                    **file_tool_attempt_fields(result),
                     "failure_class": (
                         None
                         if quality_passed
@@ -4709,7 +4752,9 @@ class LocalDelegationDispatchPort:
                 escalation_count=escalation_count,
                 max_escalations=max_escalations,
             )
-            if ladder_stopped_by_veto and secret_request_refused:
+            if ladder_stopped_by_veto and handback_reason is not None:
+                ladder_stop_reasons.append(handback_reason.value)
+            elif ladder_stopped_by_veto and secret_request_refused:
                 ladder_stop_reasons.append(
                     load_secret_request_refusal().terminal_failure_reason
                 )

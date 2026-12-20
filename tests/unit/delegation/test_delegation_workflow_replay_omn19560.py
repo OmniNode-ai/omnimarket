@@ -120,6 +120,9 @@ def _normalised_outputs(events: list[BaseModel]) -> bytes:
         payload = event.model_dump(mode="json")
         if isinstance(event, ModelDelegationResult):
             payload.pop("latency_ms")
+            # OMN-27474 r6: run time and queue wait are measured elapsed times too.
+            payload.pop("execution_duration_ms", None)
+            payload.pop("queue_wait_ms", None)
             for attempt in payload["escalation_history"]:
                 attempt.pop("latency_ms")
                 attempt.pop("attempted_at")
