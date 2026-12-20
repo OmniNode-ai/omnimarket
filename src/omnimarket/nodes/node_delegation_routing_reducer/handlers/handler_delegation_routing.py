@@ -2375,30 +2375,6 @@ def tier_max_retries(tier_name: str) -> int:
 # the decision's provenance.
 
 
-def _decision_from_tenant_overlay(
-    request: ModelDelegationRequest,
-    *,
-    task_type: str,
-    overlay: ModelTenantRoutingOverlayBackend,
-    estimated_tokens: int,
-    dod_resolution: ModelDodResolution,
-    size_band: ModelSizeBand | None = None,
-) -> ModelRoutingDecision:
-    """Build the overlay decision, including this selected key's model order."""
-    return build_tenant_overlay_decision(
-        request,
-        task_type=task_type,
-        overlay=overlay,
-        estimated_tokens=estimated_tokens,
-        dod_resolution=dod_resolution,
-        size_band=size_band,
-        system_prompt=_SYSTEM_PROMPTS.get(
-            task_type, f"You are a helpful assistant completing a {task_type} task."
-        ),
-        backend_id=_backend_id_for_ref(f"{overlay.tenant_id}:{overlay.backend_id}"),
-    )
-
-
 def _tier_exclusion_reason(
     tier: ModelRoutingTier,
     entry: dict[str, object] | None,
@@ -2638,6 +2614,7 @@ def delta(
     quota_state: ModelProviderQuotaSnapshot | None = None,
     capability_map: ModelCapabilityMapRead | None = None,
     load_state: ModelEndpointLoadSnapshot | None = None,
+    tenant_served_models: tuple[str, ...] = (),
 ) -> ModelRoutingDecision:
     """Compute routing decision for a delegation request.
 
@@ -2870,13 +2847,21 @@ def delta(
     tenant_overlay = live_overlay(tenant_overlay, excluded_backend_refs, min_tier_name)
 
     if tenant_overlay is not None:
-        overlay_decision = _decision_from_tenant_overlay(
+        overlay_decision = build_tenant_overlay_decision(
             request,
             task_type=task_type,
             overlay=tenant_overlay,
             estimated_tokens=estimated_tokens,
             dod_resolution=dod_resolution,
             size_band=size_band,
+            tenant_served_models=tenant_served_models,
+            system_prompt=_SYSTEM_PROMPTS.get(
+                task_type,
+                f"You are a helpful assistant completing a {task_type} task.",
+            ),
+            backend_id=_backend_id_for_ref(
+                f"{tenant_overlay.tenant_id}:{tenant_overlay.backend_id}"
+            ),
         )
         # OMN-17082. The overlay table is writable DATA: a row whose
         # ``secret_ref`` names a platform credential is house pooling by
@@ -3303,7 +3288,6 @@ __all__: list[str] = [
     "ModelRoutingDecision",
     "ModelRoutingExclusionReport",
     "TaskClassTransitionsError",
-    "_decision_from_tenant_overlay",
     "_get_contract_model_ref",
     "_is_explicit_task_model_override",
     "backend_id_for_tier",
