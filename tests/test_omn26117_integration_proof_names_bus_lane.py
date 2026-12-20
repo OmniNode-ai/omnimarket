@@ -47,14 +47,15 @@ def test_integration_proof_command_runs_the_credential_file_directly() -> None:
     real-caller, real-reader tests the unit would.
     """
     item = _item(_document(), PROOF_ID)
-    assert item["checks"][0]["check_type"] == "test_passes", (
-        "a bound `command` check with `uv run --frozen pytest` binds no test file"
-    )
     command = item["checks"][0]["check_value"]
     words = shlex.split(command)
     assert "lab-work" not in words
     assert words[:3] == ["uv", "run", "pytest"]
     assert "--frozen" not in words
+    assert item["checks"][0]["check_type"] == "test_passes"
+    assert "tests/test_omn26117_integration_proof_names_bus_lane.py" in words, (
+        "a bound item must fail at the merge base, where this file fails"
+    )
     assert (
         "tests/nodes/node_delegation_check_probe_effect/test_c11_credential_from_store.py"
         in words
