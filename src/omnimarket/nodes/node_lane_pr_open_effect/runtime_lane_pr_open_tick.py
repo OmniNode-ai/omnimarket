@@ -49,7 +49,7 @@ from omnimarket.nodes.node_lane_pr_open_effect.models import (
 )
 
 TICK_LANE = "lane-pr-open-tick"
-WINDOW_HOURS = 48
+WINDOW_HOURS = 168
 #: The ticket that owns the tick; a FRICTION row names an existing ticket and a cost.
 OWNER_TICKET = "OMN-27013"
 #: The append identity of this host; never the name the rows read is made under.
