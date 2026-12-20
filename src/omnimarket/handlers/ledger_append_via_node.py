@@ -41,7 +41,8 @@ def append_row_via_bus(
 ) -> tuple[bool, str]:
     """Send ``row`` to the ledger host as ``lane``; ``command_env`` may name a different command."""
     values = os.environ if environ is None else environ
-    if command_env in values:
+    # The host's bus append command already ends in ``append``: named by the caller it is still that command, once.
+    if command_env in values and command_env != HOST_BUS_APPEND_COMMAND_ENV:
         command = [*shlex.split(values[command_env]), "append"]
         if len(command) == 1:
             return False, "ledger command is empty"
