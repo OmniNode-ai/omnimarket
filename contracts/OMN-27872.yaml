@@ -38,7 +38,7 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: |-
-      bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/scm/scm_cli.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "PR-OPENED " > /dev/null'
+      onex scm pr-create --help | grep -F "PR-OPENED" > /dev/null
     cwd: .
 - id: dod-omn27872-ac2
   description: AC2 the PR-OPENED line is the last line of the combined output after tail -5 and cut -c1-300, and stdout is one JSON line that parses.

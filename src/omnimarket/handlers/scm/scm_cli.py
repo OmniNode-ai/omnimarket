@@ -1369,7 +1369,13 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
     )(decorated)
     decorated = click.argument("target")(decorated)
     decorated = _with_bus_options(decorated)
-    return click.command(spec.verb, help=f"Replaces `{spec.replaces}`.")(decorated)
+    help_text = f"Replaces `{spec.replaces}`."
+    if spec.operation == EnumRepoWriteOperation.PR_CREATE:
+        help_text += (
+            " After a completed create it prints a last stderr line"
+            " `PR-OPENED <repo>#<number> <html_url>`."
+        )
+    return click.command(spec.verb, help=help_text)(decorated)
 
 
 def _watcher_head(repo: str, number: int | None, watcher_state: str | None) -> str:

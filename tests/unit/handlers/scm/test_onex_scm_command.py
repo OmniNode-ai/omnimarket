@@ -2379,3 +2379,11 @@ def test_org_secret_set_refuses_a_missing_secret_name(
     missing = _run(["org-secret-set", REPO, "--lane", "lane-x"])
     assert missing.exit_code != 0
     assert bus.published == []
+
+
+def test_pr_create_help_names_the_pr_opened_line() -> None:
+    result = _run(["pr-create", "--help"])
+
+    assert result.exit_code == 0, result.output
+    assert "PR-OPENED" in result.output
+    assert "PR-OPENED" not in _run(["pr-ready", "--help"]).output
