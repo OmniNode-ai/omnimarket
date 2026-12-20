@@ -13,7 +13,6 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
     _apply_class_sampling,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.anthropic_messages import (
-    UNSUPPORTED_OPTION_KEYS,
     build_messages_payload,
 )
 from tests.unit.nodes.node_llm_delegation_call_effect.test_handler_llm_delegation_call import (
@@ -94,4 +93,8 @@ def test_thinking_on_sends_no_thinking_field_and_a_caller_thinking_is_kept() -> 
 
 @pytest.mark.unit
 def test_unsupported_key_set_is_the_ticket_list() -> None:
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.anthropic_messages import (
+        UNSUPPORTED_OPTION_KEYS,
+    )
+
     assert set(UNSUPPORTED_OPTION_KEYS) == _ALL_KEYS
