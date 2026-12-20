@@ -203,3 +203,26 @@ async def test_completed_terminal_with_only_completion_tokens_propagates_it_omn2
     assert row.columns["prompt_tokens"] is None
     assert row.columns["completion_tokens"] == 99
     assert dlq.records == []
+
+
+async def test_terminal_carries_only_the_door_answering_backend_omn27803() -> None:
+    handler, store, dlq = _make()
+    result = await handler.handle(
+        ModelDelegationTerminalEnvelope(
+            topic=_COMPLETED,
+            payload=_completed_terminal(answering_backend="customer_local"),
+        )
+    )
+    assert result.outcome is Outcome.APPLIED
+    assert store.rows[0].columns["answering_backend"] == "customer_local"
+
+    for other in ({"answering_backend": "byok-openrouter"}, {}):
+        handler, store, dlq = _make()
+        result = await handler.handle(
+            ModelDelegationTerminalEnvelope(
+                topic=_COMPLETED, payload=_completed_terminal(**other)
+            )
+        )
+        assert result.outcome is Outcome.APPLIED
+        assert store.rows[0].columns["answering_backend"] is None
+        assert dlq.records == []

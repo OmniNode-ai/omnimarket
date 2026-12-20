@@ -177,6 +177,8 @@ class ModelWorkflowReceipt(BaseModel):
     route: str | None = None
     provider: str | None = None
     credential_source: Literal["customer_key", "house", "none"] | None = None
+    # customer_local when the command door answered on the customer's machine; None for a cloud route.
+    answering_backend: Literal["customer_local"] | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cost_usd: float | None = None

@@ -67,6 +67,7 @@ WIRE_FIELDS: Final = frozenset(
         "route",
         "provider",
         "credential_source",
+        "answering_backend",
         "content",
         "latency_ms",
         "total_tokens",
@@ -292,6 +293,12 @@ class HandlerGatewayWorkflowTerminal:
         credential = _optional_text(payload, "credential_source") or None
         if credential is not None and credential not in _CREDENTIAL_SOURCES:
             raise _MalformedError(EnumGatewayTerminalDeadLetterReason.MALFORMED_PAYLOAD)
+        # Only the command door's own value is carried; any other text is a cloud answer's.
+        answering_backend = (
+            "customer_local"
+            if payload.get("answering_backend") == "customer_local"
+            else None
+        )
         content = _optional_text(payload, "content")
         failure_reason = _optional_text(payload, "failure_reason") or None
         machine_reason = _optional_text(payload, "terminal_failure_reason")
@@ -318,6 +325,7 @@ class HandlerGatewayWorkflowTerminal:
             route=route,
             provider=provider,
             credential_source=credential,
+            answering_backend=answering_backend,
             content=content,
             failure_reason=failure_reason,
             failure_class=failure_class,

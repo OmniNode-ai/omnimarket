@@ -158,3 +158,16 @@ async def test_terminal_apply_writes_the_usage_split_columns_omn27553() -> None:
     assert "terminal_prompt_tokens = $15" in sql
     assert "terminal_completion_tokens = $16" in sql
     assert args[14:16] == (20, 10)
+
+
+async def test_terminal_apply_writes_the_answering_backend_column_omn27803() -> None:
+    wid = uuid4()
+    conn = _Conn([{"workflow_id": wid, "status": "published"}])
+    store = store_postgres.PostgresGatewayTerminalStore(
+        cast("store_postgres.GatewayTerminalPostgresPool", _Pool(conn))
+    )
+    update = _update().model_copy(update={"answering_backend": "customer_local"})
+    assert await store.apply_terminal(update) == (Store.APPLIED, wid)
+    sql, args = conn.statements[1]
+    assert "terminal_answering_backend = $17" in sql
+    assert args[16] == "customer_local"

@@ -30,6 +30,8 @@ class ModelTerminalUpdate(BaseModel):
     route: str | None = None
     provider: str | None = None
     credential_source: Literal["customer_key", "house", "none"] | None = None
+    # customer_local when the delivery names the command door's answer; None otherwise.
+    answering_backend: Literal["customer_local"] | None = None
     content: str | None = None
     failure_reason: str | None = None
     failure_class: str | None = None

@@ -34,6 +34,9 @@ class ModelWorkflowRow(BaseModel):
     terminal_route: str | None = None
     terminal_provider: str | None = None
     terminal_credential_source: str | None = None
+    # Set to customer_local only for a request answered on the customer's machine through
+    # the command door; None for every cloud route.
+    terminal_answering_backend: str | None = None
     result_content: str | None = None
     terminal_failure_class: str | None = None
     terminal_failure_code: str | None = None

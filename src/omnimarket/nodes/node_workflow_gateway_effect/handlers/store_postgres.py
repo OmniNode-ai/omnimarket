@@ -77,7 +77,7 @@ _SQL_FETCH_ROW_COLUMNS = (
     "terminal_route, terminal_provider, terminal_credential_source, "
     "result_content, terminal_failure_class, terminal_failure_code, "
     "terminal_failure_reason, terminal_remediation, terminal_rule_evaluations, "
-    "terminal_prompt_tokens, terminal_completion_tokens "
+    "terminal_prompt_tokens, terminal_completion_tokens, terminal_answering_backend "
 )
 
 _SQL_FETCH_ROW = (
@@ -142,6 +142,7 @@ def _to_row(row: Any) -> ModelWorkflowRow:
         terminal_rule_evaluations=row[20],
         terminal_prompt_tokens=row[21] if len(row) > 21 else None,
         terminal_completion_tokens=row[22] if len(row) > 22 else None,
+        terminal_answering_backend=row[23] if len(row) > 23 else None,
     )
 
 

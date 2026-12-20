@@ -168,3 +168,30 @@ def test_cost_does_not_move_the_pinned_hashes() -> None:
     )
     without = render_workflow_receipt(_row(terminal_route=None), "a")
     assert with_route.terminal_event_hash == without.terminal_event_hash
+
+
+def test_receipt_names_door_answering_backend() -> None:
+    # A request answered on the customer's machine through the command door.
+    door_receipt = render_workflow_receipt(
+        _row(terminal_answering_backend="customer_local"), "ci-run-1"
+    )
+    assert door_receipt.answering_backend == "customer_local"
+    assert door_receipt.model_dump(mode="json")["answering_backend"] == "customer_local"
+
+    # A cloud answer names no answering backend.
+    byok_receipt = render_workflow_receipt(
+        _row(
+            terminal_route="byok-openrouter",
+            terminal_provider="openrouter",
+            terminal_credential_source="customer_key",
+        ),
+        "ci-run-1",
+    )
+    assert byok_receipt.answering_backend is None
+    assert byok_receipt.model_dump(mode="json")["answering_backend"] is None
+
+    # The pinned terminal-event hash and the projection hash do not move.
+    plain = render_workflow_receipt(_row(), "ci-run-1")
+    assert door_receipt.terminal_event_hash == plain.terminal_event_hash
+    assert door_receipt.projection_row_hash == plain.projection_row_hash
+    assert byok_receipt.terminal_event_hash == plain.terminal_event_hash

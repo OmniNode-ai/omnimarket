@@ -8,7 +8,7 @@ summary: >-
   routing-decision event alone, so a request for a model one of the tenant's connected machines serves is published
   addressed to that machine and every request is published once. TenantRuntimeModels answers the model list from an
   injected per-tenant list gated by the machine directory.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -23,6 +23,8 @@ requirements:
         statement: "AC2: runtime_for answers None for a machine of another tenant, a machine whose session ended or never attached, a model the machine does not serve, and an absent tenant -- falsifier: uv run pytest tests -q -k user_runtime_models_scope fails at the merge base and passes on the change"
       - id: "AC3"
         statement: "AC3: wire_delegation_dispatchers hands every routing-decision event to exactly one dispatcher, so each inference request is published once -- falsifier: uv run pytest tests -q -k routing_decision_published_once fails at the merge base and passes on the change"
+      - id: "AC7"
+        statement: "AC7: the gateway receipt of a request answered through the command door names answering_backend customer_local, so the own-model grader reads it from the receipt fields it already reads -- falsifier: uv run pytest tests -q -k receipt_names_door_answering_backend fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -85,6 +87,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation -q -k routing_decision_published_once --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27803-door-receipt-backend"
+    description: >-
+      The receipt of a row answered through the command door names answering_backend customer_local, a cloud row names none, and the
+      two pinned hashes do not move; the test does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_workflow_gateway_effect/test_workflow_receipt_render.py -q -k receipt_names_door_answering_backend --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27803-integration-proof"
     description: >-

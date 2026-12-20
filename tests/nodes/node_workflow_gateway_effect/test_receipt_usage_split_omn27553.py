@@ -199,6 +199,7 @@ def test_the_old_field_sets_survive_and_the_pinned_hash_does_not_move() -> None:
     assert receipt_fields - FROZEN_RECEIPT_FIELDS == {
         "prompt_tokens",
         "completion_tokens",
+        "answering_backend",  # OMN-27803: the door's answering backend, additive
     }
     assert status_fields - FROZEN_STATUS_FIELDS == set(_NEW)
 

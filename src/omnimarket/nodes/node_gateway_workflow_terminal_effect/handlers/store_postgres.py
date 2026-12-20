@@ -48,6 +48,7 @@ SQL_APPLY = (
     "result_content = $10, terminal_failure_reason = $11, terminal_failure_class = $12, "
     "terminal_failure_code = $13, terminal_rule_evaluations = $14::jsonb, "
     "terminal_prompt_tokens = $15, terminal_completion_tokens = $16, "
+    "terminal_answering_backend = $17, "
     "completed_at = now(), updated_at = now() "
     "WHERE workflow_id = $1 AND tenant_id = $2 AND status NOT IN ('completed', 'failed') "
     "RETURNING workflow_id"
@@ -157,6 +158,7 @@ class PostgresGatewayTerminalStore:
                     json.dumps(update.rule_evaluations),
                     update.prompt_tokens,
                     update.completion_tokens,
+                    update.answering_backend,
                 )
                 if len(changed) != 1:
                     # Raised inside the transaction so it rolls back; never acknowledged.

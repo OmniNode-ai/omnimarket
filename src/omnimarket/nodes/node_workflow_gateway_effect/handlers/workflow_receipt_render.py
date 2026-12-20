@@ -138,6 +138,11 @@ def render_workflow_receipt(
         route=row.terminal_route,
         provider=row.terminal_provider,
         credential_source=row.terminal_credential_source,
+        answering_backend=(
+            "customer_local"
+            if row.terminal_answering_backend == "customer_local"
+            else None
+        ),
         prompt_tokens=row.terminal_prompt_tokens,
         completion_tokens=row.terminal_completion_tokens,
         cost_usd=cost_usd,
