@@ -3,8 +3,9 @@
 """The five production ports of the lab rollout scheduled effect (OMN-27589).
 
 Every host, address, command and credential is a settings-store row read by a key name the node contract declares; none is
-spelled here. The applier runs the declared apply command with the four image arguments and never an in-place verb
-(set image, patch). Each image gets the roll's tag, and a roll whose tag one of the four repositories does not list is
+spelled here. The applier runs the declared apply command with the four image arguments; the one in-place verb it uses is
+``kubectl set image`` for a runtime Deployment that is in neither the apply nor the exceptions (it follows the roll).
+Each image gets the roll's tag, and a roll whose tag one of the four repositories does not list is
 refused before anything is applied, naming that repository and the tag: a merge build pushes all four under one tag
 (OMN-27930), and taking an older migrate bundle for a newer runtime is how the lab lost a column on 2026-12-19. A rollback is the same command with the references the namespace ran before the roll,
 read per image, never one tag applied to all four. The apply and the check run with the deploy credential, a write
@@ -188,6 +189,17 @@ class ImageTagReader:
         return self.read_repository_tags(self._ctx.value("registry_repository"))
 
 
+class ModelFollower(BaseModel):
+    """A Deployment on the declared runtime image: where it is, what it runs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    container: str
+    image: str
+    tag: str
+
+
 class WorkloadReader:
     """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
 
@@ -228,6 +240,43 @@ class WorkloadReader:
         return frozenset(
             str(name) for name, reason in data.items() if str(reason).strip()
         )
+
+    def read_runtime_deployments(self, namespace: str) -> tuple[ModelFollower, ...]:
+        """Each running Deployment container on the declared runtime image, except a declared exception."""
+        runtime = self.declared_images()["image_runtime"]
+        exceptions = self.declared_exceptions(namespace)
+        out = self._ctx.run_with_kubeconfig(
+            "read_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "get",
+                "deployments",
+                "--output",
+                "json",
+            ),
+        )
+        found: list[ModelFollower] = []
+        for item in json.loads(out).get("items", []):
+            name = str(item.get("metadata", {}).get("name", ""))
+            spec = item.get("spec", {})
+            if not name or name in exceptions or spec.get("replicas", 1) == 0:
+                continue
+            for container in (
+                spec.get("template", {}).get("spec", {}).get("containers", [])
+            ):
+                image, _, tag = str(container.get("image", "")).rpartition(":")
+                if image == runtime and tag:
+                    found.append(
+                        ModelFollower(
+                            name=name,
+                            container=str(container.get("name", "")),
+                            image=image,
+                            tag=tag,
+                        )
+                    )
+        return tuple(found)
 
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]:
         declared = set(self.declared_images().values())
@@ -279,6 +328,7 @@ class DeclaredApplier:
         self._workloads = workloads
         self._before: dict[str, set[str]] = {}
         self._applied: dict[str, str] = {}
+        self._followed: list[ModelFollower] = []
 
     def _resolve(self, logical: str, tag: str) -> str:
         """``tag`` when the image's repository lists it; otherwise the roll is refused naming the repository."""
@@ -318,6 +368,34 @@ class DeclaredApplier:
             logical: self._resolve(logical, roll.to_tag) for _, logical in IMAGE_FLAGS
         }
         self._run(self._applied)
+        self._follow(roll)
+
+    def _set_image(self, namespace: str, follower: ModelFollower, tag: str) -> None:
+        """Move one Deployment's container to ``tag``; the image only, never its config or consumer-group selection."""
+        self._ctx.run_with_kubeconfig(
+            "deploy_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "set",
+                "image",
+                f"deployment/{follower.name}",
+                f"{follower.container}={follower.image}:{tag}",
+            ),
+        )
+
+    def _follow(self, roll: ModelRoll) -> None:
+        """A runtime Deployment the apply left behind and no exception names follows the roll (OMN-27589).
+
+        Its before-tag is kept so a rollback restores it.
+        """
+        self._followed = []
+        for follower in self._workloads.read_runtime_deployments(roll.namespace):
+            if follower.tag == roll.to_tag:
+                continue
+            self._set_image(roll.namespace, follower, roll.to_tag)
+            self._followed.append(follower)
 
     def _rollback_tags(self, roll: ModelRoll) -> dict[str, str]:
         """The tag each image goes back to: the one the apply replaced, never one a workload outside the overlay kept.
@@ -348,6 +426,9 @@ class DeclaredApplier:
 
     def roll_back(self, roll: ModelRoll) -> None:
         self._run(self._rollback_tags(roll))
+        for follower in self._followed:
+            self._set_image(roll.namespace, follower, follower.tag)
+        self._followed = []
 
 
 class FileRollHold:
