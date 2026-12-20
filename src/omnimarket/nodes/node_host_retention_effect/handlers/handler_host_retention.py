@@ -447,14 +447,27 @@ def _age_class(
     archive_unavailable_reported = False
     unarchived_count = 0
     unarchived_bytes = 0
-    for entry in sorted(root.iterdir(), key=lambda item: item.name):
-        if out.spent():
-            out.errors.append(f"{age.name}: time budget spent")
-            break
+    # One lstat per entry first (OMN-27984): visiting in name order spent the whole class budget on new entries
+    # before the first old one. An entry changed after the cutoff is too_new without the per-entry scan, unless the
+    # class removes a finished lane's entry whatever its age; the rest are visited oldest first.
+    ages_out_by_finish = age.terminal is not None and age.terminal.finished_ignores_age
+    candidates: list[tuple[float, str, Path, os.stat_result]] = []
+    for entry in root.iterdir():
         try:
             info = entry.lstat()
         except OSError:
             continue
+        changed = max(info.st_mtime, info.st_ctime)
+        if changed >= cutoff and not ages_out_by_finish:
+            out.keep(age.name, str(entry), "too_new")
+            continue
+        candidates.append((changed, entry.name, entry, info))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    for position, (_, _, entry, info) in enumerate(candidates):
+        if out.spent():
+            out.errors.append(f"{age.name}: time budget spent")
+            out.budget_spent(age.name, len(candidates) - position)
+            break
         path = str(entry)
         reason: str | None = None
         finished_by = ""
@@ -1006,6 +1019,7 @@ class HandlerHostRetention:
                 removed_count=out.removed.get(name, 0),
                 freed_bytes=out.freed.get(name, 0),
                 kept_count=sum(k.class_name == name for k in out.kept),
+                kept_by_reason=out.kept_by_reason(name),
                 unknown_count=sum(
                     k.class_name == name
                     and k.reason in ("finished_unknown", "not_archivable")
@@ -1018,6 +1032,23 @@ class HandlerHostRetention:
         # A tick with an uv cache OSError, or a real run that found a free-disk cache under its placement bar and freed 0 bytes there,
         # failed: it is never read as ok (h105, 2026-11-30: exit 3, 0 bytes freed, class status ok, nothing alarmed).
         failed = out.uv_failed or (out.under_bar and out.freed.get(UV_CACHE, 0) == 0)
+        stalled = () if request.dry_run or out.items else out.stalled_classes()
+        if stalled and not failed:
+            # A class whose budget ended with nothing removed and entries kept is a typed refusal that names the
+            # reason counts (OMN-27984), not a bare non-zero exit.
+            return ModelHostRetentionResult(
+                host=request.host_name,
+                dry_run=request.dry_run,
+                status="refused",
+                refusals=tuple(out.stalled_text(name) for name in stalled),
+                kept=tuple(out.kept),
+                totals=totals,
+                disk_before=before,
+                disk_after=_disk_readings(_declared_paths(row), ports),
+                errors=tuple(out.errors),
+                error_details=tuple(out.error_details),
+                unreadable_process_count=unreadable,
+            )
         return ModelHostRetentionResult(
             host=request.host_name,
             dry_run=request.dry_run,
