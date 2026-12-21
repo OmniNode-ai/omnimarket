@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The daily ledger snapshot's deployment values are a declared setting in the settings store (OMN-27588).
 
-The overlay of the daily snapshot (hosts, container, store directories, the 26 hour freshness bound) lived only in a
+The overlay of the daily snapshot (hosts, the database login's variable name, store directories, the 26 hour freshness bound) lived only in a
 directory on one host. It is settable through the store as one whole document, so the unit reads it with no file on a host
 and a value changes with no merge (operator RULING 2026-12-10T12:18:31Z). The values here are synthetic.
 """

@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Typed settings, manifest and results of the daily work-ledger database snapshot (OMN-27588).
 
-The overlay holds host names, never a password: the dump runs inside the database container on the
-database host and is streamed over that host's own ssh link to the store host, so no database
-credential exists for this unit on either host.
+The overlay holds host names and the name of the environment variable that carries the database login, never
+the login: the unit's ``store_environment`` fills that variable from the settings store at start, and the dump
+streams from the database over the network to the store host over ssh (OMN-24239: the database is a lab
+Kubernetes pod, no container on a database host).
 """
 
 from __future__ import annotations
@@ -58,14 +59,18 @@ class EnumFreshnessOutcome(StrEnum):
 
 
 class ModelDailySource(BaseModel):
-    """The database host (an ssh destination) and the container that holds the database."""
+    """The database the dump is cut from, reached over the network with a login the settings store holds.
+
+    ``host`` is the database host's address: the same-host refusals compare it with the store and replica hosts, and the
+    dump refuses a login whose own host differs from it. ``dsn_env`` names the process environment variable that
+    carries the database URL (user, password, host, port and database). The unit's ``store_environment`` fills it from
+    a settings-store key at start, so this overlay names a variable and holds no login and no password.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    ssh_target: str = Field(min_length=1)
-    container: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-    database: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
-    db_user: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
+    host: str = Field(min_length=1)
+    dsn_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     schema_name: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
     timeout_seconds: int = Field(ge=1)
 
@@ -129,7 +134,7 @@ class ModelDailyOverlay(BaseModel):
     report: ModelDailyReport
     # A verified copy older than this is stale and raises the alert (the ticket's bar is 26 hours).
     freshness_max_age_hours: int = Field(ge=1)
-    # The program that enters and starts containers on both hosts is a deployment fact, like the host names.
+    # The program that starts the scratch restore container on the store host is a deployment fact, like the host names.
     container_engine: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     timeout_seconds: int = Field(ge=1)
 
