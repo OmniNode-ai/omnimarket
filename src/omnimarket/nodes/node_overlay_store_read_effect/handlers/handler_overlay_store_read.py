@@ -28,6 +28,10 @@ from typing import TYPE_CHECKING, Protocol
 from pydantic import JsonValue, ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.age_exempt import (
+    loader_unasserted_ids,
+    with_declared_age_exemption,
+)
 from omnimarket.handlers.overlay_store.keep_list import (
     KEEP_LIST_OVERLAY_ID,
     kept_policies,
@@ -94,8 +98,11 @@ class HandlerOverlayStoreRead:
         clock: Callable[[], datetime] = _utc_now,
         source_head: Callable[[], str | None] | None = None,
         ring_receipts: ProtocolOverlayRingReceipts | None = None,
+        age_exempt: frozenset[str] | None = None,
     ) -> None:
         require_no_cut_over_overlay(policies)
+        # Unset, the overlay ids the settings contract declares loader_asserted false (OMN-28011).
+        self._age_exempt = loader_unasserted_ids() if age_exempt is None else age_exempt
         self._store = store
         self._snapshot = snapshot
         self._reporter = reporter
@@ -110,7 +117,9 @@ class HandlerOverlayStoreRead:
     def _policies(self) -> Mapping[str, ModelOverlayReadPolicy]:
         """The file's list with the keep-list this host's snapshot holds, read as it stands now: a refresh that writes the keep-list
         changes it for the rest of the same refresh."""
-        return kept_policies(self._file_policies, self._snapshot)
+        return with_declared_age_exemption(
+            kept_policies(self._file_policies, self._snapshot), self._age_exempt
+        )
 
     def ring_hosts(self) -> dict[str, str]:
         """The ring host of each overlay whose policy names one."""
@@ -309,9 +318,10 @@ class HandlerOverlayStoreRead:
         *,
         now: datetime,
     ) -> ModelOverlayStoreReading:
-        bound = self._policy(overlay_id).stale_after_s
+        policy = self._policy(overlay_id)
+        bound = policy.stale_after_s
         age = (now - stamp.loaded_at).total_seconds()
-        stale = age > bound
+        stale = age > bound and not policy.age_exempt
         return ModelOverlayStoreReading(
             host=self._host,
             overlay_id=overlay_id,
