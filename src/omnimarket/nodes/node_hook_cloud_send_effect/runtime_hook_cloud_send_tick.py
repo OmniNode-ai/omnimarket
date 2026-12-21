@@ -104,7 +104,7 @@ def emit(outcome: ModelHookCloudSendOutcome) -> None:
 
 
 def build(spool_dir: Path) -> tuple[CloudSpool, HandlerHookCloudSend]:
-    spool = CloudSpool(spool_dir)
+    spool = CloudSpool(spool_dir, cache_listing=True)
     handler = HandlerHookCloudSend(
         spool=spool, transport=HttpsIngestTransport(), token=RefIngestToken()
     )
@@ -165,7 +165,7 @@ def run_tick(
         "route": settings.route.value,
         "settings_source": source.source,
         "last_state": last_state.value,
-        "depth": spool.depth(),
+        "depth": spool.depth(fresh=True),
         **totals,
     }
 

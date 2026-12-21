@@ -365,3 +365,72 @@ def test_a_tick_past_its_hard_deadline_starts_no_cycle(
     )
     assert summary["cycles"] == 0
     assert spool.depth() == 2
+
+
+def test_a_token_that_cannot_be_read_says_why_without_a_value(tmp_path: Path) -> None:
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
+        IngestTokenUnavailableError,
+    )
+
+    _spool_events(tmp_path, 2)
+    handler, spool, transport, token = _handler(tmp_path, _status(202))
+
+    def lapsed(token_ref: str) -> str:
+        raise IngestTokenUnavailableError(
+            "aws secretsmanager exited 255 for some/secret"
+        )
+
+    token.token = lapsed  # type: ignore[method-assign]
+    outcome = handler.drain_once(_direct())
+    assert outcome.state is EnumHookCloudSendState.RETRY
+    assert outcome.detail == "no token: aws secretsmanager exited 255 for some/secret"
+    assert transport.bodies == []
+    assert spool.depth() == 2
+
+
+def test_a_cached_listing_serves_slices_and_sees_new_records(tmp_path: Path) -> None:
+    _spool_events(tmp_path, 7)
+    spool = CloudSpool(tmp_path, cache_listing=True)
+    names = [p.name for p in spool.pending(3)]
+    assert names == sorted(p.name for p in tmp_path.glob("*.json"))[:3]
+    assert [p.name for p in spool.pending(3)] == names  # a retry sees the same slice
+    for path in spool.pending(3):
+        spool.remove(path)
+    assert spool.depth() == 4
+    assert len(spool.pending(3)) == 3
+    parked = spool.pending(3)[1]
+    spool.park(parked, "refused")
+    assert parked.name not in [p.name for p in spool.pending(3)]
+    assert spool.depth() == 3
+    # fewer than a slice left: the listing is made again and finds a record linked in meanwhile
+    (tmp_path / "99999999999999999999_late.json").write_text("{}")
+    assert len(spool.pending(5)) == 4
+    assert spool.depth(fresh=True) == 4
+
+
+def test_the_sender_drains_a_cached_spool_with_few_listings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_hook_cloud_send_effect import (
+        runtime_hook_cloud_send_tick as tick,
+    )
+
+    _spool_events(tmp_path, 25)
+    spool = CloudSpool(tmp_path, cache_listing=True)
+    transport = _Transport(_status(202))
+    handler = HandlerHookCloudSend(spool=spool, transport=transport, token=_Token())
+    scans = [0]
+    real_scan = spool._scan
+
+    def counting() -> list[str]:
+        scans[0] += 1
+        return real_scan()
+
+    monkeypatch.setattr(spool, "_scan", counting)
+    source = HookCloudSettingsSource(
+        lambda: _direct(batch_size=10).model_dump(mode="json"), lambda: None
+    )
+    summary = tick.run_tick(tmp_path, 200.0, source=source, handler=handler)
+    assert summary["sent"] == 25
+    assert summary["depth"] == 0
+    assert scans[0] <= 5

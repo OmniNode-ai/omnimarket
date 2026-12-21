@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -40,10 +41,22 @@ def default_spool_dir(environ: Mapping[str, str]) -> Path:
 
 
 class CloudSpool:
-    """The reader side of one spool directory."""
+    """The reader side of one spool directory.
 
-    def __init__(self, directory: Path) -> None:
+    Listing a spool of hundreds of thousands of records costs seconds (measured 2026-12-21: 4 to 19 s for
+    607,000 files), and a drain cycle used to list it twice (``pending`` then ``depth`` for the status),
+    which held a drain to about 50 records a minute. With ``cache_listing`` the oldest-first listing is made
+    once and served in slices: a record this reader removed or parked leaves the listing, a retry sees the
+    same slice, and a listing too short to fill a slice is made again, which also picks up records the
+    journal linked in meanwhile (their names sort after every listed one).
+    """
+
+    def __init__(self, directory: Path, *, cache_listing: bool = False) -> None:
         self.directory = directory
+        self._cache_listing = cache_listing
+        self._listing: deque[str] = deque()
+        self._listed = False
+        self._gone: set[str] = set()
 
     @property
     def parked_dir(self) -> Path:
@@ -65,10 +78,9 @@ class CloudSpool:
     def accepting(self) -> bool:
         return (self.directory / CLOUD_SPOOL_ACCEPTING).exists()
 
-    def pending(self, limit: int) -> list[Path]:
-        """The oldest ``limit`` records, oldest first. A missing directory holds none."""
+    def _scan(self) -> list[str]:
         try:
-            names = sorted(
+            return sorted(
                 entry.name
                 for entry in os.scandir(self.directory)
                 if entry.is_file()
@@ -77,13 +89,46 @@ class CloudSpool:
             )
         except FileNotFoundError:
             return []
-        return [self.directory / name for name in names[:limit]]
 
-    def depth(self) -> int:
-        return len(self.pending(limit=10**9))
+    def _relist(self) -> None:
+        self._listing = deque(self._scan())
+        self._listed = True
+        self._gone.clear()
+
+    def _trim(self) -> None:
+        """Drop the removed or parked names off the front of the listing."""
+        while self._listing and self._listing[0] in self._gone:
+            self._gone.discard(self._listing.popleft())
+
+    def pending(self, limit: int) -> list[Path]:
+        """The oldest ``limit`` records, oldest first. A missing directory holds none."""
+        if not self._cache_listing:
+            return [self.directory / name for name in self._scan()[:limit]]
+        self._trim()
+        if not self._listed or len(self._listing) - len(self._gone) < limit:
+            self._relist()
+        names: list[str] = []
+        for name in self._listing:
+            if name in self._gone:
+                continue
+            names.append(name)
+            if len(names) == limit:
+                break
+        return [self.directory / name for name in names]
+
+    def depth(self, *, fresh: bool = False) -> int:
+        """Records in the spool; with a cached listing, the listing's live count unless ``fresh``."""
+        if self._cache_listing and self._listed and not fresh:
+            return len(self._listing) - len(self._gone)
+        if self._cache_listing:
+            self._relist()
+            return len(self._listing)
+        return len(self._scan())
 
     def remove(self, record: Path) -> None:
         """Delete a record the door confirmed. Idempotent."""
+        if self._cache_listing:
+            self._gone.add(record.name)
         with contextlib.suppress(FileNotFoundError):
             record.unlink()
 
@@ -95,6 +140,8 @@ class CloudSpool:
             json.dumps({"reason": reason}, sort_keys=True) + "\n", encoding="utf-8"
         )
         record.replace(target)
+        if self._cache_listing:
+            self._gone.add(record.name)
         return target
 
 
