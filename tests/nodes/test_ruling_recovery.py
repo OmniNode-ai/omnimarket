@@ -643,8 +643,25 @@ def test_failed_first_attempt_counts_toward_the_retry_limit() -> None:
     assert exceptions[0]["blocker"] == "still-refused"
 
 
-def test_packaged_review_voters_expect_the_approved_claude_version() -> None:
-    """OMN-28153: the operator approved moving the reviewers to 5.6 on 2026-12-21."""
-    (ids,) = [c["model_ids"] for c in packaged_checks() if c["kind"] == "review-voters"]
-    assert len(ids) == 2
-    assert [model for model in ids if not model.endswith("-5-6")] == []
+def test_review_voters_expectation_is_the_store_setting(tmp_path: Path) -> None:
+    """OMN-28153: the expected reviewer models are a setting, so a model move changes no code."""
+    from tests.nodes.node_idle_slot_fill_effect.overlay_fixture import write_overlay
+
+    env = write_overlay(tmp_path)
+    overlay = tmp_path / "review_voter_models" / "overlay.yaml"
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text("schema_version: 1\nmodels: {sonnet: next-s, opus: next-o}\n")
+    checks = {c["kind"]: c for c in packaged_checks(env)}
+    assert checks["review-voters"]["model_ids"] == ["next-o", "next-s"]
+    assert evaluate_check(checks["review-voters"], ["next-s", "next-o"]) is None
+
+
+def test_an_unset_review_voters_setting_reads_as_drift(tmp_path: Path) -> None:
+    """OMN-28153: no setting never matches, and it never stops the tick."""
+    checks = {
+        c["kind"]: c
+        for c in packaged_checks({"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)})
+    }
+    finding = evaluate_check(checks["review-voters"], ["any-model"])
+    assert finding
+    assert finding[0] == "missing"

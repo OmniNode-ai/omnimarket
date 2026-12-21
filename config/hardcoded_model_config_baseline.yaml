@@ -6114,9 +6114,6 @@ entries:
   - path: src/omnimarket/nodes/node_idle_slot_fill_effect/handlers/ruling_recovery.py
     family: N
     content_sha1: 2cf3250b745a3fb0490ea6907243eca1e291d4ab
-  - path: src/omnimarket/nodes/node_idle_slot_fill_effect/ruling_checks.yaml
-    family: M
-    content_sha1: bef46bc122ff507c254981178f722f6e657c4f64
   - path: src/omnimarket/nodes/node_ilo_redfish_effect/handlers/handler_ilo_redfish.py
     family: F
     content_sha1: d37a2ec3b4123916394b0ae368b1485799d004c4
