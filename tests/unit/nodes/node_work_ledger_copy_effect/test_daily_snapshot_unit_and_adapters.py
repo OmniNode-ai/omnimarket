@@ -19,10 +19,12 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_regist
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
     DailyReporter,
+    DsnDumper,
     ScratchRestorer,
     StoreHost,
     build_dump_script,
     parse_dump_output,
+    source_environment,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     LEDGER_TABLES,
@@ -72,26 +74,108 @@ def test_ac3_the_unit_overlay_script_and_commands_hold_no_password() -> None:
         if any(w in key.lower() for w in ("pass", "secret", "token", "credential"))
     ]
     assert flagged == []
+    # the login is read from a store key at start, by reference, and no value is declared in the unit
+    names = dict(declared["store_environment"]["names"])
+    assert list(names) == [
+        _overlay().source.dsn_env.replace(
+            "EXAMPLE_LEDGER_DSN", "ONEX_LEDGER_DAILY_SOURCE_DSN"
+        )
+    ]
+    assert all("://" not in str(key) for key in names.values())
     overlay = _overlay()
     fields = json.dumps(overlay.model_dump()).lower()
     assert "password" not in fields
     assert "pgpassword" not in fields
+    assert "://" not in fields
     script = build_dump_script(overlay, RUN)
     assert "PGPASSWORD" not in script
     assert "password" not in script.lower()
-    assert "docker exec" in script
+    assert "exec" not in script
     assert "pg_dump" in script
     assert "--snapshot" in script
-    # the dump goes from the database host's own ssh to the store host, never through this machine
+    # the dump goes from this host's own ssh to the store host, never through the database host
     assert "| send " in script
     assert "ssh -o BatchMode=yes" in script
     assert overlay.store.ssh_target in script
 
 
+DSN = "postgresql://runtime_user:p%40ss%2Fword@db-host.example.invalid:5436/example_database"
+
+
+def test_the_login_is_split_into_libpq_variables_and_never_into_the_script() -> None:
+    overlay = _overlay()
+    libpq = source_environment(overlay, DSN)
+    assert libpq["PGHOST"] == "db-host.example.invalid"
+    assert libpq["PGPORT"] == "5436"
+    assert libpq["PGUSER"] == "runtime_user"
+    assert libpq["PGPASSWORD"] == "p@ss/word"
+    assert libpq["PGDATABASE"] == "example_database"
+    script = build_dump_script(overlay, RUN)
+    assert "p@ss" not in script
+    assert "runtime_user" not in script
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "mysql://u:p@db-host.example.invalid:5436/d",
+        "postgresql://u@db-host.example.invalid:5436/d",
+        "postgresql://u:p@db-host.example.invalid:5436/",
+        "postgresql://u:p@other-host.example.invalid:5436/d",
+        "not a url",
+    ],
+)
+def test_a_missing_or_foreign_login_is_refused_without_naming_its_value(
+    value: str,
+) -> None:
+    overlay = _overlay()
+    with pytest.raises(CopyStepError) as refused:
+        source_environment(overlay, value)
+    assert overlay.source.dsn_env in str(refused.value)
+    assert "p@" not in str(refused.value)
+    assert ":p" not in str(refused.value)
+
+
+def test_the_dumper_runs_the_script_on_this_host_with_the_login_in_its_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    overlay = _overlay()
+    seen: dict[str, Any] = {}
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.update(argv=argv, **kwargs)
+        lines = [f"MANIFEST|{name}|4|{name}#last" for name, _o, _k in LEDGER_TABLES]
+        return _done(argv, "\n".join([*lines, f"DUMP|{'e' * 64}|99"]) + "\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    manifest = DsnDumper(overlay, DSN).dump(RUN)
+    assert manifest.dump_bytes == 99
+    assert seen["argv"] == ["bash", "-s"]
+    assert seen["env"]["PGPASSWORD"] == "p@ss/word"
+    assert set(seen["env"]) == {
+        "PATH",
+        "LC_ALL",
+        "PGHOST",
+        "PGPORT",
+        "PGUSER",
+        "PGPASSWORD",
+        "PGDATABASE",
+        "PGCONNECT_TIMEOUT",
+    }
+    assert "p@ss" not in " ".join(seen["argv"])
+    assert "p@ss" not in seen["input"]
+
+
+def test_the_dumper_without_its_variable_fails_as_a_dump_step() -> None:
+    with pytest.raises(CopyStepError) as refused:
+        DsnDumper(_overlay(), "").dump(RUN)
+    assert refused.value.step == "dump"
+
+
 def test_the_container_engine_is_the_overlays_and_not_the_code() -> None:
     overlay = _overlay().model_copy(update={"container_engine": "podman"})
     script = build_dump_script(overlay, RUN)
-    assert "podman exec" in script
     assert "docker" not in script
     seen: list[str] = []
 
@@ -249,3 +333,14 @@ def test_the_probe_loads_the_overlay_and_runs_no_pass(
     state = tmp_path / "state"
     assert main(["--probe", "--state-dir", str(state)]) == 0
     assert not (state / "last-run.json").exists()
+
+
+@pytest.mark.parametrize(
+    "unit", [UNIT, "work-ledger-daily-freshness-systemd"], ids=["snapshot", "freshness"]
+)
+def test_both_daily_units_read_the_overlay_from_the_hosts_store_snapshot_root(
+    unit: str,
+) -> None:
+    declared: dict[str, Any] = dict(load_units()[unit])
+    roots = dict(declared["environment_append_roots"])["ONEX_SKILL_OVERLAY_ROOTS"]
+    assert roots == ["{home}/.local/state/onex/overlay-store"]
