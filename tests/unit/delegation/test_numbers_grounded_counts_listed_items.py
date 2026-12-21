@@ -181,3 +181,107 @@ def test_a_request_that_forbids_derived_numbers_is_obeyed(restriction: str) -> N
     source = f"{restriction} {_SURVEY}"
 
     assert _ungrounded(source, "There were three common complaints.") == ("3",)
+
+
+# Found by the second lane on the ticket: each answer states a count the input does
+# not prove, and each was accepted by the first version of the list counter.
+_LANES = (
+    "Notes, May 12. The first is a set of lanes on a lab host: a dev lane, a "
+    "stability lane, a judge lane, and a collaborator lane."
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "answer", "expected"),
+    [
+        # The list is of something else that the same sentence also names.
+        (
+            "Notes, May 12. The release closes tickets for several teams: "
+            "payments, search, and billing.",
+            "The release closes three tickets.",
+            "3",
+        ),
+        # A predicate, a second clause, and a pair of adjectives are not lists.
+        (
+            "Notes, May 12. The servers are slow, expensive, and old.",
+            "There are three servers.",
+            "3",
+        ),
+        (
+            "Notes, May 12. The lanes are managed by one team, and the cost is low.",
+            "There are two lanes.",
+            "2",
+        ),
+        ("Notes, May 12. The servers are old and slow.", "There are two servers.", "2"),
+        # A list of examples, or one with an open tail, has no length.
+        (
+            "Notes, May 12. The release fixes several bugs, such as crashes, typos, "
+            "and timeouts.",
+            "The release fixes three bugs.",
+            "3",
+        ),
+        (
+            "Notes, May 12. The blockers are DNS setup, TLS setup, and others.",
+            "There are three blockers.",
+            "3",
+        ),
+        # The number counts a unit, not the listed noun.
+        (_LANES, "It saves 4% of lanes.", "4"),
+        (_LANES, "It costs 4 percent more across lanes.", "4"),
+        # Sub-items are not items of the outer list.
+        (
+            "Notes, May 12.\nLanes:\n- dev\n  - blue\n  - green\n- judge\n",
+            "There are four lanes.",
+            "4",
+        ),
+        # A blank line between bullets does not split one list into shorter ones.
+        (
+            "Notes, May 12.\nDefects:\n\n- crash\n\n- bad total\n- stuck bar\n",
+            "There are two defects.",
+            "2",
+        ),
+        # Two lists of one noun with different lengths name no single count.
+        (
+            "Notes, May 12. Open tickets: login, search, and export. Closed tickets: "
+            "billing and email.\nTickets:\n- billing\n- email\n",
+            "There are two open tickets.",
+            "2",
+        ),
+        # The shown list belongs to another noun than the one the number counts.
+        (
+            "Notes, May 12. Lanes: dev, stability, judge, and collaborator.",
+            "It runs 4 hosts and lanes (dev, stability, judge, and collaborator).",
+            "4",
+        ),
+        # Examples stay examples when every item ends with the noun.
+        (
+            "Notes, May 12. Features include dark mode, light mode, and auto mode.",
+            "There are three modes.",
+            "3",
+        ),
+        (
+            "Notes, May 12. Some examples:\n- dark mode\n- light mode\n",
+            "There are two modes.",
+            "2",
+        ),
+        # A noun that only qualifies the items is not what the list counts.
+        (
+            "Notes, May 12. We reviewed the server logs, the server config, and the "
+            "server bill.",
+            "There are three servers.",
+            "3",
+        ),
+    ],
+)
+def test_an_invented_count_is_refused(source: str, answer: str, expected: str) -> None:
+    assert _ungrounded(source, answer) == (expected,)
+
+
+@pytest.mark.parametrize(
+    "restriction",
+    ["Do not add numbers.", "Do not invent any figures.", "State no new numbers."],
+)
+def test_a_request_that_forbids_added_numbers_is_obeyed(restriction: str) -> None:
+    source = f"{restriction} {_SURVEY}"
+
+    assert _ungrounded(source, "There were three common complaints.") == ("3",)

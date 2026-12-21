@@ -48,13 +48,42 @@ class ModelCountedItemsPolicy(BaseModel):
     introducer_pattern: str = Field(
         ..., min_length=1, description="Python re pattern that opens a list of a noun."
     )
+    min_series_items: int = Field(
+        ..., ge=2, description="Fewest items a series written in prose may prove."
+    )
+    phrase_break_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern for a word that ends the counted noun phrase.",
+    )
+    clause_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern that marks a list item as a clause.",
+    )
+    partial_list_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern for a lead that announces examples only.",
+    )
+    open_tail_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern for a last item that leaves the list open.",
+    )
     request_forbids_patterns: tuple[str, ...] = Field(
         ...,
         min_length=1,
         description="Python re patterns for a request that forbids a derived number.",
     )
 
-    @field_validator("introducer_pattern")
+    @field_validator(
+        "introducer_pattern",
+        "phrase_break_pattern",
+        "clause_pattern",
+        "partial_list_pattern",
+        "open_tail_pattern",
+    )
     @classmethod
     def _pattern_compiles(cls, pattern: str) -> str:
         return _compiles(pattern)

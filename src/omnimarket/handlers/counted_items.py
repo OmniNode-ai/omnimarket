@@ -12,8 +12,10 @@ counts it.
 
 It proves a count, it never assumes one. The list has to be about the noun the
 answer counts, or be repeated item by item in the answer next to the number. Its
-length has to equal the stated number exactly, and a list it cannot read
-unambiguously proves nothing, so the number stays ungrounded.
+length has to equal the stated number exactly. A list it cannot read
+unambiguously proves nothing, so the number stays ungrounded: a sentence that
+names two plural nouns, a list of examples or with an open tail, a series whose
+items are clauses, or two lists of one noun with different lengths.
 """
 
 from __future__ import annotations
@@ -55,12 +57,24 @@ def _singular(word: str) -> str | None:
     return lowered[:-1]
 
 
-def _counted_noun(answer: str, end: int, window: int) -> str | None:
-    """The noun a number counts: the first plural of the phrase it opens."""
+def _found(pattern: str, text: str) -> bool:
+    return _compiled(pattern).search(text) is not None
+
+
+def _counted_noun(answer: str, end: int, policy: ModelCountedItemsPolicy) -> str | None:
+    """The noun a number counts: the first plural of the phrase it opens.
+
+    "4% of lanes" and "4 percent more across lanes" count a unit, not lanes, so
+    the number has to be followed by the noun and nothing but its modifiers.
+    """
     rest = answer[end:]
+    if not rest[:1].isspace():
+        return None
     stop = _PHRASE_END_RE.search(rest)
     phrase = rest[: stop.start()] if stop else rest
-    for word in _WORD_RE.findall(phrase)[:window]:
+    for word in _WORD_RE.findall(phrase)[: policy.noun_window_words]:
+        if _found(policy.phrase_break_pattern, word):
+            return None
         singular = _singular(word)
         if singular is not None:
             return singular
@@ -68,28 +82,32 @@ def _counted_noun(answer: str, end: int, window: int) -> str | None:
 
 
 def _is_one(item: str, noun: str) -> bool:
-    """Whether one list item is a ``noun``: "a read-only judge lane"."""
-    return any(noun in (w.lower(), _singular(w)) for w in _WORD_RE.findall(item))
+    """Whether one list item is a ``noun``: it ends with it ("a read-only judge lane").
 
-
-def _announced(text: str, noun: str) -> int | None:
-    """Where ``text`` names several of ``noun``, so a list after it is of them.
-
-    The plural only: in "compose lanes on a lab host: ..." the list is of lanes,
-    and one host is not a list of hosts.
+    "the server logs" ends in logs, so it is a log and not a server.
     """
-    for match in _WORD_RE.finditer(text):
-        if _singular(match.group(0)) == noun:
-            return match.end()
-    return None
+    words = _WORD_RE.findall(_PARENTHESES_RE.sub("", item))
+    return bool(words) and noun in (words[-1].lower(), _singular(words[-1]))
 
 
-def _series(text: str) -> list[str] | None:
+def _announces(lead: str, noun: str, policy: ModelCountedItemsPolicy) -> bool:
+    """Whether ``lead`` says the list after it is a whole list of ``noun``.
+
+    The plural only, and the only plural: in "compose lanes on a lab host: ..."
+    the list is of lanes, but "tickets for several teams: ..." could list either.
+    """
+    plurals = {_singular(word) for word in _WORD_RE.findall(lead)} - {None}
+    return plurals == {noun} and not _found(policy.partial_list_pattern, lead)
+
+
+def _series(text: str, policy: ModelCountedItemsPolicy) -> list[str] | None:
     """The items of one "a, b, and c" series, or None when it is not plainly one.
 
     A series ends at its conjunction, so a comma after it, two conjunctions in
     the last item, or a conjunction inside an earlier item of a series written
-    without the final comma leaves the length open. Open is not a count.
+    without the final comma leaves the length open. So does an open tail ("and
+    others"), and an item that is a clause is a sentence, not a list. Open is
+    not a count.
     """
     parts = [part.strip() for part in _PARENTHESES_RE.sub("", text).split(",")]
     parts[-1] = parts[-1].rstrip(" .!?;")
@@ -100,56 +118,110 @@ def _series(text: str) -> list[str] | None:
     if len(joints) != 1:
         return None
     joint = joints[0]
+    head = last[: joint.start()].strip()
     tail = last[joint.end() :].strip()
-    if not tail:
+    if not tail or _found(policy.open_tail_pattern, tail):
         return None
-    if joint.start() == 0:
-        return [*earlier, tail] if earlier else None
-    if any(_CONJUNCTION_RE.search(part) for part in earlier):
+    if head and any(_CONJUNCTION_RE.search(part) for part in earlier):
         return None
-    return [*earlier, last[: joint.start()].strip(), tail]
+    items = [*earlier, head, tail] if head else [*earlier, tail]
+    if len(items) < policy.min_series_items:
+        return None
+    if any(_found(policy.clause_pattern, item) for item in items):
+        return None
+    return items
 
 
 def _bullet_lists(source: str) -> Iterator[tuple[str, list[str]]]:
-    """Each run of bullets with the line that introduces it."""
+    """Each bullet list with the line that introduces it, outer items only.
+
+    A blank line or an indented line inside the list does not end it.
+    """
     lead = ""
-    items: list[str] = []
-    for line in [*source.splitlines(), ""]:
+    found: list[tuple[int, str]] = []
+
+    def _outer() -> list[str]:
+        indent = min(depth for depth, _ in found)
+        return [item for depth, item in found if depth == indent]
+
+    for line in source.splitlines():
         bullet = _BULLET_RE.match(line)
         if bullet:
-            items.append(bullet.group("item"))
-            continue
-        if items:
-            yield lead, items
-            items = []
-        if line.strip():
+            depth = len(line) - len(line.lstrip())
+            found.append((depth, bullet.group("item")))
+        elif line.strip() and not (found and line[:1].isspace()):
+            if found:
+                yield lead, _outer()
+                found = []
             lead = line
+    if found:
+        yield lead, _outer()
+
+
+def _introduced(
+    clause: str, noun: str, policy: ModelCountedItemsPolicy
+) -> Iterator[list[str] | None]:
+    """What follows each introducer that announces a list of ``noun``.
+
+    After a colon the noun may sit a few words back ("lanes on a lab host:").
+    After a verb it has to be the subject right before it, and each item has to
+    be a phrase: "servers are slow, expensive, and old" describes the servers.
+    """
+    for opened in _compiled(policy.introducer_pattern).finditer(clause):
+        lead = clause[: opened.start()]
+        if not _announces(lead, noun, policy):
+            continue
+        if not clause[opened.end() :].strip():
+            continue  # the list, if any, is the bullets below: _bullet_lists reads it
+        words = _WORD_RE.findall(lead)
+        after = next(
+            i for i, word in enumerate(reversed(words)) if _singular(word) == noun
+        )
+        listed = _series(clause[opened.end() :], policy)
+        if opened.group(0) == ":":
+            gap = words[len(words) - after :]
+            if len(gap) <= policy.noun_window_words and not _found(
+                policy.clause_pattern, " ".join(gap)
+            ):
+                yield listed
+        elif (
+            after == 0
+            and listed is not None
+            and all(len(_WORD_RE.findall(item)) > 1 for item in listed)
+        ):
+            yield listed
 
 
 def _list_lengths(
     source: str, noun: str, policy: ModelCountedItemsPolicy
 ) -> Iterator[int]:
-    """The length of every list in the input that is a list of ``noun``."""
+    """The length of every list in the input that is a list of ``noun``.
+
+    Zero stands for a list announced as one of ``noun`` whose length cannot be
+    read, so no other list of that noun can speak for it.
+    """
 
     def _each_is_one(items: list[str]) -> bool:
         return all(_is_one(item, noun) for item in items)
 
     for lead, items in _bullet_lists(source):
-        if _announced(lead, noun) is not None or _each_is_one(items):
+        if _found(policy.open_tail_pattern, items[-1]) or _found(
+            policy.partial_list_pattern, lead
+        ):
+            continue
+        if _announces(lead, noun, policy) or _each_is_one(items):
             yield len(items)
 
-    introducer = _compiled(policy.introducer_pattern)
     for clause in _CLAUSE_RE.split(source):
-        whole = _series(clause)
-        if whole is not None and _each_is_one(whole):
+        whole = _series(clause, policy)
+        if (
+            whole is not None
+            and _each_is_one(whole)
+            and not _found(policy.partial_list_pattern, clause)
+        ):
             yield len(whole)
-        named = _announced(clause, noun)
-        if named is None:
-            continue
-        opened = introducer.search(clause, named)
-        listed = _series(clause[opened.end() :]) if opened else None
-        if listed is not None:
-            yield len(listed)
+        for listed in _introduced(clause, noun, policy):
+            yield len(listed) if listed is not None else 0
 
 
 def _lists(source: str, policy: ModelCountedItemsPolicy) -> Iterator[list[str]]:
@@ -158,19 +230,34 @@ def _lists(source: str, policy: ModelCountedItemsPolicy) -> Iterator[list[str]]:
         yield items
     for clause in _CLAUSE_RE.split(source):
         for opened in _compiled(policy.introducer_pattern).finditer(clause):
-            listed = _series(clause[opened.end() :])
+            listed = _series(clause[opened.end() :], policy)
             if listed is not None:
                 yield listed
 
 
-def _shown_items(answer: str, end: int, introducer: str) -> list[str] | None:
-    """The items the answer itself lists for a count, in brackets or after a colon."""
+def _shown_items(
+    answer: str, end: int, policy: ModelCountedItemsPolicy
+) -> list[str] | None:
+    """The items the answer itself lists for a count, in brackets or after a colon.
+
+    Only the counted phrase may stand between the number and its list, so a list
+    of something else later in the sentence is not this number's list.
+    """
     sentence = _CLAUSE_RE.split(answer[end:], maxsplit=1)[0]
     bracket = _BRACKET_RE.search(sentence)
-    if bracket is not None:
-        return _series(bracket.group("inside"))
-    opened = _compiled(introducer).search(sentence)
-    return _series(sentence[opened.end() :]) if opened else None
+    opened = bracket or _compiled(policy.introducer_pattern).search(sentence)
+    if opened is None:
+        return None
+    gap = sentence[: opened.start()]
+    if (
+        not gap[:1].isspace()
+        or re.search(r"[^\w\s'-]|\d", gap)
+        or len(_WORD_RE.findall(gap)) > policy.noun_window_words
+        or _found(policy.phrase_break_pattern, gap)
+    ):
+        return None
+    listed = bracket.group("inside") if bracket else sentence[opened.end() :]
+    return _series(listed, policy)
 
 
 def _words(item: str) -> set[str]:
@@ -186,7 +273,7 @@ def _shows_a_source_list(
     name, so the noun proves nothing. The items do: every one of them has to be
     the item at the same place of one input list of exactly that length.
     """
-    shown = _shown_items(answer, end, policy.introducer_pattern)
+    shown = _shown_items(answer, end, policy)
     if shown is None or len(shown) != value:
         return False
     return any(
@@ -218,8 +305,8 @@ def count_is_listed_in(
     request = instruction_text(source)
     if any(_compiled(p).search(request) for p in policy.request_forbids_patterns):
         return False
-    noun = _counted_noun(answer, end, policy.noun_window_words)
-    if noun is not None and value in _list_lengths(source, noun, policy):
+    noun = _counted_noun(answer, end, policy)
+    if noun is not None and set(_list_lengths(source, noun, policy)) == {value}:
         return True
     return _shows_a_source_list(source, answer, end, value, policy)
 
