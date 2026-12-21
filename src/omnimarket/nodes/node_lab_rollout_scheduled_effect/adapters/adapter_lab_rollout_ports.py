@@ -34,6 +34,9 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelRoll,
     ModelWorkloadImage,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines import (
+    failure_summary,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelDeploymentReadiness,
     ModelLabBranchPin,
@@ -132,13 +135,11 @@ class LabRolloutContext:
     ) -> str:
         result = self._runner.run(argv, env=env or {}, stdin=stdin)
         if result.returncode != 0:
-            first = next(
-                (line.strip() for line in result.stderr.splitlines() if line.strip()),
-                "",
-            )
+            # The lines that name the failure (the apply script ends on its FATAL line), from stderr, else stdout.
+            named = failure_summary(result.stderr) or failure_summary(result.stdout)
             raise LabRolloutCommandError(
                 f"{Path(argv[0]).name} exited {result.returncode}"
-                + (f": {first}" if first else "")
+                + (f": {named}" if named else "")
             )
         return result.stdout
 
