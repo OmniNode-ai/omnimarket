@@ -41,6 +41,7 @@ _OPERATIONS = {
     "alarm_digest",
     "container_restarts",
     "hygiene_last_run_stale",
+    "failed_jobs",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 
