@@ -164,6 +164,18 @@ event_bus:
     # OMN-27474 AC28: the steps of a run this orchestrator finished, so a run
     # that entered through the gateway reaches the run-trace writer.
     - "onex.evt.omnimarket.delegation-run-step.v1"
+# OMN-26044: the runtime's discovery gate (omnibase_infra
+# runtime/auto_wiring/discovery.py, _contract_targets_active_runtime_packages)
+# skips a contract whose publish_topics reach a package domain outside
+# ONEX_ACTIVE_RUNTIME_PACKAGES, and cloud dev runs omnibase_infra,omnimarket.
+# The llm-call-completed publish topic above (omnimarket#8237) made the gate skip
+# this whole contract on dev from 2026-12-21T05:13Z: no dispatcher was registered
+# for onex.cmd.omnibase-infra.delegation-request.v1 and every request went to the
+# DLQ. This orchestrator only books its own model calls on that topic and owns
+# no omniintelligence surface, so it takes the per-contract hatch
+# node_gateway_batch_ingest_effect and node_event_emit_effect use.
+compatibility_publish_topics:
+  - "onex.evt.omniintelligence.llm-call-completed.v1"
 published_events:
   - event_type: "RoutingIntent"
     topic: "onex.cmd.omnibase-infra.delegation-routing-request.v1"
