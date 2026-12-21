@@ -2190,7 +2190,10 @@ units:
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
-      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      # OMN-28049: the append runs from the dispatch venv, which every lab host carries. The installed-units/dev-deploy-reading tree
+      # exists only on the host that installed that reading; on the host running this unit the old path ended ENOENT on every
+      # append, so 3,064 answers piled up as a backlog and the run ended at its limit (0 successes of 962 starts, 2026-12-14 to 2026-12-21).
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     # The name the ledger knows this host by: the rows loader reads as it and a unit installed without it ends exit 3 every tick.
     environment_inputs:
