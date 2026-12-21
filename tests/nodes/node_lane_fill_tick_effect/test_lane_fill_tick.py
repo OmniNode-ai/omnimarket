@@ -436,3 +436,39 @@ def test_an_unreadable_start_stamp_refuses_before_any_line_is_leased(
     assert code == 78
     assert "FILL REFUSED bad-bounds" in capsys.readouterr().out
     assert lab.queue.row("q-1") is None
+
+
+def test_the_pass_writes_when_the_pods_wait_on_its_runners_must_end(
+    tmp_path: Path,
+) -> None:
+    """A runner follows its lane until the lane ends, so an unbounded wait held every pod past the job's deadline."""
+    budget = load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
+    assert isinstance(budget, dict)
+    lab = _Lab(tmp_path, settings=_settings(), running=0)
+    stamp = tmp_path / "pass-started"
+    started = int(T0.timestamp()) - 100
+    stamp.write_text(f"{started}\n", encoding="utf-8")
+    until = tmp_path / "wait-until"
+    code = main(
+        [
+            "--state-dir",
+            str(lab.state),
+            "--plans-today-dir",
+            str(lab.plans),
+            "--min-lanes",
+            "30",
+            "--max-lanes",
+            "40",
+            "--started-at-file",
+            str(stamp),
+            "--wait-until-file",
+            str(until),
+        ],
+        store=lab.store,
+        environ={},
+        read_lanes=lab._read_lanes,
+        make_placer=lab._make_placer,
+        now=lambda: T0,
+    )
+    assert code == 0
+    assert int(until.read_text()) == started + budget["deadline_s"] - budget["margin_s"]

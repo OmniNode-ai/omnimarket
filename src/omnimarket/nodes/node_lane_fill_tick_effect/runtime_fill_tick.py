@@ -304,6 +304,12 @@ def main(
         help="the epoch seconds the job started, written by the prepare step: the pass's deadline counts from it",
     )
     parser.add_argument(
+        "--wait-until-file",
+        type=Path,
+        default=None,
+        help="written with the epoch seconds at which the pod stops waiting on the runners it detached, inside the deadline",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
@@ -355,6 +361,11 @@ def main(
     except ValueError as exc:
         return bad_bounds(str(exc))
     last_start = started + timedelta(seconds=budget.last_start_s)
+    if args.wait_until_file is not None:
+        # A runner follows its lane until the lane ends, far past this job: the pod waits for them only this long, so the
+        # job ends complete instead of being killed at its deadline.
+        ends = int(started.timestamp()) + budget.deadline_s - budget.margin_s
+        args.wait_until_file.write_text(f"{ends}\n", encoding="utf-8")
 
     config = load_queue_config(str(state_dir))
     placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
