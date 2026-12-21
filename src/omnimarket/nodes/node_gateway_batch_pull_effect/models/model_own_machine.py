@@ -11,9 +11,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.model_gateway_tenant import ModelVerifiedClaims
-from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_batch_pull import (
-    MAX_RUNTIME_ID_CHARS,
-)
+from omnimarket.models.model_runtime_session_event import MAX_RUNTIME_ID_CHARS
 
 # The named ends of a call that was not answered, as the request's error says them. None is a cloud model.
 ERROR_OFFLINE = "own-machine-offline"

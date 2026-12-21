@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Shared fixtures: the real frozen stage-one directory, a bus that records, a failure recorder."""
+"""Shared fixtures: the made-up frozen example set, a bus that records, a failure recorder."""
 
 from __future__ import annotations
 
@@ -20,10 +20,8 @@ from omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot import 
     ModelMemoryPilotOverlay,
 )
 
-PILOT_DIR = (
-    Path(__file__).resolve().parents[3]
-    / "src/omnimarket/nodes/node_memory_pilot_effect/pilot/stage1"
-)
+#: A made-up public set. A real pilot set is named by ``pilot_dir`` in the node's settings.
+PILOT_DIR = Path(__file__).resolve().parent / "example_set"
 CORR = UUID("00000000-0000-4000-a000-0000000000b1")
 
 

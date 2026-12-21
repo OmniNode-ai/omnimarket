@@ -558,7 +558,6 @@ src/omnimarket/nodes/node_delegation_routing_order_compute/__main__.py 1
 src/omnimarket/nodes/node_delegation_routing_order_compute/handlers/handler_delegation_routing_order.py 2
 src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py 3
 src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_harness_escalation_chain.py 1
-src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_routing_intent.py 9
 src/omnimarket/nodes/node_delegation_rubric_check_compute/handlers/handler_delegation_route_check.py 1
 src/omnimarket/nodes/node_delegation_scenario_alarm_effect/handlers/handler_delegation_scenario_alarm.py 1
 src/omnimarket/nodes/node_delegation_scenario_days_effect/handlers/handler_scenario_days_run.py 7

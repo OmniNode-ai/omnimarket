@@ -152,6 +152,50 @@ def test_a_missing_body_file_is_replaced_by_a_generated_one(tmp_path: Path) -> N
     assert " | ACK | " in appended[0]
 
 
+OTHER_REPO = "OmniNode-ai/omnibase_core"
+
+
+def test_targets_split_a_comma_joined_repo_cell_into_one_target_per_repository() -> (
+    None
+):
+    """The row that stopped the lab Job: two repositories in one repo cell, one branch (OMN-28098)."""
+    cells = {"repo": f"{REPO},{OTHER_REPO}", "branch": "omn-1-a"}
+    assert tick._targets(cells) == [(REPO, "omn-1-a"), (OTHER_REPO, "omn-1-a")]
+    assert tick._targets({"repo": f"{REPO},{OTHER_REPO}", "branch": "b1,b2"}) == [
+        (REPO, "b1"),
+        (OTHER_REPO, "b2"),
+    ]
+    assert tick._targets({"repo": REPO, "branch": "omn-1-a"}) == [(REPO, "omn-1-a")]
+    assert tick._targets({"unknown-repo": REPO, "unknown-branch": "b1,b2"}) == [
+        (REPO, "b1"),
+        (REPO, "b2"),
+    ]
+
+
+def test_a_row_naming_two_repositories_is_asked_about_one_repository_at_a_time(
+    tmp_path: Path,
+) -> None:
+    rows = [
+        "2026-12-16T17:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-27000 | outcome=needs-pr-open | "
+        f"repo={REPO},{OTHER_REPO} | branch=omn-1-a | done"
+    ]
+    asked: list[str] = []
+    opener = FakeOpener()
+    handler = HandlerLanePrOpen(cast(Any, StubContainer(opener)))
+    run_tick(
+        rows=tuple(rows),
+        pr_exists=lambda repo, _branch: asked.append(repo) is not None and False,
+        open_pr=lambda raw: asyncio.run(
+            handler.handle(ModelLanePrOpenRequest(raw_row=raw))
+        ),
+        append=lambda _row: "",
+        now=NOW,
+        state_dir=tmp_path / "state",
+    )
+    assert asked == [REPO, OTHER_REPO]
+    assert opener.created == ["omn-1-a", "omn-1-a"]
+
+
 HOST_ENV = {
     "ONEX_LEDGER_HOST_NAME": "somehost",
     "ONEX_LEDGER_BUS_APPEND_COMMAND": "x",

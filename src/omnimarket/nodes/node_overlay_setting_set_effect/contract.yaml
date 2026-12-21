@@ -145,6 +145,14 @@ settable_settings:
     path: p0_items
     document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
     first_document: {}
+  # OMN-28115: the read-only checks a P0 item's check_ids may name besides the milestone's own step checks (staging, production), so a
+  # check for a P0 item is a setting and never an edit to the overlay file. Same shape as a step's check; the handler reads each as one.
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: p0_checks
+    path: p0_checks
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
   - overlay_id: standup_milestone
     loader_asserted: false
     key: fast_follow
@@ -394,6 +402,16 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.nodes.node_host_retention_effect.models.model_host_retention:ModelHostRetentionOverlay"
+    first_document: {}
+  # OMN-28085: the omnidash host node's hosts (one row per host serving the dashboard, each with its projection_api_url and the
+  # tenant it reads as). The updater reads this document from the store first when its unit declares one, so a host's projection
+  # address moves with one set and no file edit. A row has required keys with no default, so the value is the whole list; a first
+  # set creates the record. A declared setting holds no secret: addresses, ports, paths and a tenant id.
+  - overlay_id: node_omnidash_host_effect
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
     first_document: {}
   # OMN-28102: the per-host commit signing rows of a lab lane (the private key path the host holds and the committer address of the account
   # that registered its public half). The landing worker's signing lines read this document from the store first, so a row is set here
@@ -966,6 +984,20 @@ settable_settings:
     key: terminal_bootstrap_servers
     path: terminal_bootstrap_servers
     document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
+    first_document: {}
+  # OMN-28111: the machine and model the own-model check expects the receipt to name (the own-model
+  # workflow's check). Neither is a secret. The check reads them at run time and fails naming the setting while either is absent.
+  - overlay_id: own_model_check
+    loader_asserted: false
+    key: machine_id
+    path: machine_id
+    document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
+    first_document: {}
+  - overlay_id: own_model_check
+    loader_asserted: false
+    key: model
+    path: model
+    document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
     first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
