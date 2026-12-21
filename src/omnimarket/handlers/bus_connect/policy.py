@@ -103,12 +103,13 @@ def load_broker_fallbacks(
             raise LabRunBusError(
                 f"lane {lane!r} broker_fallbacks entry {entry!r} must name source: hook_edge_lane"
             )
-        names = entry.get("advertised_names") or []
         try:
+            declared_fallback = ModelBrokerFallbackDeclaration.model_validate(entry)
             fallbacks.append(
                 ModelBrokerFallback(
                     address=_hook_edge_address(declared_in, lane),
-                    advertised_names=tuple(names),
+                    advertised_names=declared_fallback.advertised_names,
+                    advertised_names_from_bootstrap=declared_fallback.advertised_names_from_bootstrap,
                 )
             )
         except ValidationError as exc:
