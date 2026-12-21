@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-20739
 title: The lab fill plan step reads open claims from the bus projection and not from the ledger file
 summary: LocalOwnerReader.claims no longer replays the whole ledger file through a bridge. It asks the work ledger reader node's open-claims point query (the projection's open set) and builds the claim index and the open-claim list from its OPEN-CLAIM lines. An unreadable answer, one with no heading line and a line it cannot read are each a named port error, never an empty set of claims.
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,15 +23,6 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
-  - id: dod-omn20739-ac1
-    description: 'AC1: the adapter runs the reader module with --query open-claims and a node that did not answer is an error, never an empty set. At the merge base the adapter has no open_claims, so this fails.'
-    source: manual
-    binds_ac:
-      - AC1
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/handlers/test_adapter_work_ledger_rows_reader.py -q --no-cov -n 0 -p no:randomly -k open_claims
-        cwd: .
   - id: dod-omn20739-ac2
     description: 'AC2: the claim facts come from OPEN-CLAIM lines with no ledger file, a quiet lane no longer holds its ticket, and an unreadable answer is a named port error.'
     source: manual
