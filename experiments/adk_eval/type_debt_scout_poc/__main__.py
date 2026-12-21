@@ -167,6 +167,12 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         required=True,
     )
     parser.add_argument("--max-tokens", type=_max_tokens_int, default=4096)
+    parser.add_argument(
+        "--timeout-seconds",
+        type=float,
+        required=True,
+        help="Max timeout for a single HTTP call (a deployment fact; no default).",
+    )
     return parser.parse_args(argv)
 
 
@@ -193,6 +199,7 @@ async def _main_async(args: argparse.Namespace) -> int:
         base_url=base_url,
         model_id=args.model_id,
         max_tokens=args.max_tokens,
+        timeout_seconds=args.timeout_seconds,
     )
 
     started = datetime.now(UTC)

@@ -33,14 +33,13 @@ allow_origins = (
 # Artifact bucket for ADK (created by Terraform, passed via env var)
 logs_bucket_name = os.environ.get("LOGS_BUCKET_NAME")
 
-AGENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # In-memory session configuration - no persistent storage
 session_service_uri = None
 
 artifact_service_uri = f"gs://{logs_bucket_name}" if logs_bucket_name else None
 
 app: FastAPI = get_fast_api_app(
-    agents_dir=AGENT_DIR,
+    agents_dir=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     web=True,
     artifact_service_uri=artifact_service_uri,
     allow_origins=allow_origins,

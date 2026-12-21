@@ -103,7 +103,9 @@ root_agent = Agent(
     name="type_debt_scout_adk",
     model=Gemini(
         model=TRACK_A_GEMINI_MODEL,
-        retry_options=types.HttpRetryOptions(attempts=3),
+        retry_options=types.HttpRetryOptions(
+            attempts=int(os.environ["TRACK_A_GEMINI_RETRY_ATTEMPTS"])
+        ),
     ),
     instruction=_SYSTEM_PROMPT,
     tools=[run_mypy_and_parse],

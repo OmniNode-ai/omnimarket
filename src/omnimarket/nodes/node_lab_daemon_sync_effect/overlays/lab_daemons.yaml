@@ -37,7 +37,6 @@ fix_lane:
 # Clones sync before the daemons, so a plugin source clone created this tick is read the same tick.
 clones:
   root: ${OMNI_HOME}
-  url: https://github.com/OmniNode-ai/{repo}.git
   extra_repos_file: ${ONEX_LAB_PRIVATE_CLONES_FILE}
   repos:
     - omnibase_core
@@ -87,7 +86,6 @@ daemons:
       - ${HOME}/.local/state/omni/landing
       - --installed-script
       - ${HOME}/.omninode/landing-controller/skills/merge-drain/scripts/landing_controller.py
-    installer_timeout_s: 3600
     locks:
       - ${HOME}/.local/state/omni/landing/install.lock
       - ${HOME}/.local/state/omni/landing/tick.lock
@@ -131,7 +129,6 @@ daemons:
       - >-
         claude plugin update omni@omninode-internal
         || claude plugin install omni@omninode-internal
-    installer_timeout_s: 600
   - name: onex-overlays-plugin
     description: >
       The onex-overlays plugin, converged the same way from the same marketplace.
@@ -156,7 +153,6 @@ daemons:
       - >-
         claude plugin update onex-overlays@omninode-internal
         || claude plugin install onex-overlays@omninode-internal
-    installer_timeout_s: 600
   - name: dispatch-venv
     description: >
       The dispatch venv's omnimarket, compared by the commit its direct_url.json records with
