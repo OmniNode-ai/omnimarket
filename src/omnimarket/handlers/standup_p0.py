@@ -68,6 +68,7 @@ def p0_of_document(document: ModelStandupMilestoneOverlay) -> Item:
         "problem": "",
         "source": "",
         "items": [i.model_dump(mode="json") for i in document.p0_items],
+        "checks": [c.model_dump(mode="json") for c in document.p0_checks],
         "fast_follow": [i.model_dump(mode="json") for i in document.fast_follow],
     }
 
@@ -94,13 +95,21 @@ def _check_state(states: Sequence[str]) -> str:
     return "not_built" if "not_built" in found else "works"
 
 
-def with_states(p0: Item, steps: Sequence[Mapping[str, Any]]) -> Item:
-    """Give each P0 item its live state: the worst reading among the milestone checks it names, else not_built with its reason."""
+def with_states(
+    p0: Item,
+    steps: Sequence[Mapping[str, Any]],
+    p0_checks: Sequence[Mapping[str, Any]] = (),
+) -> Item:
+    """Give each P0 item its live state: the worst reading among the checks it names, else not_built with its reason.
+
+    A name resolves to a milestone step's check or to a read ``p0_checks`` entry (OMN-28115); the readings are the handler's.
+    """
     if not p0.get("configured"):
         return p0
     readings: dict[str, Item] = {
         str(c["id"]): dict(c) for s in steps for c in s.get("checks") or []
     }
+    readings |= {str(c["id"]): dict(c) for c in p0_checks}
     items: list[Item] = []
     for raw in p0["items"]:
         item = dict(raw)
