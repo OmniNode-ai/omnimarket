@@ -9,6 +9,7 @@ base branch's protection as read), ``recorded_handoff_rows.txt`` the ledger's ha
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import tomllib
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,8 @@ from omnimarket.nodes.node_rsd_arm_facts_compute.models.model_rsd_arm_facts impo
     ModelBaseProtection,
     ModelCheckRun,
     ModelHeadChecks,
+    ModelMergeClassification,
+    ModelPrFactOut,
     ModelRsdArmFactsRequest,
     ModelRsdArmFactsResult,
     ModelTicketChange,
@@ -42,11 +45,7 @@ from omnimarket.nodes.node_rsd_arm_facts_compute.runtime_rsd_arm_facts import ma
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures"
-NODE_DIR = Path(
-    importlib.util.find_spec(
-        "omnimarket.nodes.node_rsd_arm_facts_compute"
-    ).submodule_search_locations[0]  # type: ignore[union-attr, index]
-)
+NODE_DIR = Path(inspect.getfile(NodeRsdArmFactsCompute)).parent
 ROOT = NODE_DIR.parents[3]
 NOW = datetime(2026, 12, 21, 3, 30, tzinfo=UTC)
 COVERS = datetime(2026, 9, 1, tzinfo=UTC)
@@ -94,11 +93,11 @@ def _request(
     )
 
 
-def _by_pr(result: ModelRsdArmFactsResult) -> dict[str, object]:
+def _by_pr(result: ModelRsdArmFactsResult) -> dict[str, ModelMergeClassification]:
     return {f"{c.repository}#{c.number}": c for c in result.classifications}
 
 
-def _fact(result: ModelRsdArmFactsResult, key: str):  # type: ignore[no-untyped-def]
+def _fact(result: ModelRsdArmFactsResult, key: str) -> ModelPrFactOut:
     return next(
         f
         for f in result.pull_requests.pull_requests
@@ -116,10 +115,10 @@ def test_every_recorded_merge_naming_a_ticket_is_classified_with_its_evidence() 
     assert all(c.evidence for c in result.classifications)
     # a merge read through the runs and one read through the protected path say which they were
     by_runs = _by_pr(result)["omnimarket#8373"]
-    assert "every one of 30 required contexts green on the head" in by_runs.evidence  # type: ignore[attr-defined]
+    assert "every one of 30 required contexts green on the head" in by_runs.evidence
     by_protection = _by_pr(result)["omnimarket#8250"]
-    assert "protected path: dev enforces 30 required contexts" in by_protection.evidence  # type: ignore[attr-defined]
-    assert "head checks not read" in by_protection.evidence  # type: ignore[attr-defined]
+    assert "protected path: dev enforces 30 required contexts" in by_protection.evidence
+    assert "head checks not read" in by_protection.evidence
 
 
 def test_the_output_has_exactly_the_keys_the_outcomes_node_reads() -> None:
@@ -173,8 +172,8 @@ def test_a_merge_with_a_required_context_red_on_its_head_is_red() -> None:
 
     result = HandlerRsdArmFacts().handle(_request(edit_checks=redden))
     row = _by_pr(result)["omnimarket#8373"]
-    assert row.merge_class is EnumMergeClass.RED  # type: ignore[attr-defined]
-    assert "CI Summary" in row.evidence  # type: ignore[attr-defined]
+    assert row.merge_class is EnumMergeClass.RED
+    assert "CI Summary" in row.evidence
     assert _fact(result, "omnimarket#8373").required_green_at_merge is False
 
 
@@ -194,8 +193,8 @@ def test_a_red_read_before_the_merge_is_not_called_a_red_merge() -> None:
 
     result = HandlerRsdArmFacts().handle(_request(edit_checks=redden))
     row = _by_pr(result)["omnimarket#8373"]
-    assert row.merge_class is EnumMergeClass.GREEN  # type: ignore[attr-defined]
-    assert "protected path" in row.evidence  # type: ignore[attr-defined]
+    assert row.merge_class is EnumMergeClass.GREEN
+    assert "protected path" in row.evidence
 
 
 def test_an_unprotected_base_branch_is_unknown_never_green() -> None:
@@ -230,9 +229,11 @@ def test_a_branch_that_lets_administrators_bypass_is_unknown_unless_the_runs_sho
 
     result = HandlerRsdArmFacts().handle(_request(edit_protections=lenient))
     by_pr = _by_pr(result)
-    assert by_pr["omnimarket#8373"].merge_class is EnumMergeClass.GREEN  # type: ignore[attr-defined]  # its runs show every required context green
-    assert by_pr["omnimarket#8250"].merge_class is EnumMergeClass.UNKNOWN  # type: ignore[attr-defined]
-    assert "bypass" in by_pr["omnimarket#8250"].evidence  # type: ignore[attr-defined]
+    assert (
+        by_pr["omnimarket#8373"].merge_class is EnumMergeClass.GREEN
+    )  # its runs show every required context green
+    assert by_pr["omnimarket#8250"].merge_class is EnumMergeClass.UNKNOWN
+    assert "bypass" in by_pr["omnimarket#8250"].evidence
 
 
 def test_a_protection_that_was_not_read_is_unknown() -> None:
@@ -251,8 +252,8 @@ def test_a_hand_merge_row_labels_the_mechanism_and_a_queue_merge_does_not_have_o
 ):
     result = HandlerRsdArmFacts().handle(_request())
     by_pr = _by_pr(result)
-    assert by_pr["omnimarket#8286"].mechanism is EnumMergeMechanism.HAND_MERGE  # type: ignore[attr-defined]
-    assert by_pr["omnimarket#8373"].mechanism is EnumMergeMechanism.PROTECTED_PATH  # type: ignore[attr-defined]
+    assert by_pr["omnimarket#8286"].mechanism is EnumMergeMechanism.HAND_MERGE
+    assert by_pr["omnimarket#8373"].mechanism is EnumMergeMechanism.PROTECTED_PATH
 
 
 def test_reds_after_the_first_hand_off_are_counted_and_a_missing_read_is_unread() -> (
@@ -294,7 +295,7 @@ def test_reds_after_the_first_hand_off_are_counted_and_a_missing_read_is_unread(
 
 def test_no_hand_off_row_is_zero_reds_only_when_the_rows_cover_the_merge() -> None:
     covered = HandlerRsdArmFacts().handle(_request())
-    assert _by_pr(covered)["omnimarket#8250"].handed_off_at is None  # type: ignore[attr-defined]
+    assert _by_pr(covered)["omnimarket#8250"].handed_off_at is None
     assert _fact(covered, "omnimarket#8250").reds_after_handoff == 0
     late = HandlerRsdArmFacts().handle(
         _request(covers=datetime(2026, 12, 20, tzinfo=UTC))
