@@ -14,17 +14,20 @@ import os
 import re
 import subprocess
 import tarfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
+from omnibase_core.types import JsonType
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.model_omnidash_host import (
     ModelOmnidashBranchTip,
     ModelOmnidashHostOverlay,
@@ -1189,16 +1192,19 @@ STORE_ROW = {
 }
 
 
-class FakeOverlayStore:
+class FakeOverlayStore(InMemoryOverlayStore):
     """The one method the reader calls: the store's current record of an overlay, or none."""
 
     def __init__(self, document: dict[str, object] | None) -> None:
+        super().__init__()
         self.document = document
         self.read: list[str] = []
 
-    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+    async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
         self.read.append(overlay_id)
-        return None if self.document is None else {"document": self.document}
+        if self.document is None:
+            return None
+        return {"document": cast("dict[str, JsonType]", self.document)}
 
 
 def overlay_file_with(tmp_path: Path, url: str) -> dict[str, str]:
@@ -1217,7 +1223,7 @@ def test_omnidash_host_projection_api_url_store_value_wins_over_the_file(
     store = FakeOverlayStore(
         {"hosts": [{**STORE_ROW, "projection_api_url": "http://192.0.2.2:33002"}]}
     )
-    loaded = load_overlay(environ, store=store)  # type: ignore[arg-type]
+    loaded = load_overlay(environ, store=store)
     assert [h.projection_api_url for h in loaded.hosts] == ["http://192.0.2.2:33002"]
     assert store.read == ["node_omnidash_host_effect"]
 
@@ -1226,7 +1232,7 @@ def test_omnidash_host_projection_api_url_store_without_a_record_leaves_the_file
     tmp_path: Path,
 ) -> None:
     environ = overlay_file_with(tmp_path, "http://192.0.2.1:3002")
-    loaded = load_overlay(environ, store=FakeOverlayStore(None))  # type: ignore[arg-type]
+    loaded = load_overlay(environ, store=FakeOverlayStore(None))
     assert [h.projection_api_url for h in loaded.hosts] == ["http://192.0.2.1:3002"]
 
 
@@ -1238,7 +1244,7 @@ def test_omnidash_host_projection_api_url_store_record_makes_the_file_literal_un
     store = FakeOverlayStore(
         {"hosts": [{**STORE_ROW, "projection_api_url": "http://192.0.2.2:33002"}]}
     )
-    loaded = load_overlay({OVERLAY_FILE_ENV: str(path)}, store=store)  # type: ignore[arg-type]
+    loaded = load_overlay({OVERLAY_FILE_ENV: str(path)}, store=store)
     assert loaded.hosts[0].projection_api_url == "http://192.0.2.2:33002"
 
 
