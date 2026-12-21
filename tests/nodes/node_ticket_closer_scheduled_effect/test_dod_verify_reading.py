@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.enums.enum_check_proof_class import EnumCheckProofClass
 from omnimarket.enums.enum_dod_contract_source import EnumDodContractSource
 from omnimarket.models.model_dod_verify_start_command import ModelDodVerifyStartCommand
 from omnimarket.models.model_dod_verify_state import (
@@ -37,11 +38,14 @@ def check(
     evidence_id: str,
     status: EnumEvidenceCheckStatus,
     binds: tuple[str, ...] = (),
+    *,
+    proof_class: EnumCheckProofClass = EnumCheckProofClass.BEHAVIOR,
 ) -> ModelEvidenceCheckResult:
     return ModelEvidenceCheckResult(
         evidence_id=evidence_id,
         description=f"check {evidence_id}",
         status=status,
+        proof_class=proof_class,
         binds_ac=binds,
     )
 
@@ -65,7 +69,12 @@ def verified_state() -> ModelDodVerifyState:
     return state(
         [
             check("dod-1", EnumEvidenceCheckStatus.VERIFIED, ("AC1",)),
-            check("dod-2", EnumEvidenceCheckStatus.VERIFIED, ("AC2",)),
+            check(
+                "dod-2",
+                EnumEvidenceCheckStatus.VERIFIED,
+                ("AC2",),
+                proof_class=EnumCheckProofClass.READBACK,
+            ),
         ],
         status=EnumDodVerifyStatus.VERIFIED,
         verified_count=2,
@@ -100,6 +109,9 @@ def test_a_verified_state_reads_as_a_run_with_every_criterion_bound() -> None:
         {"contract_repository": " "},
         {"contract_repo_path": "contracts/OMN-2.yaml"},
         {"failed_count": 1},
+        {"total_checks": 3, "verified_count": 3},
+        {"behavior_proving_count": 2},
+        {"budget_checks_not_run": 1},
         {"error_message": "no checks collected"},
     ],
 )
@@ -125,8 +137,20 @@ def test_a_foreign_state_cannot_be_relabelled_as_the_requested_ticket() -> None:
 
 
 def test_a_state_without_a_readback_does_not_exercise_the_running_system() -> None:
-    plain = verified_state().model_copy(update={"readback_proving_count": 0})
-    assert reading_from_state("OMN-1", plain).exercises_running_system is False
+    verified = verified_state()
+    plain = verified.model_copy(
+        update={
+            "readback_proving_count": 0,
+            "behavior_proving_count": 2,
+            "checks": [
+                verified.checks[0],
+                check("dod-2", EnumEvidenceCheckStatus.VERIFIED, ("AC2",)),
+            ],
+        }
+    )
+    reading = reading_from_state("OMN-1", plain)
+    assert reading.ran
+    assert not reading.exercises_running_system
 
 
 def test_a_failed_check_leaves_its_criterion_unbound() -> None:

@@ -18,11 +18,13 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import Protocol, cast
 
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.enums.enum_dod_contract_source import EnumDodContractSource
@@ -37,7 +39,11 @@ from omnimarket.handlers.ticket.acceptance_bindings import (
     accepted_bindings,
     binding_label,
 )
-from omnimarket.handlers.ticket.closer_verification import verified_contract_refusal
+from omnimarket.handlers.ticket.closer_verification import (
+    merged_subject_refusal,
+    verified_contract_refusal,
+    watcher_conflicts,
+)
 from omnimarket.handlers.ticket.gateway_open_prs import GatewayOpenPullRequests
 from omnimarket.handlers.ticket.ticket_reply import completed_result
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
@@ -47,10 +53,14 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     ModelDodVerifyState,
 )
+from omnimarket.models.model_repo_merged import validate_git_sha
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
     merged_from_watcher,
     open_prs,
+)
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_rules import (
+    merged_from_subjects,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     clone_path,
@@ -117,6 +127,12 @@ def map_dod_checks(
         if not isinstance(item, dict):
             continue
         status = str(item.get("status", ""))
+        # A verified verdict already passed the shared tally check. Its
+        # provenance and excluded rows neither discharge nor veto a criterion.
+        if state.get("status") == EnumDodVerifyStatus.VERIFIED and (
+            item.get("is_disposition") or status != EnumEvidenceCheckStatus.VERIFIED
+        ):
+            continue
         mapped = {"verified": EnumCheckStatus.PASS, "failed": EnumCheckStatus.FAIL}.get(
             status, EnumCheckStatus.NOT_RUN
         )
@@ -331,6 +347,94 @@ class LinearTicketNode:
             )
 
 
+def _read_history(clone: Path, deadline: float, *args: str) -> str | None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "--no-lazy-fetch", "--no-replace-objects", *args],
+            cwd=clone,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=scrub_git_location_env(),
+            timeout=remaining,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _product_merge(
+    root: Path,
+    scope: ModelCloseoutScopeOverlay,
+    timeout: float,
+    read_watcher: Callable[[], Mapping[str, object] | None],
+    ticket_id: str,
+) -> tuple[str, str] | None:
+    """Read the latest ticket squash on each product's default branch, under one deadline.
+
+    Candidate discovery can skip a clone or accept a mention in the commit body.
+    Authorization needs a complete read and a unique product independent of the verdict.
+    """
+    deadline = time.monotonic() + timeout
+    products = set(scope.contract_repos or scope.default_branches())
+    found: tuple[str, str] | None = None
+    history: dict[str, str] = {}
+    for item in scope.pr_repositories:
+        if item.name not in products:
+            continue
+        products.remove(item.name)
+        clone = clone_path(root, item)
+        if not (clone / ".git").exists():
+            return None
+        log = _read_history(
+            clone,
+            deadline,
+            "log",
+            "--first-parent",
+            "--format=%H%x09%s",
+            f"refs/remotes/origin/{item.default_branch}",
+            "--",
+        )
+        if not log:
+            return None
+        # A shallow boundary looks like a root to git log. Read the raw commit
+        # at the end of this same walk, including for linked worktrees. Other
+        # branches' shallow boundaries have no bearing on this ancestry.
+        rows = log.rstrip("\n").split("\n")
+        try:
+            last = validate_git_sha(rows[-1].partition("\t")[0])
+        except ValueError:
+            return None
+        raw = _read_history(clone, deadline, "cat-file", "commit", last)
+        header, split, _ = (raw or "").partition("\n\n")
+        if not split or not header.startswith("tree ") or "\nparent " in header:
+            return None
+        for row in rows:
+            sha, separator, subject = row.partition("\t")
+            if not separator:
+                return None
+            if ticket_id not in subject:
+                continue
+            keys = merged_from_subjects(item.name, (subject,), scope).get(ticket_id)
+            if not keys:
+                continue
+            if (found and found[0] != str(clone)) or keys[0] in history:
+                return None
+            try:
+                history[keys[0]] = validate_git_sha(sha)
+            except ValueError:
+                return None
+            # The first-parent log is newest first.
+            if found is None:
+                found = str(clone), sha
+    if products or not found or watcher_conflicts(ticket_id, read_watcher(), history):
+        return None
+    return found
+
+
 @dataclass
 class DodVerifyCall:
     """Runs node_dod_verify as a process, first from the registry root, then from the contract's own clone."""
@@ -340,6 +444,7 @@ class DodVerifyCall:
     extra_pythonpath: str | None = None
     timeout_seconds: int = 900
     scope: ModelCloseoutScopeOverlay | None = None
+    locate_merge: Callable[[str], tuple[str, str] | None] | None = None
 
     NO_CONTRACT = "no contract"
 
@@ -448,13 +553,22 @@ class DodVerifyCall:
             # Never turn a basename from the returned contract into a checkout.
             # The scope owns both the qualified repository and its location.
             repo = state.contract_repository
+            repositories: dict[str, str] = {}
             clone = None
             if repo:
                 scope = self.scope or load_scope_overlay()
-                matches = [
-                    clone_path(self.home_root, item)
+                repositories = {
+                    str(
+                        clone_path(self.home_root, item)
+                    ): f"{scope.github_owner}/{item.name}"
                     for item in scope.pr_repositories
-                    if f"{scope.github_owner}/{item.name}".casefold() == repo.casefold()
+                }
+                if len(repositories) != len(scope.pr_repositories):
+                    return None, "dod_verify ambiguous repository for a scope clone", ()
+                matches = [
+                    Path(path)
+                    for path, name in repositories.items()
+                    if name.casefold() == repo.casefold()
                 ]
                 if len(matches) != 1:
                     return None, "dod_verify repository outside the declared scope", ()
@@ -476,6 +590,18 @@ class DodVerifyCall:
                     include=subject
                 ):
                     return None, "dod_verify contract identity mismatch", ()
+            if state.status is EnumDodVerifyStatus.VERIFIED:
+                # Agreement between two invocations cannot establish which
+                # repository and commit delivered this ticket's work.
+                merge = self.locate_merge(ticket_id) if self.locate_merge else None
+                refusal = merged_subject_refusal(
+                    merge,
+                    repositories,
+                    contract_repository=state.contract_repository,
+                    head_revision=state.contract_commit_sha,
+                )
+                if refusal:
+                    return None, f"dod_verify contract mismatch: {refusal}", ()
         except subprocess.TimeoutExpired:
             return None, f"dod_verify timed out after {self.timeout_seconds}s", ()
         except (OSError, UnicodeError) as exc:
@@ -692,6 +818,13 @@ def live_sources_from_env(
         dod=DodVerifyCall(
             home_root=home_root,
             scope=overlay,
+            locate_merge=partial(
+                _product_merge,
+                home_root,
+                overlay,
+                contract["sprint_closer"]["merge_read_timeout_seconds"],
+                read_pr_state,
+            ),
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
         ),

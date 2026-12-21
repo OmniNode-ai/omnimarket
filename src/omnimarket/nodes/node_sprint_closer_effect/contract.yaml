@@ -13,7 +13,12 @@ description: >-
   state; a ticket left gets one comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
-  one run per change. Before setting Done the activity rereads open PRs for every repository through
+  one run per change. A passing verifier must cover the latest squash merge naming the ticket in a
+  single product repository. Search contract_repos, or every declared PR repository when unrestricted.
+  Missing or ambiguous product history, a conflicting watched merge or unconfirmed ancestry holds the ticket.
+  Both verifier replies must supply all counted results, including a verified behavior check.
+  A deferred check, inconsistent count or missing row holds the ticket.
+  Before setting Done the activity rereads open PRs for every repository through
   the GitHub gateway. An incomplete answer leaves the ticket unchanged. A fresh ticket read confirms Done.
 input_model:
   name: ModelTicketEvidence
@@ -88,6 +93,8 @@ sprint_closer:
   owner_assignees_env: ONEX_SPRINT_OWNER_ASSIGNEES
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
+  # One budget for the default-branch history of all declared products together.
+  merge_read_timeout_seconds: 60
   activity_max_attempts: 3
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:

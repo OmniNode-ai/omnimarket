@@ -13,9 +13,15 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from omnimarket.handlers.runtime_proof_close_rules import GitRevisionContainment
 from omnimarket.models.model_github_gateway_io import (
     GithubGatewayResult,
     ModelGithubGatewayRequest,
+)
+from omnimarket.models.model_ticket_io import (
+    EnumTicketOperation,
+    ModelCreateTicketRequest,
+    ModelCreateTicketResult,
 )
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import criteria_revision
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
@@ -52,6 +58,7 @@ def _exercise(
     prs: gateway.FakeGateway | None = None,
     ticket_call: TicketCall | None = None,
     budget: int = 1200,
+    merge: str = "current",
 ) -> tuple[ModelTicketOutcome, Mock, list[UUID]]:
     linear = Mock(spec=sources.LinearTicketNode)
     linear.read_issue.return_value = sources.LinearIssue(
@@ -64,12 +71,94 @@ def _exercise(
     runs: list[UUID] = []
     repo = "omnimarket"
     repo_slug = gateway.slug(repo)
+    scope = gateway.scope()
+    if merge in {"tail", "competing"}:
+        scope.pr_repositories.extend(
+            scope.pr_repositories[0].model_copy(update={"name": f"extra-{idx}"})
+            for idx in range(9)
+        )
+    if merge in {"named", "unmapped", "outside"}:
+        scope.contract_repos.append("omnibase_core" if merge == "outside" else repo)
+        if merge == "unmapped":
+            scope.contract_repos.append("no-default-branch")
     if len(replies) == 2:
-        (tmp_path / repo).mkdir()
+        for item in scope.pr_repositories:
+            if item.name == "omnibase_core" and merge in {"absent", "named"}:
+                continue
+            gitdir = tmp_path / item.name / ".git"
+            if item.name == "omnibase_core" and merge.startswith("linked"):
+                gitdir.parent.mkdir()
+                gitdir.write_text("gitdir: ../common/worktrees/topic\n")
+                continue
+            gitdir.mkdir(parents=True)
+            if item.name == "omnibase_core" and merge in {"off_lineage", "cut"}:
+                (gitdir / "shallow").write_text(
+                    ("c" if merge == "cut" else "d") * 40 + "\n"
+                )
+    if merge.startswith("watcher"):
+        number = 2 if merge == "watcher_newer" else 1
+        recorded = {
+            "repo": repo,
+            "number": number,
+            "base": "dev",
+            "merge_sha": gateway.SHA if merge == "watcher_match" else "d" * 40,
+            "title": "OMN-1: ticket's work",
+            "merged_at": "2026-01-01T00:00:00Z",
+        }
+        state = {"merges": {f"{repo}#{number}": recorded}, "prs": {}}
+        monkeypatch.setattr(sources, "read_watcher_state", lambda *_: (state, ""))
+    product = "omnibase_core" if merge == "other_repo" else repo
+
+    def history(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        assert "--no-lazy-fetch" in args
+        assert "--no-replace-objects" in args
+        last = "c" * 40
+        if "cat-file" in args:
+            assert args[-3:] == ("cat-file", "commit", last)
+            raw = f"tree {'1' * 40}\n"
+            if clone.name == "omnibase_core":
+                if merge == "lost_root":
+                    return subprocess.CompletedProcess(args, 1, "", "object missing")
+                if merge in {"cut", "linked_cut"}:
+                    raw += f"parent {'d' * 40}\n"
+            raw += "author Example\ncommitter Example\n\nparent in message only\n"
+            return subprocess.CompletedProcess(args, 0, raw, "")
+        assert "--first-parent" in args
+        assert args[-2:] == ("refs/remotes/origin/dev", "--")
+        root = f"{last}\tInitial commit\n"
+        if merge == "empty_history" and clone.name == "omnibase_core":
+            root = ""
+        if merge == "unread" or (merge == "partial" and clone.name != repo):
+            return subprocess.CompletedProcess(args, 1, "", "branch unavailable")
+        if merge == "tail" and clone.name == "extra-8":
+            return subprocess.CompletedProcess(args, 1, "", "branch unavailable")
+        if (
+            clone.name != product
+            and not (merge == "competing" and clone.name == "extra-8")
+        ) or merge == "missing":
+            return subprocess.CompletedProcess(args, 0, root, "")
+        sha = "b" * 40 if merge in {"older", "descendant", "unknown"} else gateway.SHA
+        subject = {
+            "direct": "OMN-1: direct push",
+            "evidence": "evidence(OMN-1): add green record (#1)",
+            "body": "Unrelated ticket (#2)",
+        }.get(merge, "OMN-1: ticket's work (#1)")
+        row = f"{sha}\t{subject}\n"
+        if merge == "earlier_pass":
+            row = f"{'b' * 40}\tOMN-1: follow-up (#2)\n" + row
+        return subprocess.CompletedProcess(args, 0, row + root, "")
+
+    def contains(*, change_sha: str, revision: str) -> bool | None:
+        assert (change_sha, revision) == ("b" * 40, gateway.SHA)
+        return None if merge == "unknown" else merge == "descendant"
+
+    monkeypatch.setattr(GitRevisionContainment, "contains", staticmethod(contains))
 
     def verify(
         args: list[str], *, cwd: Path, **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
+        if args[0] == "git":
+            return history(cwd, *args[1:])
         assert cwd == (tmp_path / repo if runs else tmp_path)
         reply = replies[len(runs)]
         correlation = UUID(args[args.index("--correlation-id") + 1])
@@ -81,11 +170,12 @@ def _exercise(
         missing = reply in ("no_contract", "other_skip")
         failed = reply in ("failed", "failed_with_pass")
         status = "skipped" if missing else "failed" if failed else "verified"
-        check = {
+        check: dict[str, object] = {
             "evidence_id": "contract" if missing else "check-1",
             "description": "Criterion one",
             "status": "verified" if reply == "failed_with_pass" else status,
             "binds_ac": ["AC1"],
+            "proof_class": "behavior",
         }
         state: dict[str, object] = {
             "ticket_id": "OMN-2" if reply == "foreign" else "OMN-1",
@@ -101,11 +191,47 @@ def _exercise(
             "contract_commit_sha": None if missing else "a" * 40,
             "contract_repo_path": None if missing else "contracts/OMN-1.yaml",
             "status": status,
+            "total_checks": 1,
+            "verified_count": int(status == "verified"),
+            "behavior_proving_count": int(status == "verified"),
             "checks": [] if reply == "empty" else [check],
             "error_message": "CONTRACT_MISSING: no contract"
             if reply == "no_contract"
             else None,
         }
+        if reply in {"absent_check", "inflated_count", "deferred"}:
+            state.update(
+                total_checks=2, verified_count=2 if reply == "inflated_count" else 1
+            )
+        if reply in {"deferred", "budget_inconsistent"}:
+            state.update(budget_checks_run=1, budget_checks_not_run=1)
+        if reply == "no_total":
+            state.pop("total_checks")
+        if reply == "not_behavior":
+            check["proof_class"] = "indeterminate"
+        if reply in {
+            "superseded",
+            "overlay",
+            "disposition",
+            "non_probative",
+            "only_disposition",
+        }:
+            other = {**check, "evidence_id": "other", "binds_ac": []}
+            state["checks"] = [check, other]
+            if reply == "superseded":
+                other.update(status="superseded")
+                state.update(superseded_count=1)
+            elif reply == "overlay":
+                other.update(status="skipped", unbindable_derived_overlay=True)
+                state.update(skipped_count=1, unbindable_overlay_count=1)
+            elif reply == "non_probative":
+                other.update(status="non_probative")
+                state.update(non_probative_count=1, total_checks=2)
+            else:
+                other.update(is_disposition=True)
+                if reply == "only_disposition":
+                    check.update(binds_ac=[])
+                    other.update(binds_ac=["AC1"])
         code = 1 if failed or missing or reply == "bad_exit" else 0
         if reply in ("native_missing", "contract_unavailable"):
             result = (
@@ -143,7 +269,7 @@ def _exercise(
             state["contract_commit_sha"] = None
         if reply == "verifier_error":
             state["error_message"] = "MISSING_PROOF"
-        if reply == "checked":
+        if reply in {"checked", "absent_check"}:
             state["dry_run"] = True
             state["criteria_revision"] = criteria_revision("- [x] AC1: one")
         output = json.dumps(state, indent=2) + "\n"
@@ -173,7 +299,7 @@ def _exercise(
         return gateway_reader.read(request)
 
     monkeypatch.setattr(runtime_sprint_closer, "read_over_bus", read)
-    monkeypatch.setattr(sources, "load_scope_overlay", gateway.scope)
+    monkeypatch.setattr(sources, "load_scope_overlay", lambda: scope)
     monkeypatch.setattr(sources, "_integration_max_age", lambda *_: 60)
     live = runtime_sprint_closer.live_sources(tmp_path)
     if ticket_call is not None:
@@ -196,6 +322,135 @@ def _exercise(
     )
     output = SprintCloserActivities(live).run_ticket(plan.model_dump_json(), "OMN-1")
     return ModelTicketOutcome.model_validate_json(output), linear, runs
+
+
+@pytest.mark.parametrize(
+    "merge",
+    [
+        "current",
+        "descendant",
+        "other_repo",
+        "older",
+        "unknown",
+        "missing",
+        "unread",
+        "partial",
+        "tail",
+        "absent",
+        "competing",
+        "named",
+        "outside",
+        "unmapped",
+        "direct",
+        "body",
+        "evidence",
+        "watcher_match",
+        "watcher_newer",
+        "watcher_other_sha",
+        "earlier_pass",
+        "off_lineage",
+        "cut",
+        "linked_complete",
+        "linked_cut",
+        "empty_history",
+        "lost_root",
+    ],
+)
+def test_sprint_binds_two_consistent_verifier_replies_to_the_ticket_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge: str
+) -> None:
+    """Two identical replies cannot establish where the ticket actually landed."""
+    call = TicketCall()
+    outcome, _, runs = _exercise(
+        tmp_path, monkeypatch, ("checked", "checked"), merge=merge, ticket_call=call
+    )
+    assert len(set(runs)) == 2
+    operations = [reply.operation.value for reply in call.replies]
+    if merge in {
+        "current",
+        "descendant",
+        "named",
+        "watcher_match",
+        "off_lineage",
+        "linked_complete",
+    }:
+        assert outcome.state_set == "Done"
+        assert call.tracker.transitions == 1
+        assert operations == ["read", "comment", "transition", "read"]
+        assert not call.replies[-1].replayed
+        assert call.replies[-1].result.ticket_status == "Done"
+    else:
+        assert outcome.action is EnumCloserAction.NO_CHANGE
+        assert outcome.missing
+        assert operations == ["read"]
+        assert call.tracker.transitions == 0
+        assert call.tracker.comments == []
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        ("absent_check", "absent_check"),
+        ("absent_check", "checked"),
+        ("checked", "absent_check"),
+        ("inflated_count", "inflated_count"),
+        ("budget_inconsistent", "budget_inconsistent"),
+        ("deferred", "deferred"),
+        ("no_total", "no_total"),
+        ("not_behavior", "not_behavior"),
+        ("only_disposition", "only_disposition"),
+    ],
+)
+def test_sprint_refuses_an_incomplete_tally_before_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replies: tuple[str, str]
+) -> None:
+    call = TicketCall()
+    outcome, _, _ = _exercise(tmp_path, monkeypatch, replies, ticket_call=call)
+    assert outcome.state_set != "Done"
+    assert call.tracker.transitions == 0
+    assert all(reply.operation.value != "transition" for reply in call.replies)
+
+
+@pytest.mark.parametrize(
+    "reply", ["superseded", "overlay", "disposition", "non_probative"]
+)
+def test_sprint_tally_keeps_a_complete_pass_with_non_verdict_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str
+) -> None:
+    call = TicketCall()
+    outcome, _, _ = _exercise(tmp_path, monkeypatch, (reply, reply), ticket_call=call)
+    assert outcome.state_set == "Done"
+    assert call.tracker.transitions == 1
+    assert [row.operation.value for row in call.replies] == [
+        "read",
+        "comment",
+        "transition",
+        "read",
+    ]
+    assert not call.replies[-1].replayed
+
+
+def test_matching_sprint_verdict_needs_a_fresh_done_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call = TicketCall()
+    original = call.tracker.handle
+
+    def reopened(request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
+        if call.tracker.transitions and request.operation is EnumTicketOperation.READ:
+            call.tracker.state = "Open"
+        return original(request)
+
+    monkeypatch.setattr(call.tracker, "handle", reopened)
+    with pytest.raises(RuntimeError, match="Done not confirmed by fresh read"):
+        _exercise(tmp_path, monkeypatch, ("checked", "checked"), ticket_call=call)
+    transition, observation = call.replies[-2:]
+    assert not transition.replayed
+    assert transition.result.ticket_status == "Done"
+    assert observation.operation is EnumTicketOperation.READ
+    assert not observation.replayed
+    assert observation.result.ticket_status == "Open"
+    assert call.tracker.transitions == 1
 
 
 @pytest.mark.parametrize(
@@ -352,7 +607,7 @@ def test_actual_failed_check_is_reported(
 def test_unassigned_ticket_without_configured_owners_gets_evidence_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    outcome, linear, _ = _exercise(tmp_path, monkeypatch, ("ok",), owners=())
+    outcome, linear, _ = _exercise(tmp_path, monkeypatch, ("ok", "ok"), owners=())
     assert outcome.action is EnumCloserAction.COMMENT_EVIDENCE
     linear.comment.assert_called_once()
     linear.set_done.assert_not_called()
