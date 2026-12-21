@@ -65,3 +65,12 @@ dod_evidence:
   - check_type: command
     check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28005 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov -p no:randomly"
     cwd: .
+- id: dod-omn28005-install-recorded
+  description: The pytest case reads the contract's own installed_at and the recorded CLAIM row of the first labelled lab start, and shows the rsd arm counts tickets first claimed from that instant on. Fails at the merge base, where installed_at is null.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_install_is_the_recorded_claim_of_the_first_labelled_lab_start_and_the_rsd_arm_counts_tickets_first_claimed_after_it -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
