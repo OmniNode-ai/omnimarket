@@ -61,6 +61,9 @@ runtime_dispatch:
     # OMN-28006: the pod's prepare step runs the module's runtime_place_runner (--source <plugin root> --mount-root <dir>), which reads
     # the stored settings' runner path and copies the image's plugin tree to the plugin root that path names, so a plugin version
     # change is a new settings row and never a manifest change.
+    # OMN-28006: runtime_place_claude_config (--marketplace-source <plugin repository tree> --pins <file> --pins-key <key> --plugin <name>)
+    # writes the Claude configuration the runner places lanes with (settings, marketplace checkout, install record naming the
+    # pinned commit) from the image's own tree, so no host's configuration is copied.
 
 topics:
   lane_fill_tick_requested: onex.cmd.omnimarket.lane-fill-tick-requested.v1
