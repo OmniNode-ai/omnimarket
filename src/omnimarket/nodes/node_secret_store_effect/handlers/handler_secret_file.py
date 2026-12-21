@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
+# unimported-handler-allow: HandlerSecretFileOperation is resolved at boot from handler_routing in contract.yaml, by module path, not by a Python import
 """Write one stored secret to a declared file under the unit's home, mode 0600.
 
 The env-file operation writes `NAME=value` lines; a private key, a known-hosts
