@@ -56,11 +56,10 @@ def main(
     *,
     ledger_rows: Callable[[int], tuple[str, ...]] | None = None,
 ) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
+    args = _parser().parse_args(argv)
     root = getattr(args, "root", None)
     if args.command not in {"check", "triage", "recipient"} and not root:
-        parser.error("--omni-home is required when OMNI_HOME is not set")
+        _parser().error("--omni-home is required when OMNI_HOME is not set")
     request = ModelOwnerSummaryRequest(
         command=args.command,
         root=Path(root or "."),
