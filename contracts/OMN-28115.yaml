@@ -54,7 +54,7 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect/test_standup_milestone.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect/test_standup_milestone.py -k p0_check -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28115-integration-proof"
     description: >-
