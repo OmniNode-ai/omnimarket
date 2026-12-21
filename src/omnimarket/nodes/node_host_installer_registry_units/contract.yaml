@@ -1422,9 +1422,10 @@ units:
   # The C15 chain canary check cadence (node_c15_check_trigger_effect, OMN-26963), every 3600 s on a Linux lab host: a systemd user
   # service and timer. One tick publishes one command on onex.cmd.platform.chain-canary-check.v1; omnibase_infra's
   # node_chain_canary_check_effect runs the canary and publishes its verdict on onex.evt.platform.chain-canary-checked.v1. The gateway
-  # URL, tenant and the optional broker, DSN variable names and budgets are read from the unit's environment file, placed on the host by
-  # its operator and never by this contract; a tick missing one required input publishes nothing and exits 3. The 60 s run limit is
-  # the node contract's timeout_ms (the tick only publishes) and is under the 3600 s interval. The probe runs the module's start check.
+  # URL and tenant are the probe_url and tenant settings of the store's node_c15_check_trigger_effect record (OMN-27062), read on every host through
+  # the store's live snapshot; the optional broker, DSN variable names and budgets are read from the unit's environment file, placed
+  # on the host by its operator and never by this contract; a tick missing one required setting publishes nothing and exits 3. The 150 s run limit is
+  # the node contract's timeout_ms (a tick reads its two settings from the store in one 30 s snapshot window, then publishes) and is under the 3600 s interval. The probe runs the module's start check.
   c15-chain-canary-check-systemd:
     platform: systemd
     kind: registry_module_tick
@@ -1433,7 +1434,7 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 3600
-      run_timeout_s: 60
+      run_timeout_s: 150
       run_at_load: false
       description: every 3600 s
     registry_project: omnimarket
@@ -1457,8 +1458,8 @@ units:
   # The C28 consumer flow check cadence (node_c28_check_trigger_effect, OMN-26963), every 1800 s on a Linux lab host: a systemd user
   # service and timer. One tick publishes one command on onex.cmd.platform.c28-consumer-flow-check.v1; omnibase_infra's
   # node_c28_consumer_flow_effect reads the lane and publishes its verdict on onex.evt.platform.c28-consumer-flow-checked.v1. The
-  # compose project and runtime URL are read from the unit's environment file, placed on the host by its operator and never by this
-  # contract; a tick missing one publishes nothing and exits 3. The 60 s run limit is the node contract's timeout_ms (the tick only
+  # compose project and runtime URL are the compose_project and base_url settings of the store's node_c28_check_trigger_effect record (OMN-27062),
+  # read on every host through the store's live snapshot; a tick missing one publishes nothing and exits 3. The 150 s run limit is the node contract's timeout_ms (a tick reads its two settings in one 30 s snapshot window, then publishes
   # publishes) and is under the 1800 s interval. The probe runs the module's start check.
   c28-consumer-flow-check-systemd:
     platform: systemd
@@ -1468,7 +1469,7 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 1800
-      run_timeout_s: 60
+      run_timeout_s: 150
       run_at_load: false
       description: every 1800 s
     registry_project: omnimarket
