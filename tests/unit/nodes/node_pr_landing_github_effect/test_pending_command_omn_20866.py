@@ -397,3 +397,28 @@ async def test_ownership_read_cannot_extend_ledger_freshness() -> None:
     assert len(fake.sent) == 1
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.detail == "ledger_holds_unknown"
+
+
+@pytest.mark.parametrize("name", ["arm_auto_merge_clean_merges", "enqueue_200"])
+@pytest.mark.parametrize("has_ticket", [True, False])
+async def test_dispatch_requires_live_ticket_token(name: str, has_ticket: bool) -> None:
+    """The title can lose its last ticket between a green check and dispatch."""
+    store = InMemoryPrLandingRowStore()
+    _, command = await _dispatch_arm(name, store)
+    scenario = _policy_scenario(name).model_dump(mode="json")
+    read, _ = scenario["exchanges"]
+    pr = read["response"]["body"]["data"]["repository"]["pullRequest"]
+    pr["title"] = "OMN-20866 updated title" if has_ticket else "updated title"
+    fake = FakeGithubLandingTransport(ModelFixtureScenario.model_validate(scenario))
+    result = await HandlerPrLandingGithubEffect(
+        fake,
+        gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
+        command_pending=partial(is_command_pending, load=landing_reader(store)),
+    ).handle(command)
+    if has_ticket:
+        assert isinstance(result, ModelPrLandingGithubCompleted)
+        fake.assert_drained()
+    else:
+        assert isinstance(result, ModelPrLandingGithubFailed)
+        assert result.detail == "mutation_not_authorized"
+        assert len(fake.sent) == 1

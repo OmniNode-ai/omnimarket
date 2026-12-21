@@ -173,6 +173,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.snapshot import (
     snapshot_observations,
+    ticket_ids_in,
 )
 
 # Per-state completion bounds, from the contract's state_machine timeout_ms
@@ -1193,6 +1194,7 @@ async def owns_mutation(
         and landing.state is EnumPrLandingState.READY
         and landing.head_sha == command.head_sha
         and row.pr_node_id == command.pr_node_id
+        and bool(ticket_ids_in(policy_read.title))
         and row.base_ref == policy_read.base_ref
         and policy_read.base_sha is not None
         and row.base_sha == policy_read.base_sha

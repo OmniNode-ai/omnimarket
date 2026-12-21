@@ -557,7 +557,8 @@ def _snapshot_move(
         "draft": draft,
         "held": held,
     }
-    if obs.ticket_ids:
+    # A full PR snapshot can remove the last ticket. Sparse prompts may omit it.
+    if obs.ticket_ids or (obs.draft is not None and obs.held is not None):
         changes["ticket_ids"] = obs.ticket_ids
     new_head = obs.head_sha is not None and obs.head_sha != row.head_sha
     if new_head:

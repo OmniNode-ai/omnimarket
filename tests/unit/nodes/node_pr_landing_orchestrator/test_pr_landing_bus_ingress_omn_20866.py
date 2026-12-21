@@ -553,3 +553,54 @@ async def test_same_head_unserved_base_stays_pending_until_retargeted() -> None:
     arm = only_request(await handler.handle(_check_reply(fresh, missing=False)))
     assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
     assert len(facts.reads) == 1
+
+
+@pytest.mark.parametrize(
+    ("initial_draft", "initial_title", "next_draft", "next_title"),
+    [
+        (True, "OMN-20866", False, "WIP OMN-20866"),
+        (False, "WIP OMN-20866", True, "OMN-20866"),
+        (False, "no ticket", True, "OMN-20866"),
+        (False, "no ticket", False, "WIP OMN-20866"),
+        (False, "WIP OMN-20866", False, "ticket removed"),
+        (True, "OMN-20866", False, "ticket removed"),
+    ],
+)
+async def test_coalesced_read_keeps_ineligible_head_parked(
+    initial_draft: bool, initial_title: str, next_draft: bool, next_title: str
+) -> None:
+    """A single read can lift one restriction while introducing another."""
+    store = InMemoryPrLandingRowStore()
+    gate = passing_gate_facts()
+    handler = HandlerPrLandingOrchestrator(store=store, gate_facts=gate)
+    for minute, (draft, title) in enumerate(
+        [
+            (initial_draft, initial_title),
+            (next_draft, next_title),
+            (next_draft, next_title),
+        ]
+    ):
+        read = only_request(await handler.handle(_watch(HEAD_1, minute)))
+        fact = pr_fact(draft=draft, title=title)
+        emitted = await handler.handle(answer(read, pr_state=fact))
+        assert not requests_in(emitted)
+        saved, _ = await store.load(KEY)
+        assert saved
+        assert saved.landing
+        assert saved.landing.state is EnumPrLandingState.PARKED
+    assert not gate.reads
+    read = only_request(await handler.handle(_watch(HEAD_1, 3)))
+    clean = pr_fact(title="OMN-20866")
+    checks = only_request(await handler.handle(answer(read, pr_state=clean)))
+    assert checks.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+
+
+async def test_coalesced_read_lifting_both_restrictions_polls_once() -> None:
+    handler = HandlerPrLandingOrchestrator(gate_facts=passing_gate_facts())
+    first = only_request(await handler.handle(_watch(HEAD_1, 0)))
+    parked = pr_fact(draft=True, title="WIP OMN-20866")
+    assert not requests_in(await handler.handle(answer(first, pr_state=parked)))
+    read = only_request(await handler.handle(_watch(HEAD_1, 1)))
+    clean = pr_fact(title="OMN-20866")
+    checks = only_request(await handler.handle(answer(read, pr_state=clean)))
+    assert checks.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS

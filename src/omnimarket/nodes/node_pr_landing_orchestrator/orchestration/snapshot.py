@@ -138,13 +138,13 @@ def snapshot_observations(
     if fact.draft and not landing.draft:
         observe(kinds.CONVERTED_TO_DRAFT, head=head)
     elif landing.draft and not fact.draft:
-        observe(kinds.READY_FOR_REVIEW, head=head)
+        observe(kinds.READY_FOR_REVIEW, head=head, flags=True)
     if held and not landing.held:
         observe(kinds.HOLD_APPLIED, head=head)
     elif landing.held and not held:
-        observe(kinds.HOLD_LIFTED, head=head)
+        observe(kinds.HOLD_LIFTED, head=head, flags=True)
     if tickets != landing.ticket_ids:
-        observe(kinds.TITLE_EDITED, head=head)
+        observe(kinds.TITLE_EDITED, head=head, flags=True)
     if (
         landing.state is EnumPrLandingState.ARMED
         and landing.armed is EnumPrLandingArmMethod.AUTO_MERGE
