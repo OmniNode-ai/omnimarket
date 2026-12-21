@@ -14,6 +14,11 @@ from typing import Any, cast
 
 import pytest
 
+from omnimarket.handlers.ledger_row_grammar import (
+    GOVERNED_LEDGER_NAMES,
+    refusal_for_payload,
+    refusal_for_state,
+)
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.nodes.node_lane_pr_open_effect import runtime_lane_pr_open_tick as tick
 from omnimarket.nodes.node_lane_pr_open_effect.handlers import HandlerLanePrOpen
@@ -25,6 +30,8 @@ from omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick import 
 pytestmark = pytest.mark.unit
 NOW = datetime(2026, 12, 16, 18, 30, tzinfo=UTC)
 REPO = "OmniNode-ai/omnimarket"
+#: The grammar judges rows by ledger name alone; no ledger is read here.
+LEDGER_NAME = min(GOVERNED_LEDGER_NAMES)
 
 
 class FakeOpener:
@@ -317,3 +324,41 @@ def test_answer_id_is_unique_per_request_and_stable_per_request(
     assert tick._answer_id("2026-12-16T18:30:00Z", "x") != tick._answer_id(
         "2026-12-16T18:30:00Z", "y"
     )
+
+
+def test_answer_id_rows_of_one_pass_are_accepted_by_the_ledger_grammar(
+    tmp_path: Path,
+) -> None:
+    """The ledger host takes an id only as ``<row stamp>-<from cell>``; every built row must pass that rule."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    rows = [
+        terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open"),
+        terminal("lane-b", "omn-2-b", str(body), "pr-state=unknown"),
+        terminal("lane-c", "omn-3-c", str(body), "pr-state=unknown"),
+    ]
+    _, appended = run(rows, tmp_path, FakeOpener(), {"omn-3-c"})
+    assert len(appended) == 3
+    ledger = ""
+    for row in appended:
+        assert refusal_for_payload(row, LEDGER_NAME) is None
+        assert refusal_for_state(row, ledger, LEDGER_NAME) is None
+        ledger += row + "\n"
+    # The answers read back as answered, so the next pass repeats none of them.
+    _, again = run([*rows, *appended], tmp_path, FakeOpener(), {"omn-3-c"})
+    assert again == []
+
+
+def test_answer_id_friction_row_of_a_multi_line_refusal_is_one_accepted_row(
+    tmp_path: Path,
+) -> None:
+    """The ledger host refuses a second unindented line, a hold phrase in free text and so the whole answer."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    rows = [terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open")]
+    output = 'PR-DUPLICATE-REFUSED omnimarket#7935\nsaid "do not merge" | held'
+    _, appended = run(rows, tmp_path, FakeOpener(rc=1, output=output), set())
+    assert len(appended) == 1
+    assert len(appended[0].splitlines()) == 1
+    assert "PR-DUPLICATE-REFUSED omnimarket#7935" in appended[0]
+    assert refusal_for_payload(appended[0], LEDGER_NAME) is None
