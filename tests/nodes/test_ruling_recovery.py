@@ -641,3 +641,10 @@ def test_failed_first_attempt_counts_toward_the_retry_limit() -> None:
     assert not items
     assert len(exceptions) == 1
     assert exceptions[0]["blocker"] == "still-refused"
+
+
+def test_packaged_review_voters_expect_the_approved_claude_version() -> None:
+    """OMN-28153: the operator approved moving the reviewers to 5.6 on 2026-12-21."""
+    (ids,) = [c["model_ids"] for c in packaged_checks() if c["kind"] == "review-voters"]
+    assert len(ids) == 2
+    assert [model for model in ids if not model.endswith("-5-6")] == []
