@@ -47,6 +47,7 @@ from tests.test_omn15909_real_postgres_projection_write_path_gate import (
     _provisioned_runner,
     _real_delegation_completed_payload,
 )
+from tests.test_omn19559_terminal_precedence_real_postgres import _skill_timeout
 
 _BETA_TENANT = UUID("91c74442-1233-4c97-b191-911a10346fdf")
 
@@ -249,3 +250,37 @@ class TestCanonicalTerminalAttemptHistoryRealPostgres:
                 )
             )
             assert after == ladder
+
+    async def test_a_derived_history_does_not_outrank_a_handler_timeout(self) -> None:
+        """P5: the derived rungs count the run but are not provider evidence (OMN-19559)."""
+        async with _provisioned_runner() as (runner, admin_conn, _schema):
+            correlation_id = str(uuid4())
+            assert await runner.project_event(
+                runner._topic_delegation_completed,
+                _climbed_then_accepted(correlation_id),
+                MessageMeta(partition=0, offset=0, fallback_id=correlation_id),
+            )
+            derived = _history(
+                await admin_conn.fetchval(
+                    "SELECT attempt_history FROM delegation_events "
+                    "WHERE correlation_id = $1",
+                    correlation_id,
+                )
+            )
+            assert [r["quality_gate_passed"] for r in derived] == [False, True]
+
+            assert await runner.project_event(
+                runner._topic_delegate_skill_failed,
+                _skill_timeout(correlation_id),
+                MessageMeta(partition=0, offset=1, fallback_id=correlation_id),
+            )
+
+            row = await admin_conn.fetchrow(
+                "SELECT terminal_ok, terminal_failure_cause, operational_outcome "
+                "FROM delegation_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert row is not None
+            assert row["terminal_ok"] is False
+            assert row["terminal_failure_cause"] == "timeout"
+            assert row["operational_outcome"] == "timeout"

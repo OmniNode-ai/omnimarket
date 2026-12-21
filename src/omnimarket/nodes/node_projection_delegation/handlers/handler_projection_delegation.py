@@ -37,7 +37,7 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Protocol
-from uuid import UUID, uuid5
+from uuid import UUID
 
 import yaml
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
@@ -121,7 +121,9 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
     NOT_ROUTED,
     apply_terminal_precedence,
+    derived_attempt_id,
     fold_terminal_ownership,
+    is_derived_attempt_history,
     is_failure_terminal,
     names_no_model,
     rung_verdict_fill,
@@ -2778,9 +2780,6 @@ def _preserve_terminal_failure(
         row["execution_ms"] = _failed_zero_to_none(duration, cause)
 
 
-#: OMN-26623 AC9: a derived rung's attempt id is uuid5(this, "<correlation_id>:<index>"), so a
-#: replayed terminal writes the same ids.
-_CANONICAL_ATTEMPT_NAMESPACE = UUID("5b0c1f0e-6a2d-4c55-9d4e-26623a0c0a09")
 _ACCEPTANCE_DECISIONS = frozenset({"accept", "climb", "terminate"})
 
 
@@ -2836,7 +2835,7 @@ def _canonical_attempt_history(
             _log_dropped_history(correlation_id, index, "a non-finite number")
             return []
         failure_class = rung.get("failure_class")
-        attempt_id = uuid5(_CANONICAL_ATTEMPT_NAMESPACE, f"{correlation_id}:{index}")
+        attempt_id = derived_attempt_id(correlation_id, index)
         try:
             record = ModelDelegateSkillAttemptRecord(
                 tier=str(rung.get("tier_name") or ""),
@@ -2899,16 +2898,9 @@ def _keep_stored_attempt_history(
     landing at the same moment can both find none stored; the ids are
     deterministic, so the worst case is the later rung list.
     """
-    history = row.get("attempt_history")
-    if not isinstance(history, list) or not history:
-        return
-    first = history[0]
-    derived_id = str(uuid5(_CANONICAL_ATTEMPT_NAMESPACE, f"{row.get(CONFLICT_KEY)}:0"))
-    if (
-        isinstance(first, Mapping)
-        and first.get("attempt_id") == derived_id
-        and _has_attempt_history(existing.get("attempt_history"))
-    ):
+    if is_derived_attempt_history(
+        row.get("attempt_history"), row.get(CONFLICT_KEY)
+    ) and _has_attempt_history(existing.get("attempt_history")):
         del row["attempt_history"]
 
 
