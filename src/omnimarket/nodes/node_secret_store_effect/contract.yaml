@@ -113,6 +113,12 @@ secret_env_files:
     overlay: node_floor_fill_orchestrator
     names_from: [store_dsn_env]
     folder: /shared/env
+  # OMN-24239: the broker login a pod's principal grant audit reads (RPK_USER and RPK_PASS are set from these two names by the
+  # pod's command). The stored names and the file's path come from the audit node's overlay section broker_login.
+  broker_login.env_file:
+    overlay: node_principal_grant_audit_effect
+    names_from: [user_env, password_env]
+    folder: /shared/env
 
 # Keys the node generates itself (OMN-23695): the value is made inside the runtime from the system's random source, stored create-only
 # under `folder`/`key`, and never printed, serialized, logged or put on a command line. A request names only the id.

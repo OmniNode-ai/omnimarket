@@ -46,7 +46,7 @@ class FakeRunner:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def _overlay(tmp: Path) -> Path:
+def _overlay(tmp: Path, issuer_container: str | None = "container-a") -> Path:
     overlay = tmp / "overlay.yaml"
     overlay.write_text(
         yaml.safe_dump(
@@ -54,7 +54,7 @@ def _overlay(tmp: Path) -> Path:
                 "infra_checkout": "infra",
                 "script": "scripts/audit.py",
                 "grants_file": "grants.yaml",
-                "issuer_container": "container-a",
+                "issuer_container": issuer_container,
                 "overlay_source": "issuer-overlay.yaml",
                 "ledger_file": "ledger.jsonl",
                 "role": "machine",
@@ -125,6 +125,51 @@ def test_exact_audit_argv_and_no_docker_call(
         "--rpk-container",
         "container-a",
     ]
+
+
+def test_a_null_issuer_container_runs_the_audit_with_no_container_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pod holds the identity in its environment: the argv names no container and nothing runs docker."""
+    monkeypatch.setenv(OVERLAY_ENV, str(_overlay(tmp_path, None)))
+    runner = FakeRunner(tmp_path)
+    result = _handler(runner).handle(
+        ModelPrincipalGrantAuditRequest(registry_root=tmp_path)
+    )
+    audit_argv = next(c for c in runner.calls if "audit-grants" in c)
+    assert "--rpk-container" not in audit_argv
+    assert audit_argv[-2:] == ["--role", "machine"]
+    assert (result.status, result.exit_code) == ("ok", 0)
+
+
+def test_a_script_that_finds_no_broker_identity_is_an_audit_error_not_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The script exits 1 with a message and no principal line when the identity is absent; that is not drift."""
+    monkeypatch.setenv(OVERLAY_ENV, str(_overlay(tmp_path, None)))
+    runner = FakeRunner(tmp_path)
+    runner.audit_exit = 1
+    runner.audit_stdout = ""
+    runner.audit_stderr = (
+        "lab_principal_issuer: set RPK_USER, RPK_PASS (the lane's superuser identity)"
+    )
+    result = _handler(runner).handle(
+        ModelPrincipalGrantAuditRequest(registry_root=tmp_path)
+    )
+    assert (result.status, result.exit_code) == ("audit_error", 2)
+    assert any("RPK_USER" in error for error in result.errors)
+
+
+def test_a_null_issuer_container_dry_run_names_no_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(OVERLAY_ENV, str(_overlay(tmp_path, None)))
+    runner = FakeRunner(tmp_path)
+    result = _handler(runner).handle(
+        ModelPrincipalGrantAuditRequest(registry_root=tmp_path, dry_run=True)
+    )
+    assert result.status == "dry_run"
+    assert "--rpk-container" not in result.steps[0].argv
 
 
 def test_overlay_source_missing(
