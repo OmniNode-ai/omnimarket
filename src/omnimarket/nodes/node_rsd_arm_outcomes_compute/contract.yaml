@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - RSD Arm Outcomes Compute (OMN-28005)
+# Direct invocation only: no event bus or terminal event. Pure definition-B compute:
+# handle(ModelRsdArmOutcomesRequest) -> ModelRsdArmOutcomesResult. The request carries the ledger rows,
+# the PR watcher's facts, the delegation receipts, the reopen reads and the config block below, each source
+# with its read time and basis; the handler reads no clock, file, network or protocol.
+name: "node_rsd_arm_outcomes_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Per-arm outcomes of the RSD adoption comparison (RULING 2026-12-20T23:26:29Z). Intent to treat: a ticket first claimed after the
+  recorded install is in the arm its number picks (control when divisible by the holdout modulus, else rsd), whatever its lanes
+  declared; the arm= cells of its CLAIMs are checked against that and reported, never used to move a ticket. A ticket first claimed
+  in the baseline_days before the adoption is the baseline, the current process. Per group it reports the first hand-off accepted
+  or refused, reds after hand-off, first CLAIM to merge hours, lane-hours (every CLAIM of the ticket, an unclosed one up to the
+  merge or the report's now), tokens and cost from the delegation receipts, reopens and reclaims within the window, the blocked
+  outcomes with their missing items, treatment delivery (rsd-check cells) and control contamination (rsd cells on a control
+  ticket), and the pre-registered primary outcome: tickets merged with every required check green and no reopen in 7 days, per
+  lane-hour, over the intake cohort at least maturity_days old, as of the report's now, with n, the clean count and the lane-hours
+  beside it. States no verdict before the install is recorded, before reading_at, below min_tickets_per_arm mature tickets per arm,
+  while any mature ticket has an unknown fact, or while more than max_unassigned_share of the tickets carry no arm cell. A source
+  nobody read prints `unread`, never 0.
+
+input_model:
+  name: "ModelRsdArmOutcomesRequest"
+  module: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes"
+  description: "The ledger rows, the PR watcher facts, the delegation receipts and the reopen reads, each with its read time and basis, the config block and now."
+output_model:
+  name: "ModelRsdArmOutcomesResult"
+  module: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes"
+  description: "One report per group (baseline, rsd, control), the comparison with its counts and state, and the printed lines."
+handler:
+  module: "omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.handler_rsd_arm_outcomes"
+  class: "HandlerRsdArmOutcomes"
+  input_model: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes.ModelRsdArmOutcomesRequest"
+  output_model: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes.ModelRsdArmOutcomesResult"
+dependency_ownership:
+  config: "Owned by the command entry point, which reads this contract's config block through the adapter and passes it in the request."
+  sources: "Owned by the command entry point, which reads the rows, the watcher state, the receipts and the reopen reads."
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_rsd_arm_outcomes_compute, or direct invocation of the handler. An operator or a lane reads the report by hand; it never runs on a timer."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute --ledger-since STAMP
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 60000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+config:
+  # The pre-registered design of the comparison; every window is read through load_rsd_arm_outcomes_config, never a code default.
+  rsd_arm:
+    adoption_at: "2026-12-20T23:26:00Z"
+    baseline_days: 14
+    # Mirrors the holdout modulus of the lane-brief rule data, which decides the arm; this node only reports a disagreement.
+    holdout_modulus: 5
+    reopen_window_days: 7
+    # The primary outcome judges tickets first claimed at least this long ago in both arms, so a ticket that has not had time to merge and run its reopen window never decides it.
+    maturity_days: 14
+    # The primary outcome's cohort: tickets first claimed from the adoption until this instant (the intake) and at least maturity_days old. Fixed now, so no later ticket joins it
+    # and the report's age changes only how many of the cohort have resolved.
+    intake_end: "2027-01-04T00:00:00Z"
+    # The instant the lane brief that writes arm= cells was running on the hosts that place lanes (the install row of its pull request), recorded here by the change that sets it.
+    # Null until then: no ticket is put in an arm and the comparison states `not-installed`. Tickets first claimed between adoption_at and it were in neither the baseline nor an arm.
+    installed_at: null
+    # The one primary reading: a report run with now at or after this instant reads the cohort as of its now; an earlier report states no verdict.
+    reading_at: "2027-01-25T00:00:00Z"
+    # More tickets than this share of those first claimed after the adoption with no arm cell state no verdict: missing assignment records cannot remove work from the comparison.
+    max_unassigned_share: 0.10
+    # A verdict needs the control to have run the current process and the treatment to have run at all: more control tickets than this share whose rows carry an rsd cell, or
+    # more rsd tickets than this share with no rsd-check cell on a TERMINAL, state no verdict.
+    max_control_contaminated_share: 0.10
+    max_rsd_undelivered_share: 0.20
+    # Tickets with an unread fact (check state at merge, reopen read, a pull request shared with the other arm, merges more than a window apart) leave the cohort with their hours in both
+    # arms alike; more than this share of the cohort in that state states no verdict.
+    max_unknown_share: 0.10
+    # More than this share of the cohort's CLAIMs with no closing TERMINAL states no verdict: poor record keeping must not be able to shape the lane-hours.
+    max_open_lane_share: 0.10
+    # The pull request and reopen reads must have been taken within this many hours of the report's now (the reading is run at its instant): a pull request's open or closed state is known only as of its read.
+    source_skew_hours: 1
+    # A ticket whose first visible CLAIM is nearer than this to the start of the rows read is left out and counted: its first claim may be a reclaim of older work.
+    history_margin_days: 60
+    min_tickets_per_arm: 20
+    # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
+    standing_tickets: ["OMN-17427"]
+    handoff_recipient: landing-controller
+    blocked_listed: 20
+
+metadata:
+  ticket: OMN-28005
+  transport_type: local
+  description: "RSD Arm Outcomes Compute: per-arm outcomes and the pre-registered primary outcome, with n and unread."
+  author: "OmniNode Team"
+  created: "2026-12-21"
+  tags: ['compute', 'rsd-arm-outcomes']
