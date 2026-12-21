@@ -77,7 +77,10 @@ config:
     intake_end: "2027-01-04T00:00:00Z"
     # The instant the lane brief that writes arm= cells was running on the hosts that place lanes (the install row of its pull request), recorded here by the change that sets it.
     # Null until then: no ticket is put in an arm and the comparison states `not-installed`. Tickets first claimed between adoption_at and it were in neither the baseline nor an arm.
-    installed_at: null
+    # Recorded 2026-12-21: the true instant of the first real labelled lab start, never inferred or backdated. It is the CLAIM row of lane rsdarmproof-0320 (ticket OMN-26938,
+    # arm=rsd, run=rlane-rsdarmproof-0320-f1ea68, req=901ac886-edeb-4147-a4d0-14b84710cdd1), written to the rolling ledger at this stamp; STATUS 2026-12-21T03:50:33Z of lane
+    # orchestrator-31d9-swarm names it as first-labelled-claim. The row is kept in tests/nodes/node_rsd_arm_outcomes_compute/fixtures/recorded_install_claim_row.txt with its principal, model, host and via cells withheld, as a public repository carries no lab values.
+    installed_at: "2026-12-21T03:32:36Z"
     # The one primary reading: a report run with now at or after this instant reads the cohort as of its now; an earlier report states no verdict.
     reading_at: "2027-01-25T00:00:00Z"
     # More tickets than this share of those first claimed after the adoption with no arm cell state no verdict: missing assignment records cannot remove work from the comparison.
