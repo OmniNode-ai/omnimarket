@@ -16,7 +16,7 @@ contract_name: "node_delegation_routing_reducer"
 node_name: "node_delegation_routing_reducer"
 contract_version:
   major: 0
-  minor: 4
+  minor: 5
   patch: 0
 node_version:
   major: 0
@@ -99,7 +99,7 @@ runtime_dispatch:
 published_events:
   - event_type: "RoutingDecision"
     topic: "onex.evt.omnibase-infra.routing-decision.v1"
-    description: "Routing decision emitted by HandlerRoutingIntent for the delegation orchestrator."
+    description: "Routing decision emitted by HandlerTenantRoutingIntent for the delegation orchestrator."
 handler_routing:
   routing_strategy: "operation_match"
   handlers:
@@ -118,8 +118,8 @@ handler_routing:
         name: "ModelRoutingIntent"
         module: "omnibase_core.models.delegation.wire"
       handler:
-        name: "HandlerRoutingIntent"
-        module: "omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent"
+        name: "HandlerTenantRoutingIntent"
+        module: "omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_tenant_routing_intent"
       description: "Unwrap ModelRoutingIntent from the orchestrator and publish ModelRoutingDecision to routing-decision.v1 (OMN-12294 — Kafka-native routing-intent consumer for the pure-bus delegation chain)."
 routing_rules:
   - capability: tech_debt_triage

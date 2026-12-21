@@ -591,6 +591,9 @@ def test_the_bus_routing_consumer_declares_the_cloud_surface(
     edit that drops the kwarg (silently reverting to the default) is still
     safe, and one that passes CUSTOMER_LOCAL fails here.
     """
+    from omnimarket.nodes.node_delegation_routing_reducer import (
+        routing_intent_decider,
+    )
     from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
         handler_routing_intent,
     )
@@ -606,7 +609,7 @@ def test_the_bus_routing_consumer_declares_the_cloud_surface(
             surface=EnumDelegationSurface.CLOUD,
         )
 
-    monkeypatch.setattr(handler_routing_intent, "routing_delta", _capture)
+    monkeypatch.setattr(routing_intent_decider, "routing_delta", _capture)
     handler = handler_routing_intent.HandlerRoutingIntent(tenant_overlay_db=None)
 
     from omnibase_core.models.delegation.wire import ModelRoutingIntent

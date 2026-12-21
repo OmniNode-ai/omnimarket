@@ -30,7 +30,7 @@ import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from omnibase_infra.event_bus.models import ModelEventHeaders
@@ -202,50 +202,11 @@ class PluginDelegation:
         """
         if self._user_runtimes is not None:
             return self._user_runtimes
-        registry = config.container.service_registry
-        if registry is None:
-            return None
-        from omnibase_core.errors.error_service_resolution import (
-            ServiceResolutionError,
+        from omnimarket.handlers.tenant_runtime_models import (
+            container_tenant_runtime_models,
         )
 
-        from omnimarket.models.tenant_runtime_models.runtime_models import (
-            TenantRuntimeModels,
-        )
-        from omnimarket.nodes.node_gateway_batch_pull_effect.overlay import (
-            load_settings,
-        )
-        from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_sessions import (
-            SessionRuntimeDirectory,
-        )
-        from omnimarket.protocols.protocol_bus_record_reader import (
-            ProtocolBusRecordReader,
-        )
-
-        interface: type[object] = ProtocolBusRecordReader
-        try:
-            reader = cast(
-                "ProtocolBusRecordReader", await registry.resolve_service(interface)
-            )
-        except ServiceResolutionError as exc:
-            logger.info(
-                "Delegation: no bus record reader in the container, so no tenant machine list (%s)",
-                type(exc).__name__,
-            )
-            return None
-        settings = load_settings()
-        logger.info(
-            "Delegation: tenant machine list built from %s (window %ss)",
-            settings.session_topic,
-            settings.attached_window_s,
-        )
-        return TenantRuntimeModels(
-            SessionRuntimeDirectory(
-                reader,
-                topic=settings.session_topic,
-                window_s=settings.attached_window_s,
-            )
-        )
+        return await container_tenant_runtime_models(config.container)
 
     @property
     def plugin_id(self) -> str:
