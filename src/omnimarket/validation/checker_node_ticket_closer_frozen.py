@@ -9,7 +9,8 @@ for the wiring guard itself). While it is, a diff against the base that adds a f
 a class or a contract entry under the node closer package is refused; removals and edits of
 existing lines pass.
 
-Usage: python -m omnimarket.validation.checker_node_ticket_closer_frozen [--base REF]   (default origin/dev)
+Pre-commit uses --staged to inspect the proposed commit. CI and the default invocation
+check the committed branch. Both compare against the merge base with --base (default origin/dev).
 """
 
 from __future__ import annotations
@@ -30,12 +31,9 @@ _FEATURE = re.compile(
 )
 
 
-def schedule_declared(root: Path) -> bool:
+def schedule_declared(text: str) -> bool:
     """True when the worker unit contract serves the Temporal sprint closer."""
-    units = root / UNITS
-    if not units.is_file():
-        return False
-    data: Any = yaml.safe_load(units.read_text())
+    data: Any = yaml.safe_load(text)
     served = (data.get("worker") or {}).get("also_serves") or []
     return any(e.get("name") == "sprint-closer" for e in served)
 
@@ -61,24 +59,32 @@ def find_freeze_violations(diff: str, *, schedule_is_declared: bool) -> list[str
     return out
 
 
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+    ).stdout
+
+
 def main(argv: list[str] | None = None) -> int:
     args_in = list(sys.argv[1:] if argv is None else argv)
     base = "origin/dev"
     if args_in[:1] == ["--base"] and len(args_in) == 2:
         base = args_in[1]
-    elif args_in:
-        sys.stderr.write("usage: checker_node_ticket_closer_frozen [--base REF]\n")
+    elif args_in and args_in != ["--staged"]:
+        sys.stderr.write(
+            "usage: checker_node_ticket_closer_frozen [--base REF | --staged]\n"
+        )
         return 2
-    diff = subprocess.run(
-        ["git", "diff", f"{base}...HEAD", "--", NODE_CLOSER],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    violations = find_freeze_violations(
-        diff, schedule_is_declared=schedule_declared(REPO_ROOT)
-    )
+    if args_in == ["--staged"]:
+        # Include the whole branch, even when this commit only touches one file.
+        # The worker declaration must come from the same index as the diff.
+        diff = _git("diff", "--cached", "--merge-base", base, "--", NODE_CLOSER)
+        worker_ref = f":{UNITS}"
+    else:
+        diff = _git("diff", f"{base}...HEAD", "--", NODE_CLOSER)
+        worker_ref = f"HEAD:{UNITS}"
+    declared = schedule_declared(_git("show", worker_ref))
+    violations = find_freeze_violations(diff, schedule_is_declared=declared)
     for v in violations:
         sys.stderr.write(
             f"NODE-TICKET-CLOSER-FROZEN: {v}; the Temporal closer schedule is declared, "
