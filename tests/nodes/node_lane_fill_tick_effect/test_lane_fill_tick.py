@@ -235,3 +235,20 @@ def test_a_missing_directory_refuses_with_exit_78(
     )
     assert code == 78
     assert "FILL REFUSED directory-missing" in capsys.readouterr().out
+
+
+def test_contract_declares_the_completed_terminal_event() -> None:
+    import yaml
+
+    contract_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_lane_fill_tick_effect/contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    assert (
+        contract["terminal_event"] == "onex.evt.omnimarket.lane-fill-tick-completed.v1"
+    )
+    assert (
+        contract["topics"]["lane_fill_tick_completed"]
+        == "onex.evt.omnimarket.lane-fill-tick-completed.v1"
+    )
