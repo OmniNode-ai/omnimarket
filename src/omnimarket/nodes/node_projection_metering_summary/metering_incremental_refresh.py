@@ -72,6 +72,9 @@ RunBlocking = Callable[..., Awaitable[Any]]
 
 logger = logging.getLogger(__name__)
 
+# The Postgres message when the policy casts a lane tenant that is not a uuid.
+_LANE_TENANT_REFUSED = "invalid input syntax for type uuid"
+
 
 def _records(rows: Sequence[Any]) -> list[ModelMeteringRecord]:
     return [r for r in map(metering_record_from_row, rows) if r is not None]
@@ -95,6 +98,11 @@ async def _tenants(
     try:
         rows = await reads_for("delegation_events").execute(VISIBLE_TENANTS_SQL)
     except Exception as exc:
+        # Only the row-level security refusal of the lane tenant is expected; any
+        # other failure (the database down) still fails the refresh, so the
+        # command is redelivered instead of settling with nothing folded.
+        if _LANE_TENANT_REFUSED not in str(exc):
+            raise
         logger.warning(
             "metering refresh %s: the store's tenants could not be listed under "
             "this lane's tenant (%s); folding the %d tenant(s) with a late run",

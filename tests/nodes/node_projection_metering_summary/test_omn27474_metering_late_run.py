@@ -12,7 +12,10 @@ from 2026-12-20T21:30Z). Failure modes:
   L1  the late run is never folded (the schedule refresh still raises);
   L2  the schedule refresh raises when the tenant list cannot be read;
   L3  a tenant is retried forever when its terminal refresh had nothing to fold;
-  L4  a lane that can list its tenants loses the whole refresh it had.
+  L4  a lane that can list its tenants loses the whole refresh it had;
+  L5  a terminal refresh the coalescer holds back is never folded;
+  L6  a database outage while listing tenants settles the refresh with nothing folded;
+  L7  a tenant marked late again while a refresh runs is dropped by that refresh.
 These drive the writer's runtime entry point with the store-refresh tests' fake store;
 they do not claim live Postgres validation.
 """
@@ -122,3 +125,49 @@ def test_l4_a_lane_that_lists_its_tenants_keeps_the_whole_refresh() -> None:
     )
     assert result["tenants_refreshed"] == [_DEV]
     assert _all_runs(store) == 1
+
+
+def test_l5_a_held_back_terminal_refresh_is_folded_by_the_next_schedule() -> None:
+    from omnimarket.nodes.node_projection_metering_summary.metering_refresh_coalescer import (
+        MeteringRefreshCoalescer,
+    )
+
+    clock = [_T0 + timedelta(seconds=1)]
+    store = RlsRefusingStore({_DEV: [_run("run-1", _T0)]})
+    writer = _writer(
+        store,
+        coalescer=MeteringRefreshCoalescer(timedelta(seconds=300)),
+        clock=lambda: clock[0],
+    )
+    _terminal(writer, "run-1")
+    store.runs[_DEV].append(_run("run-2", _T0 + timedelta(seconds=30)))
+    clock[0] = _T0 + timedelta(seconds=31)
+    assert _terminal(writer, "run-2")["refresh_coalesced"] is True
+    clock[0] = _T0 + timedelta(minutes=15)
+    _send(writer, refresh_id="metering-summary-refresh-20261221T081500Z")
+    assert _all_runs(store) == 2
+
+
+def test_l6_a_database_outage_while_listing_tenants_still_fails_the_refresh() -> None:
+    class DownStore(FakeStore):
+        async def execute(
+            self, sql: str, *params: Any, tenant: str | None = None
+        ) -> list[dict[str, Any]]:
+            if sql == VISIBLE_TENANTS_SQL:
+                raise ConnectionError("connection refused")
+            return await super().execute(sql, *params, tenant=tenant)
+
+    with pytest.raises(ConnectionError):
+        _send(
+            _writer(DownStore({_DEV: []})),
+            refresh_id="metering-summary-refresh-20261221T083000Z",
+        )
+
+
+def test_l7_a_tenant_marked_again_during_a_refresh_stays_late() -> None:
+    writer = _writer(FakeStore({}))
+    writer._mark_late([_DEV])
+    before = writer._late_snapshot()
+    writer._mark_late([_DEV])  # another thread's terminal, while this refresh runs
+    writer._settle_late(before, {_DEV})
+    assert writer._late_snapshot() == {_DEV: 2}

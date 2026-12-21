@@ -764,3 +764,67 @@ async def test_omn27474_a_run_stored_after_its_terminal_refresh_lands_at_the_nex
             await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         finally:
             await conn.close()
+
+
+@pytest.mark.integration
+async def test_omn27474_a_held_back_terminal_refresh_lands_at_the_next_schedule() -> (
+    None
+):
+    """OMN-27474 AC33 (review of #8394): a terminal the coalescer holds back is folded too."""
+    conn = await _connect_or_skip()
+    try:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        for migration in _MIGRATIONS:
+            await conn.execute(_scoped(migration.read_text(encoding="utf-8")))
+        await conn.execute(_DELEGATION_EVENTS)
+        insert = (
+            f"INSERT INTO {_SCHEMA}.delegation_events (correlation_id, tenant_id, "
+            "created_at, delegated_to, task_type, tokens_input, tokens_output, "
+            "cost_usd, cost_savings_usd, data_source) "
+            "VALUES ($1, $2::uuid, $3, 'qwen', 'document', 100, 50, 0.0001, 0.01, 'real')"
+        )
+        await conn.execute(insert, "a", _TENANT, datetime(2026, 12, 21, 8, tzinfo=UTC))
+        writer = MeteringSummaryProjectionWriter.__new__(
+            MeteringSummaryProjectionWriter
+        )
+        writer._db = cast(Any, _DevRlsConnectionAdapter(conn))
+        writer._standalone_bindings = None
+        writer._coalescer = MeteringRefreshCoalescer(timedelta(seconds=300))
+        clock = [datetime(2026, 12, 21, 8, 0, 1, tzinfo=UTC)]
+        writer._clock = lambda: clock[0]
+
+        def _terminal(refresh_id: str) -> ModelMeteringSummaryRefreshRequested:
+            return ModelMeteringSummaryRefreshRequested(
+                refresh_id=refresh_id,
+                reason=EnumMeteringRefreshReason.DELEGATION_TERMINAL,
+                tenant_ids=(_TENANT,),
+                days=frozenset({date(2026, 12, 21)}),
+                requested_at=clock[0],
+            )
+
+        await writer._refresh(_terminal("terminal-a"))
+        await conn.execute(
+            insert, "b", _TENANT, datetime(2026, 12, 21, 8, 0, 30, tzinfo=UTC)
+        )
+        clock[0] = datetime(2026, 12, 21, 8, 0, 31, tzinfo=UTC)
+        held = await writer._refresh(_terminal("terminal-b"))
+        assert held["refresh_coalesced"] is True
+        clock[0] = datetime(2026, 12, 21, 8, 15, tzinfo=UTC)
+        await writer._refresh(
+            ModelMeteringSummaryRefreshRequested(
+                refresh_id="metering-summary-refresh-20261221T081500Z",
+                reason=EnumMeteringRefreshReason.SCHEDULE,
+                requested_at=clock[0],
+            )
+        )
+        row = await conn.fetchrow(
+            f"SELECT runs_total FROM {_SCHEMA}.metering_summary WHERE window_kind = 'all'"
+        )
+        assert row is not None
+        assert row["runs_total"] == 2
+    finally:
+        try:
+            await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        finally:
+            await conn.close()
