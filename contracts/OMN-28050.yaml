@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28050"
+title: "The node_lab_alarm failed-jobs schedule unit is declared and the dated CronJob exemptions end"
+summary: >-
+  The installer registry declares the failed-jobs condition of node_lab_alarm as a node_schedule unit (a launchd unit and a
+  systemd twin). The cadence, the timeout and the window stay the lab alarm overlay's condition_schedules and failed_jobs
+  blocks; the unit names only the node and the condition. This change delivers AC1. AC2 (a run on the lab) and AC3 (the
+  CronJob manifests of the infrastructure repository) are not proven by this change.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28050-ac1"
+    statement: "the failed-jobs condition has a schedule unit whose interval and bounds come from the overlay"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the deployment overlay declares a schedule unit that runs the node_lab_alarm failed-jobs condition, with its interval and bounds read from the overlay and not from literals -- falsifier: the overlay validation of the deployment overlay's own repository fails when the unit is removed or a literal bound is added"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28050-schedule-unit-tests"
+    description: >-
+      The installer registry lists the failed-jobs unit in its launchd and systemd forms, each naming node_lab_alarm and the
+      failed-jobs condition, and a dry-run install renders the cadence the overlay declares for that condition.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lab_alarm_schedule_units.py tests/nodes/node_host_installer_registry_units/test_lab_alarm_systemd_units.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28050-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the installer's lab alarm schedule unit tests run through the lab work unit. It binds no
+      acceptance criterion; AC2 is the read of the unit's last run on the lab, which the pull request's Lab line carries.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28050 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lab_alarm_schedule_units.py -q --no-cov -p no:randomly"
+        cwd: "."

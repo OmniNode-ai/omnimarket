@@ -1144,6 +1144,15 @@ units:
     schedule_node: node_lab_alarm
     schedule_condition: alarm-digest
     state_directory: .onex_state/lab-alarm
+  # OMN-28050: the failed-jobs condition (OMN-28033) read failed Jobs of the lab namespaces but no unit ran it. Its cadence, timeout and
+  # window are the overlay's condition_schedules.failed-jobs and failed_jobs blocks; this unit names only the node and the condition.
+  lab-alarm-failed-jobs:
+    platform: launchd
+    kind: node_schedule
+    label: ai.omninode.lab-alarm-failed-jobs
+    schedule_node: node_lab_alarm
+    schedule_condition: failed-jobs
+    state_directory: .onex_state/lab-alarm
   # OMN-26553: the systemd variant of each lab alarm condition schedule above. A Linux lab host (a systemd user host) was offered none of
   # them: the launchd units name a launchd label and the node's scheduler only installs for a host the lab alarm overlay lists. Each
   # twin names the same node and condition and carries a label that is only the name `--list-units` and a plan print (the installed unit is named by
@@ -1183,6 +1192,13 @@ units:
     label: lab-alarm-digest
     schedule_node: node_lab_alarm
     schedule_condition: alarm-digest
+    state_directory: .onex_state/lab-alarm
+  lab-alarm-failed-jobs-systemd:
+    platform: systemd
+    kind: node_schedule
+    label: lab-alarm-failed-jobs
+    schedule_node: node_lab_alarm
+    schedule_condition: failed-jobs
     state_directory: .onex_state/lab-alarm
   capture-silence-watch:
     platform: systemd

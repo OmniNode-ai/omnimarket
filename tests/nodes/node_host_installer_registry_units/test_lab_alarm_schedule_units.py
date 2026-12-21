@@ -57,6 +57,7 @@ UNITS = {
         "ai.omninode.lab-alarm-container-restarts",
         "container-restarts",
     ),
+    "lab-alarm-failed-jobs": ("ai.omninode.lab-alarm-failed-jobs", "failed-jobs"),
     "lab-alarm-digest": ("ai.omninode.lab-alarm-digest", "alarm-digest"),
 }
 _NODE = Path(runtime_lab_alarm.__file__).parent

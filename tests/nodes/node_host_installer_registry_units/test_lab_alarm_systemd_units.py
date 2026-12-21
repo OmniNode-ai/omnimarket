@@ -61,6 +61,11 @@ LAB_ALARM_SYSTEMD_UNITS = {
         "lab-alarm-container-restarts",
         "container-restarts",
     ),
+    "lab-alarm-failed-jobs": (
+        "lab-alarm-failed-jobs-systemd",
+        "lab-alarm-failed-jobs",
+        "failed-jobs",
+    ),
     "lab-alarm-digest": (
         "lab-alarm-digest-systemd",
         "lab-alarm-digest",
