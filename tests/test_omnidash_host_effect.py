@@ -14,16 +14,20 @@ import os
 import re
 import subprocess
 import tarfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
+from omnibase_core.types import JsonType
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.model_omnidash_host import (
     ModelOmnidashBranchTip,
     ModelOmnidashHostOverlay,
@@ -39,9 +43,11 @@ from omnimarket.nodes.node_omnidash_host_effect.handlers import (
     adapter_omnidash_host_install as install_module,
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_install import (
+    OVERLAY_FILE_ENV,
     OmnidashHostInstaller,
     host_gaps,
     interval_of,
+    load_overlay,
     load_schedule,
     provision_node,
     render_units,
@@ -1164,3 +1170,130 @@ def test_omnidash_host_build_directory_follows_the_rendered_contract(
     assert build_dir_name(plain, SHA_A) != build_dir_name(bridged, SHA_A)
     assert build_dir_name(plain, SHA_A) == build_dir_name(plain, SHA_A)
     assert build_dir_name(plain, SHA_A).startswith(SHA_A)
+
+
+# OMN-28085 (parent OMN-24239): the updater reads its hosts from the settings store first.
+STORE_ROW = {
+    "name": "host-a",
+    "ssh_target": "host-a",
+    "bind_address": "192.0.2.10",
+    "port": 18080,
+    "scratch_port": 18081,
+    "serve_url": "http://host-a.example.test:18080/",
+    "repo_url": "https://example.test/org/dashboard.git",
+    "build_root": "/example/omnidash-host",
+    "node_version": "22.13.0",
+    "tools_root": "/example/omnidash-host/tools",
+    "node_dist_base": "https://example.test/node-dist",
+    "status_path": "/example/omnidash-host/status.json",
+    "bus_lane": "dev",
+    "projection_tenant_id": "00000000-0000-0000-0000-000000000000",
+    "python": "/example/venv/bin/python",
+}
+
+
+class FakeOverlayStore(InMemoryOverlayStore):
+    """The one method the reader calls: the store's current record of an overlay, or none."""
+
+    def __init__(self, document: dict[str, object] | None) -> None:
+        super().__init__()
+        self.document = document
+        self.read: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
+        self.read.append(overlay_id)
+        if self.document is None:
+            return None
+        return {"document": cast("dict[str, JsonType]", self.document)}
+
+
+def overlay_file_with(tmp_path: Path, url: str) -> dict[str, str]:
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        yaml.safe_dump({"hosts": [{**STORE_ROW, "projection_api_url": url}]}),
+        encoding="utf-8",
+    )
+    return {OVERLAY_FILE_ENV: str(path)}
+
+
+def test_omnidash_host_projection_api_url_store_value_wins_over_the_file(
+    tmp_path: Path,
+) -> None:
+    environ = overlay_file_with(tmp_path, "http://192.0.2.1:3002")
+    store = FakeOverlayStore(
+        {"hosts": [{**STORE_ROW, "projection_api_url": "http://192.0.2.2:33002"}]}
+    )
+    loaded = load_overlay(environ, store=store)
+    assert [h.projection_api_url for h in loaded.hosts] == ["http://192.0.2.2:33002"]
+    assert store.read == ["node_omnidash_host_effect"]
+
+
+def test_omnidash_host_projection_api_url_store_without_a_record_leaves_the_file(
+    tmp_path: Path,
+) -> None:
+    environ = overlay_file_with(tmp_path, "http://192.0.2.1:3002")
+    loaded = load_overlay(environ, store=FakeOverlayStore(None))
+    assert [h.projection_api_url for h in loaded.hosts] == ["http://192.0.2.1:3002"]
+
+
+def test_omnidash_host_projection_api_url_store_record_makes_the_file_literal_unneeded(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "overlay.yaml"
+    path.write_text(yaml.safe_dump({"hosts": [STORE_ROW]}), encoding="utf-8")
+    store = FakeOverlayStore(
+        {"hosts": [{**STORE_ROW, "projection_api_url": "http://192.0.2.2:33002"}]}
+    )
+    loaded = load_overlay({OVERLAY_FILE_ENV: str(path)}, store=store)
+    assert loaded.hosts[0].projection_api_url == "http://192.0.2.2:33002"
+
+
+def test_omnidash_host_projection_api_url_store_file_without_it_refuses_when_no_store(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "overlay.yaml"
+    path.write_text(yaml.safe_dump({"hosts": [STORE_ROW]}), encoding="utf-8")
+    with pytest.raises(NodeOverlayError):
+        load_overlay({OVERLAY_FILE_ENV: str(path)}, store=None)
+
+
+def test_omnidash_host_updater_unit_declares_the_store_it_reads_first(
+    tmp_path: Path,
+) -> None:
+    declared = row(
+        tmp_path,
+        settings_bootstrap_file="/example/settings-store.bootstrap",
+        store_env_command=(
+            "/usr/bin/python3",
+            "/example/store_env.py",
+            "/example/identity.env",
+            "--",
+        ),
+    )
+    _, updater, _ = render_units(
+        load_schedule(), declared, overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )
+    assert "EnvironmentFile=/example/settings-store.bootstrap\n" in updater
+    assert (
+        "ExecStart=/usr/bin/python3 /example/store_env.py /example/identity.env -- "
+        "/opt/venv/bin/python -m omnimarket.nodes.node_omnidash_host_effect update "
+        "--host host-a\n"
+    ) in updater
+    _, plain, _ = render_units(
+        load_schedule(), row(tmp_path), overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )
+    assert "EnvironmentFile=" not in plain
+    assert "ExecStart=/opt/venv/bin/python -m omnimarket.nodes" in plain
+
+
+def test_omnidash_host_store_declaration_is_all_or_nothing(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="together or not at all"):
+        row(tmp_path, settings_bootstrap_file="/example/settings-store.bootstrap")
+    with pytest.raises(ValueError, match="together or not at all"):
+        row(tmp_path, store_env_command=("/usr/bin/python3",))
+    with pytest.raises(ValueError, match="absolute path"):
+        row(
+            tmp_path,
+            settings_bootstrap_file="relative.bootstrap",
+            store_env_command=("/usr/bin/python3",),
+        )

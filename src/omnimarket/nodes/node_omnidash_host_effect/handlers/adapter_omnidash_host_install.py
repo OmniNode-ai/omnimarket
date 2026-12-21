@@ -24,7 +24,9 @@ from pathlib import Path
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     OVERLAY_ROOTS_ENV,
+    OverlayStoreChoice,
     find_node_overlay,
     load_structured_overlay,
 )
@@ -77,9 +79,16 @@ def load_schedule(path: Path = CONTRACT_PATH) -> ModelOmnidashHostSchedule:
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
 ) -> ModelOmnidashHostOverlay:
+    """The hosts overlay: the settings store's document when the process declares a store that holds one, else the file."""
     return load_structured_overlay(
-        NODE_NAME, ModelOmnidashHostOverlay, environ, file_env=OVERLAY_FILE_ENV
+        NODE_NAME,
+        ModelOmnidashHostOverlay,
+        environ,
+        file_env=OVERLAY_FILE_ENV,
+        store=store,
     )
 
 
@@ -197,13 +206,20 @@ def render_units(
         updater_env.append(
             _env("PYTHONPATH", _safe(row.omnimarket_src, "omnimarket_src"))
         )
+    if row.settings_bootstrap_file:
+        updater_env.append(
+            f"EnvironmentFile={_safe(row.settings_bootstrap_file, 'settings_bootstrap_file')}\n"
+        )
+    store_command = "".join(
+        f"{_safe(word, 'store_env_command word')} " for word in row.store_env_command
+    )
     updater = (
         "# Rendered by the omnidash host node (install): one poll of the omnidash origin.\n"
         "[Unit]\nDescription=OmniDash updater: build the newest branch, switch only when healthy\n"
         "\n[Service]\nType=oneshot\n"
         f"TimeoutStartSec={updater_timeout}\n"
         + "".join(updater_env)
-        + f"ExecStart={python} -m {NODE_MODULE} update --host {_safe(row.name, 'host name')}\n"
+        + f"ExecStart={store_command}{python} -m {NODE_MODULE} update --host {_safe(row.name, 'host name')}\n"
         f"SyslogIdentifier={schedule.updater_unit}\n"
     )
     timer = (
