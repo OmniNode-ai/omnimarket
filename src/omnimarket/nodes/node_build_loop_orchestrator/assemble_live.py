@@ -51,6 +51,7 @@ from omnimarket.nodes.node_build_loop_orchestrator.container.container_build_loo
     build_build_loop_orchestrator,
     build_closeout,
 )
+from omnimarket.nodes.node_build_loop_orchestrator.contract_timeouts import timeout_s
 from omnimarket.nodes.node_build_loop_orchestrator.handlers.model_policy_loader import (
     ModelPolicyLoader,
 )
@@ -344,7 +345,7 @@ class LiveRsdFillHandler:
             "state { name type } labels { nodes { name } } } } }"
         )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=timeout_s("linear_graphql_s")) as client:
             resp = await client.post(
                 LINEAR_API_URL,
                 json={"query": query},
@@ -491,7 +492,7 @@ class LiveTicketClassifyHandler:
             )
 
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            async with httpx.AsyncClient(timeout=timeout_s("classify_llm_s")) as client:
                 resp = await client.post(
                     f"{LLM_FAST_URL}/v1/chat/completions",
                     json={
@@ -640,21 +641,16 @@ class LiveBuildDispatchHandler:
             logger.info("[DISPATCH] Worktree already exists at %s", worktree_path)
             # Reset to clean HEAD — previous failed attempts may have left staged or
             # modified files that contaminate the next dispatch attempt.
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "reset", "HEAD", "--"],
-                capture_output=True,
-                timeout=15,
-            )
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "checkout", "--", "."],
-                capture_output=True,
-                timeout=15,
-            )
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "clean", "-fd"],
-                capture_output=True,
-                timeout=15,
-            )
+            for step in (
+                ["reset", "HEAD", "--"],
+                ["checkout", "--", "."],
+                ["clean", "-fd"],
+            ):
+                subprocess.run(
+                    ["git", "-C", str(worktree_path), *step],
+                    capture_output=True,
+                    timeout=timeout_s("git_cleanup_s"),
+                )
         else:
             try:
                 worktree_path.parent.mkdir(parents=True, exist_ok=True)
@@ -662,7 +658,7 @@ class LiveBuildDispatchHandler:
                 subprocess.run(
                     ["git", "-C", str(repo_path), "pull", "--ff-only"],
                     capture_output=True,
-                    timeout=30,
+                    timeout=timeout_s("git_pull_s"),
                 )
                 # Try creating with -b (new branch). If the branch already exists
                 # (from a previous run), fall back to attaching to the existing branch.
@@ -678,7 +674,7 @@ class LiveBuildDispatchHandler:
                         branch_name,
                     ],
                     capture_output=True,
-                    timeout=30,
+                    timeout=timeout_s("git_worktree_add_s"),
                 )
                 if create_result.returncode != 0:
                     stderr = (
@@ -701,7 +697,7 @@ class LiveBuildDispatchHandler:
                             ],
                             capture_output=True,
                             check=True,
-                            timeout=30,
+                            timeout=timeout_s("git_worktree_add_s"),
                         )
                     else:
                         logger.warning(
@@ -839,7 +835,7 @@ class LiveBuildDispatchHandler:
                 ["find", str(worktree_path / "src"), "-name", "*.py", "-type", "f"],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=timeout_s("source_scan_s"),
             )
             file_list = result.stdout.strip()[:3000]
         except Exception:
@@ -928,7 +924,7 @@ class LiveBuildDispatchHandler:
             headers["Authorization"] = f"Bearer {api_key}"
 
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=timeout_s("codegen_llm_s")) as client:
                 resp = await client.post(
                     url,
                     json={
@@ -1075,7 +1071,7 @@ class LiveBuildDispatchHandler:
                 ["git", "-C", str(worktree_path), "add", "-A"],
                 check=True,
                 capture_output=True,
-                timeout=30,
+                timeout=timeout_s("git_stage_s"),
             )
 
             # Filter to Python files only — ruff treats .yml/.yaml as Python syntax,
@@ -1107,7 +1103,7 @@ class LiveBuildDispatchHandler:
                     [ruff_bin, "format", *py_paths],
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=timeout_s("ruff_s"),
                     cwd=str(worktree_path),
                 )
                 # Lint with auto-fix on written files only
@@ -1115,7 +1111,7 @@ class LiveBuildDispatchHandler:
                     [ruff_bin, "check", "--fix", *py_paths],
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=timeout_s("ruff_s"),
                     cwd=str(worktree_path),
                 )
                 # Check for blocking errors only (syntax, undefined names)
@@ -1123,7 +1119,7 @@ class LiveBuildDispatchHandler:
                     [ruff_bin, "check", "--select", "E,F", *py_paths],
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=timeout_s("ruff_s"),
                     cwd=str(worktree_path),
                 )
                 if blocking_result.returncode != 0:
@@ -1148,7 +1144,7 @@ class LiveBuildDispatchHandler:
                     [ruff_bin, "check", "--fix", "--unsafe-fixes", *py_paths],
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=timeout_s("ruff_s"),
                     cwd=str(worktree_path),
                 )
 
@@ -1157,14 +1153,14 @@ class LiveBuildDispatchHandler:
                 ["git", "-C", str(worktree_path), "add", "-A"],
                 check=True,
                 capture_output=True,
-                timeout=30,
+                timeout=timeout_s("git_stage_s"),
             )
 
             # Check if there's anything to commit
             diff_result = subprocess.run(
                 ["git", "-C", str(worktree_path), "diff", "--cached", "--quiet"],
                 capture_output=True,
-                timeout=10,
+                timeout=timeout_s("git_diff_check_s"),
             )
             if diff_result.returncode == 0:
                 logger.warning(
@@ -1178,7 +1174,7 @@ class LiveBuildDispatchHandler:
                 ["git", "-C", str(worktree_path), "commit", "-m", commit_msg],
                 check=True,
                 capture_output=True,
-                timeout=60,
+                timeout=timeout_s("git_commit_s"),
             )
 
             subprocess.run(
@@ -1193,7 +1189,7 @@ class LiveBuildDispatchHandler:
                 ],
                 check=True,
                 capture_output=True,
-                timeout=60,
+                timeout=timeout_s("git_push_s"),
             )
             logger.info("[DISPATCH] Pushed %s to origin/%s", ticket_id, branch_name)
 
@@ -1233,7 +1229,7 @@ class LiveBuildDispatchHandler:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=timeout_s("pr_create_s"),
                 cwd=str(worktree_path),
             )
 

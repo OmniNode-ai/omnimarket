@@ -150,7 +150,7 @@ def main(
             )
 
             store = live_store(env)
-        config = load_queue_config(str(Path.home()))
+        config = load_queue_config(str(Path("~").expanduser()))
         queue = HandlerFloorFillWorkQueue(
             store=store,
             now=lambda: now or datetime.now(UTC),

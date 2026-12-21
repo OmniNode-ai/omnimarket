@@ -202,6 +202,7 @@ def test_write_file_cli_fake_store(
     from omnimarket.nodes.node_secret_store_effect.__main__ import main
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
     store_file = tmp_path / "fake-store.sqlite"
     monkeypatch.setattr(local_adapter, "default_evidence_db_path", lambda: store_file)
     fake_store = local_adapter.LocalByokCredentialStore()

@@ -29,8 +29,8 @@ _DEFAULT_DEV_TIME_MINUTES_B = 40
 
 
 def _default_evidence_dir() -> Path:
-    omni_home = os.environ.get("OMNI_HOME", str(Path.home() / "Code" / "omni_home"))
-    return Path(omni_home) / ".onex_state" / "evidence" / "adk-eval"
+    registry_root = os.environ["OMNI_HOME"]
+    return Path(registry_root) / ".onex_state" / "evidence" / "adk-eval"
 
 
 def main(argv: list[str] | None = None) -> int:
