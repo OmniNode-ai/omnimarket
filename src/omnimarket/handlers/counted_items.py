@@ -163,9 +163,11 @@ def _introduced(
 ) -> Iterator[list[str] | None]:
     """What follows each introducer that announces a list of ``noun``.
 
-    After a colon the noun may sit a few words back ("lanes on a lab host:").
-    After a verb it has to be the subject right before it, and each item has to
-    be a phrase: "servers are slow, expensive, and old" describes the servers.
+    Items that each end with the noun are a list of it wherever the introducer
+    sits. Otherwise the noun may sit a few words before a colon ("lanes on a lab
+    host:"), but before a verb it has to be the subject right before it, and each
+    item has to be a phrase: "servers are slow, expensive, and old" describes
+    the servers.
     """
     for opened in _compiled(policy.introducer_pattern).finditer(clause):
         lead = clause[: opened.start()]
@@ -178,7 +180,9 @@ def _introduced(
             i for i, word in enumerate(reversed(words)) if _singular(word) == noun
         )
         listed = _series(clause[opened.end() :], policy)
-        if opened.group(0) == ":":
+        if listed is not None and all(_is_one(item, noun) for item in listed):
+            yield listed  # every item is one, however far back the noun sits
+        elif opened.group(0) == ":":
             gap = words[len(words) - after :]
             if len(gap) <= policy.noun_window_words and not _found(
                 policy.clause_pattern, " ".join(gap)

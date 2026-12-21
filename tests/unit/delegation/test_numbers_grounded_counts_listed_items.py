@@ -114,6 +114,15 @@ def test_a_count_equal_to_the_listed_items_is_grounded(
     assert _ungrounded(source, answer) == ()
 
 
+def test_items_that_end_with_the_noun_are_counted_after_a_distant_verb() -> None:
+    source = (
+        "Notes, May 12. The pumps to inspect are the inlet pump, the outlet pump, "
+        "the drain pump, the feed pump, and the spare pump."
+    )
+
+    assert _ungrounded(source, "There are five pumps.") == ()
+
+
 # Recorded on 2026-12-21 from the same model and prompt: the answer renames the lanes.
 _RENAMED = (
     "The platform operates two execution planes: a local compose lane with four "
