@@ -141,11 +141,31 @@ def lane_reader(
     return read
 
 
+def pod_placement_config(
+    config: Mapping[str, Any], scratch_dir: Path | None = None
+) -> dict[str, Any]:
+    """The queue's config as a pod places with it: no systemd scope, and scratch on the registry volume when one is named.
+
+    The runner links the ledger's archive into its scratch directory, and a link cannot cross a volume: the queue's own scratch
+    sits under the state directory (a claim volume), the archive under the registry volume. ``scratch_dir`` moves the placement's
+    ``TMPDIR`` onto the registry volume; the task and answer files stay in the state directory, where a ended pod is read from.
+    """
+    placed: dict[str, Any] = {**config, "launch_prefix": []}
+    if scratch_dir is not None:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+        placed["place_environment"] = {
+            **config["place_environment"],
+            "TMPDIR": str(scratch_dir),
+        }
+    return placed
+
+
 def placer_factory(
     config: Mapping[str, Any],
     env: Mapping[str, str],
     mount_roots: Sequence[PurePosixPath] = (),
     plugins_dir: PurePosixPath | None = None,
+    scratch_dir: Path | None = None,
 ) -> ProtocolPlacerFactory:
     """The runner's placer for these settings; the runner must be on this host, and the secrets come by reference.
 
@@ -166,7 +186,7 @@ def placer_factory(
         secrets = store_secrets(config, settings)
         # The pod is the supervisor: the systemd scope the lab hosts wrap a placement in does not exist here.
         return runner_placer(
-            {**config, "launch_prefix": []}, settings, {**env, **secrets}
+            pod_placement_config(config, scratch_dir), settings, {**env, **secrets}
         )
 
     return make
@@ -261,6 +281,12 @@ def main(
         help="the pod's own plugin directory: a stored runner path in a host's .claude/plugins is served from here",
     )
     parser.add_argument(
+        "--scratch-dir",
+        type=Path,
+        default=None,
+        help="a directory on the registry volume for each placement's scratch: the runner links the ledger archive into it",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
@@ -328,6 +354,7 @@ def main(
                 env,
                 [PurePosixPath(m) for m in args.mount_root],
                 args.plugins_dir,
+                args.scratch_dir,
             ),
             plan=lane_planner(config, queue, env, clock, placer_id),
             launch=lane_launcher(config, queue, env, clock),

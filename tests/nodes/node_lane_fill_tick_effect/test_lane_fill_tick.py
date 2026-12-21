@@ -309,3 +309,32 @@ def test_a_dry_run_without_the_runner_still_refuses(
     )
     assert code == 69
     assert "FILL REFUSED runner-absent" in capsys.readouterr().out
+
+
+def test_a_pod_placement_keeps_its_scratch_on_the_named_volume_and_drops_the_systemd_scope(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
+        pod_placement_config,
+    )
+
+    config = {
+        "launch_prefix": ["systemd-run", "--scope"],
+        "task_dir": str(tmp_path / "state/lane-queue"),
+        "place_environment": {
+            "TMPDIR": str(tmp_path / "state/lane-queue/tmp"),
+            "K": "v",
+        },
+    }
+    scratch = tmp_path / "registry/.onex_state/placement-tmp"
+
+    placed = pod_placement_config(config, scratch)
+
+    assert placed["launch_prefix"] == []
+    assert placed["place_environment"] == {"TMPDIR": str(scratch), "K": "v"}
+    assert placed["task_dir"] == config["task_dir"]
+    assert scratch.is_dir()
+    # With no scratch directory named the queue's own environment stands.
+    assert (
+        pod_placement_config(config)["place_environment"] == config["place_environment"]
+    )
