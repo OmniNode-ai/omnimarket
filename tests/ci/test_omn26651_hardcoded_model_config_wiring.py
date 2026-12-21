@@ -11,10 +11,13 @@ guard a source file per form of model choice and require a finding; the
 registry-wide rule is a pure function over a repository tree, applied to this
 tree and to planted trees, so it needs no other clone and runs on every runner.
 
-The guard is pinned at the omnibase_core commit that judges families M, E, E-LAN,
-T and N (model ids, inference endpoints, private addresses, tier aliases, engine
-names). Families O, G, F, P, S, H and B (operational literals) arrive with a later
-core commit and are not enrolled here.
+The guard is pinned at the omnibase_core commit the repository's lock names. It judges
+families M, E, E-LAN, T and N (model ids, inference endpoints, private addresses, tier
+aliases, engine names) and the operational-literal families O, G, F, P, S, H and B
+(OMN-28038, operator ruling 2026-12-21T12:03:22Z: a limit, timeout, interval, threshold,
+URL, host, port or model name lives only as a contract default). Every finding of those
+families the repository held when it adopted them sits in the baseline, whose entry count
+only falls.
 """
 
 from __future__ import annotations
@@ -60,9 +63,18 @@ REUSABLE_USE = "./.github/workflows/hardcoded-model-config-reusable.yml"
 CORE_REPO = "https://github.com/OmniNode-ai/omnibase_core"
 
 # The families the pinned guard judges and the baseline may therefore hold.
-ENROLLED_FAMILIES = frozenset({"M", "E", "E-LAN", "T", "N"})
-# The families a later core commit adds; they are not judged at the pin.
-UNENROLLED_FAMILIES = frozenset({"O", "G", "F", "P", "S", "H", "B"})
+ENROLLED_FAMILIES = frozenset(
+    {"M", "E", "E-LAN", "T", "N", "O", "G", "F", "P", "S", "H", "B"}
+)
+# The operational-literal families adopted by OMN-28038; the baseline holds their findings at adoption.
+OPERATIONAL_FAMILIES = frozenset({"O", "G", "F", "P", "S", "H", "B"})
+# The baseline's entry count the moment those families were adopted (6360 entries before, 1965 findings
+# of the new families and of the tightened model rules added), and the count it holds now. The shrink-only
+# rule of CI (--base) refuses growth against the base branch; the ceiling is the same fact as a number a
+# reader can see, and a change that moves a literal into a contract default lowers it here in the same
+# pull request.
+ADOPTION_COUNT = 8325
+BASELINE_CEILING = 8267
 
 
 def _precommit_repos() -> list[dict[str, Any]]:
@@ -153,7 +165,26 @@ def test_the_baseline_holds_only_enrolled_families_and_no_retired_value() -> Non
     families = {e.family for e in entries}
     assert families <= ENROLLED_FAMILIES, families - ENROLLED_FAMILIES
     assert "R" not in families
-    assert not families & UNENROLLED_FAMILIES
+
+
+def test_the_baseline_holds_the_operational_literal_findings_of_adoption() -> None:
+    families = {e.family for e in _baseline_entries()}
+    assert {"O", "B"} <= families, "families O and B are enrolled but baselined nothing"
+    assert families & OPERATIONAL_FAMILIES
+
+
+def test_baseline_shrank_below_the_count_of_adoption() -> None:
+    count = len(_baseline_entries())
+    assert count < ADOPTION_COUNT, (
+        f"{count} baseline entries; adoption held {ADOPTION_COUNT} and entries only leave"
+    )
+
+
+def test_the_baseline_holds_no_more_entries_than_its_ceiling() -> None:
+    count = len(_baseline_entries())
+    assert count <= BASELINE_CEILING, (
+        f"{count} baseline entries; the ceiling is {BASELINE_CEILING}, and the baseline never grows"
+    )
 
 
 def test_the_baseline_is_in_the_shape_the_guard_writes() -> None:
@@ -216,7 +247,10 @@ def test_a_planted_model_choice_is_refused(
 ) -> None:
     planted = PLANTED_FORMS[form]
     path, text, family = planted["path"], planted["text"], planted["family"]
-    found = {f.family for f in scan(path, text, policy)}
+    found = {
+        f.family
+        for f in scan(path, text, policy, runtime.load_literal_rule_set(policy))
+    }
     assert family in found, f"{form}: planted {text!r} gave {found}"
 
 
@@ -224,7 +258,13 @@ def test_a_planted_model_choice_is_refused(
 def test_the_same_file_without_the_choice_is_clean(
     form: str, policy: ModelHardcodedModelConfigPolicy
 ) -> None:
-    assert scan(PLANTED_FORMS[form]["path"], "VALUE = 1\n", policy) == []
+    clean = scan(
+        PLANTED_FORMS[form]["path"],
+        "VALUE = 1\n",
+        policy,
+        runtime.load_literal_rule_set(policy),
+    )
+    assert clean == []
 
 
 def test_the_planted_forms_are_refused_by_the_guard_this_repository_runs() -> None:
@@ -238,20 +278,16 @@ def test_the_planted_forms_are_refused_by_the_guard_this_repository_runs() -> No
     assert BASELINE.is_file()
 
 
-STAGE2_BAR = (
-    REPO_ROOT
-    / "src/omnimarket/nodes/node_memory_pilot_effect/pilot/stage2_rulings/bar.json"
-)
+EXAMPLE_BAR = REPO_ROOT / "tests/nodes/node_memory_pilot_effect/example_set/bar.json"
 
 
-def test_the_stage_two_bar_names_no_model_id(
+def test_the_pilot_example_bar_names_no_model_id(
     policy: ModelHardcodedModelConfigPolicy,
 ) -> None:
-    # The bar was frozen with a chat model id and an embedding model id in its prose; the
-    # guard reads them as model choices and has no suppression marker, so the bar names
-    # the lab models by role and the freeze listing is hashed over the reworded bar.
-    rel = STAGE2_BAR.relative_to(REPO_ROOT).as_posix()
-    found = scan(rel, STAGE2_BAR.read_text(encoding="utf-8"), policy)
+    # A frozen bar names the lab models by role: the guard reads a model id in its prose as
+    # a model choice and has no suppression marker.
+    rel = EXAMPLE_BAR.relative_to(REPO_ROOT).as_posix()
+    found = scan(rel, EXAMPLE_BAR.read_text(encoding="utf-8"), policy)
     assert found == [], [(f.line, f.family) for f in found]
 
 

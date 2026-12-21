@@ -123,6 +123,12 @@ secret_env_files:
     overlay: node_floor_fill_orchestrator
     names_from: [store_dsn_env]
     folder: /shared/env
+  # OMN-24239: the broker login a pod's principal grant audit reads (RPK_USER and RPK_PASS are set from these two names by the
+  # pod's command). The stored names and the file's path come from the audit node's overlay section broker_login.
+  broker_login.env_file:
+    overlay: node_principal_grant_audit_effect
+    names_from: [user_env, password_env]
+    folder: /shared/env
 
 # Files written whole from one stored value (OMN-28006), for content an env file cannot carry: a private key, a known-hosts file.
 # `key` is the stored name; `encoding: base64` means the stored text is the file's base64 form (the seed path is a dotenv file and
@@ -238,10 +244,11 @@ event_bus:
     - onex.evt.omnimarket.secret-store-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.secret-store-requested.v1
-  # OMN-28006: a pod's init container runs the write-env-file and write-file commands of the module's command line, so a stored
-  # secret reaches the file its binding names by reference, never from a Kubernetes Secret.
+  # A pod's init container and the host units run the module's command line: write-env-file writes a declared env file
+  # (OMN-24239) and write-file writes the file a binding names (OMN-28006), so a stored secret reaches its file by reference,
+  # never from a Kubernetes Secret.
   on_demand:
-    command: python -m omnimarket.nodes.node_secret_store_effect write-file --binding <id>
+    command: python -m omnimarket.nodes.node_secret_store_effect write-env-file --overlay-key <section.key> --folder <folder>
     owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1

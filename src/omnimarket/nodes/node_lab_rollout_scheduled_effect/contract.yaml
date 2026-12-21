@@ -82,6 +82,19 @@ config:
     run_interval_seconds: 600
     grace_seconds: 120
     max_age_hours: 24
+  # What a failed command records of its output in a STATUS row (OMN-28135): the last max_lines lines that match
+  # marker_pattern (FATAL and error lines), or the last max_lines non-empty lines when none match, joined by line_separator
+  # into one line of at most max_chars characters (the end is kept, the cut is marked) with no pipe. The output passes through
+  # the capture redaction and env_assignment_pattern (an UPPER_CASE name set to a long value) before a line is chosen.
+  failure_record:
+    max_lines: 3
+    max_chars: 600
+    line_separator: " / "
+    pipe_replacement: "/"
+    marker_pattern: '(?i)\b(?:fatal|error)\b'
+    env_assignment_pattern: '\b[A-Z][A-Z0-9_]{2,}=\S{16,}'
+    env_assignment_mask: "[REDACTED:env_assignment]"
+    truncation_mark: "..."
   # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
   # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
   # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for

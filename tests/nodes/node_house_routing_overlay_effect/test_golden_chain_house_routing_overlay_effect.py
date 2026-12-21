@@ -37,8 +37,8 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_house_routing_overlay_effect.handlers import (
     HandlerHouseRoutingOverlayWrite,
@@ -177,10 +177,10 @@ def test_golden_chain_declare_resolve_retire() -> None:
         store,
         tier_names=frozenset({"local", "cheap_cloud", "cheap_frontier", "claude"}),
     )
-    handler = HandlerRoutingIntent(tenant_overlay_db=store.db)
+    handler = RoutingIntentDecider(tenant_overlay_db=store.db)
 
     # Link 0 -- before anything is declared, the house routes the platform ladder.
-    before = handler.handle(ModelRoutingIntent(payload=_request(HOUSE_TENANT_ID)))
+    before = handler.decide(ModelRoutingIntent(payload=_request(HOUSE_TENANT_ID)))
     assert before.selected_backend_ref == "local-coder"
 
     # Link 1 -- the typed declaration, written by the EFFECT.
@@ -210,7 +210,7 @@ def test_golden_chain_declare_resolve_retire() -> None:
     assert resolved.backend_id == "lab-omnipc2"
 
     # Link 3 -- the routing decision the deployed handler produces.
-    after = handler.handle(ModelRoutingIntent(payload=_request(HOUSE_TENANT_ID)))
+    after = handler.decide(ModelRoutingIntent(payload=_request(HOUSE_TENANT_ID)))
     assert after.selected_backend_ref == "lab-omnipc2"
     assert after.endpoint_url.endswith(".invalid:9/v1/chat/completions")
 
@@ -241,5 +241,5 @@ def test_golden_chain_declare_resolve_retire() -> None:
         )
         is None
     )
-    final = handler.handle(ModelRoutingIntent(payload=_request(HOUSE_TENANT_ID)))
+    final = handler.decide(ModelRoutingIntent(payload=_request(HOUSE_TENANT_ID)))
     assert final.selected_backend_ref == "local-coder"
