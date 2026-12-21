@@ -37,17 +37,13 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--with-p0", action="store_true")
         else:
             command.add_argument("--until", required=True)
-    check = sub.add_parser("check")
-    check.add_argument("--draft", required=True)
-    check.add_argument("--facts", dest="facts_file", required=True)
-    triage = sub.add_parser("triage")
-    triage.add_argument("--draft", required=True)
-    triage.add_argument("--facts", dest="facts_file", required=True)
-    triage.add_argument("--findings", required=True)
-    recipient = sub.add_parser(
-        "recipient", help="decide the Slack recipient by exact profile email"
-    )
-    recipient.add_argument("--attempts", required=True)
+    for name in ("check", "triage"):
+        gated = sub.add_parser(name)
+        gated.add_argument("--draft", required=True)
+        gated.add_argument("--facts", dest="facts_file", required=True)
+        if name == "triage":
+            gated.add_argument("--findings", required=True)
+    sub.add_parser("recipient").add_argument("--attempts", required=True)
     return parser
 
 
