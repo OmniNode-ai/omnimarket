@@ -38,6 +38,9 @@ from omnimarket.models.model_projection_delivery_context_error import (
 from omnimarket.nodes.node_projection_run_trace.handlers.handler_run_trace_writer import (
     RunTraceProjectionWriter,
 )
+from omnimarket.nodes.node_projection_run_trace.runtime_writer import (
+    RunTraceRuntimeWriter,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -49,17 +52,8 @@ STEP_TOPIC = "onex.evt.omnimarket.delegation-run-step.v1"
 ADAPTER_MODULE = "omnimarket.nodes.node_projection_run_trace.runtime_writer"
 
 
-def _adapter() -> type[RuntimeProjectionWriter]:
-    import importlib
-
-    module = importlib.import_module(ADAPTER_MODULE)
-    klass = module.RunTraceRuntimeWriter
-    assert isinstance(klass, type)
-    return klass
-
-
 def test_runtime_writer_adapter_runs_the_runner_in_process() -> None:
-    adapter = _adapter()
+    adapter = RunTraceRuntimeWriter
     assert issubclass(adapter, RuntimeProjectionWriter)
     assert adapter.runner_type is RunTraceProjectionWriter
     assert adapter.onex_runtime_inprocess_dispatch is True
@@ -100,6 +94,10 @@ class _RecordingRunner(RunTraceProjectionWriter):
         return None
 
 
+class _RecordingAdapter(RunTraceRuntimeWriter):
+    runner_type = _RecordingRunner
+
+
 def _delivery(offset: int, correlation_id: str) -> dict[str, Any]:
     return {
         "tenant_id": "820272f9-4aaf-5add-a2df-0af942852ab2",
@@ -122,10 +120,7 @@ def _delivery(offset: int, correlation_id: str) -> dict[str, Any]:
 def test_runtime_writer_hands_the_runner_the_deliverys_own_coordinates() -> None:
     _RecordingRunner.seen.clear()
 
-    class Adapter(_adapter()):  # type: ignore[misc]
-        runner_type = _RecordingRunner
-
-    writer = Adapter()
+    writer = _RecordingAdapter()
     try:
         assert writer.handle(_delivery(218281, str(uuid4()))) == {"projected": True}
     finally:
@@ -140,11 +135,8 @@ def test_runtime_writer_redelivery_reaches_the_runner_with_the_same_key_and_its_
 ):
     _RecordingRunner.seen.clear()
 
-    class Adapter(_adapter()):  # type: ignore[misc]
-        runner_type = _RecordingRunner
-
     run = str(uuid4())
-    writer = Adapter()
+    writer = _RecordingAdapter()
     try:
         writer.handle(_delivery(10, run))
         writer.handle(_delivery(11, run))
@@ -159,7 +151,7 @@ def test_runtime_writer_redelivery_reaches_the_runner_with_the_same_key_and_its_
 
 
 def test_runtime_writer_refuses_a_delivery_without_coordinates() -> None:
-    writer = _adapter()()
+    writer = RunTraceRuntimeWriter()
     request = _delivery(1, str(uuid4()))
     del request["_offset"]
     with pytest.raises(ProjectionDeliveryContextMissingError):
