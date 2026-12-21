@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28116"
+title: "A fill-tick pass leases only what it can still start before the job's deadline"
+summary: >-
+  The CronJob counts activeDeadlineSeconds from the job's start; the pass counted 540 s from its own, about 115 s later,
+  and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
+  stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
+  submit-command criteria are the manifest change's, not this one's.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28116-ac3"
+    statement: "queued lines each reach a running worker because a pass ends before its deadline"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: integrated: at least three queued coding lines each reach a running worker on a lab host after the change is applied on the lab from the branch -- falsifier: the ledger CLAIM of each line's lane and a live process or Job on the lab host, read after one cron pass"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28116-pass-budget"
+    description: >-
+      A pass past its last start time leases nothing, a pass with time for one wave leases one wave and an unreadable start
+      stamp refuses before any lease. Red at the merge base, where the option does not exist. It is what AC3 needs and not
+      AC3 itself, which is read on the lab (the pull request body carries the reading), so the contract delivers no criterion.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."
