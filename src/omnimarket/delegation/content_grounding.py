@@ -39,7 +39,7 @@ from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
-from omnimarket.handlers.counted_items import count_is_listed_in
+from omnimarket.handlers.counted_items import is_accounted_for
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
@@ -281,16 +281,6 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
     return values
 
 
-def _is_marked_unverified(
-    content: str, *, end: int, policy: ModelNumericGroundingPolicy
-) -> bool:
-    window = content[end : end + policy.unverified_window]
-    return any(
-        _compiled(marker, re.IGNORECASE).search(window)
-        for marker in policy.unverified_markers
-    )
-
-
 def _claim_text(content: str, policy: ModelNumericGroundingPolicy) -> str:
     """The answer with its declared non-claim spans blanked, offsets kept."""
     for pattern in policy.excluded_answer_spans:
@@ -315,8 +305,7 @@ def evaluate_numeric_grounding(
     if grounding_source is None:
         return ModelNumericGroundingVerdict(evaluated=False)
 
-    source = grounding_source
-    grounded = _source_values(source, policy)
+    grounded = _source_values(grounding_source, policy)
     if (
         not grounded
         and policy.failure_policy.on_source_without_numbers == "skip_and_record"
@@ -336,15 +325,7 @@ def evaluate_numeric_grounding(
         checked += 1
         if value in grounded or value in seen:
             return
-        if _is_marked_unverified(answer, end=end, policy=policy):
-            return
-        if value.isdigit() and count_is_listed_in(
-            source,
-            answer=answer,
-            end=end,
-            value=int(value),
-            policy=policy.counted_items,
-        ):
+        if is_accounted_for(value, grounding_source, answer, end, policy):
             return
         seen.add(value)
         ungrounded.append(ModelUngroundedNumber(value=value, as_written=as_written))

@@ -24,6 +24,7 @@ from functools import lru_cache
 from omnimarket.inference.request_instruction import instruction_text
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_numeric_grounding import (
     ModelCountedItemsPolicy,
+    ModelNumericGroundingPolicy,
 )
 
 _WORD_RE = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
@@ -120,8 +121,6 @@ def _bullet_lists(source: str) -> Iterator[tuple[str, list[str]]]:
             items = []
         if line.strip():
             lead = line
-    if items:  # pragma: no cover - the sentinel line above ends every run
-        yield lead, items
 
 
 def _list_lengths(
@@ -175,4 +174,24 @@ def count_is_listed_in(
     return value in _list_lengths(source, noun, policy)
 
 
-__all__: list[str] = ["count_is_listed_in"]
+def is_accounted_for(
+    value: str,
+    source: str,
+    answer: str,
+    end: int,
+    policy: ModelNumericGroundingPolicy,
+) -> bool:
+    """Whether a number the source does not state is still an honest claim.
+
+    It is when the answer marks it as derived or unverified right after it, or
+    when it is the length of the source's own list of the thing counted.
+    """
+    window = answer[end : end + policy.unverified_window]
+    if any(_compiled(marker).search(window) for marker in policy.unverified_markers):
+        return True
+    return value.isdigit() and count_is_listed_in(
+        source, answer=answer, end=end, value=int(value), policy=policy.counted_items
+    )
+
+
+__all__: list[str] = ["count_is_listed_in", "is_accounted_for"]
