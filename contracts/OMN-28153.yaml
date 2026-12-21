@@ -1,0 +1,31 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28153"
+title: "The ruling check expects the pull request reviewers on Claude 5.6"
+summary: "The packaged review-voters check of the idle-slot tick names the Claude 5.6 Sonnet and Opus ids the operator approved on 2026-12-21, so live 5.6 reviewers are not reported as drift."
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28153-ruling-check"
+    statement: "The ruling check names the approved reviewer version."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the live reviewers (agent review dispatch roster, review gateway, rejection judge) and the idle-slot ruling check name the 5.6 ids, the ruling check citing the new approval -- falsifier: any of these readings returns a 5.5 id."
+evidence_requirements:
+  - kind: "tests"
+    description: "The ruling recovery tests."
+    command: "uv run pytest tests/nodes/test_ruling_recovery.py -q"
+dod_evidence:
+  - id: "dod-omn28153-ac3-ruling-check"
+    description: "AC3, this repository's part: the packaged check expects 5.6. Fails at the merge base."
+    source: generated
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/test_ruling_recovery.py -q"
+        cwd: .
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
