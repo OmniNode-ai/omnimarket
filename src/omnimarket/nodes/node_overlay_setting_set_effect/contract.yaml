@@ -395,6 +395,16 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.nodes.node_host_retention_effect.models.model_host_retention:ModelHostRetentionOverlay"
     first_document: {}
+  # OMN-28085: the omnidash host node's hosts (one row per host serving the dashboard, each with its projection_api_url and the
+  # tenant it reads as). The updater reads this document from the store first when its unit declares one, so a host's projection
+  # address moves with one set and no file edit. A row has required keys with no default, so the value is the whole list; a first
+  # set creates the record. A declared setting holds no secret: addresses, ports, paths and a tenant id.
+  - overlay_id: node_omnidash_host_effect
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
+    first_document: {}
   # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
   # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.
   - overlay_id: node_host_installer_net_units
