@@ -68,8 +68,8 @@ def handler(monkeypatch: pytest.MonkeyPatch) -> HandlerRoutingIntent:
     monkeypatch.setattr(routing, "_load_bifrost_endpoints", lambda: backends)
     monkeypatch.setattr(routing, "_backend_secret_available", lambda _backend: True)
     # Isolate unrelated DB readers while exercising the contract's real handler.
-    from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
-        handler_routing_intent as consumer,
+    from omnimarket.nodes.node_delegation_routing_reducer import (
+        routing_intent_decider as consumer,
     )
 
     monkeypatch.setattr(consumer, "resolve_tenant_overlay_db", lambda: None)
