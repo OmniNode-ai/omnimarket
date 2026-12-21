@@ -238,6 +238,11 @@ event_bus:
     - onex.evt.omnimarket.secret-store-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.secret-store-requested.v1
+  # OMN-28006: a pod's init container runs the write-env-file and write-file commands of the module's command line, so a stored
+  # secret reaches the file its binding names by reference, never from a Kubernetes Secret.
+  on_demand:
+    command: python -m omnimarket.nodes.node_secret_store_effect write-file --binding <id>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1
 
