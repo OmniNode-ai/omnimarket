@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -2834,6 +2835,14 @@ def _canonical_attempt_history(
         decision = decision if decision in _ACCEPTANCE_DECISIONS else None
         score = rung.get("quality_score")
         cost = rung.get("cost_usd")
+        if any(
+            isinstance(value, float) and not math.isfinite(value)
+            for value in (score, cost)
+        ):
+            # Postgres refuses NaN and Infinity in JSONB, so storing one would
+            # drop the whole event; the run keeps no history instead.
+            _log_dropped_history(correlation_id, index, "a non-finite number")
+            return []
         failure_class = rung.get("failure_class")
         attempt_id = uuid5(_CANONICAL_ATTEMPT_NAMESPACE, f"{correlation_id}:{index}")
         try:

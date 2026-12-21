@@ -15,7 +15,10 @@ Failure modes, each a test below:
      history (the dev bug), the wrong rung kinds, or a JSONB the view cannot
      read: the view must count one run, moved down the chain, no first-try pass
   P2 a later canonical terminal for the same run replaces a history already
-     stored (the local delegate-skill ladder, or an earlier terminal)
+     stored (the local delegate-skill ladder, or an earlier terminal); the
+     later write must land (its score changes) while the ladder stays
+  P3 a rung carrying a non-finite number (Postgres refuses NaN/Infinity in
+     JSONB) drops the whole event instead of only the derived history
 
 Skips, never errors, without ``INTEGRATION_POSTGRES_*``, like the module whose
 harness it reuses.
@@ -148,6 +151,7 @@ class TestCanonicalTerminalAttemptHistoryRealPostgres:
             single = _real_delegation_completed_payload(
                 correlation_id=correlation_id, tenant_id="beta-business-proof"
             )
+            single["quality_score"] = 0.42
             single["escalation_history"] = [
                 _rung("other/model", EnumDelegationAcceptanceDecision.ACCEPT)
             ]
@@ -167,3 +171,32 @@ class TestCanonicalTerminalAttemptHistoryRealPostgres:
             )
             assert len(first) == 2
             assert after == first
+            score = await admin_conn.fetchval(
+                "SELECT actual_score FROM delegation_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert score is not None
+            assert abs(float(score) - 0.42) < 1e-9, "the second write must have landed"
+
+    async def test_a_non_finite_rung_still_projects_the_run(self) -> None:
+        """P3: the run is stored without a derived history, never dropped."""
+        async with _provisioned_runner() as (runner, admin_conn, _schema):
+            correlation_id = str(uuid4())
+            data = _climbed_then_accepted(correlation_id)
+            rungs = list(data["escalation_history"])
+            rungs[0] = {**rungs[0], "cost_usd": float("inf")}
+            data["escalation_history"] = rungs
+
+            ok = await runner.project_event(
+                runner._topic_delegation_completed,
+                data,
+                MessageMeta(partition=0, offset=0, fallback_id=correlation_id),
+            )
+
+            assert ok is True
+            row = await admin_conn.fetchrow(
+                "SELECT attempt_history FROM delegation_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert row is not None, "the event must still project"
+            assert _history(row["attempt_history"]) == []
