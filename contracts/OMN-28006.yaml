@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28006"
+title: "The fill-tick CronJob pod holds the runner, the ledger bus commands and host access its node places lanes with"
+summary: >-
+  node_lane_fill_tick_effect gains --dry-run, the pass a pod runs to prove its inputs without sending a lane: it reads the
+  queue's placement settings, the running lanes over the ledger bus, this host's runner and the runner's secrets, prints
+  FILL DRY-RUN with the room a real pass would take, and leases and places nothing. The pod's image, environment and Secret
+  references are the lab cluster manifests' change; the proof on the lab cluster and the first real pass are later obligations.
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28006-pod-inputs"
+    statement: "the fill-tick pod holds the runner, the ledger bus commands and host access its node places lanes with"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the runtime image holds the remote-lane runner at the path the stored placement settings name, and a pass on the lab cluster no longer ends runner-absent -- falsifier: a lab cluster run of the fill-tick job with the CronJob suspend flag off for one run, reading last-run.json for refusal null"
+      - id: "AC2"
+        statement: "AC2: the CronJob environment declares the ledger bus read and append commands, and a pass reads the running lanes (no lanes-unreadable refusal) -- falsifier: uv run pytest over the lab cronjob render test asserting both variables on the fill-tick container"
+      - id: "AC3"
+        statement: "AC3: integrated: a lane placed from the cluster reaches a lab host without any value of a secret in the manifest -- falsifier: a run of the job on a lab host whose running pass receipt names the host and a manifest scan test that finds no secret value"
+  - id: "req-omn28006-dry-run"
+    statement: "a pass can be run to prove its inputs without sending a lane"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a --dry-run pass of the fill-tick node reads the placement settings, the running lanes, the runner and the runner's secrets, prints FILL DRY-RUN with the room, and leases and places nothing -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k dry_run"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28006-ac4-dry-run"
+    description: >-
+      The dry run through main with the queue's store, the ledger read and the runner faked: it prints FILL DRY-RUN with the
+      room, leases no line and keeps the queue's lines unleased, and a host without the runner still refuses. At the merge
+      base the flag does not exist.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k dry_run"
+        cwd: "."
+  - id: "dod-omn28006-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's test file runs through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28006 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."

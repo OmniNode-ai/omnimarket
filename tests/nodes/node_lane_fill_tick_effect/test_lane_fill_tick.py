@@ -252,3 +252,60 @@ def test_contract_declares_the_completed_terminal_event() -> None:
         contract["topics"]["lane_fill_tick_completed"]
         == "onex.evt.omnimarket.lane-fill-tick-completed.v1"
     )
+
+
+def test_a_dry_run_reads_every_input_and_leases_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), running=29)
+    code = main(
+        [
+            "--state-dir",
+            str(lab.state),
+            "--plans-today-dir",
+            str(lab.plans),
+            "--min-lanes",
+            "30",
+            "--max-lanes",
+            "40",
+            "--dry-run",
+        ],
+        store=lab.store,
+        environ={},
+        read_lanes=lab._read_lanes,
+        make_placer=lab._make_placer,
+        now=lambda: T0,
+    )
+    assert code == 0
+    assert lab.sent == []
+    assert lab.queue.row("q-1") is None
+    assert capsys.readouterr().out.startswith(
+        "FILL DRY-RUN running=29 floor=30 ceiling=40 room=1 leased=0 placed=0 pending=0"
+    )
+    assert lab.kept()["dry_run"] is True
+
+
+def test_a_dry_run_without_the_runner_still_refuses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), no_runner=True)
+    code = main(
+        [
+            "--state-dir",
+            str(lab.state),
+            "--plans-today-dir",
+            str(lab.plans),
+            "--min-lanes",
+            "30",
+            "--max-lanes",
+            "40",
+            "--dry-run",
+        ],
+        store=lab.store,
+        environ={},
+        read_lanes=lab._read_lanes,
+        make_placer=lab._make_placer,
+        now=lambda: T0,
+    )
+    assert code == 69
+    assert "FILL REFUSED runner-absent" in capsys.readouterr().out

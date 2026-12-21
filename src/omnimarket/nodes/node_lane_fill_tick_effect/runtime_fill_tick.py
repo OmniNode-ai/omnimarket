@@ -3,11 +3,13 @@
 """The lab fill-tick CronJob's entry: one pass of the lane queue fill (OMN-28003).
 
     python -m omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick \\
-        --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40
+        --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40 [--dry-run]
 
 Reads the lines from the declared lane queue (the lab fill's shared store), the running lanes from the ledger's bus
 read and the placement settings from the queue's own store; places each leased line through the settings' runner.
-Prints one FILL line, or ``FILL REFUSED <kind>: <detail>`` when it sent nothing.
+Prints one FILL line, or ``FILL REFUSED <kind>: <detail>`` when it sent nothing. ``--dry-run`` reads the settings, the running
+lanes, this host's runner and the runner's secrets, then prints ``FILL DRY-RUN ...`` with the room a real pass would take: no
+line is leased and nothing is placed, so a pod proves its inputs without sending a lane.
 
 Exit 0: the pass ran. Exit 65: the queue refused the pass's own lines. Exit 69: an input was unavailable and no line was
 leased. Exit 78: the arguments or a directory are wrong. The result of every pass is written to ``last-run.json`` under
@@ -230,6 +232,11 @@ def main(
     parser.add_argument("--plans-today-dir", required=True)
     parser.add_argument("--min-lanes", required=True, type=int)
     parser.add_argument("--max-lanes", required=True, type=int)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     clock = now or (lambda: datetime.now(UTC))
     env = dict(process_environment() if environ is None else environ)
@@ -260,6 +267,7 @@ def main(
             max_lanes=args.max_lanes,
             # The CronJob's own deadline: nine tenths of the ten minute interval, as the scheduled fill declares it.
             run_seconds=540,
+            dry_run=args.dry_run,
         )
     except ValidationError as exc:
         return finish(
