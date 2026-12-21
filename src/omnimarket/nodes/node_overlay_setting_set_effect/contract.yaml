@@ -985,6 +985,20 @@ settable_settings:
     path: terminal_bootstrap_servers
     document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
     first_document: {}
+  # OMN-28111: the machine and model the own-model check expects the receipt to name (the own-model
+  # workflow's check). Neither is a secret. The check reads them at run time and fails naming the setting while either is absent.
+  - overlay_id: own_model_check
+    loader_asserted: false
+    key: machine_id
+    path: machine_id
+    document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
+    first_document: {}
+  - overlay_id: own_model_check
+    loader_asserted: false
+    key: model
+    path: model
+    document_model: "omnimarket.models.overlay_documents.model_own_model_check_overlay:ModelOwnModelCheckOverlay"
+    first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
     key: compose_project
