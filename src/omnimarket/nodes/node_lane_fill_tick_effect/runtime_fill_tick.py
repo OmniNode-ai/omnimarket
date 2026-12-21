@@ -3,11 +3,13 @@
 """The lab fill-tick CronJob's entry: one pass of the lane queue fill (OMN-28003).
 
     python -m omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick \\
-        --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40
+        --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40 [--dry-run]
 
 Reads the lines from the declared lane queue (the lab fill's shared store), the running lanes from the ledger's bus
 read and the placement settings from the queue's own store; places each leased line through the settings' runner.
-Prints one FILL line, or ``FILL REFUSED <kind>: <detail>`` when it sent nothing.
+Prints one FILL line, or ``FILL REFUSED <kind>: <detail>`` when it sent nothing. ``--dry-run`` reads the settings, the running
+lanes, this host's runner and the runner's secrets, then prints ``FILL DRY-RUN ...`` with the room a real pass would take: no
+line is leased and nothing is placed, so a pod proves its inputs without sending a lane.
 
 Exit 0: the pass ran. Exit 65: the queue refused the pass's own lines. Exit 69: an input was unavailable and no line was
 leased. Exit 78: the arguments or a directory are wrong. The result of every pass is written to ``last-run.json`` under
@@ -21,7 +23,7 @@ import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import ValidationError
@@ -73,6 +75,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolLanePlanner,
     ProtocolLaneRowsReader,
     ProtocolPlacerFactory,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
+    RunnerPlacementError,
+    served_runner,
 )
 
 LAST_RUN_FILE = "last-run.json"
@@ -135,20 +141,52 @@ def lane_reader(
     return read
 
 
+def pod_placement_config(
+    config: Mapping[str, Any], scratch_dir: Path | None = None
+) -> dict[str, Any]:
+    """The queue's config as a pod places with it: no systemd scope, and scratch on the registry volume when one is named.
+
+    The runner links the ledger's archive into its scratch directory, and a link cannot cross a volume: the queue's own scratch
+    sits under the state directory (a claim volume), the archive under the registry volume. ``scratch_dir`` moves the placement's
+    ``TMPDIR`` onto the registry volume; the task and answer files stay in the state directory, where a ended pod is read from.
+    """
+    placed: dict[str, Any] = {**config, "launch_prefix": []}
+    if scratch_dir is not None:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+        placed["place_environment"] = {
+            **config["place_environment"],
+            "TMPDIR": str(scratch_dir),
+        }
+    return placed
+
+
 def placer_factory(
-    config: Mapping[str, Any], env: Mapping[str, str]
+    config: Mapping[str, Any],
+    env: Mapping[str, str],
+    mount_roots: Sequence[PurePosixPath] = (),
+    plugins_dir: PurePosixPath | None = None,
+    scratch_dir: Path | None = None,
 ) -> ProtocolPlacerFactory:
-    """The runner's placer for these settings; the runner must be on this host, and the secrets come by reference."""
+    """The runner's placer for these settings; the runner must be on this host, and the secrets come by reference.
+
+    The runner is served where ``served_runner`` puts the stored path: a pod rebases a row in a host's plugin directory
+    onto its own (``--plugins-dir``), the same way its prepare step placed it.
+    """
 
     def make(settings: ModelLaneQueueSettings, /) -> Placer:
-        if not Path(settings.runner).is_file():
+        try:
+            served = str(served_runner(settings.runner, mount_roots, plugins_dir))
+        except RunnerPlacementError as exc:
+            raise LaneQueueInputError(f"{RUNNER_ABSENT_PREFIX} {exc}") from exc
+        if not Path(served).is_file():
             raise LaneQueueInputError(
-                f"{RUNNER_ABSENT_PREFIX} {settings.runner} is not on this host, so no line can be placed here"
+                f"{RUNNER_ABSENT_PREFIX} {served} is not on this host, so no line can be placed here"
             )
+        settings = settings.model_copy(update={"runner": served})
         secrets = store_secrets(config, settings)
         # The pod is the supervisor: the systemd scope the lab hosts wrap a placement in does not exist here.
         return runner_placer(
-            {**config, "launch_prefix": []}, settings, {**env, **secrets}
+            pod_placement_config(config, scratch_dir), settings, {**env, **secrets}
         )
 
     return make
@@ -230,6 +268,29 @@ def main(
     parser.add_argument("--plans-today-dir", required=True)
     parser.add_argument("--min-lanes", required=True, type=int)
     parser.add_argument("--max-lanes", required=True, type=int)
+    parser.add_argument(
+        "--mount-root",
+        action="append",
+        default=[],
+        help="a directory the pod mounts for the runner: a stored runner path under it is used as it is",
+    )
+    parser.add_argument(
+        "--plugins-dir",
+        type=PurePosixPath,
+        default=None,
+        help="the pod's own plugin directory: a stored runner path in a host's .claude/plugins is served from here",
+    )
+    parser.add_argument(
+        "--scratch-dir",
+        type=Path,
+        default=None,
+        help="a directory on the registry volume for each placement's scratch: the runner links the ledger archive into it",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     clock = now or (lambda: datetime.now(UTC))
     env = dict(process_environment() if environ is None else environ)
@@ -260,6 +321,7 @@ def main(
             max_lanes=args.max_lanes,
             # The CronJob's own deadline: nine tenths of the ten minute interval, as the scheduled fill declares it.
             run_seconds=540,
+            dry_run=args.dry_run,
         )
     except ValidationError as exc:
         return finish(
@@ -286,7 +348,14 @@ def main(
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes or lane_reader(config, queue, env),
-            make_placer=make_placer or placer_factory(config, env),
+            make_placer=make_placer
+            or placer_factory(
+                config,
+                env,
+                [PurePosixPath(m) for m in args.mount_root],
+                args.plugins_dir,
+                args.scratch_dir,
+            ),
             plan=lane_planner(config, queue, env, clock, placer_id),
             launch=lane_launcher(config, queue, env, clock),
             now=clock(),
