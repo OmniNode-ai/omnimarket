@@ -206,18 +206,9 @@ generated_keys:
   # (OMN-24611) the dev-only signing key of the dev deploy agent; the live agent's key is a different name and is never read or written here.
   deploy_agent_dev_signing_key: {folder: /shared/env, key: DEPLOY_AGENT_DEV_HMAC_SECRET, bytes: 32, prefix: ""}
 
-# Deliveries of generated keys into a host env file (OMN-24611): one operation writes the stored
-# value of the generated_keys entry `key_id` names as one `<env_name>=<value>` line into the file
-# `home_relative_path` names under the user's home, mode `mode`, so the dev deploy agent's unit
-# reads this file through EnvironmentFile= and no person types or sees the value.
-# The mode is enforced on every run: a target left at any other mode is chmodded back to `mode`,
-# and no `mode` wider than 0600 is accepted.
-env_file_deliveries:
-  deploy_agent_dev_signing_key:
-    key_id: deploy_agent_dev_signing_key
-    home_relative_path: .omnibase/deploy-agent-dev-signing-key.env
-    env_name: DEPLOY_AGENT_HMAC_SECRET
-    mode: "0600"
+# No delivery is declared; the dev deploy agent reads its key from the store (OMN-27053);
+# an entry here must not target a file the host drift settings-file check flags (OMN-24239).
+env_file_deliveries: {}
 
 # A reference's first segment, when it names one of these, maps through it:
 # secret://onex/captured/<digest> is key CAPTURED_<digest> in folder /captured
