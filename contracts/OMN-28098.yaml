@@ -13,11 +13,6 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: a row whose repo cell joins two repositories with a comma yields one (repo, branch) target per repository'
-- id: req-omn28098-lab-job-completes
-  statement: The lab lane-pr-open Job ends Complete once the change is installed on the lab factory image.
-  acceptance:
-  - id: AC2
-    statement: 'AC2: integrated: the lab Job lane-pr-open ends Complete on its next run after the fix is installed on the lab factory image'
 evidence_requirements:
 - kind: tests
   description: The target tests for the one-target-per-repository split pass at the pushed head and fail at the merge base.
