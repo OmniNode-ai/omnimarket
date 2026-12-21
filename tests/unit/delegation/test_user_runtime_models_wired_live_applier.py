@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.enums import EnumDispatchStatus
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.models.dispatch.model_dispatch_result import ModelDispatchResult
 from omnibase_infra.runtime.dispatch_envelope_context import bind_dispatch_envelope
 from omnibase_infra.runtime.event_bus_subcontract_wiring import (
@@ -20,6 +20,9 @@ from omnibase_infra.runtime.event_bus_subcontract_wiring import (
     load_published_events_map,
 )
 
+from omnimarket.models.tenant_runtime_models.runtime_models import (
+    TenantRuntimeModels,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -29,9 +32,6 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_intent
 from omnimarket.nodes.node_delegation_orchestrator.plugin import (
     _CONTRACT_PATH,
     _build_delegation_result_applier,
-)
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
-    TenantRuntimeModels,
 )
 
 
@@ -71,7 +71,7 @@ def _consumed(tenant_id: str | None) -> Iterator[None]:
 async def _publish(
     model: str, *, tenant_id: str | None, inject: bool
 ) -> list[str | None]:
-    bus = EventBusInmemory()
+    bus = EventBusInmemory(environment="test", group="test")
     await bus.start()
     subcontract = load_event_bus_subcontract(_CONTRACT_PATH)
     assert subcontract is not None
