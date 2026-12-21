@@ -68,6 +68,9 @@ terminal_event: onex.evt.omnimarket.lab-alarm-delivery-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+  # The routed lab alarm builds this node's channel, ledger and handler and runs the delivery in process.
+  callers:
+    - path: src/omnimarket/nodes/node_lab_alarm/adapters/routed_delivery_adapters.py
 
 topics:
   delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
