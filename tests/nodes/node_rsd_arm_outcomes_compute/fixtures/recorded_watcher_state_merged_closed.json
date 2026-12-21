@@ -1,0 +1,163 @@
+{
+ "last_tick": "2026-12-21T04:43:49Z",
+ "merges": {
+  "omnibase_infra#6835": {
+   "base": "dev",
+   "merged_at": "2026-12-20T13:25:00Z",
+   "number": 6835,
+   "repo": "omnibase_infra",
+   "title": "fix(OMN-21478): the Sibling Release Compatibility Gate check refuses pull requests whose omnibase-core pin is newer than the dev tag infra locks"
+  },
+  "omniclaude#3405": {
+   "base": "dev",
+   "merged_at": "2026-12-17T18:08:05Z",
+   "number": 3405,
+   "repo": "omniclaude",
+   "title": "fix(OMN-20495): a Bash payload with a non-empty agent_id counts as a lane for the git-fetch arm"
+  },
+  "omniclaude#3420": {
+   "base": "dev",
+   "merged_at": "2026-12-20T06:57:13Z",
+   "number": 3420,
+   "repo": "omniclaude",
+   "title": "fix(OMN-20495): add falsifiable deploy probe and condense guard comment"
+  },
+  "omniclaude#3422": {
+   "base": "dev",
+   "merged_at": "2026-12-19T08:23:37Z",
+   "number": 3422,
+   "repo": "omniclaude",
+   "title": "OMN-20495: bind refresh, guard allow cases and skill grep as dod evidence; drop the redundant Quota docstring block"
+  },
+  "omnimarket#8105": {
+   "base": "dev",
+   "merged_at": "2026-12-20T07:03:28Z",
+   "number": 8105,
+   "repo": "omnimarket",
+   "title": "OMN-27777: a red pull request with a repo baseline cause runs through classify and repair and an incomplete command is refused by name"
+  },
+  "omnimarket#8119": {
+   "base": "dev",
+   "merged_at": "2026-12-17T21:44:09Z",
+   "number": 8119,
+   "repo": "omnimarket",
+   "title": "OMN-27778: Move graded-span location out of baselined files"
+  },
+  "omnimarket#8192": {
+   "base": "dev",
+   "merged_at": "2026-12-20T15:07:18Z",
+   "number": 8192,
+   "repo": "omnimarket",
+   "title": "fix(OMN-27778): reject nested alternatives in the local delegation gate"
+  },
+  "omnimemory#768": {
+   "base": "dev",
+   "merged_at": "2026-12-20T12:49:54Z",
+   "number": 768,
+   "repo": "omnimemory",
+   "title": "chore(ci): bump omnibase_core dev tag pin to 18a7f14ef3f6 [bot] [OMN-21478]"
+  }
+ },
+ "prs": {
+  "omnibase_infra#6835": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "2026-12-20T13:25:00Z",
+    "number": 6835,
+    "repo": "omnibase_infra",
+    "state": "MERGED",
+    "title": "fix(OMN-21478): the Sibling Release Compatibility Gate check refuses pull requests whose omnibase-core pin is newer than the dev tag infra locks"
+   }
+  },
+  "omnibase_infra#6837": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "",
+    "number": 6837,
+    "repo": "omnibase_infra",
+    "state": "CLOSED",
+    "title": "chore(ci): bump omnibase_core dev tag pin to 18a7f14ef3f6 [bot] [OMN-21478]"
+   }
+  },
+  "omniclaude#3420": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "2026-12-20T06:57:13Z",
+    "number": 3420,
+    "repo": "omniclaude",
+    "state": "MERGED",
+    "title": "fix(OMN-20495): add falsifiable deploy probe and condense guard comment"
+   }
+  },
+  "omniclaude#3427": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "",
+    "number": 3427,
+    "repo": "omniclaude",
+    "state": "CLOSED",
+    "title": "fix(OMN-20495): the TODO Audit exclusion test pins the re-argued window"
+   }
+  },
+  "omnimarket#8105": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "2026-12-20T07:03:28Z",
+    "number": 8105,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "OMN-27777: a red pull request with a repo baseline cause runs through classify and repair and an incomplete command is refused by name"
+   }
+  },
+  "omnimarket#8106": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "",
+    "number": 8106,
+    "repo": "omnimarket",
+    "state": "CLOSED",
+    "title": "OMN-27778: the local response parse keeps the exact graded span and refuses an ambiguous answer on the first parse"
+   }
+  },
+  "omnimarket#8192": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "2026-12-20T15:07:18Z",
+    "number": 8192,
+    "repo": "omnimarket",
+    "state": "MERGED",
+    "title": "fix(OMN-27778): reject nested alternatives in the local delegation gate"
+   }
+  },
+  "omnimarket#8216": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "",
+    "number": 8216,
+    "repo": "omnimarket",
+    "state": "OPEN",
+    "title": "OMN-27777: the classify and repair contracts declare their on-demand trigger"
+   }
+  },
+  "omnimarket#8307": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "",
+    "number": 8307,
+    "repo": "omnimarket",
+    "state": "CLOSED",
+    "title": "Merge dev into omn-27777-classify-repair-dispatch (OMN-27777)"
+   }
+  },
+  "omnimemory#768": {
+   "facts": {
+    "base": "dev",
+    "merged_at": "2026-12-20T12:49:54Z",
+    "number": 768,
+    "repo": "omnimemory",
+    "state": "MERGED",
+    "title": "chore(ci): bump omnibase_core dev tag pin to 18a7f14ef3f6 [bot] [OMN-21478]"
+   }
+  }
+ }
+}

@@ -8,8 +8,8 @@ from collections.abc import Mapping
 from datetime import timedelta
 
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
-    ContainerDumper,
     DailyReporter,
+    DsnDumper,
     ReplicaHost,
     ScratchRestorer,
     StoreHost,
@@ -119,11 +119,12 @@ def create_handler_work_ledger_restore_drill(
 
 def create_handler_work_ledger_daily(
     overlay: ModelDailyOverlay,
+    login: str,
 ) -> HandlerWorkLedgerDaily:
     return HandlerWorkLedgerDaily(
-        source_host=overlay.source.ssh_target,
+        source_host=overlay.source.host,
         store_host=overlay.store.ssh_target,
-        dumper=ContainerDumper(overlay),
+        dumper=DsnDumper(overlay, login),
         store=StoreHost(overlay),
         restorer=ScratchRestorer(overlay),
         reporter=DailyReporter(overlay),

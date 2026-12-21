@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Golden-chain test for node_c28_check_trigger_effect: environment in, one command out."""
+"""Golden-chain test for node_c28_check_trigger_effect: settings and environment in, one command out."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.models.overlay_documents.model_c28_check_trigger_overlay import (
+    ModelC28CheckTriggerOverlay,
+)
 from omnimarket.nodes.node_c28_check_trigger_effect import (
     runtime_c28_check_trigger_tick as tick,
 )
@@ -32,13 +35,19 @@ class _Recorder:
 
 
 def test_environment_in_one_command_out(tmp_path: Path) -> None:
-    env: Mapping[str, str] = {
-        "ONEX_C28_COMPOSE_PROJECT": "omnibase-infra",
-        "ONEX_C28_BASE_URL": "http://dev-runtime.example.test:8085",
-    }
+    env: Mapping[str, str] = {}
     recorder = _Recorder()
     assert (
-        tick.main(["--state-dir", str(tmp_path)], environ=env, publisher=recorder) == 0
+        tick.main(
+            ["--state-dir", str(tmp_path)],
+            environ=env,
+            publisher=recorder,
+            settings=ModelC28CheckTriggerOverlay(
+                compose_project="omnibase-infra",
+                base_url="http://dev-runtime.example.test:8085",
+            ),
+        )
+        == 0
     )
     assert [row["topic"] for row in recorder.sent] == [
         "onex.cmd.platform.c28-consumer-flow-check.v1"
