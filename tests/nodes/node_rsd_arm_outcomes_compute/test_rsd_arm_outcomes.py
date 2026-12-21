@@ -600,7 +600,7 @@ def test_before_the_install_is_recorded_no_ticket_is_in_an_arm_and_no_verdict_is
     None
 ):
     rows, prs, reopens = _scenario()
-    uninstalled = load_config(CONTRACT_PATH)
+    uninstalled = load_config(CONTRACT_PATH).model_copy(update={"installed_at": None})
     result = _handler().handle(_request(rows, prs, reopens, config=uninstalled))
     assert (
         _arm(result, EnumRsdArm.RSD).n_tickets,
@@ -1216,3 +1216,38 @@ def test_the_history_options_add_to_a_since_read_and_to_nothing_else(
 ) -> None:
     with pytest.raises(SystemExit):
         main(["--ledger-window-hours", "720", "--history-ledger", str(tmp_path / "x")])
+
+
+INSTALL_CLAIM = datetime(2026, 12, 21, 3, 32, 36, tzinfo=UTC)
+
+
+def test_the_install_is_the_recorded_claim_of_the_first_labelled_lab_start_and_the_rsd_arm_counts_tickets_first_claimed_after_it() -> (
+    None
+):
+    recorded = (FIXTURES / "recorded_install_claim_row.txt").read_text(encoding="utf-8")
+    config = load_config(CONTRACT_PATH)
+    assert config.installed_at == INSTALL_CLAIM, (
+        "the contract records the instant of the CLAIM row, never an inferred or backdated one"
+    )
+    assert recorded.startswith(_t(INSTALL_CLAIM))
+    assert "lane=rsdarmproof-0320" in recorded
+    assert "| arm=rsd |" in recorded
+    after = INSTALL_CLAIM + timedelta(minutes=20)
+    before = INSTALL_CLAIM - timedelta(seconds=1)
+    rows = [
+        recorded.strip(),  # OMN-26938: 26938 is not divisible by 5, so the number picks rsd
+        *_lane("OMN-28006", after, 1.0, "rsd"),  # first claimed after the install
+        *_lane(
+            "OMN-28010", after, 1.0, "control"
+        ),  # first claimed after, the control number
+        *_lane(
+            "OMN-28011", before, 1.0, "rsd"
+        ),  # first claimed a second before the install
+    ]
+    request = _request(rows, [], []).model_copy(update={"config": config})
+    result = _handler().handle(request)
+    assert (
+        _arm(result, EnumRsdArm.RSD).n_tickets,
+        _arm(result, EnumRsdArm.CONTROL).n_tickets,
+    ) == (2, 1)
+    assert result.before_install == 1
