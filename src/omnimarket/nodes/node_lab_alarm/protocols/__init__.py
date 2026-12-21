@@ -239,6 +239,16 @@ class ProtocolContainerRestartReader(Protocol):
         ...
 
 
+class JobsUnreadableError(Exception):
+    """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
+
+
+class ProtocolJobReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> str:
+        """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
+        ...
+
+
 class ProtocolAlarmDelivery(Protocol):
     def handle(
         self, request: ModelLabAlarmDeliveryRequest
@@ -319,6 +329,7 @@ __all__ = [
     "GroupUnreadableError",
     "HeartbeatUnreadableError",
     "HygieneSourceUnreadableError",
+    "JobsUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
@@ -340,6 +351,7 @@ __all__ = [
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
     "ProtocolHygieneLastRunSource",
+    "ProtocolJobReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",

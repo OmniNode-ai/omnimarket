@@ -107,7 +107,7 @@ def test_install_renders_a_60_second_timer_running_the_module_from_the_branch_ch
     assert f'"ONEX_SKILL_OVERLAY_ROOTS={tmp_path}/omni/overlays/overlays"' in service
     assert f'"OMNIBASE_PATH={tmp_path}/omni"' in service
     assert f'"PATH={tmp_path}/omni/omnibase_infra/scripts' in service
-    assert "TimeoutStartSec=50" in service
+    assert "TimeoutStartSec=55" in service
     assert run.systemctl() == [
         ["daemon-reload"],
         ["enable", f"{LABEL}.timer"],

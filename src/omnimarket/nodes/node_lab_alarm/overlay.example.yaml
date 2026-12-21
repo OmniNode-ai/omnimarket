@@ -165,6 +165,14 @@ container_restarts:
   census_lane: dev
   docker_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, docker]
   timeout_seconds: 30
+# The failed-jobs condition (OMN-28033). Needed by the failed-jobs verbs only; the other verbs run without it.
+# A Job of a listed namespace whose Failed condition turned true inside window_seconds is an ALARM under <namespace>/<its CronJob>.
+# kubectl_command reaches kubectl where the lab cluster is (ssh to the lab server host).
+failed_jobs:
+  namespaces: [example-lab-namespace]
+  kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  window_seconds: 3600
+  timeout_seconds: 30
 # The lane census conditions (OMN-24425): lane-drift and container-unhealthy read one census snapshot. Needed by those verbs only.
 # The old script's 120 minute age bound and 15 second command bound are held here as data. Declaring snapshot_command replaces the file read:
 # snapshot_command: [example-census-snapshot]
@@ -296,6 +304,23 @@ condition_schedules:
   container-restarts:
     unit_name: example-lab-alarm-container-restarts
     launchd_label: example.lab-alarm-container-restarts
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  # The failed-jobs condition's own schedule (OMN-28033).
+  failed-jobs:
+    unit_name: example-lab-alarm-failed-jobs
+    launchd_label: example.lab-alarm-failed-jobs
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120

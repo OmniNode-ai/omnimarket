@@ -949,6 +949,14 @@ settable_settings:
     path: tenant
     document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
     first_document: {}
+  # OMN-28023: the broker the C15 canary publishes its delegate request on and reads the terminal from, in the store in place of the
+  # unit's ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS. A broker address names a host and a port, never a login.
+  - overlay_id: node_c15_check_trigger_effect
+    loader_asserted: false
+    key: terminal_bootstrap_servers
+    path: terminal_bootstrap_servers
+    document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
+    first_document: {}
   - overlay_id: node_c28_check_trigger_effect
     loader_asserted: false
     key: compose_project

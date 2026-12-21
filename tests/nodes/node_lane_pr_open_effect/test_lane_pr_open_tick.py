@@ -244,3 +244,32 @@ def test_answered_row_older_than_48_hours_is_not_reopened(tmp_path: Path) -> Non
     _, appended = run([row, ack], tmp_path, opener, set())
     assert opener.created == []
     assert appended == []
+
+
+def test_answer_id_is_unique_per_request_and_stable_per_request(
+    tmp_path: Path,
+) -> None:
+    """One pass answers many requests under one stamp; the ledger host refuses a repeated id (OMN-28072)."""
+    body = tmp_path / "body.md"
+    body.write_text("body")
+    rows = [
+        terminal("lane-a", "omn-1-a", str(body), "outcome=needs-pr-open"),
+        terminal("lane-b", "omn-2-b", str(body), "pr-state=unknown"),
+        terminal("lane-c", "omn-3-c", str(body), "pr-state=unknown"),
+    ]
+    _, appended = run(rows, tmp_path, FakeOpener(), {"omn-3-c"})
+    ids = [
+        next(c for c in row.split(" | ") if c.startswith("id="))
+        for row in appended
+        if " | ACK | " in row
+    ]
+    assert len(ids) == 3
+    assert len(set(ids)) == 3
+    _, again = run(rows, tmp_path, FakeOpener(), {"omn-3-c"})
+    again_ids = [
+        next(c for c in row.split(" | ") if c.startswith("id=")) for row in again
+    ]
+    assert again_ids == ids
+    assert tick._answer_id("2026-12-16T18:30:00Z", "x") != tick._answer_id(
+        "2026-12-16T18:30:00Z", "y"
+    )
