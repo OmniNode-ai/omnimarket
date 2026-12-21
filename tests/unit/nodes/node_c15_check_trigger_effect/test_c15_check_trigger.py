@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.models.overlay_documents.model_c15_check_trigger_overlay import (
+    ModelC15CheckTriggerOverlay,
+)
 from omnimarket.nodes.node_c15_check_trigger_effect import (
     runtime_c15_check_trigger_tick as tick,
 )
@@ -46,10 +49,11 @@ CONSUMER_FIELDS_SENT = {
     "timeout_seconds",
 }
 CONSUMER_TOPIC = "onex.cmd.platform.chain-canary-check.v1"
-FULL_ENV = {
-    "ONEX_C15_PROBE_URL": "https://gateway.example.test",
-    "ONEX_C15_TENANT": "dev-canary-tenant",
-}
+SETTINGS = ModelC15CheckTriggerOverlay(
+    probe_url="https://gateway.example.test",
+    tenant="dev-canary-tenant",
+)
+FULL_ENV: dict[str, str] = {}
 
 
 class _Recorder:
@@ -63,7 +67,7 @@ class _Recorder:
 
 
 def _request() -> ModelC15CheckTriggerRequest:
-    request, reason = tick.request_from_environment(FULL_ENV)
+    request, reason = tick.request_from_inputs(FULL_ENV, SETTINGS)
     assert request is not None, reason
     return request
 
@@ -94,13 +98,18 @@ def test_one_handle_publishes_one_command_with_the_consumer_event_type() -> None
     assert payload["budget_ms"] == 0
 
 
-@pytest.mark.parametrize("missing", sorted(FULL_ENV))
-def test_a_missing_input_publishes_nothing_and_exits_3(
+@pytest.mark.parametrize("missing", ["probe_url", "tenant"])
+def test_a_missing_setting_publishes_nothing_and_exits_3(
     missing: str, tmp_path: Path
 ) -> None:
     recorder = _Recorder()
-    env = {k: v for k, v in FULL_ENV.items() if k != missing}
-    code = tick.main(["--state-dir", str(tmp_path)], environ=env, publisher=recorder)
+    settings = SETTINGS.model_copy(update={missing: None})
+    code = tick.main(
+        ["--state-dir", str(tmp_path)],
+        environ=FULL_ENV,
+        publisher=recorder,
+        settings=settings,
+    )
     assert code == 3
     assert recorder.sent == []
     evidence = json.loads((tmp_path / "last-run.json").read_text())
@@ -108,12 +117,29 @@ def test_a_missing_input_publishes_nothing_and_exits_3(
     assert missing in evidence["reason"]
 
 
+def test_the_environment_alone_no_longer_supplies_the_required_inputs(
+    tmp_path: Path,
+) -> None:
+    recorder = _Recorder()
+    code = tick.main(
+        ["--state-dir", str(tmp_path)],
+        environ={"ONEX_C15_PROBE_URL": "https://gateway.example.test"},
+        publisher=recorder,
+        settings=ModelC15CheckTriggerOverlay(),
+    )
+    assert code == 3
+    assert recorder.sent == []
+
+
 def test_a_full_environment_publishes_once_and_writes_the_evidence(
     tmp_path: Path,
 ) -> None:
     recorder = _Recorder()
     code = tick.main(
-        ["--state-dir", str(tmp_path)], environ=FULL_ENV, publisher=recorder
+        ["--state-dir", str(tmp_path)],
+        environ=FULL_ENV,
+        publisher=recorder,
+        settings=SETTINGS,
     )
     assert code == 0
     assert len(recorder.sent) == 1
@@ -129,6 +155,7 @@ def test_a_refusing_bus_exits_1_with_the_refusal_in_the_evidence(
         ["--state-dir", str(tmp_path)],
         environ=FULL_ENV,
         publisher=_Recorder(accept=False),
+        settings=SETTINGS,
     )
     assert code == 1
     assert json.loads((tmp_path / "last-run.json").read_text())["published"] is False
@@ -153,7 +180,7 @@ def test_the_host_installer_declares_the_unit_the_contract_names() -> None:
     unit = yaml.safe_load(INSTALLER.read_text())["units"][unit_name]
     assert unit["platform"] == "systemd"
     assert unit["schedule"]["start_interval"] == 3600
-    assert unit["schedule"]["run_timeout_s"] == 60
+    assert unit["schedule"]["run_timeout_s"] == 150
     assert unit["schedule"]["run_timeout_s"] < unit["schedule"]["start_interval"]
     assert unit["environment_file"] == ".config/onex/c15-chain-canary-check.env"
     assert unit["module"].endswith("runtime_c15_check_trigger_tick")
