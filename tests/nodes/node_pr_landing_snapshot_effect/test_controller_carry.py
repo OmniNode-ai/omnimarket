@@ -9,6 +9,7 @@ for it. Each test names the break that turns it red.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -176,6 +177,93 @@ def test_error_chain_a_controller_tick_still_open_is_refused(tmp_path: Path) -> 
     )
     with pytest.raises(ControllerTickOpenError, match=r"tick 5.*finished tick is 4"):
         source.read_carry()
+
+
+def _waiting_source(
+    facts: Path,
+    ticks: Path,
+    decisions: Path,
+    on_sleep: Callable[[int], None],
+    *,
+    wait: int = 75,
+    poll: int = 5,
+) -> tuple[LandingCarryStateDirSource, list[float]]:
+    """A source on a fake clock whose sleep runs ``on_sleep`` (the controller finishing, or moving on)."""
+    clock = [0.0]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock[0] += seconds
+        on_sleep(len(slept))
+
+    source = LandingCarryStateDirSource(
+        facts,
+        ticks,
+        decisions,
+        sidecar_path=facts.parent / "sidecar.json",
+        max_age_seconds=900,
+        tail_bytes=65536,
+        now=lambda: T,
+        tick_open_wait_seconds=wait,
+        tick_open_poll_seconds=poll,
+        sleep=sleep,
+        monotonic=lambda: clock[0],
+    )
+    return source, slept
+
+
+def test_a_controller_tick_that_finishes_inside_the_wait_is_read_once_finished(
+    tmp_path: Path,
+) -> None:
+    """The lab race (OMN-28101): the facts file names tick 5, its tick-log row lands 15 s later."""
+    facts, ticks, decisions = write_controller_state(tmp_path, last_finished_tick=4)
+
+    def finish(call: int) -> None:
+        if call == 3:
+            write_controller_state(tmp_path, last_finished_tick=CONTROLLER_TICK)
+
+    source, slept = _waiting_source(facts, ticks, decisions, finish)
+    got = source.read_carry()
+    assert got.controller_tick == CONTROLLER_TICK
+    assert slept == [5, 5, 5]
+
+
+def test_a_controller_tick_still_open_when_the_wait_is_spent_is_refused(
+    tmp_path: Path,
+) -> None:
+    facts, ticks, decisions = write_controller_state(tmp_path, last_finished_tick=4)
+    source, slept = _waiting_source(facts, ticks, decisions, lambda _call: None)
+    with pytest.raises(ControllerTickOpenError, match=r"tick 5.*finished tick is 4"):
+        source.read_carry()
+    assert sum(slept) <= 75
+    assert len(slept) == 15
+
+
+def test_a_newer_controller_tick_ends_the_wait_at_once(tmp_path: Path) -> None:
+    """The pass's facts were read for the older tick; a rewritten facts file makes the wait pointless."""
+    facts, ticks, decisions = write_controller_state(tmp_path, last_finished_tick=4)
+
+    def next_tick(_call: int) -> None:
+        moved = ModelLandingFacts.model_validate_json(facts.read_text())
+        facts.write_text(
+            moved.model_copy(update={"tick": CONTROLLER_TICK + 1}).model_dump_json()
+        )
+
+    source, slept = _waiting_source(facts, ticks, decisions, next_tick)
+    with pytest.raises(ControllerTickOpenError, match=r"tick 6"):
+        source.read_carry()
+    assert len(slept) == 1
+
+
+def test_no_wait_named_reads_once_as_before(tmp_path: Path) -> None:
+    facts, ticks, decisions = write_controller_state(tmp_path, last_finished_tick=4)
+    source, slept = _waiting_source(
+        facts, ticks, decisions, lambda _call: None, wait=0, poll=1
+    )
+    with pytest.raises(ControllerTickOpenError):
+        source.read_carry()
+    assert slept == []
 
 
 def test_error_chain_a_stale_controller_tick_is_refused(tmp_path: Path) -> None:
