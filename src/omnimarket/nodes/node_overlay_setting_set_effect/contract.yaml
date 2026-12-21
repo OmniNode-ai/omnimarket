@@ -395,6 +395,16 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.nodes.node_host_retention_effect.models.model_host_retention:ModelHostRetentionOverlay"
     first_document: {}
+  # OMN-28102: the per-host commit signing rows of a lab lane (the private key path the host holds and the committer address of the account
+  # that registered its public half). The landing worker's signing lines read this document from the store first, so a row is set here
+  # and never by an overlay file change. Each row has a required key, so the value is the whole map and a first set creates the record.
+  # A declared setting holds no secret: a key PATH and an address, never a key.
+  - overlay_id: lane_commit_signing
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.node_overlays.model_lane_commit_signing_overlay:ModelLaneCommitSigningOverlay"
+    first_document: {}
   # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
   # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.
   - overlay_id: node_host_installer_net_units
