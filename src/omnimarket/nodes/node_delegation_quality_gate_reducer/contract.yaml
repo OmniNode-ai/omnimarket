@@ -319,7 +319,9 @@ numeric_grounding:
   # own key returned "four local compose lanes" over exactly
   # that list, and the gate refused the correct answer on 6 of 10 runs, each a
   # finished, billed answer the customer never received. The list has to be of
-  # the noun the answer counts and exactly as long as the number says; a wrong
+  # the noun the answer counts, or be repeated item by item next to the number
+  # ("four components (a mutable development lane, ...)", the same recording
+  # day), and be exactly as long as the number says; a wrong
   # count, a count of something the input does not list, or a list whose length
   # cannot be read stays ungrounded. A request that limits the answer to its own
   # numbers, or forbids counting, still refuses a derived count (run f740d9ca).

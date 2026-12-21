@@ -114,6 +114,35 @@ def test_a_count_equal_to_the_listed_items_is_grounded(
     assert _ungrounded(source, answer) == ()
 
 
+# Recorded on 2026-12-21 from the same model and prompt: the answer renames the lanes.
+_RENAMED = (
+    "The platform operates two execution planes: a local compose lane with four "
+    "components (mutable development lane, isolated stability lane, read-only judge "
+    "lane, and collaborator lane) and two cloud Kubernetes clusters."
+)
+
+
+def test_a_count_whose_items_the_answer_repeats_is_grounded_under_another_name() -> (
+    None
+):
+    assert _ungrounded(_PROMPT, _RENAMED) == ()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # An item the input's list does not hold.
+        _RENAMED.replace("read-only judge", "read-only billing"),
+        # A number that is not the length of the list shown.
+        _RENAMED.replace("read-only judge lane, ", ""),
+        # The right length, with one item shown twice.
+        _RENAMED.replace("mutable development lane", "collaborator lane", 1),
+    ],
+)
+def test_a_renamed_count_the_shown_items_do_not_prove_is_refused(answer: str) -> None:
+    assert "4" in _ungrounded(_PROMPT, answer)
+
+
 @pytest.mark.parametrize(
     ("source", "answer", "expected"),
     [

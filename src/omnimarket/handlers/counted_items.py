@@ -11,8 +11,9 @@ lanes" states a fact of that input. This module reads the input's own list and
 counts it.
 
 It proves a count, it never assumes one. The list has to be about the noun the
-answer counts, its length has to equal the stated number exactly, and a list it
-cannot read unambiguously proves nothing, so the number stays ungrounded.
+answer counts, or be repeated item by item in the answer next to the number. Its
+length has to equal the stated number exactly, and a list it cannot read
+unambiguously proves nothing, so the number stays ungrounded.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ _PARENTHESES_RE = re.compile(r"\([^()]*\)")
 _CLAUSE_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
 _BULLET_RE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+(?P<item>\S.*)$")
 _CONJUNCTION_RE = re.compile(r"\b(?:and|or)\b", re.IGNORECASE)
+_BRACKET_RE = re.compile(r"\((?P<inside>[^()]*)\)")
+_ARTICLES = frozenset({"a", "an", "the"})
 
 
 @lru_cache(maxsize=64)
@@ -149,6 +152,53 @@ def _list_lengths(
             yield len(listed)
 
 
+def _lists(source: str, policy: ModelCountedItemsPolicy) -> Iterator[list[str]]:
+    """Every list in the input, whatever it is a list of."""
+    for _, items in _bullet_lists(source):
+        yield items
+    for clause in _CLAUSE_RE.split(source):
+        for opened in _compiled(policy.introducer_pattern).finditer(clause):
+            listed = _series(clause[opened.end() :])
+            if listed is not None:
+                yield listed
+
+
+def _shown_items(answer: str, end: int, introducer: str) -> list[str] | None:
+    """The items the answer itself lists for a count, in brackets or after a colon."""
+    sentence = _CLAUSE_RE.split(answer[end:], maxsplit=1)[0]
+    bracket = _BRACKET_RE.search(sentence)
+    if bracket is not None:
+        return _series(bracket.group("inside"))
+    opened = _compiled(introducer).search(sentence)
+    return _series(sentence[opened.end() :]) if opened else None
+
+
+def _words(item: str) -> set[str]:
+    return {word.lower() for word in _WORD_RE.findall(item)}
+
+
+def _shows_a_source_list(
+    source: str, answer: str, end: int, value: int, policy: ModelCountedItemsPolicy
+) -> bool:
+    """Whether the answer lists what it counts, and that list is one of the input's.
+
+    "four components (a mutable development lane, ...)" gives the lanes another
+    name, so the noun proves nothing. The items do: every one of them has to be
+    the item at the same place of one input list of exactly that length.
+    """
+    shown = _shown_items(answer, end, policy.introducer_pattern)
+    if shown is None or len(shown) != value:
+        return False
+    return any(
+        len(items) == value
+        and all(
+            _words(mine) - _ARTICLES and _words(mine) - _ARTICLES <= _words(theirs)
+            for mine, theirs in zip(shown, items, strict=True)
+        )
+        for items in _lists(source, policy)
+    )
+
+
 def count_is_listed_in(
     source: str,
     *,
@@ -165,13 +215,13 @@ def count_is_listed_in(
     """
     if not policy.min_items <= value <= policy.max_items:
         return False
-    noun = _counted_noun(answer, end, policy.noun_window_words)
-    if noun is None:
-        return False
     request = instruction_text(source)
     if any(_compiled(p).search(request) for p in policy.request_forbids_patterns):
         return False
-    return value in _list_lengths(source, noun, policy)
+    noun = _counted_noun(answer, end, policy.noun_window_words)
+    if noun is not None and value in _list_lengths(source, noun, policy):
+        return True
+    return _shows_a_source_list(source, answer, end, value, policy)
 
 
 def is_accounted_for(
