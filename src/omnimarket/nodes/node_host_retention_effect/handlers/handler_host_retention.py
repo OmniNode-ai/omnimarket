@@ -443,7 +443,7 @@ def _age_class(
     unit_held = _held_names(root, unit_refs)
     device = root.lstat().st_dev
     protected = [re.compile(pattern) for pattern in age.protected_name_patterns]
-    archive_root = archive.root() if (age.archive or age.evidence_globs) else None
+    archive_root = archive.root(host) if (age.archive or age.evidence_globs) else None
     archive_unavailable_reported = False
     unarchived_count = 0
     unarchived_bytes = 0

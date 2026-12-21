@@ -49,6 +49,8 @@ class FileRetentionPolicy(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     archive_root_env: str
+    #: Where this host's snapshot of the settings store lives, relative to the home (OMN-28081); empty reads no snapshot.
+    store_snapshot_relpath: str = ""
     synced_marker_xattr: str = ""
     entries: list[FileRetentionEntry]
 

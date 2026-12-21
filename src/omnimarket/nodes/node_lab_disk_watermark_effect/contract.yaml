@@ -39,6 +39,9 @@ execution:
 overlay:
   file: overlay.yaml
   environment_pin: ONEX_LAB_DISK_WATERMARK_OVERLAY
+  # OMN-28081: the hosts, their watched volumes and the reading settings are store settings (the settings door declares `hosts`,
+  # `reading` and `hosts.{name}.volumes`); this host's snapshot of the store, under this folder of the home, is read before the file.
+  store_snapshot_relpath: .local/state/onex/overlay-store
 schedule:
   unit_name: onex-disk-watermark
   cadence:

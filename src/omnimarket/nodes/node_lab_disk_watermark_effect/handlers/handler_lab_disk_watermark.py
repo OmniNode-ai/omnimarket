@@ -25,6 +25,10 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_snapshot_overlay,
+)
 from omnimarket.models.model_host_disk_reading import (
     FILESYSTEM_CLASSES,
     FailureReason,
@@ -121,6 +125,20 @@ def load_overlay(overlay_file: str = "") -> ModelLabDiskWatermarkOverlay:
         return load_structured_overlay(
             NODE_NAME, ModelLabDiskWatermarkOverlay, explicit=document
         )
+    # OMN-28081: the hosts, their volumes and the reading settings are store settings (the settings door declares
+    # `hosts`, `reading` and `hosts.{name}.volumes`); this host's snapshot of the store answers before the pinned
+    # bootstrap file, which holds only the values the store does not.
+    document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    try:
+        stored = read_snapshot_overlay(
+            NODE_NAME,
+            ModelLabDiskWatermarkOverlay,
+            str(document["overlay"]["store_snapshot_relpath"]),
+        )
+    except StoreSnapshotUnusableError as exc:
+        raise WatermarkRefusalError(str(exc)) from None
+    if stored is not None:
+        return stored
     return load_structured_overlay(
         NODE_NAME, ModelLabDiskWatermarkOverlay, file_env=OVERLAY_ENV
     )
