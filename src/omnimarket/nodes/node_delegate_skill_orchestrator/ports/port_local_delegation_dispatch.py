@@ -426,6 +426,7 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     is_quality_accepted,
     resolve_required_bar_authority,
     with_executed_check_verdict,
+    zero_refused_score_at_bar,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
     ECHO_ONLY_GATE_FAILURE_REASON,
@@ -642,6 +643,20 @@ def _with_executed_check_verdict(
     return with_executed_check_verdict(
         gate_result, authority, declared_deterministic=declared_deterministic
     )
+
+
+def _with_refused_score_zeroed(
+    task_type: str,
+    gate_result: ModelQualityGateResult,
+    *,
+    accepted: bool,
+) -> ModelQualityGateResult:
+    """Keep a refused score below the bar, as the bus path does (OMN-19016)."""
+    try:
+        authority = resolve_required_bar_authority(task_type=task_type)
+    except RequiredBarAuthorityError:
+        return gate_result
+    return zero_refused_score_at_bar(gate_result, authority, accepted=accepted)
 
 
 def _acceptance_by_executed_tests(task_type: str) -> bool:
@@ -4095,6 +4110,9 @@ class LocalDelegationDispatchPort:
             )
             quality_passed = self._is_quality_accepted(
                 task_type, gate_result, declared_deterministic=declared_deterministic
+            )
+            gate_result = _with_refused_score_zeroed(
+                task_type, gate_result, accepted=quality_passed
             )
             bar_decides = not _acceptance_by_executed_tests(task_type)
             # OMN-16932: the accept/climb verdict, typed, on the bus-less path
