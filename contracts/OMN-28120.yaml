@@ -51,6 +51,8 @@ dod_evidence:
   - label: AC3
     criterion_hash: 'sha256:d74659fbd9477b7619820fd9f81623ae5c22489d32e9a170f13b7d4362773ce5'
     proposed_by: lane=stagingkey-1235
+    accepted_by: lane=stagingaccept-1510
+    accepted_at: '2026-12-21T20:21:00Z'
 - id: dod-omn28120-ac4-typed-cause
   description: A typed cause reaches the row as a class and a code, and an unknown cause is never invented.
   source: manual
@@ -63,6 +65,8 @@ dod_evidence:
   - label: AC4
     criterion_hash: 'sha256:6c7921c02a57eee9db34d00f58b8abb2cca898ee8038ac24ca536e0cefa625e9'
     proposed_by: lane=stagingkey-1235
+    accepted_by: lane=stagingaccept-1510
+    accepted_at: '2026-12-21T20:21:00Z'
 - id: dod-omn28120-integration-proof
   description: Run both test files on a lab host at the pushed head; the local Done gate runs this unbound check.
   source: manual
