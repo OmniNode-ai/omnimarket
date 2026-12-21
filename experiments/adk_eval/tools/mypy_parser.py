@@ -45,9 +45,6 @@ class ModelMypyFinding(BaseModel):
     message: str
 
 
-MYPY_TIMEOUT_ENV = "ADK_EVAL_MYPY_TIMEOUT_SECONDS"
-
-
 @unique
 class EnumDebtCategory(StrEnum):
     """Debt categories recognized by the category tagger."""
@@ -134,18 +131,17 @@ def run_mypy_and_parse(repo_path: Path, target: str = "src/") -> list[ModelMypyF
         RuntimeError: if the subprocess fails to launch.
     """
     cmd = ["uv", "run", "mypy", target, "--strict", "--output", "json"]
-    timeout_seconds = float(os.environ[MYPY_TIMEOUT_ENV])
     try:
         proc = subprocess.run(
             cmd,
             cwd=str(repo_path),
             capture_output=True,
             text=True,
-            timeout=timeout_seconds,
+            timeout=float(os.environ["ADK_EVAL_MYPY_TIMEOUT_SECONDS"]),
             check=False,
         )
     except subprocess.TimeoutExpired as e:
-        msg = f"mypy exceeded {timeout_seconds}s in {repo_path}"
+        msg = f"mypy exceeded its time bound in {repo_path}"
         raise TimeoutError(msg) from e
     except FileNotFoundError as e:
         msg = f"Failed to launch mypy subprocess: {e!r}"
@@ -182,7 +178,6 @@ def categorize(finding: ModelMypyFinding) -> EnumDebtCategory | None:
 
 
 __all__ = [
-    "MYPY_TIMEOUT_ENV",
     "EnumDebtCategory",
     "categorize",
     "parse_mypy_jsonl",

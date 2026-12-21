@@ -15,7 +15,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.handler_packaged_contract_loader import (
+from omnimarket.config.contract_section_layering import (
     lay_contract_section_under,
 )
 from omnimarket.nodes.node_host_storage_effect.models.model_host_storage import (
