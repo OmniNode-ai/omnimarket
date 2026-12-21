@@ -64,6 +64,12 @@ class ModelPrLandingInFlight(BaseModel):
         description="Set on a read_pr_state: the read sequence number it carries.",
     )
     sent_at: datetime = Field(..., description="When the dispatcher sent it.")
+    recovery_uncertain: bool = Field(
+        default=False,
+        strict=True,
+        exclude_if=lambda value: not value,
+        description="Keep this dispatch pending but withhold writes after unknown recovery.",
+    )
 
 
 class ModelPrLandingAgentNeededKey(BaseModel):

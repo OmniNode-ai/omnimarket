@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """A cold redelivery cannot revive an arm already refused (OMN-20866)."""
 
+import json
 from dataclasses import replace
 from functools import partial
 from unittest.mock import AsyncMock, MagicMock
@@ -288,7 +289,17 @@ async def test_refused_command_cannot_revive_on_cold_redelivery(name: str) -> No
     "name", ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"]
 )
 @pytest.mark.parametrize(
-    "stored", ["current", "absent", "superseded", "malformed", "unreadable", "no_infra"]
+    "stored",
+    [
+        "current",
+        "absent",
+        "superseded",
+        "recovered",
+        "ambiguous",
+        "malformed",
+        "unreadable",
+        "no_infra",
+    ],
 )
 async def test_effect_requires_its_current_state_io_dispatch(
     name: str, stored: str, monkeypatch: pytest.MonkeyPatch
@@ -304,6 +315,9 @@ async def test_effect_requires_its_current_state_io_dispatch(
         later = row.effect_in_flight.model_copy(update={"correlation_id": uuid4()})
         row = row.model_copy(update={"effect_in_flight": later})
     payload = "private-malformed-row" if stored == "malformed" else encode_row(row)
+    if stored in {"recovered", "ambiguous"}:
+        reason = "stale_in_flight_recovery" if stored == "recovered" else "other"
+        payload = json.dumps({**json.loads(payload), "failure_reason": reason})
     record = (
         None if stored == "absent" else {"payload_json": payload, "version": version}
     )
@@ -369,6 +383,31 @@ async def test_same_correlation_is_insufficient(change: dict[str, object]) -> No
     assert not await is_command_pending(
         arm.model_copy(update=change), policy, load=load
     )
+
+
+@pytest.mark.parametrize("name", ["arm_auto_merge_clean_merges", "enqueue_200"])
+@pytest.mark.parametrize("reason", ["unrelated_failure", None, "", False])
+async def test_ambiguous_recovery_survives_a_reconciliation(
+    name: str, reason: object
+) -> None:
+    store = InMemoryPrLandingRowStore()
+    handler, arm = await _dispatch_arm(name, store)
+    key = f"{arm.repository}#{arm.pr_number}"
+    raw, version = store._rows[key]
+    payload = json.loads(raw)
+    payload["failure_reason"] = reason
+    store._rows[key] = json.dumps(payload), version
+    await handler.handle(gate._observed(arm.pr_number, arm.required_head_sha()))
+    row, current = await store.load(key)
+    assert current > version
+    assert row is not None
+    assert row.effect_in_flight is not None
+    assert row.effect_in_flight.correlation_id == arm.correlation_id
+    assert "unrelated_failure" not in encode_row(row)
+    policy = gate._pr_state(arm.pr_number, arm.required_head_sha()).model_copy(
+        update={"base_sha": "a" * 40, "pr_node_id": arm.pr_node_id}
+    )
+    assert not await is_command_pending(arm, policy, load=landing_reader(store))
 
 
 async def test_ownership_read_cannot_extend_ledger_freshness() -> None:

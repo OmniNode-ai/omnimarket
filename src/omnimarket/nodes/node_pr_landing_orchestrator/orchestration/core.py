@@ -1203,9 +1203,9 @@ async def owns_mutation(
         and command.merge_method
         == ModelPrLandingGithubRequest.model_fields["merge_method"].default
         and outstanding is not None
+        and not outstanding.recovery_uncertain
         and is_product_arm(outstanding.intent)
-        # Older rows could have a non-clean snapshot on a READY command.
-        # Agreement with that snapshot does not confer current authority.
+        # A matching snapshot alone cannot authorize an older READY command.
         and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
     )
 
