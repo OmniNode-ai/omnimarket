@@ -186,6 +186,7 @@ SCHEDULABLE_VERBS = (
     "lane-drift",
     "container-unhealthy",
     "container-restarts",
+    "failed-jobs",
     "lab-pass-receipt",
     "stale-indeterminate",
     "alarm-digest",
@@ -220,6 +221,21 @@ class ModelContainerRestartsSettings(BaseModel):
     #: The argv prefix that reaches docker on the lane's host.
     docker_command: tuple[str, ...] = Field(min_length=1)
     #: The bound on one ``docker inspect``, held here as data.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelFailedJobsSettings(BaseModel):
+    """The failed-jobs condition (OMN-28033): which lab Kubernetes namespaces, reached how, and how far back a failure counts."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The namespaces whose Jobs are read; none is assumed.
+    namespaces: tuple[str, ...] = Field(min_length=1)
+    #: The argv prefix that reaches kubectl on the lab cluster's server host.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: A Job that failed longer ago than this is history a CronJob keeps, not a current failure.
+    window_seconds: float = Field(gt=0)
+    #: The bound on one ``kubectl get jobs``, held here as data.
     timeout_seconds: float = Field(gt=0)
 
 
@@ -495,6 +511,8 @@ class ModelLabAlarmOverlay(BaseModel):
     #: Read by the lane-drift and container-unhealthy verbs alone; absent, the overlay still loads and the other verbs run.
     #: Read by the container-restarts verbs alone; absent, the other verbs run and these refuse it themselves.
     container_restarts: ModelContainerRestartsSettings | None = None
+    #: Read by the failed-jobs verbs alone; absent, the other verbs run and these refuse it themselves.
+    failed_jobs: ModelFailedJobsSettings | None = None
     lane_census: ModelLaneCensusSettings | None = None
     #: Read by the lab-pass-receipt verbs alone; absent, the overlay still loads and the other verbs run.
     lab_pass_receipt: ModelLabPassReceiptSettings | None = None
@@ -547,6 +565,7 @@ __all__ = [
     "ModelDevTagHeartbeatSettings",
     "ModelEffectsHeldSettings",
     "ModelEscalationSettings",
+    "ModelFailedJobsSettings",
     "ModelGroupDerivation",
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",

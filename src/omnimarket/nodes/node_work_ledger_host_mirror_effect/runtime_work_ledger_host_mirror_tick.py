@@ -17,6 +17,7 @@ import json
 import os
 import shlex
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +40,7 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_pinned_ru
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_work_ledger_host_mirror import (
     EnumHostMirrorStatus,
     ModelHostMirrorRequest,
+    ModelHostMirrorResult,
 )
 
 NODE_NAME = "node_work_ledger_host_mirror_effect"
@@ -112,18 +114,26 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 3
     read_timeout = ModelHostMirrorSettings().read_timeout_seconds
-    results = {}
-    for stream in STREAMS:
+
+    def mirror_stream(stream: Stream) -> ModelHostMirrorResult:
         handler = HandlerWorkLedgerHostMirror(
             BusLedgerRowsReader(command, read_timeout, stream.kinds)
         )
-        results[stream.name] = handler.handle(
+        return handler.handle(
             ModelHostMirrorRequest(
                 mirror_path=args.registry_root / MIRROR_DIRECTORY / f"{stream.name}.md",
                 state_path=args.state_dir / f"{stream.name}-state.json",
                 window_seconds=stream.window_seconds,
             )
         )
+
+    # The streams read at the same time (OMN-28047): each owns its own mirror file, state file and read, so a tick takes the
+    # longest single read and not the sum, and the unit's run limit is one read bound plus the start allowance.
+    with ThreadPoolExecutor(max_workers=len(STREAMS)) as pool:
+        futures = {
+            stream.name: pool.submit(mirror_stream, stream) for stream in STREAMS
+        }
+        results = {name: future.result() for name, future in futures.items()}
     pinned = HandlerPinnedRulingsMirror().handle(
         ModelPinnedRulingsRequest(
             rolls_directory=args.registry_root / ARCHIVE_ROLLS_DIRECTORY,

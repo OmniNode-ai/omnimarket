@@ -43,7 +43,9 @@ def test_environment_in_one_command_out(tmp_path: Path) -> None:
             environ=env,
             publisher=recorder,
             settings=ModelC15CheckTriggerOverlay(
-                probe_url="https://gateway.example.test", tenant="dev-canary-tenant"
+                probe_url="https://gateway.example.test",
+                tenant="dev-canary-tenant",
+                terminal_bootstrap_servers="broker.example.test:9092",
             ),
         )
         == 0

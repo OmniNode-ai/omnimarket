@@ -1,15 +1,16 @@
 # Synthetic values only. The real overlay is deployment data kept in the settings store (overlay
-# node_work_ledger_copy_effect_daily, key overlay); this file only bootstraps a host that declares no store. It holds host names, a container name and paths. It holds no password:
-# the dump runs inside the database container on the database host and streams over that host's own ssh.
+# node_work_ledger_copy_effect_daily, key overlay); this file only bootstraps a host that declares no store. It holds host names,
+# the name of an environment variable and paths. It holds no login and no password: the unit's store_environment fills the
+# named variable from a settings-store key at start, and the dump streams from the database over the network to the store host.
 source:
-  ssh_target: db-host.example.invalid
-  container: example-postgres
-  database: example_database
-  db_user: example_user
+  # the database host's address (a lab Kubernetes pod published on this host); the login's own host must be this one
+  host: db-host.example.invalid
+  # the variable that carries the database URL; the unit reads it from the settings store by key, never from a file
+  dsn_env: EXAMPLE_LEDGER_DSN
   schema_name: example_schema
   timeout_seconds: 1800
 store:
-  # as the database host resolves it: the dump is streamed host to host
+  # as this host resolves it: the dump is streamed over ssh
   ssh_target: store-host.example.invalid
   directory: /srv/ledger-daily
   keep: 7

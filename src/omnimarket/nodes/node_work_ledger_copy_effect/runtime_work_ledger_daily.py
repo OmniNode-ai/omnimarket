@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
+from omnimarket.handlers.adapter_unit_login import unit_login
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
@@ -60,7 +61,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=started.strftime("%Y%m%dT%H%M%SZ"), started_at=started
     )
     try:
-        result = create_handler_work_ledger_daily(overlay).handle(request)
+        result = create_handler_work_ledger_daily(
+            overlay, unit_login(overlay.source.dsn_env)
+        ).handle(request)
     except CopyStepError as exc:
         sys.stderr.write(f"ALERT REPORT-FAILED {exc}\n")
         write_tick_heartbeat(
