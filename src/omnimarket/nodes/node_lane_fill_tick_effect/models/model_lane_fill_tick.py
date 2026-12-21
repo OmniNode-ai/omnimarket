@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The lane fill tick's request, refusal and result (OMN-28003)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+__all__ = [
+    "EnumLaneFillRefusal",
+    "ModelLaneFillRefusal",
+    "ModelLaneFillTickRequest",
+    "ModelLaneFillTickResult",
+]
+
+
+class EnumLaneFillRefusal(StrEnum):
+    """Why a pass sent nothing. Each value is one cause with one exit code (see the runtime)."""
+
+    #: floor above ceiling: the arguments are wrong (exit 78).
+    BAD_BOUNDS = "bad-bounds"
+    #: a directory the pass needs is absent (exit 78).
+    DIRECTORY_MISSING = "directory-missing"
+    #: the queue's store holds no placement settings row (exit 69).
+    SETTINGS_ABSENT = "settings-absent"
+    #: the lanes running could not be read from the ledger, so the room is unknown (exit 69).
+    LANES_UNREADABLE = "lanes-unreadable"
+    #: the settings' runner is not on this host, so no line could be placed (exit 69).
+    RUNNER_ABSENT = "runner-absent"
+    #: the queue's store or the secret store could not be read (exit 69).
+    STORE_UNAVAILABLE = "store-unavailable"
+    #: the queue refused the pass's own lines (exit 65).
+    LINE_REFUSED = "line-refused"
+
+
+class ModelLaneFillRefusal(BaseModel):
+    model_config = _FROZEN
+
+    kind: EnumLaneFillRefusal
+    detail: str = Field(min_length=1)
+
+
+class ModelLaneFillTickRequest(BaseModel):
+    """One pass: the floor and ceiling on running lanes and how long the pass may run."""
+
+    model_config = _FROZEN
+
+    min_lanes: int = Field(ge=0)
+    max_lanes: int = Field(ge=0)
+    #: The seconds the pass has to place (the CronJob's deadline); no placement starts too late to end inside it.
+    run_seconds: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _floor_under_ceiling(self) -> ModelLaneFillTickRequest:
+        if self.min_lanes > self.max_lanes:
+            raise ValueError(
+                f"the floor {self.min_lanes} is above the ceiling {self.max_lanes}"
+            )
+        return self
+
+
+class ModelLaneFillTickResult(BaseModel):
+    """What the pass read and did. ``refusal`` is set when it ended with nothing leased."""
+
+    model_config = _FROZEN
+
+    min_lanes: int = Field(ge=0)
+    #: The ceiling in force: the smaller of the request's and the settings' ``max_running_lanes``.
+    ceiling: int = Field(ge=0)
+    running: int = Field(ge=0)
+    room: int = Field(ge=0)
+    leased: int = Field(ge=0)
+    placed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    placed_lanes: tuple[str, ...] = ()
+    #: Under the floor with nothing pending: the session must add work.
+    queue_empty: bool = False
+    shortfall: str = ""
+    refusal: ModelLaneFillRefusal | None = None
+
+    def tick_line(self) -> str:
+        """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
+        if self.refusal is not None:
+            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}"
+        line = (
+            f"FILL running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
+            f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
+        )
+        if self.placed_lanes:
+            line += " lanes=" + ",".join(self.placed_lanes)
+        if self.queue_empty:
+            line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
+        if self.shortfall:
+            line += f"\nSHORTFALL {self.shortfall}"
+        return line
