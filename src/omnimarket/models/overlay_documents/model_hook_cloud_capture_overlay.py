@@ -57,8 +57,8 @@ class ModelHookCloudCaptureOverlay(BaseModel):
     token_ref: str | None = None
     topic: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9.-]{0,158}$")
     batch_size: int = Field(default=50, ge=1, le=100)
-    # The door admits 8 requests in flight per pod (measured 2026-12-21: 16 at once drew 503); 6 leaves room.
-    concurrent_posts: int = Field(default=6, ge=1, le=8)
+    # The door admits 8 requests in flight per pod (measured 2026-12-21: 16 at once drew 503); 8 at once were all taken, three times.
+    concurrent_posts: int = Field(default=8, ge=1, le=8)
     max_batch_bytes: int = Field(default=240_000, ge=4_096, le=262_144)
     request_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     backoff_initial_seconds: float = Field(default=2.0, gt=0, le=60)

@@ -486,4 +486,4 @@ def test_concurrent_posts_all_refused_is_a_retry(tmp_path: Path) -> None:
 def test_concurrent_posts_stay_within_the_doors_cap() -> None:
     with pytest.raises(ValueError, match="concurrent_posts"):
         _direct(concurrent_posts=9)
-    assert ModelHookCloudCaptureOverlay().concurrent_posts == 6
+    assert ModelHookCloudCaptureOverlay().concurrent_posts == 8
