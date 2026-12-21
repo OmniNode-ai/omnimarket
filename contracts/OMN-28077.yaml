@@ -1,0 +1,56 @@
+schema_version: 1.0.0
+ticket_id: OMN-28077
+title: The owner summary decides its Slack recipient by exact profile email and names the method
+summary: The owner summary found its recipient from prose steps, so a recipient found by display name after the whole-email search returned nothing could be reported as an exact email match. A recipient command now judges the recorded searches and accepts only one user whose profile email equals the account email, and its status line names the step that found the user.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28077-exact-email
+  statement: A recipient found by name alone, with no profile email or another one, is refused.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a recorded case where the whole-email search returned nothing and the only later candidate has no profile email, or a different one, is refused and the command exits 3'
+- id: req-omn28077-method-named
+  statement: The status line names the step that found the recipient.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a recipient found through the display-name search is reported as method=display_name_search and never as an email search'
+evidence_requirements:
+- kind: tests
+  description: The recipient tests pass at the pushed head and fail at the merge base, where the command does not exist.
+  command: uv run --frozen pytest tests/nodes/node_owner_summary_effect/test_slack_recipient.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28077-name-only-refused
+  description: The recorded case where only a display name matches is refused at the pushed head.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_owner_summary_effect/test_slack_recipient.py -q --no-cov -p no:randomly -k name_only
+    cwd: .
+- id: dod-omn28077-method-named
+  description: The status line names the display-name search for a recipient found that way.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_owner_summary_effect/test_slack_recipient.py -q --no-cov -p no:randomly -k method
+    cwd: .
+- id: dod-omn28077-integration-proof
+  description: The pushed head, run on a lab host, passes the recipient tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28077 --kind test -- uv run --frozen pytest tests/nodes/node_owner_summary_effect/test_slack_recipient.py -q --no-cov -p no:randomly
+    cwd: .
