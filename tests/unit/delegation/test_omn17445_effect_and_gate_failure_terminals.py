@@ -62,6 +62,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
 import yaml
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import (
     ModelInferenceResponseData,
 )
@@ -865,6 +866,7 @@ async def _run_one_record(
         engine,
         event_bus=bus,
         environment="local",
+        container=ModelONEXContainer(),
     )
     engine.freeze()
 

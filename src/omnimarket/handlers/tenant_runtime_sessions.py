@@ -61,6 +61,12 @@ class SessionRuntimeDirectory:
                 newest[event.edge_instance_id] = event
         return newest
 
+    async def session_of(
+        self, tenant_id: str, runtime_id: str
+    ) -> ModelRuntimeSessionEvent | None:
+        """The newest attached event of one machine, or None when the tenant does not hold it."""
+        return (await self._attached(tenant_id)).get(runtime_id)
+
     async def holds(self, tenant_id: str, runtime_id: str) -> bool:
         return runtime_id in await self._attached(tenant_id)
 
