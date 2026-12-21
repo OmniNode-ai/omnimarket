@@ -80,6 +80,17 @@ class ModelPrLandingGateFacts(BaseModel):
         default=None, description="Why a state is UNKNOWN, redacted."
     )
 
+    def matches_read(
+        self, repository: str, pr_number: int, head_sha: str, read_at: datetime
+    ) -> bool:
+        """A projection reply belongs to one head and one requested read."""
+        return (
+            self.repository == repository
+            and self.pr_number == pr_number
+            and self.head_sha == head_sha
+            and self.read_at == read_at
+        )
+
 
 class ModelPrLandingGateDecision(BaseModel):
     """ARM-eligible (``withheld`` None) or the one named reason it is not."""

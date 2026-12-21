@@ -14,7 +14,7 @@ failure is an UNKNOWN fact with the error redacted (the DSN never appears),
 never an empty answer, so the decision fails closed on it.
 
 The ``LAB PROOF PASS`` readback rows are parsed by
-node_pr_landing_ledger_facts_compute's handler (its ``lab_passes``), the parse
+node_pr_landing_ledger_facts_compute's pure function (its ``lab_passes``), the parse
 the landing controller's own ledger facts use.
 """
 
@@ -30,8 +30,8 @@ from omnimarket.models.landing_ledger_row import (
     ModelLandingLedgerRow,
     ModelLandingLedgerRows,
 )
-from omnimarket.nodes.node_pr_landing_ledger_facts_compute.handlers.handler_pr_landing_ledger_facts import (
-    HandlerPrLandingLedgerFacts,
+from omnimarket.nodes.node_pr_landing_ledger_facts_compute import (
+    derive_ledger_facts,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     EnumPrLandingFactState,
@@ -238,7 +238,7 @@ def _readback_passes(
         )
         for r in rows
     )
-    facts = HandlerPrLandingLedgerFacts().handle(
+    facts = derive_ledger_facts(
         ModelLandingLedgerRows(now=now, rows=(), history_rows=parsed)
     )
     key = f"{repo}#{pr_number}"

@@ -523,10 +523,14 @@ class _Leg:
                 withheld=EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN,
                 detail="no gate facts reader is wired",
             )
+        read = (landing.repository, landing.pr_number, head_sha, self.now)
         try:
-            facts = await port.read(
-                landing.repository, landing.pr_number, head_sha, self.now
-            )
+            facts = await port.read(*read)
+            if not facts.matches_read(*read):
+                return ModelPrLandingGateDecision(
+                    withheld=EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN,
+                    detail="gate facts do not match this read",
+                )
         except Exception as exc:  # fail closed on any reader failure
             return ModelPrLandingGateDecision(
                 withheld=EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN,

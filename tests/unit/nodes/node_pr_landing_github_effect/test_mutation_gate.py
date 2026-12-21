@@ -288,6 +288,37 @@ async def test_a_different_or_stale_read_cannot_authorize(field: str) -> None:
     assert result.detail == "ledger_holds_unknown"
 
 
+@pytest.mark.parametrize("offset", [1, 2, 3, 2 * 86400])
+async def test_watermark_is_bounded_by_the_end_of_the_read(offset: int) -> None:
+    ticks = [2000000000.0]
+
+    class Advancing(FixedGateFacts):
+        async def read(
+            self, repository: str, pr_number: int, head_sha: str, now: datetime
+        ) -> ModelPrLandingGateFacts:
+            facts = await super().read(repository, pr_number, head_sha, now)
+            ticks[0] += 2
+            return facts.model_copy(
+                update={"ledger_newest_projected_at": now + timedelta(seconds=offset)}
+            )
+
+    name = "arm_auto_merge_clean_merges"
+    transport = FakeGithubLandingTransport.for_scenario(name)
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        gate_facts_factory=lambda _: Advancing(pass_every_head=True),
+        clock=lambda: ticks[0],
+    ).handle(_command(name))
+    if offset <= 2:
+        transport.assert_drained()
+        assert isinstance(result, ModelPrLandingGithubCompleted)
+        return
+    assert len(transport.sent) == 1
+    assert isinstance(result, ModelPrLandingGithubFailed)
+    assert result.reason.value == "gate_withheld"
+    assert result.detail == "ledger_holds_unknown"
+
+
 async def test_slow_read_cannot_renew_expired_facts() -> None:
     rules = load_contract_config().gate_facts
     assert rules is not None

@@ -43,6 +43,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.handlers import (
     HandlerPrLandingOrchestrator,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models import (
+    EnumPrLandingIntentKind,
     EnumPrLandingState,
     ModelPrLandingTransitioned,
 )
@@ -266,6 +267,60 @@ async def test_pass_receipt_plus_green_clean_armed() -> None:
     assert facts.reads == [(CANARY, 3639, recorded["head_sha"])]
 
 
+@pytest.mark.parametrize("field", ["repository", "pr_number", "head_sha", "read_at"])
+async def test_unrelated_gate_read_stays_pending_until_a_fresh_poll(field: str) -> None:
+    class MixedRead(FixedGateFacts):
+        async def read(
+            self, repository: str, pr_number: int, head_sha: str, now: datetime
+        ) -> ModelPrLandingGateFacts:
+            facts = await super().read(repository, pr_number, head_sha, now)
+            if len(self.reads) > 1:
+                return facts
+            wrong = {
+                "repository": "other/repo",
+                "pr_number": pr_number + 1,
+                "head_sha": "b" * 40,
+                "read_at": now - timedelta(minutes=1),
+            }
+            return facts.model_copy(update={field: wrong[field]})
+
+    handler, store, recorded, emitted = await _green_head_answer(
+        MixedRead(pass_every_head=True)
+    )
+    assert requests_in(emitted) == []
+    (moved,) = _transitions(emitted)
+    assert moved.to_state is EnumPrLandingState.CHECKS_PENDING
+    assert (
+        moved.withheld_reason
+        == "ledger_holds_unknown: gate facts do not match this read"
+    )
+    row, _ = await store.load(f"{CANARY}#3639")
+    assert row is not None
+    assert row.landing is not None
+    assert row.landing.armed is None
+    assert [intent.kind for intent in row.landing.outbox] == [
+        EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
+    ]
+    assert row.head_checks_etag is None
+    await _assert_recovered_on_next_poll(handler, recorded)
+
+
+async def test_gate_watermark_can_postdate_the_event() -> None:
+    class NewProjection(FixedGateFacts):
+        async def read(
+            self, repository: str, pr_number: int, head_sha: str, now: datetime
+        ) -> ModelPrLandingGateFacts:
+            facts = await super().read(repository, pr_number, head_sha, now)
+            return facts.model_copy(
+                update={"ledger_newest_projected_at": now + timedelta(seconds=1)}
+            )
+
+    _, _, _, emitted = await _green_head_answer(NewProjection(pass_every_head=True))
+    assert (
+        only_request(emitted).operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    )
+
+
 async def test_projection_unreadable_fails_closed() -> None:
     facts = FixedGateFacts(unreadable="ConnectionRefusedError: [Errno 111]")
     _, _, _, emitted = await _green_head_answer(facts)
@@ -319,6 +374,12 @@ async def test_a_release_is_seen_on_the_next_poll_and_the_head_arms() -> None:
     handler, _, _, emitted = await _green_head_answer(facts)
     assert requests_in(emitted) == []
     facts.holds = ()  # the RELEASE row lands
+    await _assert_recovered_on_next_poll(handler, recorded)
+
+
+async def _assert_recovered_on_next_poll(
+    handler: HandlerPrLandingOrchestrator, recorded: dict[str, Any]
+) -> None:
     tick = ModelPrLandingReconcileCommand.model_validate(
         {
             "repository": CANARY,

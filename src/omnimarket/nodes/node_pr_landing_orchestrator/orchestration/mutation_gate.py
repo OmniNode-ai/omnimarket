@@ -78,7 +78,8 @@ async def mutation_refusal(
             return unknown
         reader = reader_factory(gate)
         started = datetime.fromtimestamp(clock(), UTC)
-        facts = await reader.read(repository, pr_number, head_sha, started)
+        read = (repository, pr_number, head_sha, started)
+        facts = await reader.read(*read)
         # The projection can outlive the lane's authority or its facts source.
         current = load_contract_config()
         if not _authorized(current, repository, operation, base_ref):
@@ -88,12 +89,12 @@ async def mutation_refusal(
         now = datetime.fromtimestamp(clock(), UTC)
         if now < started or now - started > gate.ledger_freshness_bound:
             return unknown
-        if (facts.repository, facts.pr_number, facts.head_sha, facts.read_at) != (
-            repository,
-            pr_number,
-            head_sha,
-            started,
-        ):
+        if not facts.matches_read(*read):
+            return unknown
+        # A projection can advance between queries. Only this post-read clock
+        # bounds it from above, never the workflow event or the read start.
+        newest = facts.ledger_newest_projected_at
+        if newest is not None and newest > now:
             return unknown
         decision = decide_gate(
             facts,
