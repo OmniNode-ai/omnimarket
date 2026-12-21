@@ -99,14 +99,31 @@ def _as_msg(raw: str, kind: str, cells: Mapping[str, str]) -> str:
     return _SEPARATOR.join([stamp, "MSG", *parts, "from the lane closeout"])
 
 
-def _answer_id(stamp: str, re_id: str) -> str:
-    """The id of the answer to ``re_id``: the pass's stamp, the lane and a digest of the request answered.
+def _answer_lane(re_id: str) -> str:
+    """The ``from=`` of the answer to ``re_id``: the tick's lane and a digest of the request answered.
 
-    The ledger host refuses a second row with an id it holds (exit 65), and one pass answers many requests under one stamp
-    (OMN-28072), so the request id is part of the answer's id; the same request always yields the same id.
+    The ledger host takes an id only as ``<row stamp>-<from cell>`` and refuses a second row with an id it holds, and one
+    pass answers many requests under one stamp (OMN-28072), so the digest that keeps ids apart goes in ``from=``. Every
+    reader that needs the tick's own answers matches the ``lane-pr-open-tick`` prefix.
     """
     digest = hashlib.sha256(re_id.encode("utf-8")).hexdigest()[:8]
-    return f"{stamp}-{TICK_LANE}-{digest}"
+    return f"{TICK_LANE}-{digest}"
+
+
+def _answer_id(stamp: str, re_id: str) -> str:
+    """The id of the answer to ``re_id``; the same stamp and request always yield the same id."""
+    return f"{stamp}-{_answer_lane(re_id)}"
+
+
+def _one_line(text: str) -> str:
+    """``text`` on one line with no cell separator: the ledger host refuses an unindented second line."""
+    return " ".join(text.split()).replace("|", "/")
+
+
+def _reported(text: str) -> str:
+    """Another program's words in double quotes, so the ledger grammar does not read them as this row's own."""
+    words = _one_line(text).replace('"', "'")
+    return f'"{words}"'
 
 
 def _answer_row(
@@ -123,18 +140,18 @@ def _answer_row(
     detail = " ".join(note.split())[:300]
     if result is not None and result.outcome in _ANSWERED:
         return _SEPARATOR.join([
-            stamp, "ACK", f"from={TICK_LANE}", f"id={_answer_id(stamp, re_id)}", f"to={to}",
+            stamp, "ACK", f"from={_answer_lane(re_id)}", f"id={_answer_id(stamp, re_id)}", f"to={to}",
             f"re={re_id}", f"ticket={OWNER_TICKET}", f"{subject}: {result.outcome.value}",
         ])  # fmt: skip
     if result is None:
         return _SEPARATOR.join([
-            stamp, "ACK", f"from={TICK_LANE}", f"id={_answer_id(stamp, re_id)}", f"to={to}",
+            stamp, "ACK", f"from={_answer_lane(re_id)}", f"id={_answer_id(stamp, re_id)}", f"to={to}",
             f"re={re_id}", f"ticket={OWNER_TICKET}", f"{subject}: skipped, {detail}",
         ])  # fmt: skip
     return _SEPARATOR.join([
         stamp, "FRICTION", f"lane={TICK_LANE}", f"existing={OWNER_TICKET}",
         "cost=~0.01 lane-hours of a lane that must be re-dispatched", f"re={re_id}", f"to={to}",
-        f"{subject}: {result.outcome.value}: {result.detail or detail}",
+        f"{subject}: {result.outcome.value}: {_reported(result.detail or detail)}",
     ])  # fmt: skip
 
 
@@ -144,7 +161,7 @@ def _listing_failure_row(now: datetime, repo: str, detail: str) -> str:
     return _SEPARATOR.join([
         stamp, "FRICTION", f"lane={TICK_LANE}", f"existing={OWNER_TICKET}",
         "cost=~0.01 lane-hours of a lane that must be re-dispatched", f"repo={repo}",
-        f"pr-list failed for {repo}: {detail}",
+        f"pr-list failed for {repo}: {_reported(detail)}",
     ])  # fmt: skip
 
 
