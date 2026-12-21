@@ -46,6 +46,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/handlers/test_ledger_append_via_node.py -q --no-cov -p no:randomly -k append_row_via_bus_refusal
     cwd: .
+- id: dod-omn28072-answer-id-grammar
+  description: The answers of one pass pass the ledger row grammar with distinct ids; the test fails at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -q --no-cov -p no:randomly -k answer_id_rows_of_one_pass
+    cwd: .
 - id: dod-omn28072-integration-proof
   description: The pushed head, run on a lab host, passes both tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
   source: manual
