@@ -405,7 +405,6 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.node_overlays.model_lane_commit_signing_overlay:ModelLaneCommitSigningOverlay"
     first_document: {}
-
   # OMN-28081: the folder a lab host's retention archive entries copy into, one row per host (the lab id). The retention readers (the file
   # retention pass and the host retention pass) read the store's row before ONEX_RETENTION_ARCHIVE_ROOT, so an archive root is a store
   # write and never an edit of a host's environment file. The path is absolute and normalised. A declared setting holds no secret.
