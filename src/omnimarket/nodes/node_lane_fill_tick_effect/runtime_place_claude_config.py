@@ -29,13 +29,16 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.handlers.process_environment import process_environment
 
 EXIT_UNSERVABLE = 78
@@ -95,6 +98,15 @@ def _plugin_version(source: Path, relative: str) -> str:
     return version if isinstance(version, str) and version else "unknown"
 
 
+def _git_timeout_s() -> float:
+    """The bound on one git call, from the node contract's ``timeouts`` section (OMN-28038)."""
+    timeouts = cast(
+        "Mapping[str, float]",
+        load_packaged_contract_section("node_lane_fill_tick_effect", "timeouts"),
+    )
+    return float(timeouts["git_s"])
+
+
 def _git(checkout: Path, *args: str) -> None:
     done = subprocess.run(
         [
@@ -109,7 +121,7 @@ def _git(checkout: Path, *args: str) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=120,
+        timeout=_git_timeout_s(),
         env=scrub_git_location_env(process_environment()),
     )
     if done.returncode != 0:
@@ -229,7 +241,7 @@ def main(argv: Sequence[str] | None = None, *, now: datetime | None = None) -> i
     parser.add_argument(
         "--claude-dir",
         type=Path,
-        default=Path.home() / ".claude",
+        default=Path("~/.claude").expanduser(),
         help="the pod's Claude configuration directory (default ~/.claude, where the runner reads it)",
     )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))

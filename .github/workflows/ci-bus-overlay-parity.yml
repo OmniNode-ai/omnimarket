@@ -126,8 +126,11 @@ jobs:
               # OMN-19998: a git source locked to one commit is a pin, checked out at that commit.
               elif isinstance(source, dict) and set(source) == {"git"} and isinstance(source["git"], str):
                   repository, _, commit = source["git"].partition("#")
-                  expected = f"https://github.com/OmniNode-ai/{name.replace('-', '_')}.git"
-                  if repository.split("?", 1)[0] == expected and re.fullmatch(r"[0-9a-f]{40}", commit):
+                  server = os.environ.get("GITHUB_SERVER_URL", r"[a-z]+://[^/]+")
+                  owner = os.environ.get("GITHUB_REPOSITORY_OWNER", r"[^/]+")
+                  expected = re.escape(f"/{name.replace('-', '_')}.git")
+                  pattern = f"{re.escape(server) if 'GITHUB_SERVER_URL' in os.environ else server}/{re.escape(owner) if 'GITHUB_REPOSITORY_OWNER' in os.environ else owner}{expected}"
+                  if re.fullmatch(pattern, repository.split("?", 1)[0]) and re.fullmatch(r"[0-9a-f]{40}", commit):
                       ref = commit
               if ref is None:
                   print(f"::error::{name}: source={sources!r}, entries={len(entries)}; a released or commit-pinned source is required (a sibling's moving dev branch is never an integration target).")

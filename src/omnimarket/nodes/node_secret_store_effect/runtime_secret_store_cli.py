@@ -67,7 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _EXIT_NOT_OK
             file_handler = HandlerSecretFile(
                 store_handler=HandlerSecretStore(),
-                home=Path.home(),
+                home=Path("~").expanduser(),
                 bindings=load_secret_file_bindings(_CONTRACT),
             )
             file_result = asyncio.run(file_handler.handle(file_request))

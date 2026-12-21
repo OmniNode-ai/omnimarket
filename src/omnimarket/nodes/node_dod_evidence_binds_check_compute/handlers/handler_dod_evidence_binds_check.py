@@ -7,7 +7,8 @@ runs the same refusal at authoring time. An item is judged when it is absent fro
 version of its contract or differs from the base item with the same id. It is refused when
 ``binds_ac`` is empty or missing, or names a label no ``requirements[].acceptance[].id`` lists
 and no item retires for it through ``supersedes_ac_binding``.
-An item scoped ``local_done_gate`` is unbound by design and is not judged; so is an unbound
+An item scoped ``local_done_gate`` is unbound by design: it is refused when it carries ``binds_ac``
+(OMN-28140, the hosted refusal of OMN-22403) and is otherwise not judged; so is an unbound
 item whose every check is a ``command`` (the hosted deploy-gate probe). Those exemptions are
 per item: a diff whose new or changed items bind nothing that runs hosted (every one exempt, or
 bound but scoped ``local_done_gate``) is refused as a whole, naming the item ids and the listed
@@ -23,6 +24,9 @@ import yaml
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check import (
     ModelBindsCheckRequest,
     ModelBindsCheckResult,
+)
+from omnimarket.nodes.node_dod_verify.services.scoped_item_binding import (
+    scoped_item_binding_violation,
 )
 
 _UNBOUND_SCOPE = "local_done_gate"
@@ -89,6 +93,13 @@ class HandlerDodEvidenceBindsCheck:
             if isinstance(binds, str):
                 binds = [binds]
             if item.get("execution_scope") == _UNBOUND_SCOPE:
+                refusal = scoped_item_binding_violation(item)
+                if refusal:
+                    found.append(
+                        f"{item_id}: {refusal} (binds_ac: "
+                        f"{', '.join(str(b) for b in binds or [])}); drop binds_ac from it: "
+                        "cite a ticket whose criterion this change proves and bind one test_passes item to it"
+                    )
                 continue
             if not binds and _is_deploy_probe(item):
                 continue  # deploy-gate wants a hosted probe; a bound one needs pytest evidence

@@ -807,6 +807,20 @@ class HandlerStandupMilestone:
         )
         return ModelLedgerReading(code=code, out=out, error=error)
 
+    def _read_check(
+        self,
+        check: Item,
+        request: ModelStandupMilestoneRequest,
+        now: datetime,
+        read_at: str,
+    ) -> Item:
+        """One check's reading, by its kind: a read-only GET, a workflow's newest run, or a board probe."""
+        if check["kind"] == "http":
+            return _check_http(check, self._fetch, read_at)
+        if check["kind"] == "workflow_run":
+            return _check_workflow(check, self._runner, now, read_at)
+        return _check_board(check, request.board_probes, read_at)
+
     def handle(
         self, request: ModelStandupMilestoneRequest
     ) -> ModelStandupMilestoneResult:
@@ -853,12 +867,7 @@ class HandlerStandupMilestone:
         for step in setting["steps"]:
             results = []
             for check in step.get("checks") or []:
-                if check["kind"] == "http":
-                    result = _check_http(check, self._fetch, read_at)
-                elif check["kind"] == "workflow_run":
-                    result = _check_workflow(check, self._runner, now, read_at)
-                else:
-                    result = _check_board(check, request.board_probes, read_at)
+                result = self._read_check(check, request, now, read_at)
                 if result["state"] == "error":
                     errors.append(
                         f"milestone step {step['id']}: {check['id']}: {result['reason']}"
@@ -899,13 +908,25 @@ class HandlerStandupMilestone:
             "read_at": read_at,
         }
         work = link_work(setting, request, self._linear, env, errors)
-        p0 = with_states(
-            read_p0(
-                setting if request.overlay or env.get(MILESTONE_OVERLAY_ENV) else None,
-                env,
-            ),
-            steps,
+        p0_read = read_p0(
+            setting if request.overlay or env.get(MILESTONE_OVERLAY_ENV) else None,
+            env,
         )
+        step_check_ids = {c["id"] for s in steps for c in s["checks"]}
+        p0_results = []
+        for check in p0_read.get("checks") or []:
+            result = self._read_check(check, request, now, read_at)
+            if check["id"] in step_check_ids:
+                result = _result(
+                    check,
+                    "error",
+                    f"the id {check['id']} is also a check of a milestone step",
+                    read_at,
+                )
+            if result["state"] == "error":
+                errors.append(f"P0 check {check['id']}: {result['reason']}")
+            p0_results.append(result)
+        p0 = with_states(p0_read, steps, p0_results)
         if not p0["configured"]:
             errors.append(f"P0 LIST UNREAD: {p0['problem']}")
         for item in p0["items"]:
