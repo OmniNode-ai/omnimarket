@@ -57,6 +57,7 @@ class ModelHookCloudCaptureOverlay(BaseModel):
     token_ref: str | None = None
     topic: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9.-]{0,158}$")
     batch_size: int = Field(default=50, ge=1, le=100)
+    concurrent_posts: int = Field(default=1, ge=1, le=8)
     max_batch_bytes: int = Field(default=240_000, ge=4_096, le=262_144)
     request_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     backoff_initial_seconds: float = Field(default=2.0, gt=0, le=60)

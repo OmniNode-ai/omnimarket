@@ -434,3 +434,55 @@ def test_the_sender_drains_a_cached_spool_with_few_listings(
     assert summary["sent"] == 25
     assert summary["depth"] == 0
     assert scans[0] <= 5
+
+
+def test_concurrent_posts_split_the_oldest_records_into_disjoint_batches(
+    tmp_path: Path,
+) -> None:
+    ids = _spool_events(tmp_path, 23)
+    handler, spool, transport, _ = _handler(tmp_path, _status(202))
+    outcome = handler.drain_once(_direct(batch_size=5, concurrent_posts=3))
+    assert outcome.state is EnumHookCloudSendState.SENT
+    assert outcome.sent == 15
+    assert spool.depth() == 8
+    assert sorted(len(b["records"]) for b in transport.bodies) == [5, 5, 5]  # type: ignore[arg-type]
+    assert sorted(outcome.sent_keys) == sorted(ids[:15])
+    posted = [r["envelope_id"] for b in transport.bodies for r in b["records"]]  # type: ignore[attr-defined]
+    assert len(set(posted)) == 15
+
+
+def test_one_refused_post_among_concurrent_ones_keeps_only_its_records(
+    tmp_path: Path,
+) -> None:
+    _spool_events(tmp_path, 12)
+    calls = [0]
+
+    def reply(document: dict[str, object]) -> ModelIngestReply:
+        calls[0] += 1
+        if len(document["records"]) and calls[0] == 2:  # type: ignore[arg-type]
+            return ModelIngestReply(status=503, body={})
+        return ModelIngestReply(status=202, body={})
+
+    handler, spool, _, _ = _handler(tmp_path, reply)
+    outcome = handler.drain_once(_direct(batch_size=4, concurrent_posts=3))
+    assert outcome.state is EnumHookCloudSendState.PARTIAL
+    assert outcome.sent == 8
+    assert outcome.kept == 4
+    assert outcome.status == 503
+    assert spool.depth() == 4
+
+
+def test_concurrent_posts_all_refused_is_a_retry(tmp_path: Path) -> None:
+    _spool_events(tmp_path, 6)
+    handler, spool, _, _ = _handler(tmp_path, _status(503))
+    outcome = handler.drain_once(_direct(batch_size=2, concurrent_posts=3))
+    assert outcome.state is EnumHookCloudSendState.RETRY
+    assert outcome.sent == 0
+    assert outcome.kept == 6
+    assert spool.depth() == 6
+
+
+def test_concurrent_posts_stay_within_the_doors_cap() -> None:
+    with pytest.raises(ValueError, match="concurrent_posts"):
+        _direct(concurrent_posts=9)
+    assert _direct().concurrent_posts == 1
