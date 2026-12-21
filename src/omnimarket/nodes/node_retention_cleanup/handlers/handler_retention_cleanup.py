@@ -84,6 +84,9 @@ import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_retention_cleanup.handlers.archive_root_setting import (
+    stored_archive_root,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_cache_tree_retention import (
     NodeCacheTreeRetention,
     load_cache_tree_policy,
@@ -93,6 +96,7 @@ from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention imp
     FileRetentionRequest,
     FileRetentionResult,
     NodeFileRetention,
+    default_host,
     load_file_policy,
 )
 from omnimarket.nodes.node_retention_cleanup.models.model_cache_tree_retention import (
@@ -439,6 +443,11 @@ class NodeRetentionCleanup:
         archive_root = request.file_archive_root or os.environ.get(
             policy.archive_root_env, ""
         )
+        if not request.file_archive_root:
+            archive_root = (
+                stored_archive_root(request.file_host or default_host(), policy)
+                or archive_root
+            )
         files = NodeFileRetention().handle(
             FileRetentionRequest(
                 entries=request.file_entries
