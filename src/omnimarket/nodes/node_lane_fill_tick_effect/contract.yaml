@@ -58,6 +58,9 @@ runtime_dispatch:
   on_demand:
     command: python -m omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40
     owner: OmniNode Platform Team
+    # OMN-28006: the pod's prepare step runs the module's runtime_place_runner (--source <plugin root> --mount-root <dir>), which reads
+    # the stored settings' runner path and copies the image's plugin tree to the plugin root that path names, so a plugin version
+    # change is a new settings row and never a manifest change.
 
 topics:
   lane_fill_tick_requested: onex.cmd.omnimarket.lane-fill-tick-requested.v1
