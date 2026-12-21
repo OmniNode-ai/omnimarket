@@ -42,7 +42,7 @@ dod_evidence:
   - AC6
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_baseline_states_how_many_of_its_days_the_rows_cover tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_an_unread_source_prints_unread_and_is_never_zero tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_no_verdict_is_stated_below_the_minimum_tickets_per_arm -q --no-cov --refuse-skips
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_baseline_states_how_many_of_its_days_the_rows_cover tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_an_unread_source_prints_unread_and_is_never_zero tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_no_verdict_is_stated_below_the_minimum_mature_tickets_per_arm -q --no-cov --refuse-skips
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28005-deploy-import
   description: >-
