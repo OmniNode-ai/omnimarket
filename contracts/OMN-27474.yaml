@@ -55,6 +55,18 @@ requirements:
   acceptance:
   - id: AC28
     statement: 'AC28 (orchestrator half): HandlerDelegationWorkflow.handle_async, which the runtime''s handler_routing calls for every delegation event, returns a terminal''s run steps beside it so the kernel''s contract result applier publishes them; and whichever orchestrator dispatcher publishes a delegation terminal also publishes the run''s steps on onex.evt.omnimarket.delegation-run-step.v1, numbered from that terminal by the code the client uses, under the delegation''s recorded tenant; no tenant publishes no steps, and a refused step never fails the terminal -- falsifier: tests/test_omn27474_gateway_run_steps.py, where a completed and a failed gateway run publish no steps at the merge base, and tests/test_omn27474_runtime_seam_run_steps.py, where a gateway run driven through handle_async and the kernel''s applier publishes its terminal but no steps at the merge base (measured on dev 2026-12-20T07:34Z, workflow 7c258091-f451-474c-8b1d-67edcfd78866).'
+- id: req-omn27474-metering-late-run
+  statement: A run stored after its terminal's metering refresh is still counted in the metering summary.
+  acceptance:
+  - id: AC33
+    statement: 'AC33: a run whose row is stored after its delegation terminal''s metering refresh ran is folded by the
+      next schedule refresh, and a schedule refresh that cannot list the store''s tenants under the lane''s own tenant
+      folds those late tenants instead of failing for every tenant; a late tenant is tried at one schedule refresh
+      only (cloud dev 2026-12-21: run 175e6ba3 refreshed at 08:27:54.638 and stored at 08:27:55, Overview 30 runs
+      against metering summary 29; the schedule refresh failed on invalid input syntax for type uuid "omninode",
+      3,528 log lines from 2026-12-20T21:30Z) -- falsifier:
+      tests/nodes/node_projection_metering_summary/test_omn27474_metering_late_run.py, whose L1, L2 and L3 fail at
+      the merge base.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -180,4 +192,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/delegation/test_delegation_orchestrator_discovery_on_dev_packages.py
+    cwd: .
+- id: dod-omn27474-ac33-metering-late-run
+  description: 'AC33: a run stored after its terminal''s metering refresh is folded by the next schedule refresh,
+    which no longer fails when the lane cannot list the store''s tenants. L1, L2 and L3 fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC33
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/nodes/node_projection_metering_summary/test_omn27474_metering_late_run.py
     cwd: .
