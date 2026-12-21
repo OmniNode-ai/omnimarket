@@ -109,7 +109,7 @@ handler_routing:
     # OMN-28006: write one stored secret, possibly many lines, to the file its secret_files binding names; the answer carries the digest only.
     - operation: write_secret_file
       handler:
-        name: HandlerSecretFile
+        name: HandlerSecretFileOperation
         module: omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_file
       event_model:
         name: ModelSecretFileRequest

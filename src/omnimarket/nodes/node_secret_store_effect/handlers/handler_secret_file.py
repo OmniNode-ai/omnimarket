@@ -17,7 +17,7 @@ import binascii
 import hashlib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from omnimarket.models.secret_store.model_secret_store_request import (
     EnumSecretStoreOperation,
@@ -39,6 +39,9 @@ from omnimarket.nodes.node_secret_store_effect.private_file import (
     destination,
     replace_file,
 )
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
 
 
 class ProtocolSecretResolver(Protocol):
@@ -134,3 +137,19 @@ class HandlerSecretFile:
         except OSError:
             return result("failed")
         return result("written")
+
+
+class HandlerSecretFileOperation:
+    """The runtime's entry for write_secret_file: take the writer from the container.
+
+    The writer's ports (store, home, bindings) are the host's to register, so the
+    runtime wires this class with the container alone and resolves the writer when
+    the operation runs.
+    """
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    async def handle(self, request: ModelSecretFileRequest) -> ModelSecretFileResult:
+        writer = self._container.get_service(HandlerSecretFile)
+        return await writer.handle(request)
