@@ -337,7 +337,7 @@ def world(tmp_path):
         )
     )
     alerts = tmp_path / "alert.sh"
-    alerts.write_text("alert_channel_send() { echo 1234567890.123; }\n")
+    alerts.write_text("alert_channel_alarm() { echo 1234567890.123; }\n")
     return ModelSilentFailureAlarmOptions(
         registry_root=tmp_path,
         trend_file=trend,

@@ -106,7 +106,8 @@ overlay:
 # The two references the alert-channel library reads on the host that runs the delivery: the same names
 # node_slack_publish_effect and node_consumer_flow_stall_alert_effect declare. The values are never here: the
 # library takes them from the unit's environment, then from the operator env file the unit's overlay names
-# (node_lab_alarm host environment OMNIBASE_OPERATOR_ENV_FILE). A host with neither gets a typed failed channel
+# (node_lab_alarm host environment OMNIBASE_OPERATOR_ENV_FILE). The python sender then reads them from the settings
+# store by reference with that host's store identity (OMN-27751). A host with none of these gets a typed failed channel
 # receipt from the run, never a silent skip, so a reference is not required to load the node.
 secrets:
   SLACK_BOT_TOKEN:

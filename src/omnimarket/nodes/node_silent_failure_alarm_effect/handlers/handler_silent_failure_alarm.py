@@ -166,7 +166,7 @@ _NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 _RUN_KEY = re.compile(r"^\d{4}-(\d\d)-(\d\d)T(\d\d)(\d\d)Z$")
 _LANE_RUN_KEY = re.compile(r"^lab-fill-.+-(\d{8})$")
 _STATUS = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_ALERT_COMMAND = 'set -a; [ -r "$1" ] && . "$1" >/dev/null 2>&1; set +a; . "$2" && alert_channel_send "$3" "$4"'
+_ALERT_COMMAND = 'OMNIBASE_OPERATOR_ENV_FILE=$1; . "$2" && alert_channel_alarm "${@:3}"'
 
 
 def _skip_none() -> tuple[frozenset[str], str]:
