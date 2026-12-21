@@ -25,14 +25,12 @@ from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
 import omnimarket
 from omnimarket.handlers.plugin_bus_record_reader import PluginBusRecordReader
+from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_ROUTING_REQUEST,
 )
 from omnimarket.nodes.node_delegation_routing_reducer import (
     routing_intent_decider,
-)
-from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
-    handler_routing_intent,
 )
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.routing.tenant_overlay_resolver import TENANT_OVERLAY_TABLE
@@ -93,7 +91,7 @@ async def _selected_model(
             decision.set_result(envelope.payload)
 
     await bus.event_bus.subscribe(
-        handler_routing_intent.TOPIC_ROUTING_DECISION,
+        contract_topic(CONTRACT, "publish_topics", "routing-decision.v1"),
         group_id=str(correlation_id),
         on_message=collect,
     )

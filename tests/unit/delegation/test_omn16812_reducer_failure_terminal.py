@@ -38,7 +38,7 @@ Three claims, escalating:
 3. :func:`test_real_dispatch_seam_routing_failure_reaches_the_boundary` — the
    real dispatch seam. ``wire_from_manifest`` with a real
    ``MessageDispatchEngine``, a real ``EventBusInmemory`` and the REAL
-   ``HandlerRoutingIntent``, driving the verbatim ``ModelRoutingIntent`` wire
+   ``HandlerTenantRoutingIntent``, driving the verbatim ``ModelRoutingIntent`` wire
    record off the live topic, proving the raise reaches the boundary and is
    DLQ'd — and asserting the terminal itself on any omnibase-infra that
    carries the #2962 emitter.
@@ -444,7 +444,7 @@ def _local_only_bifrost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 async def test_real_dispatch_seam_routing_failure_reaches_the_boundary() -> None:
     """AC4 — the raise travels the REAL wiring and is DLQ'd, not swallowed.
 
-    An isolation test that calls ``HandlerRoutingIntent.handle`` directly passes
+    An isolation test that calls ``HandlerTenantRoutingIntent.handle`` directly passes
     through this entire outage: the defect was never in the handler. This drives
     ``wire_from_manifest`` with a real engine and a real bus against the real
     contract, so the wiring decisions under test are the ones production makes.

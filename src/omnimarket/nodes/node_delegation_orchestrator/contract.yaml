@@ -112,7 +112,7 @@ event_bus:
     - "onex.evt.omnibase-infra.routing-decision.v1"
     # OMN-17397: the routing reducer's FAILURE terminal. OMN-16812 gave the
     # auto-wired consume boundary an address to answer at when
-    # HandlerRoutingIntent RAISES, and node_delegation_routing_reducer declared
+    # HandlerTenantRoutingIntent RAISES, and node_delegation_routing_reducer declared
     # it -- but nothing consumed it, so the emission was a second silent drop.
     # A config-class routing failure DLQ'd in milliseconds while this FSM stayed
     # in RECEIVED forever: delegation-failed.v1 was never published, onex-api's

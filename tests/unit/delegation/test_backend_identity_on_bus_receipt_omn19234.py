@@ -40,11 +40,11 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_response_data import (
     ModelInferenceResponseData,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
-)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from tests.constants import MODEL_LOCAL_201_SERVED_ID
 
@@ -129,12 +129,12 @@ class TestTheRoutingDecisionNamesTheBackend:
             monkeypatch.setattr(
                 backends[backend_id], "model_name", MODEL_LOCAL_201_SERVED_ID
             )
-        routing = HandlerRoutingIntent()
+        routing = RoutingIntentDecider()
         decisions = []
         for task_type in ("code_generation", "research"):
             workflow = HandlerDelegationWorkflow(workflows={})
             intents = workflow.handle_delegation_request(_request(task_type))
-            decisions.append(routing.handle(intents[0]))
+            decisions.append(routing.decide(intents[0]))
         coder, heavy = decisions
         # One model id, two backends: since OMN-17122 the backend UUID hashes
         # the backend reference, so it no longer collides on the model id.

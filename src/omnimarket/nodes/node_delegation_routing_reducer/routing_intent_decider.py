@@ -149,7 +149,7 @@ class RoutingIntentDecider:
         )
 
     def decide(
-        self, intent: ModelRoutingIntent, *, tenant_served_models: tuple[str, ...]
+        self, intent: ModelRoutingIntent, *, tenant_served_models: tuple[str, ...] = ()
     ) -> ModelRoutingDecision:
         """The decision, given the models the tenant's own connected machines serve (OMN-28105)."""
         # OMN-14402: getattr-guarded so this consumer degrades gracefully

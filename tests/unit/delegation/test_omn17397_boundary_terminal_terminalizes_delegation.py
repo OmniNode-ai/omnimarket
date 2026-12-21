@@ -53,7 +53,7 @@ Four bands, escalating:
    mint a second one.
 4. **The whole chain, real wiring** — ``wire_from_manifest`` with a real
    ``MessageDispatchEngine``, a real ``EventBusInmemory`` and the REAL
-   ``HandlerRoutingIntent`` raising the REAL ``ProtocolConfigurationError``, so
+   ``HandlerTenantRoutingIntent`` raising the REAL ``ProtocolConfigurationError``, so
    the terminal fed to the orchestrator is the one the boundary actually
    published rather than one this test invented.
 """
