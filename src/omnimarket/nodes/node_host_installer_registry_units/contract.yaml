@@ -2972,7 +2972,12 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 60
-      run_timeout_s: 50
+      # OMN-28047, the limit from measurement: 352 runs from 2026-12-14 to 2026-12-20T14:16Z ended on the former 50 s limit (269 on one
+      # host, 83 on the other) while the hosts were loaded, and none since. Over the 22 hours after it, 1,315 finished runs on the slower host (p50 36.2 s, p99 41.1 s,
+      # max 43.95 s) and 1,019 on the other (p50 26.4 s, max 37.7 s) were all under 50 s, so that maximum is not cut by the limit and the margin
+      # is 1.25: ceil(1.25 x 43.95 s) = 55 s. A run ends within its 60 s interval (a test holds it); a run on a loaded host that needs
+      # more is not given more by this limit, and its cause is the load, not the limit.
+      run_timeout_s: 55
       run_at_load: true
       description: every 60 s and at load
     registry_project: omnimarket
