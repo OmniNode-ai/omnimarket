@@ -262,8 +262,10 @@ def test_the_fills_placer_runs_the_runner_the_prepare_step_placed(
     def no_secrets(_config: object, _settings: object) -> dict[str, str]:
         return {}
 
-    def runner_placer(_config: object, settings: object, _env: object) -> object:
-        asked.append(settings.runner)  # type: ignore[attr-defined]
+    def runner_placer(
+        _config: object, settings: lane_queue.ModelLaneQueueSettings, _env: object
+    ) -> object:
+        asked.append(settings.runner)
         return lambda _line: None
 
     monkeypatch.setattr(runtime_fill_tick, "store_secrets", no_secrets)
