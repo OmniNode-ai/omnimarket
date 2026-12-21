@@ -587,7 +587,11 @@ def store_secrets(
     )
 
     wanted = set(config["identity_env"])
-    for raw in Path(str(config["identity_env_file"])).read_text().splitlines():
+    # A host with no identity file (the lab CronJob) carries the identity in its environment already.
+    identity_file = Path(str(config["identity_env_file"]))
+    for raw in (
+        identity_file.read_text().splitlines() if identity_file.is_file() else ()
+    ):
         name, _, value = raw.strip().removeprefix("export ").partition("=")
         if name in wanted:
             export_to_process_environment(name, value.strip().strip("'\""))
