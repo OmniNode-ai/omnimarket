@@ -259,6 +259,14 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
     def _reads_for(self, table: str) -> ProtocolMeteringStoreReads:
         return self.db_for(table, operation="read")
 
+    def _late_tenants(self) -> set[str]:
+        """OMN-27474: the tenants whose last terminal refresh ran before its run was stored."""
+        late: set[str] | None = getattr(self, "_late", None)
+        if late is None:
+            late = set()
+            self._late = late
+        return late
+
     async def _refresh(
         self, request: ModelMeteringSummaryRefreshRequested
     ) -> dict[str, Any]:
@@ -308,6 +316,10 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
                     request.refresh_id,
                     exc_info=True,
                 )
+            late = self._late_tenants()
+            tried_late = (
+                frozenset(late) if decision.request.tenant_ids is None else frozenset()
+            )
             result = await refresh_incrementally(
                 decision.request,
                 reads_for=self._reads_for,
@@ -315,11 +327,21 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
                 run_blocking=self._blocking,
                 full_rebuild_reasons=full_rebuild_reasons(),
                 chunk_records=fold_chunk_records(),
+                late_tenants=tried_late,
             )
         except BaseException:
             coalescer.rollback(decision)
             raise
         coalescer.complete(decision)
+        # OMN-27474: a terminal refresh that folded nothing ran before its run was
+        # stored; the next whole refresh folds that tenant once more. A late tenant
+        # is tried at one whole refresh only, so a run that never stores a row
+        # costs one more read, not one every interval.
+        late -= tried_late
+        late.difference_update(result.get("tenants_refreshed", ()))
+        if decision.request.reason is EnumMeteringRefreshReason.DELEGATION_TERMINAL:
+            late.update(result.get("tenants_unchanged", ()))
+            late.update(result.get("tenants_without_runs", ()))
         stats = coalescer.stats()
         logger.info(
             "metering refresh %s ran (%d run, %d held back in all); pending tenants: %s",

@@ -26,6 +26,7 @@ awaits the refresh keeps serving.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import Any
 
@@ -69,6 +70,8 @@ STORED_DAYS_SQL = (
 
 RunBlocking = Callable[..., Awaitable[Any]]
 
+logger = logging.getLogger(__name__)
+
 
 def _records(rows: Sequence[Any]) -> list[ModelMeteringRecord]:
     return [r for r in map(metering_record_from_row, rows) if r is not None]
@@ -77,11 +80,31 @@ def _records(rows: Sequence[Any]) -> list[ModelMeteringRecord]:
 async def _tenants(
     request: ModelMeteringSummaryRefreshRequested,
     reads_for: Callable[[str], ProtocolMeteringStoreReads],
+    late_tenants: Collection[str] = (),
 ) -> list[str]:
+    """The tenants a refresh folds: the named ones, or every tenant the store lists.
+
+    OMN-27474: a whole refresh also folds ``late_tenants``, the tenants whose last
+    terminal refresh ran before its run was stored. Where the store's tenant list
+    cannot be read under the lane's own tenant (cloud dev: the row-level security
+    policy casts the lane tenant to a uuid and refuses it), the refresh folds the
+    late tenants alone instead of failing for every tenant.
+    """
     if request.tenant_ids is not None:
         return sorted(set(request.tenant_ids))
-    rows = await reads_for("delegation_events").execute(VISIBLE_TENANTS_SQL)
-    return sorted({str(row["tenant_id"]) for row in rows if row.get("tenant_id")})
+    try:
+        rows = await reads_for("delegation_events").execute(VISIBLE_TENANTS_SQL)
+    except Exception as exc:
+        logger.warning(
+            "metering refresh %s: the store's tenants could not be listed under "
+            "this lane's tenant (%s); folding the %d tenant(s) with a late run",
+            request.refresh_id,
+            type(exc).__name__,
+            len(late_tenants),
+        )
+        rows = []
+    listed = {str(row["tenant_id"]) for row in rows if row.get("tenant_id")}
+    return sorted(listed | set(late_tenants))
 
 
 async def refresh_incrementally(
@@ -92,6 +115,7 @@ async def refresh_incrementally(
     run_blocking: RunBlocking,
     full_rebuild_reasons: Collection[EnumMeteringRefreshReason],
     chunk_records: int,
+    late_tenants: Collection[str] = (),
 ) -> dict[str, Any]:
     """Refresh each requested tenant's rows, folding only what is new where it can.
 
@@ -109,7 +133,7 @@ async def refresh_incrementally(
     without_runs: list[str] = []
     upserted = 0
     records_folded = 0
-    for tenant in await _tenants(request, reads_for):
+    for tenant in await _tenants(request, reads_for, late_tenants):
         stored = await reads_for("metering_summary").execute(
             STORED_ALL_SQL, tenant, baseline_model, tenant=tenant
         )
