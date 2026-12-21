@@ -133,6 +133,12 @@ _POST_CONVERSION_SUMMARY_EXPERIMENT_VIEW = (
 # so it depends on the column the conversion alters and is withheld with 0067.
 _POST_CONVERSION_WEEKLY_QUALITY_VIEW = "0070_delegation_quality_weekly_view.sql"
 
+# OMN-26623: 0073 re-creates that view with its array length guarded, with the
+# same dependence on tenant_id, so it is withheld with 0070.
+_POST_CONVERSION_WEEKLY_QUALITY_GUARD = (
+    "0073_delegation_quality_weekly_view_length_guard.sql"
+)
+
 _MIRROR = "0000_create_tenant_registry_mirror.sql"
 
 # Synthetic throughout -- see OMN-17288 finding 2. uuid5 over an RFC 2606
@@ -225,6 +231,7 @@ def _pre_conversion_migrations() -> list[Path]:
             _POST_CONVERSION_QUALITY_GATE_VIEW,
             _POST_CONVERSION_SUMMARY_EXPERIMENT_VIEW,
             _POST_CONVERSION_WEEKLY_QUALITY_VIEW,
+            _POST_CONVERSION_WEEKLY_QUALITY_GUARD,
         }
     ]
 
