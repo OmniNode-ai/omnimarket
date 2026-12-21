@@ -4,6 +4,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27474
 title: 'Free and local runs are spend $0 in every reading, and a cloud run''s model call time is served'
 summary: 'Operator rulings 2026-12-17 ("yes free = $0", "yes local models also $0"): a run on a free model or a free_local route with a cost of 0 or none and tokens recorded is measured spend $0 in priced_spend, and the savings view (SQLite and the shared Postgres migration 103) and model-routing count it as priced, so the headline, savings and routing readings of one store agree. The decisions read serves delegation_latency_ms, the only timing a cloud run''s canonical terminal stores. Each AC is bound to the pytest that carries its falsifier; each fails at the merge base.'
+delivers: [AC32]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -55,6 +56,11 @@ requirements:
   acceptance:
   - id: AC28
     statement: 'AC28 (orchestrator half): HandlerDelegationWorkflow.handle_async, which the runtime''s handler_routing calls for every delegation event, returns a terminal''s run steps beside it so the kernel''s contract result applier publishes them; and whichever orchestrator dispatcher publishes a delegation terminal also publishes the run''s steps on onex.evt.omnimarket.delegation-run-step.v1, numbered from that terminal by the code the client uses, under the delegation''s recorded tenant; no tenant publishes no steps, and a refused step never fails the terminal -- falsifier: tests/test_omn27474_gateway_run_steps.py, where a completed and a failed gateway run publish no steps at the merge base, and tests/test_omn27474_runtime_seam_run_steps.py, where a gateway run driven through handle_async and the kernel''s applier publishes its terminal but no steps at the merge base (measured on dev 2026-12-20T07:34Z, workflow 7c258091-f451-474c-8b1d-67edcfd78866).'
+- id: req-omn27474-no-new-discovery-skip
+  statement: 'No change may make the runtime''s discovery skip another omnimarket contract under a package set a deployed runtime declares.'
+  acceptance:
+  - id: AC32
+    statement: 'AC32 (OMN-26044 outage, 2026-12-21): a unit test runs the runtime''s discovery over every onex.nodes contract under each declared ONEX_ACTIVE_RUNTIME_PACKAGES set and fails when a contract outside the shrink-only known set, the 30 omnimarket skips the dev runtime logged on sha256:d7a0a44f, is skipped -- falsifier: tests/unit/contracts/test_discovery_skips_per_environment_omn27474.py, red on dev at 418a926d41 (#8237 present, #8390 absent) naming node_delegation_orchestrator, green with #8390''s contract applied.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -64,6 +70,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn27474-ac32-no-new-discovery-skip
+  description: 'AC32: the recorded good-build skip lines equal the known set and the bad build adds only node_delegation_orchestrator; discovery over every announced contract under each declared package set skips nothing outside the known set. The test does not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC32
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/contracts/test_discovery_skips_per_environment_omn27474.py
+    cwd: .
 - id: dod-omn27474-ac2-free-and-local-zero
   description: 'AC2: 12 customer-key runs on the cheap_frontier route and local route runs fold as measured spend $0; the same :free model on the tenant_overlay route, a positive cost on a free run, a paid unpriced model and a no-token run do not.'
   source: manual
