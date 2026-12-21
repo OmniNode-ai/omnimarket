@@ -48,6 +48,10 @@ event_bus:
   - onex.evt.omnimarket.gpu-power-caps-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.gpu-power-caps-requested.v1
+  # An operator, or a lab work unit sent by this node's lab_work backend, runs the module on the host.
+  on_demand:
+    command: uv run --frozen python -m omnimarket.nodes.node_gpu_power_caps_effect.runtime_gpu_power_caps --host <host> --requested-by <who>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

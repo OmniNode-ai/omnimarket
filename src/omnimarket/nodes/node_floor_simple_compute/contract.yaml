@@ -61,6 +61,9 @@ terminal_event: onex.evt.omnimarket.floor-simple-computed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.floor-simple-compute-requested.v1
+  # The floor simple tick runs compute_lab_state and compute_floor_simple in process.
+  callers:
+    - path: src/omnimarket/nodes/node_floor_simple_effect/handlers/handler_floor_simple_tick.py
 
 event_bus:
   subscribe_topics:

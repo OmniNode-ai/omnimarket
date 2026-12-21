@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26867
 title: "A local model added by URL in setup is written where its test reads"
 summary: Setup writes a local URL model to the overlay file the test's resolver reads (the BIFROST_OVERLAY_PATH binding, else the install overlay) and refuses, naming the path, when the resolver would read no overlay file.
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +15,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a local model added by URL in setup is the one its test calls, with BIFROST_OVERLAY_PATH bound or not, and setup refuses with the path when the resolver would read no overlay -- falsifier: uv run pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py (red before the change with 'No delegation backend local-url ...', green after)"
+  - id: req-omn26867-budget-projection-alarm-triggers
+    statement: Seven of the eight nodes of the budget, projection and alarm group name in their contract what runs them, and the eighth is listed as a dead candidate; a test reads the real contracts against the trigger declaration check.
+    acceptance:
+      - id: AC5
+        statement: "AC5: each of the 8 nodes of the budget, projection and alarm group (see this change) either declares a trigger the node trigger declaration check accepts or is listed in the pull request body as a dead candidate with the grep that found no caller -- falsifier: `uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --all-nodes --root . | grep -c -E 'refused (node_lane_container_budget_compute|node_floor_simple_compute|node_work_state_projection_compute|node_gpu_power_caps_effect|node_ci_red_kind_rule_compute|node_ruling_register_compute|node_automation_liveness_deadman_compute|node_ab_compare_orchestrator) '` prints 8 at the merge base and, at the head, only the number of listed dead candidates"
 evidence_requirements:
   - kind: tests
     description: The local URL model setup tests pass at the pushed head.
@@ -30,6 +36,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26867-ac5-budget-projection-alarm-triggers
+    description: "AC5: the trigger declaration check over the contracts of seven nodes (lane container budget, floor simple, work state projection, GPU power caps, CI red kind rule, ruling register, A/B compare) reports no finding, each declared caller file exists and names its node, and the automation liveness dead-man compute (a dead candidate) still reads no-trigger-declared. 14 of the 15 test cases fail at the merge base."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_budget_projection_alarm_triggers_omn26867.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn26867-integration-proof
     description: "The change runs on a lab host at the pushed head: the setup tests (add_local against a stub OpenAI-compatible server with BIFROST_OVERLAY_PATH bound) pass there; hosted CI cannot reach the lab, so the local Done gate runs this unbound check."
