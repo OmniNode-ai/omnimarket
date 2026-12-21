@@ -5,7 +5,7 @@
 Why this suite exists.
 
 OMN-16767 killed the entire delegation chain on the .201 dev lane and every
-repo's CI stayed green. ``HandlerTenantRoutingIntent`` was handed the projection arm's
+repo's CI stayed green. ``HandlerRoutingIntent`` was handed the projection arm's
 raw ``input_data`` dict instead of a validated ``ModelRoutingIntent``, raised
 ``AttributeError: 'dict' object has no attribute 'payload'`` on its first
 dereference, and every routing request went to the platform quarantine sink.
@@ -28,7 +28,7 @@ Everything. This suite mocks nothing:
 
 * the REAL ``contract.yaml`` on disk, parsed by the REAL
   ``discover_contracts_from_paths``;
-* the REAL ``HandlerTenantRoutingIntent``, imported by the REAL resolver from the
+* the REAL ``HandlerRoutingIntent``, imported by the REAL resolver from the
   module path the contract names;
 * the REAL ``_prepare_handler_wiring`` arm selection;
 * the REAL ``MessageDispatchEngine``;

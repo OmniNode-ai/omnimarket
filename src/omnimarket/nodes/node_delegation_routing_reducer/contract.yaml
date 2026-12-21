@@ -49,7 +49,7 @@ event_bus:
     - "onex.evt.omnibase-infra.routing-decision.v1"
     - "onex.cmd.omnibase-infra.invocation.v1"
     # OMN-16812: the address the consume boundary answers at when
-    # HandlerTenantRoutingIntent RAISES. A raise produces no return value, so the
+    # HandlerRoutingIntent RAISES. A raise produces no return value, so the
     # dispatch-result applier has nothing to route and this node publishes
     # nothing here itself -- omnibase_infra's auto-wired boundary does, at the
     # single moment it is about to commit an offset over the failure.
@@ -99,12 +99,12 @@ runtime_dispatch:
 published_events:
   - event_type: "RoutingDecision"
     topic: "onex.evt.omnibase-infra.routing-decision.v1"
-    description: "Routing decision emitted by HandlerTenantRoutingIntent for the delegation orchestrator."
+    description: "Routing decision emitted by HandlerRoutingIntent for the delegation orchestrator."
 handler_routing:
   routing_strategy: "operation_match"
   handlers:
     # The reducer's pure routing logic (handler_delegation_routing.delta) is
-    # invoked by HandlerTenantRoutingIntent below. The bridge-era "delegation.route"
+    # invoked by HandlerRoutingIntent below. The bridge-era "delegation.route"
     # entry was removed in OMN-12294: it named a HandlerDelegationRouting class
     # that never existed (the module exposes only delta()), and only ever ran
     # via the in-process bridge calling delta() directly. With the bridge gone
@@ -118,8 +118,8 @@ handler_routing:
         name: "ModelRoutingIntent"
         module: "omnibase_core.models.delegation.wire"
       handler:
-        name: "HandlerTenantRoutingIntent"
-        module: "omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_tenant_routing_intent"
+        name: "HandlerRoutingIntent"
+        module: "omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent"
       description: "Unwrap ModelRoutingIntent from the orchestrator and publish ModelRoutingDecision to routing-decision.v1 (OMN-12294 — Kafka-native routing-intent consumer for the pure-bus delegation chain)."
 routing_rules:
   - capability: tech_debt_triage

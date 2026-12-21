@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""HandlerTenantRoutingIntent: the routing handler the runtime builds from the reducer's contract (OMN-28105).
+"""HandlerRoutingIntent: the routing handler the runtime builds from the reducer's contract (OMN-28105).
 
 It reads the models the tenant's own connected machines serve from the gateway session events on the bus, through the
 bus record reader the container holds, and gives them to the routing decision. A tenant with no connected machine, and a
@@ -28,7 +28,7 @@ from omnimarket.protocols.protocol_user_runtime_models import (
 )
 
 
-class HandlerTenantRoutingIntent(RoutingIntentDecider):
+class HandlerRoutingIntent(RoutingIntentDecider):
     """Reads the tenant's served models, then runs the routing decision with them."""
 
     def __init__(self, container: ModelONEXContainer) -> None:
@@ -57,4 +57,4 @@ class HandlerTenantRoutingIntent(RoutingIntentDecider):
         )
 
 
-__all__ = ["HandlerTenantRoutingIntent"]
+__all__ = ["HandlerRoutingIntent"]

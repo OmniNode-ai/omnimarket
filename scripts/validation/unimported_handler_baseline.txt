@@ -53,6 +53,7 @@ src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/handler_quali
 src/omnimarket/nodes/node_omnigate_receipt_generator/handlers/handler_receipt_generator.py:HandlerReceiptGenerator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_omnigate_receipt_verifier/handlers/handler_receipt_verifier.py:HandlerReceiptVerifier # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_review_thread_reconciler/handlers/handler_review_thread_reconciler.py:HandlerReviewThreadReconciler # Legacy dormant handler; no external Python import yet.
+src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_routing_intent.py:HandlerRoutingIntent # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_runner_orchestrator/handlers/handler_runner_orchestrator.py:HandlerRunnerOrchestrator # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_shim_scanner/handlers/handler_shim_scanner.py:HandlerShimScanner # Legacy dormant handler; no external Python import yet.
 src/omnimarket/nodes/node_worker_stall_recovery/handlers/handler_stall_recovery.py:HandlerStallRecovery # Legacy dormant handler; no external Python import yet.

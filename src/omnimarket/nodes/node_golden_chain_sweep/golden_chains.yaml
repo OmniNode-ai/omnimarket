@@ -69,7 +69,7 @@ chains:
       - delegated_to
     stages:
       - name: routing_decision
-        handler: node_delegation_routing_reducer.HandlerTenantRoutingIntent
+        handler: node_delegation_routing_reducer.HandlerRoutingIntent
         topic: onex.evt.omnibase-infra.routing-decision.v1
       - name: inference_response
         handler: node_llm_delegation_call_effect.HandlerInferenceIntent
