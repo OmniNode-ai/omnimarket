@@ -278,20 +278,16 @@ def test_the_planted_forms_are_refused_by_the_guard_this_repository_runs() -> No
     assert BASELINE.is_file()
 
 
-STAGE2_BAR = (
-    REPO_ROOT
-    / "src/omnimarket/nodes/node_memory_pilot_effect/pilot/stage2_rulings/bar.json"
-)
+EXAMPLE_BAR = REPO_ROOT / "tests/nodes/node_memory_pilot_effect/example_set/bar.json"
 
 
-def test_the_stage_two_bar_names_no_model_id(
+def test_the_pilot_example_bar_names_no_model_id(
     policy: ModelHardcodedModelConfigPolicy,
 ) -> None:
-    # The bar was frozen with a chat model id and an embedding model id in its prose; the
-    # guard reads them as model choices and has no suppression marker, so the bar names
-    # the lab models by role and the freeze listing is hashed over the reworded bar.
-    rel = STAGE2_BAR.relative_to(REPO_ROOT).as_posix()
-    found = scan(rel, STAGE2_BAR.read_text(encoding="utf-8"), policy)
+    # A frozen bar names the lab models by role: the guard reads a model id in its prose as
+    # a model choice and has no suppression marker.
+    rel = EXAMPLE_BAR.relative_to(REPO_ROOT).as_posix()
+    found = scan(rel, EXAMPLE_BAR.read_text(encoding="utf-8"), policy)
     assert found == [], [(f.line, f.family) for f in found]
 
 
