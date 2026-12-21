@@ -5,6 +5,7 @@ summary: A new effect node reads the host drift checker's open items, renders ea
 delivers:
 - AC4
 - AC9
+- AC18
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +26,11 @@ requirements:
   acceptance:
   - id: AC9
     statement: 'AC9: gateway_key_values returns the declared store reader on a machine whose overlay declares a store and the host table otherwise -- falsifier: the unit test in tests/unit/nodes/node_claude_review_gateway_effect fails when the declared store is ignored'
+- id: req-omn24239-grant-audit-lab-kubernetes
+  statement: The machine principal grant audit runs on lab Kubernetes with its broker login read from the settings store by reference.
+  acceptance:
+  - id: AC18
+    statement: 'AC18: the machine principal grant audit runs on lab Kubernetes as a CronJob that reads the broker login from the settings store by reference, and a run ends status=ok with the machine principals listed -- falsifier: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_runs_the_audit_with_no_container_flag -q --no-cov -n 0 fails at the merge base and passes at the head; the lab Job of the CronJob ends status=ok'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -182,3 +188,21 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239-gateway --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_gateway_key_values_omn24239.py -q --no-cov -n 0
+- id: dod-omn24239-grant-audit-pod
+  description: 'The principal grant audit runs with a null issuer_container: its argv names no container, a script that finds no broker identity ends audit_error and never drift, the dry run names no container, and an overlay with a null container and a broker_login section loads. The new cases fail at the merge base, where a null container is refused and the exit-1 case reads as drift.'
+  source: manual
+  binds_ac:
+  - AC18
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_runs_the_audit_with_no_container_flag tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_script_that_finds_no_broker_identity_is_an_audit_error_not_drift tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_dry_run_names_no_container tests/nodes/node_principal_grant_audit_effect/test_overlay.py::test_a_null_issuer_container_and_a_broker_login_section_load -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn24239-broker-login-binding
+  description: 'The secret store node writes the two stored values the grant audit overlay names to a private env file under the pod home (mode 0600, no value in the receipt); the case fails at the merge base, where the binding is not declared.'
+  source: manual
+  binds_ac:
+  - AC18
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_secret_env_file.py::test_the_principal_grant_audit_broker_login_binding_writes_both_stored_names -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
