@@ -1953,11 +1953,12 @@ units:
     evidence_file: .local/state/omni/memory-pilot-daily/last-run.json
     state_directory: .onex_state/memory-pilot-daily
   # The daily work-ledger database snapshot (node_work_ledger_copy_effect, OMN-27588): once a day one pass cuts the five
-  # ledger tables inside the database container, streams the dump over the database host's own ssh link to a second lab
-  # host, restores it on a scratch database there and compares every table's row count and newest row with the manifest
-  # read in the dump's own database snapshot; a difference raises the alert (exit 1, STATUS alert=raised). The hosts, the
-  # container and the store directory are the node's overlay (found under ONEX_SKILL_OVERLAY_ROOTS); this unit holds
-  # none of them and no database password: the dump needs none.
+  # ledger tables from the lab Kubernetes Postgres over the network (OMN-24239: no database container remains), streams the
+  # dump over ssh to a second lab host, restores it on a scratch database there and compares every table's row count and
+  # newest row with the manifest read in the dump's own database snapshot; a difference raises the alert (exit 1,
+  # STATUS alert=raised). The hosts and the store directory are the node's overlay (read from the settings store); the
+  # database login is not: the program starts through the host store reader, which hands it the database URL in
+  # ONEX_LEDGER_DAILY_SOURCE_DSN from the store key named below, so this unit holds no password and no file does.
   work-ledger-daily-snapshot-systemd:
     platform: systemd
     kind: registry_module_tick
@@ -1985,6 +1986,16 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-24239: the lab Postgres login, read from the store at start and never held on the host. H201_OMNINODE_INTERNAL_DB_URL is the
+    # omninode_runtime login to the lab Postgres pod (published on the control-plane host); the overlay's source.dsn_env names the variable.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        ONEX_LEDGER_DAILY_SOURCE_DSN: H201_OMNINODE_INTERNAL_DB_URL
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
