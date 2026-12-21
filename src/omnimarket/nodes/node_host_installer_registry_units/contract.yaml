@@ -1292,6 +1292,59 @@ units:
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     evidence_file: .local/state/omni/lab-rollout/last-run.json
     state_directory: .onex_state/lab-rollout
+  # The same rollout for the stability namespace (OMN-28156). It follows the build lab-rollout last passed its check on
+  # (LAB_ROLLOUT_FOLLOWS names that unit's state directory, beside this one's), so it never runs a build lab development
+  # has not run. The namespace, its commands and its deploy login are store keys of its own; the registry and the images
+  # are lab-rollout's. The login's rights end at the namespace, and it reads the workloads with the same login.
+  stability-rollout:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-k8s-stability-rollout
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 600
+      run_timeout_s: 3000
+      run_at_load: true
+      description: every 600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick
+    entry_file: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/runtime_lab_rollout_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        LAB_ROLLOUT_REGISTRY_URL: LAB_ROLLOUT_REGISTRY_URL
+        LAB_ROLLOUT_REGISTRY_REPOSITORY: LAB_ROLLOUT_REGISTRY_REPOSITORY
+        LAB_K3S_KUBECONFIG_B64: LAB_STABILITY_K3S_DEPLOY_KUBECONFIG_B64
+        LAB_K3S_DEPLOY_KUBECONFIG_B64: LAB_STABILITY_K3S_DEPLOY_KUBECONFIG_B64
+        LAB_ROLLOUT_APPLY_COMMAND: LAB_STABILITY_ROLLOUT_APPLY_COMMAND
+        LAB_ROLLOUT_CHECK_COMMAND: LAB_STABILITY_ROLLOUT_CHECK_COMMAND
+        LAB_ROLLOUT_STATUS_COMMAND: LAB_ROLLOUT_STATUS_COMMAND
+        LAB_ROLLOUT_NAMESPACE: LAB_STABILITY_ROLLOUT_NAMESPACE
+        LAB_ROLLOUT_IMAGE_RUNTIME: LAB_ROLLOUT_IMAGE_RUNTIME
+        LAB_ROLLOUT_IMAGE_API: LAB_ROLLOUT_IMAGE_API
+        LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
+        LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+    environment:
+      LAB_ROLLOUT_FOLLOWS: "lab-rollout"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_LEDGER_WRITE_VIA: "bus"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    evidence_file: .local/state/omni/lab-stability-rollout/last-run.json
+    state_directory: .onex_state/lab-stability-rollout
   # The C32 local auth-boundary probe (node_c32_auth_boundary_probe_effect, OMN-23213, MVP launch plan task M17), once a day on
   # a Linux lab host: a systemd user service and timer. One run starts the real `onex dashboard` in a scratch HOME, grades the
   # five auth cases and the planted-credential search, and publishes the run on the node's result topic, where the launch
