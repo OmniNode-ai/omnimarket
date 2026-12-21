@@ -14,9 +14,7 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_gateway_batch_pull_effect.models.model_batch_pull import (
-    ModelRuntimeSessionEvent,
-)
+from omnimarket.models.model_runtime_session_event import ModelRuntimeSessionEvent
 from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
 
 _ATTACHED_EVENTS = frozenset({"ATTACHED", "HEARTBEAT_OK", "HEARTBEAT_DEGRADED"})
@@ -74,6 +72,14 @@ class SessionRuntimeDirectory:
         """The models the machine serves, from its newest attached event; none when it is not held or sent no list."""
         event = (await self._attached(tenant_id)).get(runtime_id)
         return frozenset(event.served_models) if event is not None else frozenset()
+
+    async def models_by_runtime(self, tenant_id: str) -> dict[str, tuple[str, ...]]:
+        """Each machine the tenant holds with the models it serves, both in name order, from one read of the bus."""
+        attached = await self._attached(tenant_id)
+        return {
+            runtime_id: tuple(sorted(attached[runtime_id].served_models))
+            for runtime_id in sorted(attached)
+        }
 
 
 __all__ = ["SessionRuntimeDirectory", "session_event"]
