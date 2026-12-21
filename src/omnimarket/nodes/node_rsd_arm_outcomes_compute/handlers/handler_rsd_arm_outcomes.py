@@ -142,8 +142,10 @@ class HandlerRsdArmOutcomes:
         cfg = request.config
         tickets = self._tickets(request, cfg)
         standing = {t for t in tickets if t in cfg.standing_tickets}
+        # the rollout's own build work (the ticket of this comparison and its children) is in neither arm: its lanes were briefed by hand, before the assignment ran
+        rollout = {t for t in tickets if t in cfg.rollout_tickets} - standing
         groups, violations, history_excluded, notes = self._groups(
-            tickets, standing, cfg, request.rows.covers_from
+            tickets, standing | rollout, cfg, request.rows.covers_from
         )
         prs = self._pr_index(request)
         arm_of = {name: arm for arm, names in groups.items() for name in names}
@@ -176,13 +178,14 @@ class HandlerRsdArmOutcomes:
             f"| pull requests read {_stamp(request.pull_requests.read_at if request.pull_requests else None)} "
             f"covering from {_stamp(request.pull_requests.covers_from if request.pull_requests else None)} (a merge before it reads as not merged) "
             f"| intent to treat: tickets whose only lanes are arm=none {notes['none_only']}, rsd-number tickets with no rsd-check cell on a TERMINAL {notes['rsd_undelivered']}, control-number tickets whose rows carry an rsd cell {notes['control_contaminated']}, tickets with no arm cell {notes['unassigned']} "
-            f"| standing tickets excluded {len(standing)} | tickets too near the rows' start to tell a first claim {history_excluded} | assignment violations {len(violations)}"
+            f"| standing tickets excluded {len(standing)}, rollout tickets excluded {len(rollout)} | tickets too near the rows' start to tell a first claim {history_excluded} | assignment violations {len(violations)}"
         )
         return ModelRsdArmOutcomesResult(
             now=request.now,
             baseline_covered_days=round(covered, 3),
             assignment_violations=tuple(violations[:_LISTED_VIOLATIONS]),
             standing_excluded=len(standing),
+            rollout_excluded=len(rollout),
             history_excluded=history_excluded,
             none_only=notes["none_only"],
             unassigned=notes["unassigned"],
