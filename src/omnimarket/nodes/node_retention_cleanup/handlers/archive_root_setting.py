@@ -9,8 +9,6 @@ This host's snapshot of the store answers first; a host the store holds no row f
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from omnimarket.handlers.overlay_store.snapshot_document import read_snapshot_overlay
 from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import (
     FileRetentionPolicy,
@@ -22,13 +20,11 @@ from omnimarket.nodes.node_retention_cleanup.models.model_retention_cleanup_over
 OVERLAY_ID = "node_retention_cleanup"
 
 
-def stored_archive_root(
-    host: str, policy: FileRetentionPolicy, home: Path | None = None
-) -> str:
+def stored_archive_root(host: str, policy: FileRetentionPolicy) -> str:
     """The archive root the store holds for ``host``, or empty when it holds no row for it."""
     if not host:
         return ""
     overlay = read_snapshot_overlay(
-        OVERLAY_ID, ModelRetentionCleanupOverlay, policy.store_snapshot_relpath, home
+        OVERLAY_ID, ModelRetentionCleanupOverlay, policy.store_snapshot_root
     )
     return "" if overlay is None else overlay.archive_roots.get(host, "")

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """One overlay document from this host's snapshot of the settings store (OMN-28081).
 
-The overlay store reader keeps a snapshot of each kept overlay under the user's home (a file and a stamp holding the file's
-digest). A setting a node reads per host (a host's archive root, a host's watched volumes) is read from that snapshot first:
+The overlay store reader keeps a snapshot of each kept overlay under a folder the reading node's contract declares (a file and
+a stamp holding the file's digest). A setting a node reads per host (a host's archive root, a host's watched volumes) is read from that snapshot first:
 the file is shown to be what its stamp describes before it is parsed, and a snapshot that is present but unusable refuses
 and never reads as absent. ``None`` means the host holds no snapshot of the overlay, and the caller then falls to its own
 bootstrap source.
@@ -29,15 +29,12 @@ class StoreSnapshotUnusableError(RuntimeError):
 def read_snapshot_overlay[ModelT: BaseModel](
     overlay_id: str,
     model: type[ModelT],
-    home_relpath: str,
-    home: Path | None = None,
+    snapshot_root: str,
 ) -> ModelT | None:
-    """The overlay ``overlay_id`` the snapshot under ``<home>/<home_relpath>`` holds, validated by ``model``, else ``None``."""
-    if not home_relpath:
+    """The overlay ``overlay_id`` the snapshot under ``snapshot_root`` holds, validated by ``model``, else ``None``."""
+    if not snapshot_root:
         return None
-    snapshot = FileOverlaySnapshot(
-        (Path.home() if home is None else home) / home_relpath
-    )
+    snapshot = FileOverlaySnapshot(Path(snapshot_root).expanduser())
     if not snapshot.path_of(overlay_id).is_file():
         return None
     try:

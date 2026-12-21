@@ -38,10 +38,20 @@ ENV_NAME = "ONEX_RETENTION_ARCHIVE_ROOT"
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 
 
-def _snapshot(home: Path, roots: dict[str, str]) -> None:
-    policy = load_file_policy()
+@pytest.fixture(autouse=True)
+def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+def _store() -> FileOverlaySnapshot:
+    return FileOverlaySnapshot(
+        Path(load_file_policy().store_snapshot_root).expanduser()
+    )
+
+
+def _snapshot(roots: dict[str, str]) -> None:
     document = {"schema_version": 1, "archive_roots": roots}
-    FileOverlaySnapshot(home / policy.store_snapshot_relpath).write(
+    _store().write(
         ModelOverlayStoreRecord(
             overlay_id="node_retention_cleanup",
             digest=document_digest(document),
@@ -54,32 +64,26 @@ def _snapshot(home: Path, roots: dict[str, str]) -> None:
     )
 
 
-def test_archive_root_store_row_is_read_for_the_host(tmp_path: Path) -> None:
-    _snapshot(tmp_path, {"host-a": "/volume/archive"})
+def test_archive_root_store_row_is_read_for_the_host() -> None:
+    _snapshot({"host-a": "/volume/archive"})
     policy = load_file_policy()
-    assert stored_archive_root("host-a", policy, tmp_path) == "/volume/archive"
+    assert stored_archive_root("host-a", policy) == "/volume/archive"
 
 
-def test_archive_root_store_without_a_row_or_a_snapshot_holds_nothing(
-    tmp_path: Path,
-) -> None:
+def test_archive_root_store_without_a_row_or_a_snapshot_holds_nothing() -> None:
     policy = load_file_policy()
-    assert stored_archive_root("host-a", policy, tmp_path) == ""
-    _snapshot(tmp_path, {"host-a": "/volume/archive"})
-    assert stored_archive_root("host-b", policy, tmp_path) == ""
+    assert stored_archive_root("host-a", policy) == ""
+    _snapshot({"host-a": "/volume/archive"})
+    assert stored_archive_root("host-b", policy) == ""
 
 
-def test_archive_root_store_refuses_a_snapshot_that_does_not_match_its_stamp(
-    tmp_path: Path,
-) -> None:
-    _snapshot(tmp_path, {"host-a": "/volume/archive"})
+def test_archive_root_store_refuses_a_snapshot_that_does_not_match_its_stamp() -> None:
+    _snapshot({"host-a": "/volume/archive"})
     policy = load_file_policy()
-    path = FileOverlaySnapshot(tmp_path / policy.store_snapshot_relpath).path_of(
-        "node_retention_cleanup"
-    )
+    path = _store().path_of("node_retention_cleanup")
     path.write_text("archive_roots: {host-a: /elsewhere}\n", encoding="utf-8")
     with pytest.raises(StoreSnapshotUnusableError):
-        stored_archive_root("host-a", policy, tmp_path)
+        stored_archive_root("host-a", policy)
 
 
 def test_archive_root_store_relative_and_dotted_paths_are_refused() -> None:
@@ -95,8 +99,7 @@ def test_archive_root_store_host_retention_archive_reads_the_store_row_first(
     archive.mkdir(parents=True)
     from_env = tmp_path / "from-env"
     from_env.mkdir()
-    _snapshot(tmp_path, {"host-a": str(archive)})
-    monkeypatch.setenv("HOME", str(tmp_path))
+    _snapshot({"host-a": str(archive)})
     monkeypatch.setenv(ENV_NAME, str(from_env))
     assert RetentionCleanupArchive().root("host-a") == archive
     assert RetentionCleanupArchive().root("host-b") == from_env

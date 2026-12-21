@@ -133,7 +133,7 @@ def load_overlay(overlay_file: str = "") -> ModelLabDiskWatermarkOverlay:
         stored = read_snapshot_overlay(
             NODE_NAME,
             ModelLabDiskWatermarkOverlay,
-            str(document["overlay"]["store_snapshot_relpath"]),
+            str(document["overlay"]["store_snapshot_root"]),
         )
     except StoreSnapshotUnusableError as exc:
         raise WatermarkRefusalError(str(exc)) from None
