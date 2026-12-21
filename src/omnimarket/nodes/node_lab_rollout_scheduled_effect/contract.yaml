@@ -119,6 +119,9 @@ settings_store:
   image_api: LAB_ROLLOUT_IMAGE_API
   image_infra_migrate: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
   image_cloud_migrate: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+  # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
+  # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
+  retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
