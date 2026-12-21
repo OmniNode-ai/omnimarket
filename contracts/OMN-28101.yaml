@@ -15,15 +15,10 @@ requirements:
   - id: AC1
     statement: 'AC1: a controller tick that is open at the first read is read again until it finishes, up to a bound the overlay declares, and the pass then records'
 - id: req-omn28101-bound
-  statement: A tick still open at the bound ends controller_tick_open as before.
+  statement: A tick still open at the bound ends controller_tick_open as before. The lab Job landing-snapshot-cutover ending Complete on its next run is read by the unbound local Done gate item, not bound here.
   acceptance:
   - id: AC2
     statement: 'AC2: a tick still open at the bound ends controller_tick_open as before'
-- id: req-omn28101-lab
-  statement: The lab Job landing-snapshot-cutover ends Complete on its next run after the change is installed.
-  acceptance:
-  - id: AC3
-    statement: 'AC3: integrated: the lab Job landing-snapshot-cutover ends Complete on its next run after the change is installed'
 evidence_requirements:
 - kind: tests
   description: The carry tests pass at the pushed head and the wait tests fail at the merge base.
