@@ -172,3 +172,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -q tests/test_omn27474_gateway_run_steps.py tests/test_omn27474_runtime_seam_run_steps.py
     cwd: .
+- id: dod-omn27474-ac29-orch-wired-dev-pkgs
+  description: 'AC29 (OMN-26044 outage): the llm-call-completed publish topic AC29 added must not unwire the delegation orchestrator on a runtime whose active packages are omnibase_infra,omnimarket (cloud dev), where discovery skipped the contract and every delegation request went to the DLQ from 2026-12-21T05:13Z. The test drives the runtime discovery gate, with a control that drops compatibility_publish_topics; it does not exist at the merge base.'
+  source: manual
+  binds_ac:
+  - AC29
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/delegation/test_delegation_orchestrator_discovery_on_dev_packages.py
+    cwd: .

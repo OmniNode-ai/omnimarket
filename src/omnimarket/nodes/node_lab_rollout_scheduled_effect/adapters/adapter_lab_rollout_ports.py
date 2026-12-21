@@ -118,6 +118,11 @@ class LabRolloutContext:
             raise LabRolloutConfigError(key)
         return raw.strip()
 
+    def optional(self, logical: str) -> str:
+        """The value of a key that may be unset; an unset or blank row reads as the empty string."""
+        raw = self._reader.read(self._keys[logical])
+        return "" if raw is None else raw.strip()
+
     def run(
         self,
         argv: tuple[str, ...],
@@ -273,9 +278,14 @@ class WorkloadReader:
     def read_readiness(self, namespace: str) -> tuple[ModelDeploymentReadiness, ...]:
         """The readiness of every Deployment the roll's apply would wait on.
 
-        A Deployment scaled to zero and one the overlay declares as an exception are skipped, as in ``read_images``.
+        A Deployment scaled to zero, one the overlay declares as an exception and one the settings store lists as retired
+        from the lab (``retired_deployments``, comma separated, optional) are skipped.
         """
-        exceptions = self.declared_exceptions(namespace)
+        exceptions = self.declared_exceptions(namespace) | frozenset(
+            part.strip()
+            for part in self._ctx.optional("retired_deployments").split(",")
+            if part.strip()
+        )
         out = self._ctx.run_with_kubeconfig(
             "read_kubeconfig",
             (
