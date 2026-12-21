@@ -52,6 +52,7 @@ CONSUMER_TOPIC = "onex.cmd.platform.chain-canary-check.v1"
 SETTINGS = ModelC15CheckTriggerOverlay(
     probe_url="https://gateway.example.test",
     tenant="dev-canary-tenant",
+    terminal_bootstrap_servers="broker.example.test:9092",
 )
 FULL_ENV: dict[str, str] = {}
 
@@ -92,13 +93,16 @@ def test_one_handle_publishes_one_command_with_the_consumer_event_type() -> None
     assert isinstance(payload, Mapping)
     assert set(payload) == CONSUMER_FIELDS_SENT
     assert payload["tenant"] == "dev-canary-tenant"
+    assert payload["terminal_bootstrap_servers"] == "broker.example.test:9092"
     assert payload["timeout_seconds"] == 900.0
     # an input the environment leaves unset is the empty value the consumer leaves off the skill command
     assert payload["deploy_agent_url"] == ""
     assert payload["budget_ms"] == 0
 
 
-@pytest.mark.parametrize("missing", ["probe_url", "tenant"])
+@pytest.mark.parametrize(
+    "missing", ["probe_url", "tenant", "terminal_bootstrap_servers"]
+)
 def test_a_missing_setting_publishes_nothing_and_exits_3(
     missing: str, tmp_path: Path
 ) -> None:
@@ -129,6 +133,22 @@ def test_the_environment_alone_no_longer_supplies_the_required_inputs(
     )
     assert code == 3
     assert recorder.sent == []
+
+
+def test_the_terminal_broker_comes_from_the_store_never_from_the_environment(
+    tmp_path: Path,
+) -> None:
+    recorder = _Recorder()
+    code = tick.main(
+        ["--state-dir", str(tmp_path)],
+        environ={"ONEX_C15_TERMINAL_BOOTSTRAP_SERVERS": "env-broker.example.test:9092"},
+        publisher=recorder,
+        settings=SETTINGS,
+    )
+    assert code == 0
+    payload = recorder.sent[0]["payload"]
+    assert isinstance(payload, Mapping)
+    assert payload["terminal_bootstrap_servers"] == "broker.example.test:9092"
 
 
 def test_a_full_environment_publishes_once_and_writes_the_evidence(
