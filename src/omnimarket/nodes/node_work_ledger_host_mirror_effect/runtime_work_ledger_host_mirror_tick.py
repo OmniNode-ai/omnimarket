@@ -98,7 +98,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=f"{NODE_NAME}.tick", description=__doc__)
     parser.add_argument("--omni-home", dest="registry_root", required=True, type=Path)
     parser.add_argument("--state-dir", required=True, type=Path)
+    parser.add_argument(
+        "--only",
+        action="append",
+        choices=[stream.name for stream in STREAMS],
+        default=[],
+        help="mirror only this stream (repeatable); the pinned rulings are copied only when no stream is named",
+    )
+    parser.add_argument(
+        "--window-seconds",
+        type=int,
+        default=None,
+        help="how far back the first read of each mirrored stream goes, in place of the stream's own window",
+    )
     args = parser.parse_args(argv)
+    if args.window_seconds is not None and args.window_seconds <= 0:
+        parser.error("--window-seconds must be positive")
+    streams = tuple(s for s in STREAMS if not args.only or s.name in args.only)
     ran_at = datetime.now(UTC).isoformat()
     command = shlex.split(os.environ.get(READ_COMMAND_ENV, ""))
     if not command:
@@ -113,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     read_timeout = ModelHostMirrorSettings().read_timeout_seconds
     results = {}
-    for stream in STREAMS:
+    for stream in streams:
         handler = HandlerWorkLedgerHostMirror(
             BusLedgerRowsReader(command, read_timeout, stream.kinds)
         )
@@ -121,20 +137,25 @@ def main(argv: list[str] | None = None) -> int:
             ModelHostMirrorRequest(
                 mirror_path=args.registry_root / MIRROR_DIRECTORY / f"{stream.name}.md",
                 state_path=args.state_dir / f"{stream.name}-state.json",
-                window_seconds=stream.window_seconds,
+                window_seconds=args.window_seconds or stream.window_seconds,
             )
         )
-    pinned = HandlerPinnedRulingsMirror().handle(
-        ModelPinnedRulingsRequest(
-            rolls_directory=args.registry_root / ARCHIVE_ROLLS_DIRECTORY,
-            target_path=args.registry_root / MIRROR_DIRECTORY / PINNED_ROLL,
-            pinned=PINNED_RULINGS,
+    # A pod that mirrors one stream for a lane snapshot holds no archive roll to copy the pinned rulings from.
+    pinned = (
+        None
+        if args.only
+        else HandlerPinnedRulingsMirror().handle(
+            ModelPinnedRulingsRequest(
+                rolls_directory=args.registry_root / ARCHIVE_ROLLS_DIRECTORY,
+                target_path=args.registry_root / MIRROR_DIRECTORY / PINNED_ROLL,
+                pinned=PINNED_RULINGS,
+            )
         )
     )
     code = (
         0
         if all(r.status is EnumHostMirrorStatus.MIRRORED for r in results.values())
-        and pinned.status is EnumPinnedRulingsStatus.MIRRORED
+        and (pinned is None or pinned.status is EnumPinnedRulingsStatus.MIRRORED)
         else 1
     )
     for name, result in results.items():
@@ -142,9 +163,10 @@ def main(argv: list[str] | None = None) -> int:
             f"{NODE_NAME} {name} {result.status.value} rows_appended={result.rows_appended} "
             f"lag_seconds={result.lag_seconds} {result.detail}\n"
         )
-    sys.stdout.write(
-        f"{NODE_NAME} pinned-rulings {pinned.status.value} rows_written={pinned.rows_written} {pinned.detail}\n"
-    )
+    if pinned is not None:
+        sys.stdout.write(
+            f"{NODE_NAME} pinned-rulings {pinned.status.value} rows_written={pinned.rows_written} {pinned.detail}\n"
+        )
     _write_atomically(
         args.state_dir / "last-run.json",
         json.dumps(
@@ -152,7 +174,9 @@ def main(argv: list[str] | None = None) -> int:
                 "ran_at": ran_at,
                 "exit_code": code,
                 "results": {n: r.model_dump(mode="json") for n, r in results.items()},
-                "pinned_rulings": pinned.model_dump(mode="json"),
+                "pinned_rulings": (
+                    pinned.model_dump(mode="json") if pinned is not None else None
+                ),
             }
         ),
     )

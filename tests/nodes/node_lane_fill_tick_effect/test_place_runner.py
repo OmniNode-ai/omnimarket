@@ -177,3 +177,122 @@ def test_placing_twice_is_the_same_as_placing_once(tmp_path: Path) -> None:
     source = _image(tmp_path)
     mounts = [PurePosixPath(mount)]
     assert place_runner(runner, source, mounts) == place_runner(runner, source, mounts)
+
+
+# The pod serves a row in the lab host's plugin directory from its own (OMN-28006): the host's path stays in the store.
+POD_PLUGINS = PurePosixPath("/srv/pod/.claude/plugins")
+REGISTRY = PurePosixPath("/pod/registry")
+
+
+def test_a_row_in_a_hosts_plugin_directory_is_served_from_the_pods_own() -> None:
+    from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
+        served_runner,
+    )
+
+    assert served_runner(CURRENT_ROW, [REGISTRY], POD_PLUGINS) == PurePosixPath(
+        f"/srv/pod/.claude/plugins/cache/vendor/omni/0.4.584/{TAIL}"
+    )
+    # The version in the row still decides which copy runs.
+    assert served_runner(NEWER_ROW, [REGISTRY], POD_PLUGINS).parts[-5] == "0.4.585"
+
+
+def test_a_row_under_a_mounted_root_is_served_where_it_names() -> None:
+    from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
+        served_runner,
+    )
+
+    row = f"{REGISTRY}/vendor/plugins/omni/{TAIL}"
+    assert served_runner(row, [REGISTRY], POD_PLUGINS) == PurePosixPath(row)
+
+
+@pytest.mark.parametrize(
+    "row", [OLDER_ROW, f"/srv/lab/.claude/plugins/../../etc/{TAIL}"]
+)
+def test_a_row_outside_the_mounted_roots_and_every_plugin_directory_is_refused(
+    row: str,
+) -> None:
+    from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
+        served_runner,
+    )
+
+    with pytest.raises(RunnerPlacementError):
+        served_runner(row, [REGISTRY], POD_PLUGINS)
+
+
+def test_the_prepare_step_places_a_host_row_under_the_pods_plugin_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plugins = tmp_path / "pod" / ".claude" / "plugins"
+    plugins.mkdir(parents=True)
+    mount = tmp_path / "registry"
+    mount.mkdir()
+    code = main(
+        [
+            "--source",
+            str(_image(tmp_path)),
+            "--mount-root",
+            str(mount),
+            "--plugins-dir",
+            str(plugins),
+        ],
+        store=_store(CURRENT_ROW),
+        environ={},
+        now=T0,
+    )
+    out = capsys.readouterr().out
+    assert code == 0, out
+    placed = plugins / "cache" / "vendor" / "omni" / "0.4.584" / TAIL
+    assert placed.read_text() == "print('runner')\n"
+    assert out.strip() == f"RUNNER PLACED {plugins}/cache/vendor/omni/0.4.584"
+    # Nothing was written at the host's path.
+    assert not Path(CURRENT_ROW).exists()
+
+
+def test_the_fills_placer_runs_the_runner_the_prepare_step_placed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+
+    plugins = PurePosixPath(tmp_path / "pod" / ".claude" / "plugins")
+    placed = Path(plugins) / "cache" / "vendor" / "omni" / "0.4.584" / TAIL
+    placed.parent.mkdir(parents=True)
+    placed.write_text("print('runner')\n")
+    asked: list[str] = []
+
+    def no_secrets(_config: object, _settings: object) -> dict[str, str]:
+        return {}
+
+    def runner_placer(_config: object, settings: object, _env: object) -> object:
+        asked.append(settings.runner)  # type: ignore[attr-defined]
+        return lambda _line: None
+
+    monkeypatch.setattr(runtime_fill_tick, "store_secrets", no_secrets)
+    monkeypatch.setattr(runtime_fill_tick, "runner_placer", runner_placer)
+    settings = lane_queue.ModelLaneQueueSettings(
+        max_running_lanes=40,
+        runner=CURRENT_ROW,
+        place_flags=("--flag",),
+        secret_folder="/folder",
+        secret_names=(),
+    )
+    runtime_fill_tick.placer_factory({}, {}, [], plugins)(settings)
+    assert asked == [str(placed)]
+
+
+def test_the_fills_placer_refuses_with_the_runner_prefix_when_the_row_is_unservable(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+        LaneQueueInputError,
+    )
+    from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
+
+    settings = lane_queue.ModelLaneQueueSettings(
+        max_running_lanes=40,
+        runner=OLDER_ROW,
+        place_flags=("--flag",),
+        secret_folder="/folder",
+        secret_names=(),
+    )
+    with pytest.raises(LaneQueueInputError, match=r"^runner: "):
+        runtime_fill_tick.placer_factory({}, {}, [], PurePosixPath(tmp_path))(settings)
