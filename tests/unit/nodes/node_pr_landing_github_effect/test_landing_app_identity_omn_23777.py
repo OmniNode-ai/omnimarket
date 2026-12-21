@@ -39,6 +39,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     passing_gate_facts,
+    pending_command,
 )
 
 pytestmark = pytest.mark.unit
@@ -312,6 +313,9 @@ async def test_arm_is_sent_with_the_minted_app_token_and_asks_for_the_two_writes
         personal,
         mutation_transport_source=_source(minter, app),
         gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(
+            _cmd(EnumPrLandingGithubOperation.ARM_AUTO_MERGE)
+        ),
     )
 
     result = await handler.handle(_cmd(EnumPrLandingGithubOperation.ARM_AUTO_MERGE))

@@ -45,7 +45,10 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
 from tests.unit.nodes.node_pr_landing_github_effect.test_clean_pr_merges_omn_20866 import (
     _command,
 )
-from tests.unit.nodes.node_pr_landing_orchestrator._builders import FixedGateFacts
+from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    FixedGateFacts,
+    pending_command,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -109,7 +112,9 @@ async def test_recovered_command_requires_current_lane_authority(
     transport = FakeGithubLandingTransport(recorded)
     facts = Facts(pass_every_head=True)
     result = await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: facts
+        transport,
+        gate_facts_factory=lambda _: facts,
+        command_pending=pending_command(command),
     ).handle(command)
     if change == "none":
         transport.assert_drained()
@@ -167,6 +172,7 @@ async def test_effect_reads_projection_without_a_goal_overlay(
     result = await HandlerPrLandingGithubEffect(
         transport,
         clock=now.timestamp,
+        command_pending=pending_command(command),
         gate_facts_factory=lambda config: gate_facts_reader.ProjectionGateFactsReader(
             config, connect=connect
         ),
@@ -232,11 +238,13 @@ async def test_hold_arrives_after_policy_read(scenario: str) -> None:
 async def test_reconcile_before_rechecking(scenario: str) -> None:
     transport = FakeGithubLandingTransport.for_scenario(scenario)
     facts = FixedGateFacts(raise_on_read=True)
+    pending = AsyncMock(return_value=False)
     await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: facts
+        transport, gate_facts_factory=lambda _: facts, command_pending=pending
     ).handle(_command(scenario))
     transport.assert_drained()
     assert facts.reads == []
+    pending.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -307,6 +315,7 @@ async def test_watermark_is_bounded_by_the_end_of_the_read(offset: int) -> None:
     result = await HandlerPrLandingGithubEffect(
         transport,
         gate_facts_factory=lambda _: Advancing(pass_every_head=True),
+        command_pending=pending_command(_command(name)),
         clock=lambda: ticks[0],
     ).handle(_command(name))
     if offset <= 2:
@@ -358,6 +367,7 @@ async def test_case_variant_still_requires_proof() -> None:
         base_ref="dev",
         clock=lambda: 2_000_000_000.0,
         reader_factory=lambda _: FixedGateFacts(),
+        command_pending=AsyncMock(return_value=False),
     )
     assert reason == "mutation_not_authorized"
 
@@ -418,7 +428,9 @@ async def test_current_base_must_still_be_served(
     monkeypatch.setattr(mutation_gate, "load_contract_config", current_config)
     transport = FakeGithubLandingTransport.for_scenario(scenario)
     result = await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: facts
+        transport,
+        gate_facts_factory=lambda _: facts,
+        command_pending=pending_command(command),
     ).handle(command)
 
     assert len(transport.sent) == 1

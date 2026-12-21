@@ -56,6 +56,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     passing_gate_facts,
+    pending_command,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -137,7 +138,9 @@ async def test_landing_effect_on_a_queue_branch_enqueues_or_refuses(
     transport = FakeGithubLandingTransport.for_scenario(scenario)
     facts = passing_gate_facts(command.required_head_sha())
     await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: facts
+        transport,
+        gate_facts_factory=lambda _: facts,
+        command_pending=pending_command(command),
     ).handle(command)
     assert facts.reads == (
         [(command.repository, command.pr_number, command.head_sha)]

@@ -40,7 +40,7 @@
 # outcome words.
 #
 # 1.6.0 (OMN-20866): the final check uses the orchestrator contract's
-# landing_gate_facts block, including on delivery of a recovered command.
+# landing_gate_facts and state_io blocks, including on recovered commands.
 name: node_pr_landing_github_effect
 contract_version: {major: 1, minor: 6, patch: 0}
 node_type: EFFECT_GENERIC
@@ -56,6 +56,12 @@ description: >
   refuses on a draft, a hold, a moved head or a policy that does not fit; its
   mutation carries the expected head. Before a new arm, immediate merge or
   enqueue, read current ledger holds and required proof for that head.
+  Require that the orchestrator's authoritative state_io row is READY
+  with that exact request in flight. Match the policy read's target branch
+  to the branch used to assess the checks, and the merge method to the
+  method sent by the orchestrator. A completed refusal cancels the
+  command even if its original facts become favorable on redelivery.
+  This read does not serialize simultaneous deliveries.
   Check the target branch returned by the policy read against the lane's
   served branches both before and after reading the facts. This does not
   lock the branch against a later retarget.
@@ -149,6 +155,9 @@ runtime_lanes:
 # The final mutation check uses the orchestrator's landing_gate_facts source
 # and landing_config mode overrides. The policy owns the mode defaults.
 env_dependencies:
+  OMNIBASE_INFRA_DB_URL:
+    required: true
+    description: "Read the landing orchestrator's existing state_io row before a new arm, merge or enqueue."
   OMNINODE_INTERNAL_DB_URL:
     required: true
     description: "Read-only projection connection for holds and lab proof. Without it the effect withholds arm, merge and enqueue."

@@ -1127,11 +1127,13 @@ def _answered_command_id(row: ModelPrLandingWorkflowRow, correlation_id: UUID) -
     return str(correlation_id)
 
 
-def _answers_in_flight(
+def match_in_flight(
     row: ModelPrLandingWorkflowRow,
-    message: ModelPrLandingGithubCompletedIngress | ModelPrLandingGithubFailedIngress,
+    message: ModelPrLandingGithubRequest
+    | ModelPrLandingGithubCompletedIngress
+    | ModelPrLandingGithubFailedIngress,
 ) -> ModelPrLandingInFlight | None:
-    """Match the command as sent, including the requested head on a PR read."""
+    """Match a command or its reply against the outstanding dispatch."""
     in_flight = row.effect_in_flight
     if in_flight is None or in_flight.correlation_id != message.correlation_id:
         return None
@@ -1145,6 +1147,26 @@ def _answers_in_flight(
     ):
         return None
     return in_flight
+
+
+def owns_mutation(
+    row: ModelPrLandingWorkflowRow, command: ModelPrLandingGithubRequest, base_ref: str
+) -> bool:
+    """A previously sent product arm still belongs to this READY workflow."""
+    landing = row.landing
+    outstanding = match_in_flight(row, command)
+    return (
+        landing is not None
+        and landing.state is EnumPrLandingState.READY
+        and landing.head_sha == command.head_sha
+        and row.pr_node_id == command.pr_node_id
+        and row.base_ref == base_ref
+        # _request leaves the merge method to the typed contract's default.
+        and command.merge_method
+        == ModelPrLandingGithubRequest.model_fields["merge_method"].default
+        and outstanding is not None
+        and is_product_arm(outstanding.intent)
+    )
 
 
 def _check_run_refs(
@@ -1176,7 +1198,7 @@ async def _on_github_completed(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    in_flight = _answers_in_flight(row, message)
+    in_flight = match_in_flight(row, message)
     if in_flight is None:
         return PrLandingStepResult(
             row=None, dropped_reason="not the effect in flight (duplicate or stale)"
@@ -1322,7 +1344,7 @@ async def _on_github_failed(
     config: PrLandingOrchestratorConfig,
     ports: PrLandingOrchestratorPorts,
 ) -> PrLandingStepResult:
-    in_flight = _answers_in_flight(row, message)
+    in_flight = match_in_flight(row, message)
     if in_flight is None:
         return PrLandingStepResult(
             row=None, dropped_reason="not the effect in flight (duplicate or stale)"
@@ -1375,5 +1397,7 @@ __all__: list[str] = [
     "PrLandingOrchestratorConfig",
     "PrLandingOrchestratorPorts",
     "PrLandingStepResult",
+    "match_in_flight",
+    "owns_mutation",
     "run_leg",
 ]

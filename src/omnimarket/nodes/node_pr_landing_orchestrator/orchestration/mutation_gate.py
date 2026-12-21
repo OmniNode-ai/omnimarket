@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from omnimarket.enums.enum_pr_landing_withheld_reason import (
@@ -66,6 +66,7 @@ async def mutation_refusal(
     operation: EnumPrLandingGithubOperation,
     clock: Callable[[], float],
     reader_factory: GateFactsFactory,
+    command_pending: Callable[[], Awaitable[bool]],
 ) -> str | None:
     """Return only the reason code. Private projection details stay local."""
     unknown = EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN.value
@@ -80,12 +81,6 @@ async def mutation_refusal(
         started = datetime.fromtimestamp(clock(), UTC)
         read = (repository, pr_number, head_sha, started)
         facts = await reader.read(*read)
-        # The projection can outlive the lane's authority or its facts source.
-        current = load_contract_config()
-        if not _authorized(current, repository, operation, base_ref):
-            return EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
-        if current.gate_facts != gate:
-            return unknown
         now = datetime.fromtimestamp(clock(), UTC)
         if now < started or now - started > gate.ledger_freshness_bound:
             return unknown
@@ -105,4 +100,28 @@ async def mutation_refusal(
     except Exception:
         # A failed projection or invalid configuration cannot authorize a write.
         return unknown
-    return decision.withheld.value if decision.withheld is not None else None
+    if decision.withheld is not None:
+        return decision.withheld.value
+
+    # Recheck the dispatched identity after reading the projections. An old
+    # delivery can outlive a terminal refusal, even at the same PR and head.
+    denied = EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
+    try:
+        if not await command_pending():
+            return denied
+        current = load_contract_config()
+        if not _authorized(current, repository, operation, base_ref):
+            return denied
+        finished = datetime.fromtimestamp(clock(), UTC)
+    except Exception:
+        # Neither database diagnostics nor a missing row authorize a write.
+        return denied
+    if (
+        current.gate_facts != gate
+        or finished < now
+        or finished - started > gate.ledger_freshness_bound
+    ):
+        return unknown
+    if newest is None or finished - newest > gate.ledger_freshness_bound:
+        return unknown
+    return None

@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import json
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,9 @@ from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import 
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
     HandlerPrLandingGithubEffect,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
+    is_command_pending,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubMode,
@@ -68,6 +72,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedClassifier,
     FixedGateFacts,
     answer,
+    landing_reader,
     only_request,
     passing_gate_facts,
 )
@@ -107,13 +112,15 @@ def _route_model() -> type[ModelPrLandingObservedPrompt]:
     return model
 
 
-def _handler(verdict: EnumHeadCheckVerdict) -> HandlerPrLandingOrchestrator:
+def _handler(
+    verdict: EnumHeadCheckVerdict, store: InMemoryPrLandingRowStore | None = None
+) -> HandlerPrLandingOrchestrator:
     """The runtime's handler (contract config, real reducer and arm gate)."""
     return HandlerPrLandingOrchestrator(
         reducer=HandlerPrLandingReducer(),
         arm_gate=HandlerPrArmGate(),
         classifier=FixedClassifier(verdict),
-        store=InMemoryPrLandingRowStore(),
+        store=store if store is not None else InMemoryPrLandingRowStore(),
         # No hold in force and a PASS lab proof for every head (OMN-20866).
         gate_facts=passing_gate_facts(),
     )
@@ -152,7 +159,8 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
     value = _records()[("omnimarket", 3538)]
     scenario = load_scenario(_CLEAN)
     assert scenario.command["head_sha"] == value["head_sha"]
-    handler = _handler(EnumHeadCheckVerdict.GREEN)
+    store = InMemoryPrLandingRowStore()
+    handler = _handler(EnumHeadCheckVerdict.GREEN, store)
 
     read = only_request(await handler.handle(model.model_validate(value)))
     pr_state = ModelGithubPrStateFact.model_validate(
@@ -184,7 +192,9 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
     transport = FakeGithubLandingTransport.for_scenario(_CLEAN)
     facts = FixedGateFacts() if proof_lost else passing_gate_facts(value["head_sha"])
     result = await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: facts
+        transport,
+        gate_facts_factory=lambda _: facts,
+        command_pending=partial(is_command_pending, load=landing_reader(store)),
     ).handle(arm)
     assert facts.reads == [(arm.repository, arm.pr_number, value["head_sha"])]
     if proof_lost:

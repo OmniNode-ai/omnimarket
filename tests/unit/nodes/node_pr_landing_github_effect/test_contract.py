@@ -217,6 +217,9 @@ def test_effect_declares_the_current_landing_gate_inputs() -> None:
     """A separate effect host must know what the final authority check reads."""
     policy = _load(_NODES / "node_pr_landing_orchestrator" / "contract.yaml")
     dependencies = _load(_CONTRACT).get("env_dependencies", {})
+    assert policy["state_io"]["database"] == "omnibase_infra"
+    assert dependencies["OMNIBASE_INFRA_DB_URL"]["required"] is True
+    assert "default" not in dependencies["OMNIBASE_INFRA_DB_URL"]
     dsn = policy["landing_gate_facts"]["source"]["dsn_env"]
     assert dsn in dependencies
     assert dependencies[dsn]["required"] is True

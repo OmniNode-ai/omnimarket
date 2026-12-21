@@ -37,6 +37,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     passing_gate_facts,
+    pending_command,
 )
 
 pytestmark = pytest.mark.unit
@@ -73,7 +74,9 @@ async def test_a_clean_unarmed_pr_is_merged_at_its_head_not_armed() -> None:
     transport = FakeGithubLandingTransport.for_scenario(_CLEAN)
     command = _command(_CLEAN)
     result = await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: passing_gate_facts()
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
     ).handle(command)
     transport.assert_drained()
     assert isinstance(result, ModelPrLandingGithubCompleted), result
@@ -93,9 +96,12 @@ async def test_a_clean_unarmed_pr_is_merged_at_its_head_not_armed() -> None:
 
 async def test_a_pr_with_no_merge_state_read_is_still_armed() -> None:
     transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
+    command = _command("arm_auto_merge_200")
     result = await HandlerPrLandingGithubEffect(
-        transport, gate_facts_factory=lambda _: passing_gate_facts()
-    ).handle(_command("arm_auto_merge_200"))
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
     transport.assert_drained()
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     _, mutation = transport.sent
