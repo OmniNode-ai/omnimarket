@@ -49,6 +49,8 @@ event_bus:
 terminal_event: onex.evt.omnimarket.merge-sweep-read-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.merge-sweep-read-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_merge_sweep_orchestrator/handlers/handler_merge_sweep_stages_local.py
 externally_consumed_topics:
 - onex.evt.omnimarket.merge-sweep-read-completed.v1
 metadata:

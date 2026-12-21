@@ -54,6 +54,8 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-handoff-decision-completed.v1"
     failure: "onex.evt.omnimarket.pr-handoff-decision-failed.v1"
+  callers:
+    - path: src/omnimarket/nodes/node_pr_handoff_orchestrator/handlers/handler_pr_handoff_orchestrator.py
 descriptor:
   node_archetype: compute
   purity: pure

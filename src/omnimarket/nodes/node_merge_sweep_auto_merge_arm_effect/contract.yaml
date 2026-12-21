@@ -80,3 +80,7 @@ metadata:
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.pr-auto-merge-unarmed-clean-alert.v1
+
+runtime_dispatch:
+  callers:
+    - path: scripts/run_orchestrated_merge_sweep_workflow.py
