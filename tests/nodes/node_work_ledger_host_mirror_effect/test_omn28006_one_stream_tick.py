@@ -120,3 +120,50 @@ def test_error_an_unknown_stream_is_refused_at_the_arguments(tmp_path: Path) -> 
     done = _tick(tmp_path, "--only", "host-ledger-nothing")
     assert done.returncode == 2
     assert "invalid choice" in done.stderr
+
+
+def test_golden_a_named_stream_with_a_rolls_directory_still_carries_the_pinned_rulings(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_work_ledger_host_mirror_effect.runtime_work_ledger_host_mirror_tick import (
+        PINNED_RULINGS,
+    )
+
+    rolls = tmp_path / "rolls"
+    rolls.mkdir()
+    (rolls / "ROLL-split.md").write_text(
+        "".join(f"{p.prefix} the standing ruling\n" for p in PINNED_RULINGS)
+    )
+    done = _tick(
+        tmp_path,
+        "--only",
+        "host-ledger-mirror",
+        "--window-seconds",
+        "21600",
+        "--pinned-rolls-dir",
+        str(rolls),
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "host-ledger-rulings" not in done.stdout
+    assert "pinned-rulings mirrored" in done.stdout
+    pinned = (
+        tmp_path / "home/.onex_state/ledger-mirror/archive/pinned-rulings-split.md"
+    ).read_text()
+    assert all(p.prefix in pinned for p in PINNED_RULINGS)
+
+
+def test_error_a_rolls_directory_that_lacks_a_pinned_ruling_fails_the_tick(
+    tmp_path: Path,
+) -> None:
+    rolls = tmp_path / "rolls"
+    rolls.mkdir()
+    (rolls / "ROLL-split.md").write_text("2020-01-01T00:00:00Z | MSG | x\n")
+    done = _tick(
+        tmp_path,
+        "--only",
+        "host-ledger-mirror",
+        "--pinned-rolls-dir",
+        str(rolls),
+    )
+    assert done.returncode == 1
+    assert "pinned-rulings missing" in done.stdout

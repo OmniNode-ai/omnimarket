@@ -111,6 +111,13 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="how far back the first read of each mirrored stream goes, in place of the stream's own window",
     )
+    parser.add_argument(
+        "--pinned-rolls-dir",
+        type=Path,
+        default=None,
+        help="a directory of archive rolls (*-split.md) the pinned rulings are copied from, in place of the registry's own archive; "
+        "with it the pinned rulings are copied even when a stream is named",
+    )
     args = parser.parse_args(argv)
     if args.window_seconds is not None and args.window_seconds <= 0:
         parser.error("--window-seconds must be positive")
@@ -140,13 +147,15 @@ def main(argv: list[str] | None = None) -> int:
                 window_seconds=args.window_seconds or stream.window_seconds,
             )
         )
-    # A pod that mirrors one stream for a lane snapshot holds no archive roll to copy the pinned rulings from.
+    # A pod that mirrors one stream for a lane snapshot holds no archive roll of its own to copy the pinned rulings from: it
+    # copies them only from the directory of rolls it is handed.
     pinned = (
         None
-        if args.only
+        if args.only and args.pinned_rolls_dir is None
         else HandlerPinnedRulingsMirror().handle(
             ModelPinnedRulingsRequest(
-                rolls_directory=args.registry_root / ARCHIVE_ROLLS_DIRECTORY,
+                rolls_directory=args.pinned_rolls_dir
+                or args.registry_root / ARCHIVE_ROLLS_DIRECTORY,
                 target_path=args.registry_root / MIRROR_DIRECTORY / PINNED_ROLL,
                 pinned=PINNED_RULINGS,
             )
