@@ -124,12 +124,12 @@ state_machine:
     - version: {major: 2, minor: 0, patch: 0}
       state_name: CHECKS_PENDING
       state_type: operational
-      description: "Companion merged or not required; waiting for check results."
+      description: "Waiting for checks, a PR read matching the admitted ticket IDs in order, and current ledger evidence."
       timeout_ms: 7200000
     - version: {major: 2, minor: 0, patch: 0}
       state_name: READY
       state_type: operational
-      description: "Every required context green, not held, not draft."
+      description: "Every required context green, not held, not draft. A queued arm returns to polling if the latest PR tickets differ from admission or are unknown."
       timeout_ms: 900000
     - version: {major: 2, minor: 0, patch: 0}
       state_name: ARMED

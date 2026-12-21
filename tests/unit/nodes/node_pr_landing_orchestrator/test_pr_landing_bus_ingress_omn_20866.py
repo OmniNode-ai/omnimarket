@@ -183,9 +183,10 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
             "base_ref": "dev",
             "base_sha": "a" * 40,
             "draft": False,
-            # A ticket token, or the workflow parks the PR (the record's own
-            # title is replaced with neutral text in the fixture).
-            "title": f"feat(OMN-20866): canary pr {value['pr_number']}",
+            # The watcher fixture redacts the title. Use the same ticket as the policy read.
+            "title": ModelGithubPrStateFact.from_policy_read(
+                scenario.exchanges[0].response.body
+            ).title,
             "labels": (),
             "state": "open",
             "merged": False,
@@ -528,6 +529,38 @@ async def test_same_head_rechecks_target_when_due(change: str) -> None:
     arm = only_request(await handler.handle(_check_reply(fresh, missing=False)))
     assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
     assert len(facts.reads) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_check_cache_follows_observed_ticket_changes(legacy: bool) -> None:
+    store = InMemoryPrLandingRowStore()
+    handler = _handler(EnumHeadCheckVerdict.PENDING, store)
+    original = pr_fact()
+    read = only_request(await handler.handle(_watch(HEAD_1, 0)))
+    checks = only_request(
+        await handler.handle(answer(read, pr_state=original, etag="pr"))
+    )
+    await handler.handle(answer(checks, etag="checks"))
+    if legacy:
+        row, _ = await store.load(KEY)
+        assert row
+        raw = json.loads(encode_row(row))
+        raw.pop("observed_ticket_ids", None)
+        store = InMemoryPrLandingRowStore()
+        assert await store.compare_and_set(KEY, 0, decode_row(json.dumps(raw)))
+        handler = _handler(EnumHeadCheckVerdict.PENDING, store)
+    for minute, title, etag in (
+        (2, "OMN-2", None),
+        (4, "reworded OMN-2", "checks"),
+        (6, original.title, None),
+    ):
+        read = only_request(await handler.handle(_watch(HEAD_1, minute)))
+        assert read.etag == (None if legacy and minute == 2 else "pr")
+        update = answer(read, pr_state=pr_fact(title=title), etag="pr")
+        checks = only_request(await handler.handle(update))
+        assert checks.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+        assert checks.etag == etag
+        await handler.handle(answer(checks, etag="checks"))
 
 
 async def test_same_head_unserved_base_stays_pending_until_retargeted() -> None:

@@ -78,8 +78,18 @@ def _policy_scenario(name: str) -> ModelFixtureScenario:
     return ModelFixtureScenario.model_validate(data)
 
 
+def _policy_read(name: str) -> ModelGithubPrStateFact:
+    """Use the fixture's actual ticket on both reads unless the test retitles the PR."""
+    body = _policy_scenario(name).exchanges[0].response.body
+    return ModelGithubPrStateFact.from_policy_read(body)
+
+
 async def _dispatch_arm(
-    name: str, store: InMemoryPrLandingRowStore, *, base_sha: str | None = "a" * 40
+    name: str,
+    store: InMemoryPrLandingRowStore,
+    *,
+    base_sha: str | None = "a" * 40,
+    title: str | None = None,
 ) -> tuple[HandlerPrLandingOrchestrator, ModelPrLandingGithubRequest]:
     target = _command(name)
     pr, head = target.pr_number, target.required_head_sha()
@@ -96,7 +106,11 @@ async def _dispatch_arm(
     )
     read = only_request(await handler.handle(gate._observed(pr, head)))
     state = gate._pr_state(pr, head).model_copy(
-        update={"pr_node_id": target.pr_node_id, "base_sha": base_sha}
+        update={
+            "pr_node_id": target.pr_node_id,
+            "base_sha": base_sha,
+            "title": _policy_read(name).title if title is None else title,
+        }
     )
     checks = only_request(await handler.handle(answer(read, pr_state=state)))
     emitted = await handler.handle(
@@ -376,9 +390,7 @@ async def test_same_correlation_is_insufficient(change: dict[str, object]) -> No
     key = f"{arm.repository}#{arm.pr_number}"
     # Force the same serialized row even if the lookup key changed.
     load = AsyncMock(return_value=await landing_reader(store)(key))
-    policy = gate._pr_state(arm.pr_number, arm.required_head_sha()).model_copy(
-        update={"base_sha": "a" * 40, "pr_node_id": arm.pr_node_id}
-    )
+    policy = _policy_read("arm_auto_merge_clean_merges")
     assert await is_command_pending(arm, policy, load=load)
     assert not await is_command_pending(
         arm.model_copy(update=change), policy, load=load
@@ -404,9 +416,7 @@ async def test_ambiguous_recovery_survives_a_reconciliation(
     assert row.effect_in_flight is not None
     assert row.effect_in_flight.correlation_id == arm.correlation_id
     assert "unrelated_failure" not in encode_row(row)
-    policy = gate._pr_state(arm.pr_number, arm.required_head_sha()).model_copy(
-        update={"base_sha": "a" * 40, "pr_node_id": arm.pr_node_id}
-    )
+    policy = _policy_read(name)
     assert not await is_command_pending(arm, policy, load=landing_reader(store))
 
 
@@ -439,22 +449,46 @@ async def test_ownership_read_cannot_extend_ledger_freshness() -> None:
 
 
 @pytest.mark.parametrize("name", ["arm_auto_merge_clean_merges", "enqueue_200"])
-@pytest.mark.parametrize("has_ticket", [True, False])
-async def test_dispatch_requires_live_ticket_token(name: str, has_ticket: bool) -> None:
-    """The title can lose its last ticket between a green check and dispatch."""
+@pytest.mark.parametrize(
+    ("before", "after", "allowed"),
+    [
+        ("OMN-20866", "OMN-20866 updated title", True),
+        ("OMN-20866", "feat(OMN-20866): closes OMN-20866", True),
+        ("OMN-20866", "updated title", False),
+        ("", "updated title", False),
+        ("OMN-20866", "OMN-99999 updated title", False),
+        ("OMN-20866", "OMN-20866 OMN-99999", False),
+        ("OMN-20866 OMN-99999", "OMN-20866", False),
+        ("OMN-20866 OMN-99999", "OMN-99999 OMN-20866", False),
+        ("OMN-20866 OMN-99999", "feat(OMN-20866): closes OMN-99999", True),
+    ],
+)
+async def test_dispatch_requires_live_ticket_token(
+    name: str, before: str, after: str, allowed: bool
+) -> None:
+    """A title edit must preserve the green decision's nonempty, ordered ticket IDs."""
     store = InMemoryPrLandingRowStore()
-    _, command = await _dispatch_arm(name, store)
+    _, command = await _dispatch_arm(name, store, title=before or None)
+    if not before:  # Even a restored READY row cannot authorize two empty ticket lists.
+        key = f"{command.repository}#{command.pr_number}"
+        row, version = await store.load(key)
+        assert row is not None
+        assert row.landing is not None
+        landing = row.landing.model_copy(update={"ticket_ids": ()})
+        assert await store.compare_and_set(
+            key, version, row.model_copy(update={"landing": landing})
+        )
     scenario = _policy_scenario(name).model_dump(mode="json")
     read, _ = scenario["exchanges"]
     pr = read["response"]["body"]["data"]["repository"]["pullRequest"]
-    pr["title"] = "OMN-20866 updated title" if has_ticket else "updated title"
+    pr["title"] = after
     fake = FakeGithubLandingTransport(ModelFixtureScenario.model_validate(scenario))
     result = await HandlerPrLandingGithubEffect(
         fake,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
     ).handle(command)
-    if has_ticket:
+    if allowed:
         assert isinstance(result, ModelPrLandingGithubCompleted)
         fake.assert_drained()
     else:

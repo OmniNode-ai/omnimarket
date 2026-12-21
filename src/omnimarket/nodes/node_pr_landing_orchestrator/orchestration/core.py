@@ -515,6 +515,11 @@ class _Leg:
         """
         landing = self.row.landing
         gate = self.config.gate_facts
+        if not self.row.tickets_match_admission:
+            return ModelPrLandingGateDecision(
+                withheld=EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED,
+                detail="PR tickets do not match the admitted tickets",
+            )
         if gate is None or landing is None or landing.draft or landing.held:
             return ModelPrLandingGateDecision()
         port = self.ports.gate_facts
@@ -825,7 +830,10 @@ class _Leg:
             or (landing.head_sha if landing is not None else None),
         }
         if operation is EnumPrLandingGithubOperation.READ_PR_STATE:
-            fields["etag"] = row.pr_state_etag
+            # A legacy ETag alone cannot recover the tickets its response named.
+            fields["etag"] = (
+                row.pr_state_etag if row.observed_ticket_ids is not None else None
+            )
         elif operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS:
             fields["etag"] = row.head_checks_etag
             # The base's required contexts decide which checks block (OMN-20866).
@@ -1194,7 +1202,8 @@ async def owns_mutation(
         and landing.state is EnumPrLandingState.READY
         and landing.head_sha == command.head_sha
         and row.pr_node_id == command.pr_node_id
-        and bool(ticket_ids_in(policy_read.title))
+        and row.tickets_match_admission
+        and ticket_ids_in(policy_read.title) == landing.ticket_ids
         and row.base_ref == policy_read.base_ref
         and policy_read.base_sha is not None
         and row.base_sha == policy_read.base_sha
@@ -1301,13 +1310,21 @@ async def _apply_snapshot(
     )
     fact = message.pr_state
     if fact is None:  # 304: unchanged since the last read, nothing newer to apply
+        if not leg.row.tickets_match_admission:
+            await _recheck_waiting_arm(leg, message.correlation_id, base_changed=False)
         return
     authorized_base = (leg.row.base_ref, leg.row.base_sha)
-    # A check-runs ETag cannot validate a new target's rules or PR mergeability.
+    tickets = ticket_ids_in(fact.title)
+    # A check-runs ETag covers neither target, PR mergeability nor ticket edits.
     base_changed = authorized_base != (fact.base_ref, fact.base_sha)
-    refresh_checks = base_changed or leg.row.merge_state_status != fact.mergeable_state
+    refresh_checks = (
+        base_changed
+        or leg.row.merge_state_status != fact.mergeable_state
+        or leg.row.observed_ticket_ids != tickets
+    )
     leg.row = leg.row.model_copy(
         update={
+            "observed_ticket_ids": tickets,
             "head_checks_etag": None if refresh_checks else leg.row.head_checks_etag,
             "pr_node_id": fact.pr_node_id,
             "base_ref": fact.base_ref,
@@ -1326,6 +1343,17 @@ async def _apply_snapshot(
     )
     for observation in observations:
         await leg.apply_and_evaluate(observation)
+    await _recheck_waiting_arm(leg, message.correlation_id, base_changed=base_changed)
+    landing = leg.row.landing
+    leg.conflict_request(
+        green=landing is not None
+        and landing.state in (EnumPrLandingState.READY, EnumPrLandingState.ARMED)
+    )
+
+
+async def _recheck_waiting_arm(
+    leg: _Leg, correlation: UUID, *, base_changed: bool
+) -> None:
     # A read can overtake a queued decision. Never rebind its green verdict
     # to a new target by overwriting the workflow row before dispatch.
     landing = leg.row.landing
@@ -1334,7 +1362,8 @@ async def _apply_snapshot(
         and landing.state is EnumPrLandingState.READY
         and any(is_product_arm(entry) for entry in landing.outbox)
         and (
-            fact.base_sha is None
+            not leg.row.tickets_match_admission
+            or leg.row.base_sha is None
             or base_changed
             # READY holds a green check verdict, but the newer snapshot can
             # invalidate the arm gate's other inputs without either SHA moving.
@@ -1344,14 +1373,9 @@ async def _apply_snapshot(
         await _withhold_arm(
             leg,
             PR_LANDING_GITHUB_COMPLETED_TOPIC_V1,
-            message.correlation_id,
+            correlation,
             EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value,
         )
-        landing = leg.row.landing
-    leg.conflict_request(
-        green=landing is not None
-        and landing.state in (EnumPrLandingState.READY, EnumPrLandingState.ARMED)
-    )
 
 
 async def _apply_head_checks(

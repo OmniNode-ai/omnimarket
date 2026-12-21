@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Action-time gate refusals return the exact provisional arm to polling."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
@@ -33,6 +34,8 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
+    decode_row,
+    encode_row,
 )
 from omnimarket.nodes.node_pr_landing_reducer.handlers import HandlerPrLandingReducer
 from tests.unit.nodes.node_pr_landing_orchestrator import (
@@ -141,6 +144,123 @@ async def test_gate_refusal_requires_fresh_poll(operation: Op) -> None:
     assert next_arm.operation is operation
     assert next_arm.correlation_id != arm.correlation_id
     assert len(facts.reads) == 3
+
+
+@pytest.mark.parametrize("operation", [Op.ARM_AUTO_MERGE, Op.ENQUEUE])
+@pytest.mark.parametrize("title", ["OMN-77", "no ticket", "OMN-20866 OMN-77"])
+async def test_changed_ticket_stays_withheld_across_polls(
+    title: str, operation: Op
+) -> None:
+    facts = FixedGateFacts(pass_every_head=True)
+    store = InMemoryPrLandingRowStore()
+    config = replace(
+        load_contract_config(),
+        queue_repos=frozenset({gate.CANARY} if operation is Op.ENQUEUE else set()),
+    )
+    handler = HandlerPrLandingOrchestrator(store=store, gate_facts=facts, config=config)
+    recorded = gate._recorded(3639)
+    observed = gate._observed(3639, recorded["head_sha"])
+    initial = gate._pr_state(3639, recorded["head_sha"]).model_copy(
+        update={"base_sha": "a" * 40}
+    )
+    read = only_request(await handler.handle(observed))
+    checks = only_request(await handler.handle(answer(read, pr_state=initial)))
+    old = only_request(await handler.handle(gate._head_checks_answer(checks, recorded)))
+    assert old.operation is operation
+    changed = initial.model_copy(update={"title": title})
+    refusal = _refusal(old).model_copy(
+        update={"detail": "mutation_not_authorized", "pr_state": changed}
+    )
+    await handler.handle(refusal)
+    # A fresh 200 then a 304 after restart both see the same mismatch.
+    restored = initial.model_copy(update={"title": "new wording OMN-20866"})
+    for i, snapshot in enumerate((changed, None, restored, None), 1):
+        handler = HandlerPrLandingOrchestrator(
+            store=store, gate_facts=facts, config=config
+        )
+        tick = observed.model_copy(
+            update={"observed_at": observed.observed_at + timedelta(minutes=2 * i)}
+        )
+        read = only_request(await handler.handle(tick))
+        assert read.operation is Op.READ_PR_STATE
+        checks = only_request(
+            await handler.handle(
+                answer(read, pr_state=snapshot, not_modified=snapshot is None)
+            )
+        )
+        assert checks.operation is Op.READ_HEAD_CHECKS
+        assert checks.etag is None
+        # Restoring the original ticket cannot overrule a fresh ledger hold.
+        facts.holds = (
+            (gate._hold("omnimarket#3639", repo="omnimarket"),) if i == 3 else ()
+        )
+        events = await handler.handle(gate._head_checks_answer(checks, recorded))
+        if i == 4:
+            arm = only_request(events)
+            assert arm.operation is operation
+            assert arm.correlation_id != old.correlation_id
+            continue
+        assert requests_in(events) == []
+        (held,) = gate._transitions(events)
+        assert held.to_state is EnumPrLandingState.CHECKS_PENDING
+        reason = "ledger_hold_in_force" if i == 3 else "mutation_not_authorized"
+        assert held.withheld_reason
+        assert held.withheld_reason.startswith(reason)
+        row, _ = await store.load(refusal.landing_key)
+        assert row
+        assert row.landing
+        assert row.landing.ticket_ids == ("OMN-20866",)
+    assert len(facts.reads) == 3
+
+
+@pytest.mark.parametrize("queue", [False, True])
+@pytest.mark.parametrize("title", ["OMN-2 OMN-1", "reworded OMN-1 OMN-2", None])
+async def test_queued_arm_cannot_follow_a_different_ticket(
+    title: str | None, queue: bool
+) -> None:
+    config = replace(
+        load_contract_config(), queue_repos=frozenset({gate.CANARY} if queue else set())
+    )
+    store = InMemoryPrLandingRowStore()
+    handler = HandlerPrLandingOrchestrator(
+        store=store,
+        gate_facts=FixedGateFacts(pass_every_head=True),
+        config=config,
+    )
+    recorded = gate._recorded(3639)
+    observed = gate._observed(3639, recorded["head_sha"])
+    initial = gate._pr_state(3639, recorded["head_sha"]).model_copy(
+        update={"base_sha": "a" * 40, "title": "OMN-1 OMN-2"}
+    )
+    read = only_request(await handler.handle(observed))
+    checks = only_request(await handler.handle(answer(read, pr_state=initial)))
+    assert not requests_in(await handler.handle(observed))
+    waiting = only_request(
+        await handler.handle(gate._head_checks_answer(checks, recorded))
+    )
+    assert waiting.operation is Op.READ_PR_STATE
+    if title is None:
+        # A pre-upgrade conditional request can finish after the worker restarts.
+        row, version = await store.load(observed.landing_key)
+        assert row
+        raw = json.loads(encode_row(row))
+        raw.pop("observed_ticket_ids", None)
+        assert await store.compare_and_set(
+            observed.landing_key, version, decode_row(json.dumps(raw))
+        )
+        out = await handler.handle(answer(waiting, not_modified=True))
+    else:
+        fresh = initial.model_copy(update={"title": title})
+        out = await handler.handle(answer(waiting, pr_state=fresh))
+    if title and title.startswith("reworded"):
+        assert only_request(out).operation is (
+            Op.ENQUEUE if queue else Op.ARM_AUTO_MERGE
+        )
+    else:
+        assert requests_in(out) == []
+        (held,) = gate._transitions(out)
+        assert held.trigger == "gate_withheld"
+        assert held.to_state is EnumPrLandingState.CHECKS_PENDING
 
 
 @pytest.mark.parametrize(
