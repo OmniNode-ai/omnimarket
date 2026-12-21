@@ -53,6 +53,8 @@ class ModelLaneFillTickRequest(BaseModel):
     max_lanes: int = Field(ge=0)
     #: The seconds the pass has to place (the CronJob's deadline); no placement starts too late to end inside it.
     run_seconds: int = Field(ge=1)
+    #: Read the settings, the running lanes and this host's runner and secrets, then stop: nothing is leased or placed.
+    dry_run: bool = False
 
     @model_validator(mode="after")
     def _floor_under_ceiling(self) -> ModelLaneFillTickRequest:
@@ -81,13 +83,16 @@ class ModelLaneFillTickResult(BaseModel):
     queue_empty: bool = False
     shortfall: str = ""
     refusal: ModelLaneFillRefusal | None = None
+    #: The pass read every input it places with and leased nothing (a dry run); ``room`` is what a real pass would take.
+    dry_run: bool = False
 
     def tick_line(self) -> str:
         """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
         if self.refusal is not None:
             return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}"
+        label = "FILL DRY-RUN" if self.dry_run else "FILL"
         line = (
-            f"FILL running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
+            f"{label} running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         if self.placed_lanes:

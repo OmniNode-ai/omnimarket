@@ -106,6 +106,16 @@ handler_routing:
         module: omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file
       output_model: omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file.ModelSecretEnvFileResult
 
+    # OMN-28006: write one stored secret, possibly many lines, to the file its secret_files binding names; the answer carries the digest only.
+    - operation: write_secret_file
+      handler:
+        name: HandlerSecretFileOperation
+        module: omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_file
+      event_model:
+        name: ModelSecretFileRequest
+        module: omnimarket.nodes.node_secret_store_effect.models.model_secret_file
+      output_model: omnimarket.nodes.node_secret_store_effect.models.model_secret_file.ModelSecretFileResult
+
 # Bind each allowed destination to its consumer's overlay and store folder.
 # The request chooses a binding. Only the overlay supplies its path and names.
 secret_env_files:
@@ -113,6 +123,33 @@ secret_env_files:
     overlay: node_floor_fill_orchestrator
     names_from: [store_dsn_env]
     folder: /shared/env
+  # OMN-24239: the broker login a pod's principal grant audit reads (RPK_USER and RPK_PASS are set from these two names by the
+  # pod's command). The stored names and the file's path come from the audit node's overlay section broker_login.
+  broker_login.env_file:
+    overlay: node_principal_grant_audit_effect
+    names_from: [user_env, password_env]
+    folder: /shared/env
+
+# Files written whole from one stored value (OMN-28006), for content an env file cannot carry: a private key, a known-hosts file.
+# `key` is the stored name; `encoding: base64` means the stored text is the file's base64 form (the seed path is a dotenv file and
+# holds one line, so a multi-line file is stored encoded and decoded here); `home_relative_path` is the file under the unit's home,
+# in a directory under it, written mode 0600. The request names only the binding id.
+secret_files:
+  fill_tick_ssh_id_ed25519:
+    folder: /shared/env
+    key: FILL_TICK_SSH_ID_ED25519_B64
+    encoding: base64
+    home_relative_path: .ssh/id_ed25519
+  fill_tick_ssh_known_hosts:
+    folder: /shared/env
+    key: FILL_TICK_SSH_KNOWN_HOSTS_B64
+    encoding: base64
+    home_relative_path: .ssh/known_hosts
+  fill_tick_ssh_config:
+    folder: /shared/env
+    key: FILL_TICK_SSH_CONFIG_B64
+    encoding: base64
+    home_relative_path: .ssh/config
 
 # Keys the node generates itself (OMN-23695): the value is made inside the runtime from the system's random source, stored create-only
 # under `folder`/`key`, and never printed, serialized, logged or put on a command line. A request names only the id.
@@ -207,6 +244,12 @@ event_bus:
     - onex.evt.omnimarket.secret-store-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.secret-store-requested.v1
+  # A pod's init container and the host units run the module's command line: write-env-file writes a declared env file
+  # (OMN-24239) and write-file writes the file a binding names (OMN-28006), so a stored secret reaches its file by reference,
+  # never from a Kubernetes Secret.
+  on_demand:
+    command: python -m omnimarket.nodes.node_secret_store_effect write-env-file --overlay-key <section.key> --folder <folder>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1
 
