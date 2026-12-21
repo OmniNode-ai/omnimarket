@@ -1721,6 +1721,20 @@ repos:
         require_serial: true
         stages: [pre-commit]
 
+      # OMN-28118: a touched node's contract says where the lab can see it run (a consumer topic, no topic and no profile,
+      # or a lab_proof_surface block naming how it runs outside the runtime and what proves it). A node that declares a
+      # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
+      # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
+      # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      - id: contract-lab-surface
+        name: Contract lab surface (OMN-28118)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
+        files: ^src/omnimarket/nodes/[^/]+/
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+
       # OMN-13285 (W6/GAP-3): routing-authority demo gate. PORTED to the canonical
       # core COMPUTE node omnibase_core.nodes.node_routing_authority_check_compute
       # (replaces the deleted omnimarket-local scripts/ci/check_routing_authority.py

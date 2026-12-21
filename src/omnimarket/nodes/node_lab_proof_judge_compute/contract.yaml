@@ -54,6 +54,10 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_live_probe
       class: HandlerLiveProbe
+  contract_surface:
+    handler:
+      module: omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_contract_surface
+      class: HandlerContractSurface
   select_tests:
     handler:
       module: omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_test_selection
