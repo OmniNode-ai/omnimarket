@@ -146,6 +146,11 @@ outputs:
 
 terminal_event: onex.evt.omnimarket.pr-polish-completed.v1
 
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_pr_polish --repo <owner/repo> --pr-number <number>
+    owner: OmniNode Platform Team
+
 # Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): every bound this node puts on a call or a program it runs is its own default,
 # read through load_packaged_contract_section (the timeouts and budgets sections); the code holds none of its own.
 timeouts:

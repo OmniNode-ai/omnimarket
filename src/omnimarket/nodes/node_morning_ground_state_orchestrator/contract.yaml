@@ -91,6 +91,9 @@ event_bus:
 runtime_dispatch:
   # The host scheduler (CLI dispatcher) is this node's producer; declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.morning-ground-state-start.v1
+  on_demand:
+    command: onex run-node node_morning_ground_state_orchestrator --input <start-command-json>
+    owner: OmniNode Platform Team
 
 # Explicit SINK declaration (contract topic graph closure): no node contract
 # subscribes to these; the host scheduler that started the run reads the terminal.
