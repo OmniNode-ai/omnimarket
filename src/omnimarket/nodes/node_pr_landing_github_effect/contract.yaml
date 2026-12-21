@@ -57,7 +57,10 @@ description: >
   mutation carries the expected head. Before a new arm, immediate merge or
   enqueue, read current ledger holds and required proof for that head.
   Require that the orchestrator's authoritative state_io row is READY
-  with that exact request in flight. Match the policy read's target branch
+  with that exact request in flight. The policy read must still report
+  the same merge state as the row and pass the current arm gate (CLEAN),
+  even after restart. Missing or unknown states withhold new writes.
+  First reconcile any arm or queue entry already applied. Match the policy read's target branch
   to the branch used to assess the checks, and the merge method to the
   method sent by the orchestrator. A completed refusal cancels the
   command even if its original facts become favorable on redelivery.
@@ -89,7 +92,7 @@ operations:
     description: "PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch with expected_head_sha."
     transport: rest
   - name: arm_auto_merge
-    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. When mergeStateStatus is CLEAN, UNSTABLE or HAS_HOOKS, GitHub refuses the arm, so mergePullRequest with expectedHeadOid is sent instead (OMN-20866)."
+    description: "GraphQL landing policy read (head, draft, title, labels, state, merged, mergeStateStatus, autoMergeAllowed, isMergeQueueEnabled), then enablePullRequestAutoMerge with expectedHeadOid (merge method from the command, SQUASH by default). Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, auto-merge not allowed, or a merge queue on the base. No mutation when auto-merge is already armed. After all gates pass, a CLEAN head uses mergePullRequest with expectedHeadOid because GitHub refuses auto-merge for an immediately mergeable PR. UNSTABLE and HAS_HOOKS cannot pass the current arm gate (OMN-20866)."
     transport: graphql
   - name: enqueue
     description: "GraphQL landing policy read, then enqueuePullRequest with expectedHeadOid into the base branch's merge queue. Refused without a mutation on a draft, a hold marker, a closed or merged PR, a moved head, or no merge queue on the base."

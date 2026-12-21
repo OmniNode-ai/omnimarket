@@ -72,6 +72,9 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation,
 )
+from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
+    ModelGithubPrStateFact,
+)
 from omnimarket.events.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
 )
@@ -495,15 +498,12 @@ class _Leg:
         landing = self.row.landing
         if landing is None or verdict is not EnumHeadCheckVerdict.GREEN:
             return None
-        if landing.draft or landing.held:
-            return None
-        decision = await self.ports.arm_gate.handle(
-            ModelArmGateRequest(
-                candidate=self._arm_candidate(landing),
-                policy=self.config.arm_policy,
-            )
-        )
-        if decision.decision is not EnumArmDecision.ARM:
+        if not await _arm_allowed(
+            landing,
+            self.row.merge_state_status or landing.merge_state,
+            self.config,
+            self.ports.arm_gate,
+        ):
             return None
         return self.config.arm_method(landing.repository)
 
@@ -541,25 +541,6 @@ class _Leg:
             now=self.now,
             lab_proof_required=gate.requires_lab_proof(landing.repository),
             ledger_freshness_bound=gate.ledger_freshness_bound,
-        )
-
-    def _arm_candidate(self, state: ModelPrLandingState) -> ModelArmCandidate:
-        companion_ok = (
-            state.companion.status is EnumPrLandingCompanionStatus.MERGED
-            or (
-                state.companion.status is EnumPrLandingCompanionStatus.NONE
-                and not self.config.companion_required(state.repository)
-            )
-        )
-        merge_state = self.row.merge_state_status or state.merge_state
-        return ModelArmCandidate(
-            repo=state.repository,
-            pr_number=state.pr_number,
-            is_draft=state.draft,
-            merge_state_status=merge_state.upper() if merge_state else None,
-            # Only called for a GREEN verdict of the head-check classifier.
-            head_check_verdict=EnumHeadCheckVerdict.GREEN,
-            occ_companion_verified=companion_ok,
         )
 
     # ------------------------------------------------------------------ events
@@ -1149,11 +1130,41 @@ def match_in_flight(
     return in_flight
 
 
-def owns_mutation(
+async def _arm_allowed(
+    state: ModelPrLandingState,
+    merge_state: str | None,
+    config: PrLandingOrchestratorConfig,
+    arm_gate: ProtocolPrLandingArmGate,
+) -> bool:
+    """Use the same gate on a green verdict and on a serialized READY dispatch."""
+    if state.draft or state.held:
+        return False
+    companion_ok = state.companion.status is EnumPrLandingCompanionStatus.MERGED or (
+        state.companion.status is EnumPrLandingCompanionStatus.NONE
+        and not config.companion_required(state.repository)
+    )
+    candidate = ModelArmCandidate(
+        repo=state.repository,
+        pr_number=state.pr_number,
+        is_draft=state.draft,
+        merge_state_status=merge_state.upper() if merge_state else None,
+        # Only called for a GREEN verdict of the head-check classifier.
+        head_check_verdict=EnumHeadCheckVerdict.GREEN,
+        occ_companion_verified=companion_ok,
+    )
+    decision = await arm_gate.handle(
+        ModelArmGateRequest(candidate=candidate, policy=config.arm_policy)
+    )
+    return decision.decision is EnumArmDecision.ARM
+
+
+async def owns_mutation(
     row: ModelPrLandingWorkflowRow,
     command: ModelPrLandingGithubRequest,
-    base_ref: str,
-    base_sha: str | None,
+    policy_read: ModelGithubPrStateFact,
+    *,
+    config: PrLandingOrchestratorConfig,
+    arm_gate: ProtocolPrLandingArmGate,
 ) -> bool:
     """A previously sent product arm still belongs to this READY workflow."""
     landing = row.landing
@@ -1163,14 +1174,18 @@ def owns_mutation(
         and landing.state is EnumPrLandingState.READY
         and landing.head_sha == command.head_sha
         and row.pr_node_id == command.pr_node_id
-        and row.base_ref == base_ref
-        and base_sha is not None
-        and row.base_sha == base_sha
+        and row.base_ref == policy_read.base_ref
+        and policy_read.base_sha is not None
+        and row.base_sha == policy_read.base_sha
+        and row.merge_state_status == policy_read.mergeable_state
         # _request leaves the merge method to the typed contract's default.
         and command.merge_method
         == ModelPrLandingGithubRequest.model_fields["merge_method"].default
         and outstanding is not None
         and is_product_arm(outstanding.intent)
+        # Older rows could have a non-clean snapshot on a READY command.
+        # Agreement with that snapshot does not confer current authority.
+        and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
     )
 
 
@@ -1286,7 +1301,13 @@ async def _apply_snapshot(
         landing is not None
         and landing.state is EnumPrLandingState.READY
         and any(is_product_arm(entry) for entry in landing.outbox)
-        and (fact.base_sha is None or authorized_base != (fact.base_ref, fact.base_sha))
+        and (
+            fact.base_sha is None
+            or authorized_base != (fact.base_ref, fact.base_sha)
+            # READY holds a green check verdict, but the newer snapshot can
+            # invalidate the arm gate's other inputs without either SHA moving.
+            or await leg.arm_method_for(EnumHeadCheckVerdict.GREEN) != landing.armed
+        )
     ):
         await _withhold_arm(
             leg,

@@ -294,7 +294,7 @@ class HandlerPrLandingGithubEffect:
         mutation_transport_source: ProtocolLandingMutationTransportSource | None = None,
         gate_facts_factory: GateFactsFactory = ProjectionGateFactsReader,
         command_pending: Callable[
-            [ModelPrLandingGithubRequest, str, str | None], Awaitable[bool]
+            [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
         ] = is_command_pending,
     ) -> None:
         self._transport = transport
@@ -615,9 +615,7 @@ class HandlerPrLandingGithubEffect:
             operation=command.operation,
             base_ref=state.base_ref,
             reader_factory=self._gate_facts_factory,
-            command_pending=lambda: self._command_pending(
-                command, state.base_ref, state.base_sha
-            ),
+            command_pending=lambda: self._command_pending(command, state),
         )
         if refusal_code is not None:
             raise exchange.failed(

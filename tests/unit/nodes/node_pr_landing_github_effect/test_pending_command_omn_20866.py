@@ -24,6 +24,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command imp
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubOperation,
+    ModelGithubPrStateFact,
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
     ModelPrLandingGithubRequest,
@@ -63,6 +64,17 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _policy_scenario(name: str) -> ModelFixtureScenario:
+    """Exercise enqueue on a confirmed clean read. Preserve the missing-status arm control."""
+    scenario = load_scenario(name)
+    if name != "enqueue_200":
+        return scenario
+    data = scenario.model_dump(mode="json")
+    pr = data["exchanges"][0]["response"]["body"]["data"]["repository"]["pullRequest"]
+    pr["mergeStateStatus"] = "CLEAN"
+    return ModelFixtureScenario.model_validate(data)
 
 
 async def _dispatch_arm(
@@ -115,7 +127,7 @@ async def test_dispatch_requires_same_known_base_commit(
     """Keep repository, PR, head, target name, authority and green checks identical."""
     store = InMemoryPrLandingRowStore()
     _, command = await _dispatch_arm(name, store, base_sha=frozen)
-    scenario = load_scenario(name).model_dump(mode="json")
+    scenario = _policy_scenario(name).model_dump(mode="json")
     read, _ = scenario["exchanges"]
     pr = read["response"]["body"]["data"]["repository"]["pullRequest"]
     if observed is None:
@@ -128,7 +140,7 @@ async def test_dispatch_requires_same_known_base_commit(
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
         command_pending=partial(is_command_pending, load=landing_reader(store)),
     ).handle(command)
-    if allowed:
+    if allowed and name != "arm_auto_merge_200":
         assert isinstance(result, ModelPrLandingGithubCompleted)
         fake.assert_drained()
         return
@@ -140,7 +152,7 @@ async def test_dispatch_requires_same_known_base_commit(
 @pytest.mark.parametrize(
     ("name", "method", "base", "allowed"),
     [
-        ("arm_auto_merge_200", "SQUASH", "dev", True),
+        ("arm_auto_merge_200", "SQUASH", "dev", False),
         ("arm_auto_merge_clean_merges", "SQUASH", "dev", True),
         ("enqueue_200", "SQUASH", "dev", True),
         ("arm_auto_merge_200", "MERGE", "dev", False),
@@ -165,7 +177,7 @@ async def test_dispatch_requires_authorized_method_and_base(
     command = ModelPrLandingGithubRequest.model_validate(
         {**sent.model_dump(), "merge_method": method}
     )
-    scenario = load_scenario(name).model_dump(mode="json")
+    scenario = _policy_scenario(name).model_dump(mode="json")
     read, write = scenario["exchanges"]
     pr = read["response"]["body"]["data"]["repository"]["pullRequest"]
     pr["baseRefName"] = base
@@ -188,12 +200,57 @@ async def test_dispatch_requires_authorized_method_and_base(
     assert result.detail == "mutation_not_authorized"
 
 
+@pytest.mark.parametrize("queue", [False, True])
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize(
+    "status",
+    ["CLEAN", "BLOCKED", "DIRTY", "UNKNOWN", "UNSTABLE", "HAS_HOOKS", "BEHIND", None],
+)
+async def test_final_read_must_match_authorized_merge_state(
+    queue: bool, restored: bool, status: str | None
+) -> None:
+    """A later policy read can revoke a clean decision without changing either commit."""
+    name = "enqueue_200" if queue else "arm_auto_merge_clean_merges"
+    store = InMemoryPrLandingRowStore()
+    _, command = await _dispatch_arm(name, store)
+    if restored:  # An older producer could persist a non-clean state on a READY row.
+        key = f"{command.repository}#{command.pr_number}"
+        row, version = await store.load(key)
+        assert row is not None
+        row = row.model_copy(
+            update={"merge_state_status": status.lower() if status else None}
+        )
+        assert await store.compare_and_set(key, version, decode_row(encode_row(row)))
+    scenario = _policy_scenario(name).model_dump(mode="json")
+    policy = scenario["exchanges"][0]["response"]["body"]["data"]["repository"][
+        "pullRequest"
+    ]
+    if status is None:
+        policy.pop("mergeStateStatus", None)
+    else:
+        policy["mergeStateStatus"] = status
+    fake = FakeGithubLandingTransport(ModelFixtureScenario.model_validate(scenario))
+    result = await HandlerPrLandingGithubEffect(
+        fake,
+        gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
+        command_pending=partial(is_command_pending, load=landing_reader(store)),
+    ).handle(command)
+    if status == "CLEAN":
+        assert isinstance(result, ModelPrLandingGithubCompleted)
+        fake.assert_drained()
+        return
+    assert len(fake.sent) == 1
+    assert isinstance(result, ModelPrLandingGithubFailed)
+    assert result.reason.value == "gate_withheld"
+    assert result.detail == "mutation_not_authorized"
+
+
 @pytest.mark.parametrize("name", ["arm_auto_merge_clean_merges", "enqueue_200"])
 async def test_refused_command_cannot_revive_on_cold_redelivery(name: str) -> None:
     store = InMemoryPrLandingRowStore()
     caller, arm = await _dispatch_arm(name, store)
     raw = arm.model_dump_json()
-    first = FakeGithubLandingTransport.for_scenario(name)
+    first = FakeGithubLandingTransport(_policy_scenario(name))
     refusal = await HandlerPrLandingGithubEffect(
         first,
         gate_facts_factory=lambda _: FixedGateFacts(unreadable="offline"),
@@ -214,7 +271,7 @@ async def test_refused_command_cannot_revive_on_cold_redelivery(name: str) -> No
     assert await cold.compare_and_set(
         failed.landing_key, 0, decode_row(encode_row(row))
     )
-    replay = FakeGithubLandingTransport.for_scenario(name)
+    replay = FakeGithubLandingTransport(_policy_scenario(name))
     result = await HandlerPrLandingGithubEffect(
         replay,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
@@ -266,7 +323,7 @@ async def test_effect_requires_its_current_state_io_dispatch(
         omnidash_analytics_db_url=SecretStr("postgresql://fixture.invalid/analytics"),
     )
     monkeypatch.setattr(pending_command, "get_settings", lambda: settings)
-    transport = FakeGithubLandingTransport.for_scenario(name)
+    transport = FakeGithubLandingTransport(_policy_scenario(name))
     result = await HandlerPrLandingGithubEffect(
         transport,
         gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
@@ -279,7 +336,7 @@ async def test_effect_requires_its_current_state_io_dispatch(
         assert "FROM pr_landing_workflow_state WHERE landing_key = $1" in query
         assert bound == key
         pool.close.assert_awaited_once()
-    if stored == "current":
+    if stored == "current" and name != "arm_auto_merge_200":
         assert isinstance(result, ModelPrLandingGithubCompleted)
         transport.assert_drained()
         return
@@ -305,9 +362,12 @@ async def test_same_correlation_is_insufficient(change: dict[str, object]) -> No
     key = f"{arm.repository}#{arm.pr_number}"
     # Force the same serialized row even if the lookup key changed.
     load = AsyncMock(return_value=await landing_reader(store)(key))
-    assert await is_command_pending(arm, "dev", "a" * 40, load=load)
+    policy = gate._pr_state(arm.pr_number, arm.required_head_sha()).model_copy(
+        update={"base_sha": "a" * 40, "pr_node_id": arm.pr_node_id}
+    )
+    assert await is_command_pending(arm, policy, load=load)
     assert not await is_command_pending(
-        arm.model_copy(update=change), "dev", "a" * 40, load=load
+        arm.model_copy(update=change), policy, load=load
     )
 
 
@@ -320,14 +380,14 @@ async def test_ownership_read_cannot_extend_ledger_freshness() -> None:
     clock = [2_000_000_000.0]
 
     async def delayed(
-        command: ModelPrLandingGithubRequest, base_ref: str, base_sha: str | None
+        command: ModelPrLandingGithubRequest, policy_read: ModelGithubPrStateFact
     ) -> bool:
         clock[0] += gate_config.ledger_freshness_bound.total_seconds() + 1
         return await is_command_pending(
-            command, base_ref, base_sha, load=landing_reader(store)
+            command, policy_read, load=landing_reader(store)
         )
 
-    fake = FakeGithubLandingTransport.for_scenario(name)
+    fake = FakeGithubLandingTransport(_policy_scenario(name))
     result = await HandlerPrLandingGithubEffect(
         fake,
         command_pending=delayed,

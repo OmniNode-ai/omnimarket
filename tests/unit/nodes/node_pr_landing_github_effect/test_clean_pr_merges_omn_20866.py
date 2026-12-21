@@ -94,7 +94,8 @@ async def test_a_clean_unarmed_pr_is_merged_at_its_head_not_armed() -> None:
     assert result.requests == tuple(transport.sent)
 
 
-async def test_a_pr_with_no_merge_state_read_is_still_armed() -> None:
+async def test_transport_can_arm_when_injected_pending_check_authorizes() -> None:
+    """Transport-only fixture. The production row reader refuses this missing status."""
     transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
     command = _command("arm_auto_merge_200")
     result = await HandlerPrLandingGithubEffect(

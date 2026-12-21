@@ -17,12 +17,19 @@ from omnimarket.config.settings import get_settings
 from omnimarket.events.pr_landing.model_pr_landing_observation import (
     landing_key,
 )
+from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
+    ModelGithubPrStateFact,
+)
 from omnimarket.events.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
 )
 from omnimarket.handlers.libyaml_loader import YAML_LOADER
+from omnimarket.nodes.node_pr_landing_orchestrator.container.container_inmemory import (
+    bind_arm_gate,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
     CONTRACT_PATH,
+    load_contract_config,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
     owns_mutation,
@@ -61,13 +68,16 @@ async def _load(key: str) -> tuple[str, int] | None:
 
 async def is_command_pending(
     command: ModelPrLandingGithubRequest,
-    base_ref: str,
-    base_sha: str | None,
+    policy_read: ModelGithubPrStateFact,
     *,
     load: LoadLanding = _load,
 ) -> bool:
     """A stale refusal must not be undone by a later delivery of that request."""
     stored = await load(landing_key(command.repository, command.pr_number))
-    return stored is not None and owns_mutation(
-        decode_row(stored[0]), command, base_ref, base_sha
+    return stored is not None and await owns_mutation(
+        decode_row(stored[0]),
+        command,
+        policy_read,
+        config=load_contract_config(),
+        arm_gate=bind_arm_gate(),
     )
