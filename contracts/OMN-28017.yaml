@@ -16,7 +16,7 @@ requirements:
       - id: AC3
         statement: 'AC3: the snapshot unit declares its login only as a store key mapped to a variable name, and both daily units read the overlay from the host''s store snapshot root -- falsifier: uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_snapshot_unit_and_adapters.py::test_ac3_the_unit_overlay_script_and_commands_hold_no_password tests/unit/nodes/node_work_ledger_copy_effect/test_daily_snapshot_unit_and_adapters.py::test_both_daily_units_read_the_overlay_from_the_hosts_store_snapshot_root -q --no-cov -n 0 fails when a unit declares a value or another overlay root'
       - id: AC4
-        statement: 'AC4: integrated: on lab host h053 the running daily snapshot pass ends snapshot-verified, every ledger table restored on the second lab host with its row count and newest row equal to the manifest -- falsifier: on lab host h053 start the installed unit onex-work-ledger-daily-snapshot, then read back its STATUS row and run receipt; any outcome other than snapshot-verified fails it'
+        statement: 'AC4: integrated: on a lab host the running daily snapshot pass ends snapshot-verified, every ledger table restored on the second lab host with its row count and newest row equal to the manifest -- falsifier: on that lab host start the installed unit onex-work-ledger-daily-snapshot, then read back its STATUS row and run receipt; any outcome other than snapshot-verified fails it'
 evidence_requirements:
   - kind: tests
     description: The daily snapshot unit and adapter tests pass.
@@ -54,7 +54,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_snapshot_unit_and_adapters.py::test_ac3_the_unit_overlay_script_and_commands_hold_no_password tests/unit/nodes/node_work_ledger_copy_effect/test_daily_snapshot_unit_and_adapters.py::test_both_daily_units_read_the_overlay_from_the_hosts_store_snapshot_root -q --no-cov -n 0 -p no:cacheprovider
         cwd: .
   - id: dod-omn28017-ac4
-    description: 'hosted proxy for AC4: the daily snapshot unit and adapter tests and the overlay setting test read the same declarations the lab pass runs from; the h053 reading (snapshot-verified, second copy verified) is named in the pull request.'
+    description: 'hosted proxy for AC4: the daily snapshot unit and adapter tests and the overlay setting test read the same declarations the lab pass runs from; the lab-host reading (snapshot-verified, second copy verified) is named in the pull request.'
     source: manual
     binds_ac:
       - AC4
