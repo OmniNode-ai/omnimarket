@@ -157,18 +157,30 @@ def _free_text(raw: str) -> str:
     return ""
 
 
+def _split_cell(value: str) -> list[str]:
+    """The comma-joined entries of one cell, trimmed, empty ones dropped."""
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
 def _targets(cells: Mapping[str, str]) -> list[tuple[str, str]]:
-    """The (repo, branch) pairs a row names: its own cells, else the comma-joined unknown-* cells."""
+    """The (repo, branch) pairs a row names: its repo and branch cells, else the unknown-* cells.
+
+    Either pair of cells may join several entries with commas (a closeout that left one branch in two repositories
+    names both repositories in one cell). Each repository is one target, so ``onex scm`` is asked about one
+    OWNER/REPO at a time (OMN-28098). Equal counts pair by position; one branch goes to every repository; several
+    branches in one repository stay with the first repository.
+    """
     if cells.get("repo") and cells.get("branch"):
-        return [(cells["repo"], cells["branch"])]
-    branches = [
-        b.strip() for b in cells.get("unknown-branch", "").split(",") if b.strip()
-    ]
-    repos = [r.strip() for r in cells.get("unknown-repo", "").split(",") if r.strip()]
+        repos, branches = _split_cell(cells["repo"]), _split_cell(cells["branch"])
+    else:
+        repos = _split_cell(cells.get("unknown-repo", ""))
+        branches = _split_cell(cells.get("unknown-branch", ""))
     if not branches or not repos:
         return []
     if len(repos) == len(branches):
         return list(zip(repos, branches, strict=True))
+    if len(branches) == 1:
+        return [(repo, branches[0]) for repo in repos]
     return [(repos[0], branch) for branch in branches]
 
 
