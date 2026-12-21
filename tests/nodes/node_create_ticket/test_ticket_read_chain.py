@@ -9,6 +9,8 @@ chains were read: an empty parent on a chain that was never read is not "no pare
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
@@ -89,7 +91,9 @@ def test_read_batch_marks_an_unread_chain_unread_never_empty() -> None:
 def test_read_answers_parent_and_project() -> None:
     chain = _ChainReader()
     result = _Handler(_Tracker(), chain).handle(
-        ModelCreateTicketRequest(operation="read", ticket_id="OMN-2")  # type: ignore[arg-type]
+        ModelCreateTicketRequest.model_validate(
+            {"operation": "read", "ticket_id": "OMN-2"}
+        )
     )
     assert result.status == "read"
     assert result.chain_read is True
@@ -102,7 +106,9 @@ def test_read_answers_parent_and_project() -> None:
 
 def test_read_with_an_unread_chain_still_answers_the_ticket() -> None:
     result = _Handler(_Tracker(), _ChainReader(broken={"OMN-2"})).handle(
-        ModelCreateTicketRequest(operation="read", ticket_id="OMN-2")  # type: ignore[arg-type]
+        ModelCreateTicketRequest.model_validate(
+            {"operation": "read", "ticket_id": "OMN-2"}
+        )
     )
     assert result.status == "read"
     assert result.ticket_id == "OMN-2"
@@ -110,13 +116,22 @@ def test_read_with_an_unread_chain_still_answers_the_ticket() -> None:
     assert result.parent_id == ""
 
 
-def test_the_gateway_reads_a_chain_with_one_issue_query() -> None:
-    gateway = LinearTicketHttpGateway("not-a-real-key")
-    sent: list[dict[str, object]] = []
+class _Gateway(LinearTicketHttpGateway):
+    """The gateway with its one transport call answered from a fixed document, recording what it was asked."""
 
-    def post(query: str, variables: dict[str, object]) -> object:
-        sent.append({"query": query, "variables": variables})
-        return {
+    def __init__(self, answer: object) -> None:
+        super().__init__("not-a-real-key")
+        self.answer = answer
+        self.sent: list[dict[str, object]] = []
+
+    def _post(self, query: str, variables: dict[str, object]) -> Any:
+        self.sent.append({"query": query, "variables": variables})
+        return self.answer
+
+
+def test_the_gateway_reads_a_chain_with_one_issue_query() -> None:
+    gateway = _Gateway(
+        {
             "data": {
                 "issue": {
                     "identifier": "OMN-2",
@@ -125,24 +140,20 @@ def test_the_gateway_reads_a_chain_with_one_issue_query() -> None:
                 }
             }
         }
-
-    gateway._post = post  # type: ignore[method-assign]
+    )
     assert gateway.read_chain("OMN-2") == ("OMN-1", "proj-1", "Goal project")
-    assert sent[0]["variables"] == {"identifier": "OMN-2"}
-    assert "parent" in str(sent[0]["query"])
-    assert "project" in str(sent[0]["query"])
+    assert gateway.sent[0]["variables"] == {"identifier": "OMN-2"}
+    assert "parent" in str(gateway.sent[0]["query"])
+    assert "project" in str(gateway.sent[0]["query"])
 
-    def post_none(query: str, variables: dict[str, object]) -> object:
-        return {
-            "data": {"issue": {"identifier": "OMN-3", "parent": None, "project": None}}
-        }
 
-    gateway._post = post_none  # type: ignore[method-assign]
+def test_the_gateway_reads_no_parent_and_no_project_as_empty() -> None:
+    gateway = _Gateway(
+        {"data": {"issue": {"identifier": "OMN-3", "parent": None, "project": None}}}
+    )
     assert gateway.read_chain("OMN-3") == ("", "", "")
 
-    def post_missing(query: str, variables: dict[str, object]) -> object:
-        return {"data": {"issue": None}}
 
-    gateway._post = post_missing  # type: ignore[method-assign]
+def test_the_gateway_names_a_ticket_linear_does_not_know() -> None:
     with pytest.raises(LookupError):
-        gateway.read_chain("OMN-404")
+        _Gateway({"data": {"issue": None}}).read_chain("OMN-404")
