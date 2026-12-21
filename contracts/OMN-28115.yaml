@@ -47,7 +47,7 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28115-ac3-state"
     description: >-
-      A P0 item naming a workflow_run and a board_probe entry of p0_checks reads fails and works from their readings, and the
+      A P0 item naming a workflow_run and a board_probe entry of p0_checks takes its state from their readings, and the
       milestone's overall state stays works.
     source: "manual"
     binds_ac: ["AC3"]
@@ -55,4 +55,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect/test_standup_milestone.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28115-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the two test files run through the lab work unit. It runs the tests the hosted AC3 item
+      binds, on a lab host; the Lab line carries the reading.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28115 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_p0_checks_setting_omn28115.py tests/nodes/node_standup_milestone_effect/test_standup_milestone.py -q --no-cov -p no:randomly"
         cwd: "."
