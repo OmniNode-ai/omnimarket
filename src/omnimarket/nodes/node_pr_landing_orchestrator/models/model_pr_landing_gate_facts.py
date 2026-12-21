@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.events.pr_landing.enum_pr_landing_withheld_reason import (
+from omnimarket.enums.enum_pr_landing_withheld_reason import (
     EnumPrLandingWithheldReason,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_fact_state import (

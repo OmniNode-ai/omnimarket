@@ -213,6 +213,18 @@ def test_contract_is_scoped_to_the_dev_lane() -> None:
     assert _load(_CONTRACT)["runtime_lanes"] == ["compose-dev"]
 
 
+def test_effect_declares_the_current_landing_gate_inputs() -> None:
+    """A separate effect host must know what the final authority check reads."""
+    policy = _load(_NODES / "node_pr_landing_orchestrator" / "contract.yaml")
+    dependencies = _load(_CONTRACT).get("env_dependencies", {})
+    dsn = policy["landing_gate_facts"]["source"]["dsn_env"]
+    assert dsn in dependencies
+    assert dependencies[dsn]["required"] is True
+    assert "default" not in dependencies[dsn]
+    for name in re.findall(r"\${env\.([A-Z_]+):", str(policy["landing_config"])):
+        assert dependencies[name]["required"] is False
+
+
 # --- wired ------------------------------------------------------------------
 
 

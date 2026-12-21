@@ -7,10 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from omnimarket.events.pr_arm_gate import EnumArmActionMode
-from omnimarket.events.pr_landing.enum_pr_landing_withheld_reason import (
+from omnimarket.enums.enum_pr_landing_withheld_reason import (
     EnumPrLandingWithheldReason,
 )
+from omnimarket.events.pr_arm_gate import EnumArmActionMode
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
     EnumPrLandingGithubMode,
 )
@@ -38,6 +38,7 @@ def _authorized(
     config: PrLandingOrchestratorConfig,
     repository: str,
     operation: EnumPrLandingGithubOperation,
+    base_ref: str,
 ) -> bool:
     """A pending command cannot grant authority withdrawn by the current lane."""
     if operation not in (
@@ -49,6 +50,7 @@ def _authorized(
     policy = config.arm_policy
     return (
         mode is EnumPrLandingGithubMode.ENFORCE
+        and base_ref in config.served_base_refs
         and policy.action_mode is EnumArmActionMode.ENFORCE
         and not policy.kill_switch
         and policy.wave_cap > 0
@@ -60,6 +62,7 @@ async def mutation_refusal(
     pr_number: int,
     head_sha: str,
     *,
+    base_ref: str,
     operation: EnumPrLandingGithubOperation,
     clock: Callable[[], float],
     reader_factory: GateFactsFactory,
@@ -68,7 +71,7 @@ async def mutation_refusal(
     unknown = EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN.value
     try:
         config = load_contract_config()
-        if not _authorized(config, repository, operation):
+        if not _authorized(config, repository, operation, base_ref):
             return EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
         gate = config.gate_facts
         if gate is None:
@@ -78,7 +81,7 @@ async def mutation_refusal(
         facts = await reader.read(repository, pr_number, head_sha, started)
         # The projection can outlive the lane's authority or its facts source.
         current = load_contract_config()
-        if not _authorized(current, repository, operation):
+        if not _authorized(current, repository, operation, base_ref):
             return EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
         if current.gate_facts != gate:
             return unknown

@@ -697,6 +697,7 @@ state_machine:
 # references whose inline default is the shipped value. A lane bound to
 # dry_run and report_only sends reads only, and arms nothing.
 landing_config:
+  served_base_refs: [dev, main]
   github_mode: dry_run
   github_mode_by_repository:
     OmniNode-ai/omnimarket: "${env.ONEX_PR_LANDING_GITHUB_MODE:enforce}"

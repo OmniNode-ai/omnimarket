@@ -56,7 +56,9 @@ description: >
   refuses on a draft, a hold, a moved head or a policy that does not fit; its
   mutation carries the expected head. Before a new arm, immediate merge or
   enqueue, read current ledger holds and required proof for that head.
-  Recheck the active lane policy even for a command recovered after restart.
+  Check the target branch returned by the policy read against the lane's
+  served branches both before and after reading the facts. This does not
+  lock the branch against a later retarget.
   A withdrawn authorization or missing, stale or unreadable facts produce
   gate_withheld with only the reason code and no mutation. dry_run records the requests it would
   send and calls nothing; enforce sends them. Every result carries a
@@ -143,6 +145,19 @@ runtime_profiles:
 
 runtime_lanes:
   - compose-dev
+
+# The final mutation check uses the orchestrator's landing_gate_facts source
+# and landing_config mode overrides. The policy owns the mode defaults.
+env_dependencies:
+  OMNINODE_INTERNAL_DB_URL:
+    required: true
+    description: "Read-only projection connection for holds and lab proof. Without it the effect withholds arm, merge and enqueue."
+  ONEX_PR_LANDING_GITHUB_MODE:
+    required: false
+    description: "Lane override for the repository's GitHub operations."
+  ONEX_PR_LANDING_ARM_ACTION_MODE:
+    required: false
+    description: "Lane override for the arm policy at the time of the write."
 
 secrets:
   # The same contract-declared ref node_ci_rerun_effect and

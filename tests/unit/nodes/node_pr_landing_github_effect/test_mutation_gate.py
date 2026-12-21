@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -25,9 +26,17 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_
     ModelPrLandingGateFacts,
     ModelPrLandingLedgerHold,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import mutation_gate
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import (
+    gate_facts_reader,
+    mutation_gate,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    PrLandingContractConfigError,
+    config_from_block,
     load_contract_config,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
+    PrLandingOrchestratorConfig,
 )
 from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
@@ -128,6 +137,44 @@ async def test_no_projection_cannot_authorize_an_old_command(
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.reason.value == "gate_withheld"
     assert result.detail == "ledger_holds_unknown"
+
+
+async def test_effect_reads_projection_without_a_goal_overlay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    monkeypatch.setenv("ONEX_PR_LANDING_GITHUB_MODE", "enforce")
+    monkeypatch.setenv("ONEX_PR_LANDING_ARM_ACTION_MODE", "enforce")
+    rules = load_contract_config().gate_facts
+    assert rules is not None
+    monkeypatch.setenv(rules.dsn_env, "projection-fixture")
+    command = _command("arm_auto_merge_200")
+    transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    receipt = {
+        "receipt_key": "ok",
+        "head_sha": command.head_sha,
+        "result": "PASS",
+        "verifier_token": "PASS",
+    }
+    connection = AsyncMock()
+    connection.fetch.side_effect = [
+        [receipt],
+        [],
+        [{"newest": now, "entity_key": None}],
+    ]
+    connect = AsyncMock(return_value=connection)
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        clock=now.timestamp,
+        gate_facts_factory=lambda config: gate_facts_reader.ProjectionGateFactsReader(
+            config, connect=connect
+        ),
+    ).handle(command)
+    connect.assert_awaited_once_with("projection-fixture")
+    connection.close.assert_awaited_once()
+    assert isinstance(result, ModelPrLandingGithubCompleted)
+    transport.assert_drained()
 
 
 @pytest.mark.parametrize(
@@ -277,13 +324,20 @@ async def test_case_variant_still_requires_proof() -> None:
         cmd.pr_number,
         cmd.required_head_sha(),
         operation=cmd.operation,
+        base_ref="dev",
         clock=lambda: 2_000_000_000.0,
         reader_factory=lambda _: FixedGateFacts(),
     )
     assert reason == "mutation_not_authorized"
 
 
-async def test_policy_read_for_different_pr_is_refused() -> None:
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [("number", 42, "validation_failed"), ("baseRefName", "release", "gate_withheld")],
+)
+async def test_policy_read_outside_scope_is_refused(
+    field: str, value: str | int, reason: str
+) -> None:
     from copy import deepcopy
 
     class DifferentPR(FakeGithubLandingTransport):
@@ -296,7 +350,7 @@ async def test_policy_read_for_different_pr_is_refused() -> None:
                 assert body is not None
                 data = body["data"]
                 assert isinstance(data, dict)
-                data["repository"]["pullRequest"]["number"] += 1
+                data["repository"]["pullRequest"][field] = value
                 return response.model_copy(update={"body": body})
             return response
 
@@ -309,4 +363,49 @@ async def test_policy_read_for_different_pr_is_refused() -> None:
     assert len(transport.sent) == 1
     assert not facts.reads
     assert isinstance(result, ModelPrLandingGithubFailed)
-    assert result.reason.value == "validation_failed"
+    assert result.reason.value == reason
+
+
+@pytest.mark.parametrize(
+    "scenario", ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"]
+)
+@pytest.mark.parametrize("revoked_at", ["before_read", "during_read"])
+async def test_current_base_must_still_be_served(
+    scenario: str, revoked_at: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ONEX_PR_LANDING_GITHUB_MODE", "enforce")
+    monkeypatch.setenv("ONEX_PR_LANDING_ARM_ACTION_MODE", "enforce")
+    command = _command(scenario)
+    config = load_contract_config()
+    assert "dev" in config.served_base_refs
+    withdrawn = replace(config, served_base_refs=config.served_base_refs - {"dev"})
+    facts = FixedGateFacts(pass_every_head=True)
+
+    def current_config() -> PrLandingOrchestratorConfig:
+        return withdrawn if revoked_at == "before_read" or facts.reads else config
+
+    monkeypatch.setattr(mutation_gate, "load_contract_config", current_config)
+    transport = FakeGithubLandingTransport.for_scenario(scenario)
+    result = await HandlerPrLandingGithubEffect(
+        transport, gate_facts_factory=lambda _: facts
+    ).handle(command)
+
+    assert len(transport.sent) == 1
+    assert len(facts.reads) == (0 if revoked_at == "before_read" else 1)
+    assert isinstance(result, ModelPrLandingGithubFailed)
+    assert result.correlation_id == command.correlation_id
+    assert result.reason.value == "gate_withheld"
+    assert result.detail == "mutation_not_authorized"
+
+
+def test_served_bases_follow_contract() -> None:
+    config = config_from_block(
+        {"github_mode": "enforce", "served_base_refs": ["release"]}
+    )
+    assert config.served_base_refs == frozenset({"release"})
+    assert not config_from_block(
+        {"github_mode": "enforce", "served_base_refs": []}
+    ).served_base_refs
+    for invalid in ["dev", [None], [" dev"], [""], [False]]:
+        with pytest.raises(PrLandingContractConfigError, match="served_base_refs"):
+            config_from_block({"github_mode": "enforce", "served_base_refs": invalid})

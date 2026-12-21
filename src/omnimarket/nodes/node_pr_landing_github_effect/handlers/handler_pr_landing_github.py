@@ -606,6 +606,7 @@ class HandlerPrLandingGithubEffect:
             command.required_head_sha(),
             clock=self._clock,
             operation=command.operation,
+            base_ref=state.base_ref,
             reader_factory=self._gate_facts_factory,
         )
         if refusal_code is not None:

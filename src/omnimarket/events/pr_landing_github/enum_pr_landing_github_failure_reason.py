@@ -8,15 +8,11 @@ from enum import StrEnum
 
 
 class EnumPrLandingGithubFailureReason(StrEnum):
-    """Why an operation did not complete.
+    """A failure identifies the stage at which the operation stopped.
 
-    ``QUOTA_FLOOR`` is the effect's own refusal: the last header reading for the
-    call's resource was under the contract's floor, so no call was made.
-    ``TRANSPORT_ERROR`` is the only reason with no GitHub response behind it.
-
-    ``DRAFT``, ``HELD``, ``PR_NOT_OPEN`` and ``MERGE_QUEUE_REQUIRED`` are
-    refusals an arm or enqueue makes after its own read, before any mutation.
-    A head that moved past the expected head is ``HEAD_MOVED``.
+    Identity and quota refusals can precede any request. A policy read can
+    reject a draft, hold, moved head or incompatible merge method. Only
+    GATE_WITHHELD confirms that the gate stopped an otherwise eligible write.
     """
 
     QUOTA_FLOOR = "quota_floor"

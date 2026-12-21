@@ -30,18 +30,12 @@ The order the rows are applied in:
 7. Every other observation must name the row's head (the head-match drop
    rule), and a snapshot must be newer by the ordering key (row 2, F2).
 
-Row bookkeeping: ``seq`` advances by one on every applied row;
-``state_entry_generation`` advances, and ``entered_state_at`` is taken from
-the observation, whenever the state, the head or the episode changes (R2b).
-The row's in-row outbox takes every intent, and a disarm removes an unsent
-arm of the product PR while an arm removes an unsent disarm (F6). ``armed`` is
-set when the arm intent is written and cleared when the disarm is (R4).
-
-A snapshot that leaves the row draft or held, or on a new head, while it is
-armed always writes a disarm: the row model refuses an armed draft or held
-row (P1), and F3 and R4 both say the arm goes. The only row where that adds
-an intent the table does not list is a reopen (row 3) whose snapshot reads a
-draft or hold on an armed row.
+Each applied row increments seq. Changes to state, head or episode advance
+state_entry_generation and set entered_state_at from the observation (R2b).
+The outbox cancels opposite unsent arm and disarm intents (F6). Drafts,
+holds and head changes disarm even on reopen (P1, F3, R4). A pre-write
+gate refusal clears the pending arm and schedules a new read. It sends
+no disarm because GitHub never received the mutation.
 
 Decisions for inputs the table does not cover (``open_rows`` in the fixture)
 drop the observation and leave the escalation to the completion bound, never
