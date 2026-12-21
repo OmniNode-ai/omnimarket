@@ -39,6 +39,7 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcome
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.runtime_rsd_arm_outcomes import (
     CONTRACT_PATH,
+    _watcher_source,
     main,
 )
 
@@ -723,6 +724,7 @@ def test_the_command_prints_the_report_from_rows_and_a_watcher_state(
                             "repo": "omnimarket",
                             "number": 9,
                             "title": "OMN-28007: open",
+                            "state": "OPEN",
                         }
                     }
                 },
@@ -1251,3 +1253,171 @@ def test_the_install_is_the_recorded_claim_of_the_first_labelled_lab_start_and_t
         _arm(result, EnumRsdArm.CONTROL).n_tickets,
     ) == (2, 1)
     assert result.before_install == 1
+
+
+RECORDED_WATCHER_STATE = FIXTURES / "recorded_watcher_state_merged_closed.json"
+
+
+def _baseline_rows(tickets: list[str]) -> str:
+    rows: list[str] = []
+    for ticket in tickets:
+        rows += _lane(ticket, B1, 2.0, None)
+    return "\n".join(rows) + "\n"
+
+
+def test_a_watcher_state_lists_only_its_open_records_as_open_pull_requests() -> None:
+    """Recorded from the live watcher state of 2026-12-21T04:19:36Z (fields the reader does not read stripped): 8 merges, and in prs 5 MERGED, 4 CLOSED and 1 OPEN record."""
+    source = _watcher_source(RECORDED_WATCHER_STATE, NOW)
+    open_prs = [p for p in source.pull_requests if p.merged_at is None]
+    assert [(p.repository, p.number) for p in open_prs] == [("omnimarket", 8216)]
+    merged = {(p.repository, p.number) for p in source.pull_requests if p.merged_at}
+    assert merged == {
+        ("omnibase_infra", 6835),
+        ("omniclaude", 3405),
+        ("omniclaude", 3420),
+        ("omniclaude", 3422),
+        ("omnimarket", 8105),
+        ("omnimarket", 8119),
+        ("omnimarket", 8192),
+        ("omnimemory", 768),
+    }
+    assert (
+        len(source.pull_requests) == 9
+    )  # the 8 merges and the one open pull request: none listed twice
+
+
+def test_the_baseline_counts_a_ticket_merged_when_its_other_records_are_merged_or_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """OMN-21478, OMN-20495 and OMN-27778 each have a MERGED record beside a CLOSED one (read as open, they made the ticket unmerged); OMN-27777 still has an OPEN one."""
+    rows_file = tmp_path / "rows.txt"
+    rows_file.write_text(
+        _baseline_rows(["OMN-21478", "OMN-20495", "OMN-27778", "OMN-27777"]),
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "--rows",
+            str(rows_file),
+            "--watcher-state",
+            str(RECORDED_WATCHER_STATE),
+            "--covers-from",
+            "2026-09-01T00:00:00Z",
+            "--installed-at",
+            "2026-12-20T23:26:00Z",
+            "--now",
+            "2026-12-31T12:00:00Z",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    baseline = next(line for line in out.splitlines() if "arm=baseline" in line)
+    assert "arm=baseline n=4" in baseline
+    assert "merged=3/4" in baseline
+
+
+def test_a_merged_record_the_watcher_has_not_yet_listed_in_its_merges_still_counts_as_merged(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "last_tick": "2026-12-31T11:57:00Z",
+                "merges": {},
+                "prs": {
+                    "omnimarket#9": {
+                        "facts": {
+                            "repo": "omnimarket",
+                            "number": 9,
+                            "title": "OMN-28007: merged",
+                            "state": "MERGED",
+                            "merged_at": "2026-12-21T05:00:00Z",
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pr,) = _watcher_source(state, NOW).pull_requests
+    assert pr.merged_at == datetime(2026, 12, 21, 5, 0, tzinfo=UTC)
+
+
+def test_a_watcher_record_with_no_known_state_is_refused_never_read_as_open(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "last_tick": "2026-12-31T11:57:00Z",
+                "merges": {},
+                "prs": {
+                    "omnimarket#9": {
+                        "facts": {
+                            "repo": "omnimarket",
+                            "number": 9,
+                            "title": "OMN-28007: no state",
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    rows_file = tmp_path / "rows.txt"
+    rows_file.write_text(_baseline_rows(["OMN-27001"]), encoding="utf-8")
+    with pytest.raises(ValueError, match="never read as open"):
+        _watcher_source(state, NOW)
+    assert (
+        main(
+            [
+                "--rows",
+                str(rows_file),
+                "--watcher-state",
+                str(state),
+                "--covers-from",
+                "2026-09-01T00:00:00Z",
+            ]
+        )
+        == 2
+    )
+
+
+def test_the_contract_names_the_rollout_ticket_as_excluded_from_both_arms() -> None:
+    assert "OMN-28005" in load_config(CONTRACT_PATH).rollout_tickets
+
+
+def test_the_rollout_tickets_and_their_children_are_in_neither_arm_nor_the_baseline() -> (
+    None
+):
+    """OMN-28005 is a control-number ticket whose build lanes were briefed arm=rsd; its child (a hypothetical OMN-28100 here) carries the same hand-written cell."""
+    rows, prs, reopens = _scenario()
+    rows += _lane("OMN-28005", D1, 2.0, "rsd", extra=" | rsd-check=READY")
+    rows += _lane("OMN-28100", D1, 2.0, "rsd", extra=" | rsd-check=READY")
+    config = load_config(CONTRACT_PATH).model_copy(
+        update={"installed_at": ADOPTION, "rollout_tickets": ("OMN-28005", "OMN-28100")}
+    )
+    excluded = _handler().handle(_request(rows, prs, reopens, config=config))
+    counts = {r.arm: r.n_tickets for r in excluded.arms}
+    assert counts == {
+        EnumRsdArm.BASELINE: 2,
+        EnumRsdArm.RSD: 3,
+        EnumRsdArm.CONTROL: 3,
+    }
+    assert excluded.rollout_excluded == 2
+    assert excluded.control_contaminated == 0
+    assert not [v for v in excluded.assignment_violations if "OMN-28005" in v]
+    # without the exclusion the same rows put OMN-28005 in the control arm, which its number picks (as does OMN-28100), and flag its rsd cell
+    unexcluded = _handler().handle(
+        _request(
+            rows,
+            prs,
+            reopens,
+            config=config.model_copy(update={"rollout_tickets": ()}),
+        )
+    )
+    assert _arm(unexcluded, EnumRsdArm.CONTROL).n_tickets == 5
+    assert unexcluded.rollout_excluded == 0
+    assert [v for v in unexcluded.assignment_violations if "OMN-28005" in v]
