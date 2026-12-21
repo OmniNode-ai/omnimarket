@@ -8,7 +8,8 @@ OMN-19529. Two checks that compare a response with the input it was derived
 from, the way OMN-18297's identifier grounding does for citations:
 
 * ``numbers_grounded`` (prose classes): every number the answer states, in
-  digits or spelled out, must occur in the grounding source. The delegation
+  digits or spelled out, must occur in the grounding source, or be the length of
+  a list the source gives of the thing counted (``counted_items``). The delegation
   capability matrix of 2026-09-25 recorded the gate accepting "Nine classes"
   over a table of eight and an added derived count, each at 1.0.
 * ``names_resolve`` (code classes): every name the answer's Python reads must be
@@ -34,6 +35,7 @@ from pathlib import Path
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.delegation.counted_items import count_is_listed_in
 from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
@@ -313,7 +315,8 @@ def evaluate_numeric_grounding(
     if grounding_source is None:
         return ModelNumericGroundingVerdict(evaluated=False)
 
-    grounded = _source_values(grounding_source, policy)
+    source = grounding_source
+    grounded = _source_values(source, policy)
     if (
         not grounded
         and policy.failure_policy.on_source_without_numbers == "skip_and_record"
@@ -334,6 +337,14 @@ def evaluate_numeric_grounding(
         if value in grounded or value in seen:
             return
         if _is_marked_unverified(answer, end=end, policy=policy):
+            return
+        if value.isdigit() and count_is_listed_in(
+            source,
+            answer=answer,
+            end=end,
+            value=int(value),
+            policy=policy.counted_items,
+        ):
             return
         seen.add(value)
         ungrounded.append(ModelUngroundedNumber(value=value, as_written=as_written))

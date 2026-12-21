@@ -1,0 +1,178 @@
+# SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+
+# Copyright (c) 2026 OmniNode Team
+"""Does the input itself prove a count the answer states?
+
+``numbers_grounded`` refuses a number the input does not hold. An input that
+lists "a development lane, a stability lane, a judge lane, and a collaborator
+lane" holds the number four, without writing it, and an answer that says "four
+lanes" states a fact of that input. This module reads the input's own list and
+counts it.
+
+It proves a count, it never assumes one. The list has to be about the noun the
+answer counts, its length has to equal the stated number exactly, and a list it
+cannot read unambiguously proves nothing, so the number stays ungrounded.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from functools import lru_cache
+
+from omnimarket.inference.request_instruction import instruction_text
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_numeric_grounding import (
+    ModelCountedItemsPolicy,
+)
+
+_WORD_RE = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
+_PHRASE_END_RE = re.compile(r"[,.;:()\[\]\n]|\s[-\u2013\u2014]\s")
+_PARENTHESES_RE = re.compile(r"\([^()]*\)")
+_CLAUSE_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
+_BULLET_RE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+(?P<item>\S.*)$")
+_CONJUNCTION_RE = re.compile(r"\b(?:and|or)\b", re.IGNORECASE)
+
+
+@lru_cache(maxsize=64)
+def _compiled(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, re.IGNORECASE)
+
+
+def _singular(word: str) -> str | None:
+    """The singular of a plural noun, or None for a word that is not a plural."""
+    lowered = word.lower()
+    if len(lowered) < 4 or not lowered.endswith("s") or lowered.endswith("ss"):
+        return None
+    if lowered.endswith("ies"):
+        return f"{lowered[:-3]}y"
+    if lowered.endswith(("ches", "shes", "xes", "sses")):
+        return lowered[:-2]
+    return lowered[:-1]
+
+
+def _counted_noun(answer: str, end: int, window: int) -> str | None:
+    """The noun a number counts: the first plural of the phrase it opens."""
+    rest = answer[end:]
+    stop = _PHRASE_END_RE.search(rest)
+    phrase = rest[: stop.start()] if stop else rest
+    for word in _WORD_RE.findall(phrase)[:window]:
+        singular = _singular(word)
+        if singular is not None:
+            return singular
+    return None
+
+
+def _is_one(item: str, noun: str) -> bool:
+    """Whether one list item is a ``noun``: "a read-only judge lane"."""
+    return any(noun in (w.lower(), _singular(w)) for w in _WORD_RE.findall(item))
+
+
+def _announced(text: str, noun: str) -> int | None:
+    """Where ``text`` names several of ``noun``, so a list after it is of them.
+
+    The plural only: in "compose lanes on a lab host: ..." the list is of lanes,
+    and one host is not a list of hosts.
+    """
+    for match in _WORD_RE.finditer(text):
+        if _singular(match.group(0)) == noun:
+            return match.end()
+    return None
+
+
+def _series(text: str) -> list[str] | None:
+    """The items of one "a, b, and c" series, or None when it is not plainly one.
+
+    A series ends at its conjunction, so a comma after it, two conjunctions in
+    the last item, or a conjunction inside an earlier item of a series written
+    without the final comma leaves the length open. Open is not a count.
+    """
+    parts = [part.strip() for part in _PARENTHESES_RE.sub("", text).split(",")]
+    parts[-1] = parts[-1].rstrip(" .!?;")
+    if not all(parts):
+        return None
+    *earlier, last = parts
+    joints = list(_CONJUNCTION_RE.finditer(last))
+    if len(joints) != 1:
+        return None
+    joint = joints[0]
+    tail = last[joint.end() :].strip()
+    if not tail:
+        return None
+    if joint.start() == 0:
+        return [*earlier, tail] if earlier else None
+    if any(_CONJUNCTION_RE.search(part) for part in earlier):
+        return None
+    return [*earlier, last[: joint.start()].strip(), tail]
+
+
+def _bullet_lists(source: str) -> Iterator[tuple[str, list[str]]]:
+    """Each run of bullets with the line that introduces it."""
+    lead = ""
+    items: list[str] = []
+    for line in [*source.splitlines(), ""]:
+        bullet = _BULLET_RE.match(line)
+        if bullet:
+            items.append(bullet.group("item"))
+            continue
+        if items:
+            yield lead, items
+            items = []
+        if line.strip():
+            lead = line
+    if items:  # pragma: no cover - the sentinel line above ends every run
+        yield lead, items
+
+
+def _list_lengths(
+    source: str, noun: str, policy: ModelCountedItemsPolicy
+) -> Iterator[int]:
+    """The length of every list in the input that is a list of ``noun``."""
+
+    def _each_is_one(items: list[str]) -> bool:
+        return all(_is_one(item, noun) for item in items)
+
+    for lead, items in _bullet_lists(source):
+        if _announced(lead, noun) is not None or _each_is_one(items):
+            yield len(items)
+
+    introducer = _compiled(policy.introducer_pattern)
+    for clause in _CLAUSE_RE.split(source):
+        whole = _series(clause)
+        if whole is not None and _each_is_one(whole):
+            yield len(whole)
+        named = _announced(clause, noun)
+        if named is None:
+            continue
+        opened = introducer.search(clause, named)
+        listed = _series(clause[opened.end() :]) if opened else None
+        if listed is not None:
+            yield len(listed)
+
+
+def count_is_listed_in(
+    source: str,
+    *,
+    answer: str,
+    end: int,
+    value: int,
+    policy: ModelCountedItemsPolicy,
+) -> bool:
+    """Whether the input lists exactly ``value`` of what the answer counts.
+
+    ``end`` is where the number ends in ``answer``. A request that restricts
+    the answer to the numbers it gives, or forbids counting, is obeyed: under
+    it a derived count is refused even when it is right.
+    """
+    if not policy.min_items <= value <= policy.max_items:
+        return False
+    noun = _counted_noun(answer, end, policy.noun_window_words)
+    if noun is None:
+        return False
+    request = instruction_text(source)
+    if any(_compiled(p).search(request) for p in policy.request_forbids_patterns):
+        return False
+    return value in _list_lengths(source, noun, policy)
+
+
+__all__: list[str] = ["count_is_listed_in"]
