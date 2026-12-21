@@ -527,6 +527,97 @@ def test_omnidash_host_install_refuses_an_undeclared_host_and_missing_linger(
     assert "enable-linger" in refused.stderr
 
 
+def _units_dir(tmp_path: Path) -> Path:
+    return tmp_path / "home/.config/systemd/user"
+
+
+def _installed_host(tmp_path: Path, systemd: FakeSystemd) -> OmnidashHostInstaller:
+    """A host with its three units installed, a build, a tools root and a status file in place."""
+    target = installer(tmp_path, systemd)
+    assert target.install("host-a").exit_code == 0
+    (tmp_path / "root/build-x").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "root/build-x/served.txt").write_text("a build", encoding="utf-8")
+    (tmp_path / "status.json").write_text('{"served_sha": "x"}', encoding="utf-8")
+    return target
+
+
+def test_omnidash_host_uninstall_removes_the_three_units_and_keeps_builds_tools_and_status(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+    before = len(systemd.commands)
+    reloads = systemd.reloads
+    result = target.uninstall("host-a")
+    assert result.exit_code == 0
+    assert result.changed
+    assert "uninstall host-a: removed" in result.stdout
+    assert sorted(p.name for p in _units_dir(tmp_path).iterdir()) == []
+    ran = [tuple(c[2:]) for c in systemd.commands[before:]]
+    assert ("disable", "--now", "omnidash-host-update.timer") in ran
+    assert ("stop", "omnidash-host-update.service") in ran
+    assert ("disable", "--now", "omnidash-host.service") in ran
+    assert ran.index(("disable", "--now", "omnidash-host-update.timer")) < ran.index(
+        ("disable", "--now", "omnidash-host.service")
+    )
+    assert systemd.reloads == reloads + 1
+    assert (tmp_path / "root/build-x/served.txt").read_text() == "a build"
+    assert (tmp_path / "tools").is_dir()
+    assert (tmp_path / "status.json").read_text() == '{"served_sha": "x"}'
+
+
+def test_omnidash_host_uninstall_with_the_units_already_gone_exits_zero_and_says_so(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+    assert target.uninstall("host-a").exit_code == 0
+    before = len(systemd.commands)
+    again = target.uninstall("host-a")
+    assert again.exit_code == 0
+    assert not again.changed
+    assert "uninstall host-a: units already gone" in again.stdout
+    assert systemd.commands[before:] == []
+
+
+def test_omnidash_host_uninstall_refuses_a_host_that_is_not_in_the_overlay(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+    result = target.uninstall("elsewhere")
+    assert result.exit_code == 1
+    assert "not in the node_omnidash_host_effect overlay" in result.stderr
+    assert len(list(_units_dir(tmp_path).iterdir())) == 3
+
+
+def test_omnidash_host_uninstall_keeps_the_unit_files_when_systemd_refuses_to_stop(
+    tmp_path: Path,
+) -> None:
+    systemd = FakeSystemd()
+    target = _installed_host(tmp_path, systemd)
+
+    def refuses(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        argv = list(command)
+        if argv[2:3] == ["disable"]:
+            return subprocess.CompletedProcess(argv, 1, "", "stop refused\n")
+        return systemd(command)
+
+    target.run = refuses
+    result = target.uninstall("host-a")
+    assert result.exit_code == 1
+    assert "stop refused" in result.stderr
+    assert len(list(_units_dir(tmp_path).iterdir())) == 3
+
+
+def test_omnidash_host_uninstall_is_a_verb_of_the_command_line() -> None:
+    from omnimarket.nodes.node_omnidash_host_effect.__main__ import _parser
+
+    parsed = _parser().parse_args(["uninstall", "--host", "host-a"])
+    assert parsed.verb == "uninstall"
+    assert parsed.host == "host-a"
+
+
 def test_omnidash_host_node_provision_checks_the_published_checksum(
     tmp_path: Path,
 ) -> None:
