@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from uuid import UUID, uuid5
 
 from omnibase_core.enums.enum_delegation_content_verdict import (
     EnumDelegationContentVerdict,
@@ -95,6 +96,40 @@ def _attempt_history(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
+#: OMN-26623 AC9: an attempt derived from a canonical terminal's escalation_history
+#: has the id uuid5(this, "<correlation_id>:<index>"), so its list is recognisable.
+DERIVED_ATTEMPT_NAMESPACE = UUID("5b0c1f0e-6a2d-4c55-9d4e-26623a0c0a09")
+
+
+def derived_attempt_id(correlation_id: object, index: int) -> UUID:
+    """The id of rung ``index`` of a run's derived attempt history (OMN-26623 AC9)."""
+    return uuid5(DERIVED_ATTEMPT_NAMESPACE, f"{correlation_id}:{index}")
+
+
+def is_derived_attempt_history(history: object, correlation_id: object) -> bool:
+    """True for a list derived from a canonical terminal's rungs (OMN-26623 AC9)."""
+    attempts = _attempt_history(history)
+    first = attempts[0] if attempts else None
+    return (
+        correlation_id is not None
+        and isinstance(first, Mapping)
+        and first.get("attempt_id") == str(derived_attempt_id(correlation_id, 0))
+    )
+
+
+def _provider_attempts(row: Mapping[str, object]) -> list[object]:
+    """The attempts a delegate-skill terminal reported for this row.
+
+    A list derived from the canonical terminal's rungs counts the run for weekly
+    quality (OMN-26623 AC9) but is not provider evidence: a canonical completion
+    still loses to a handler timeout, as OMN-19559 decided.
+    """
+    history = row.get("attempt_history")
+    if is_derived_attempt_history(history, row.get("correlation_id")):
+        return []
+    return _attempt_history(history)
+
+
 # OMN-19448: what a failed run that was never routed reads for its model; the
 # reason follows in parentheses. It names no model, so it is never evidence.
 NOT_ROUTED = "not routed"
@@ -111,7 +146,7 @@ def is_unevidenced_handler_failure(row: Mapping[str, object]) -> bool:
     return (
         isinstance(cause, str)
         and cause in HANDLER_LOCAL_FAILURE_CAUSES
-        and not _attempt_history(row.get("attempt_history"))
+        and not _provider_attempts(row)
         and names_no_model(row.get("model_name"))
     )
 
@@ -125,7 +160,7 @@ def is_evidenced_success(row: Mapping[str, object]) -> bool:
             isinstance(attempt, Mapping)
             and _flag(attempt.get("quality_gate_passed")) is True
             and _is_blank(attempt.get("failure_class"))
-            for attempt in _attempt_history(row.get("attempt_history"))
+            for attempt in _provider_attempts(row)
         )
     )
 

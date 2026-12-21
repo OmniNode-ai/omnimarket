@@ -70,6 +70,7 @@ CONTRACT_PATH = Path(
 )
 _STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _TICKET_RE = re.compile(r"OMN-[0-9]+")
+_WATCHER_PR_STATES = frozenset({"OPEN", "MERGED", "CLOSED"})
 
 
 def _stamp(text: str) -> datetime:
@@ -82,12 +83,19 @@ def _stamp(text: str) -> datetime:
 
 
 def _watcher_source(path: Path, now: datetime) -> ModelPrSource:
-    """Pull requests of the watcher's state file: merged ones from ``merges``, open ones from ``prs``, tickets read from the title."""
+    """Pull requests of the watcher's state file: merged ones from ``merges``, open ones from ``prs``, tickets read from the title.
+
+    The watcher keeps every pull request it has seen in ``prs`` with the state GitHub reports (OPEN, MERGED or CLOSED), so only an OPEN record is an open pull request: a MERGED
+    one is already in ``merges`` and a CLOSED one was abandoned, and either read as open makes its ticket look unmerged (OMN-28005: 149 merged and 15 closed records read as open
+    put the baseline at 206 of 936 tickets merged instead of 254). A record whose state is none of the three is refused, never read as open.
+    """
     state: dict[str, Any] = json.loads(read_file(path))
     facts: list[ModelPrFact] = []
-    for record in state.get("merges", {}).values():
+    seen: set[str] = set()
+    for key, record in state.get("merges", {}).items():
         tickets = tuple(dict.fromkeys(_TICKET_RE.findall(record.get("title", ""))))
         if tickets and record.get("merged_at"):
+            seen.add(key)
             facts.append(
                 ModelPrFact(
                     repository=record["repo"],
@@ -96,12 +104,28 @@ def _watcher_source(path: Path, now: datetime) -> ModelPrSource:
                     merged_at=_stamp(record["merged_at"]),
                 )
             )
-    for record in state.get("prs", {}).values():
+    for key, record in state.get("prs", {}).items():
         pr = record.get("facts", {})
+        pr_state = pr.get("state")
+        if pr_state not in _WATCHER_PR_STATES:
+            raise ValueError(
+                f"watcher record {key} has state {pr_state!r}, not one of {sorted(_WATCHER_PR_STATES)}: it is never read as open"
+            )
         tickets = tuple(dict.fromkeys(_TICKET_RE.findall(pr.get("title", ""))))
-        if tickets and pr.get("repo") and pr.get("number"):
+        if not (tickets and pr.get("repo") and pr.get("number")) or key in seen:
+            continue
+        if pr_state == "OPEN":
             facts.append(
                 ModelPrFact(repository=pr["repo"], number=pr["number"], tickets=tickets)
+            )
+        elif pr_state == "MERGED" and pr.get("merged_at"):
+            facts.append(  # merged and not yet in the watcher's merges: a merge all the same
+                ModelPrFact(
+                    repository=pr["repo"],
+                    number=pr["number"],
+                    tickets=tickets,
+                    merged_at=_stamp(pr["merged_at"]),
+                )
             )
     read_at = _stamp(state["last_tick"]) if state.get("last_tick") else now
     merged = [

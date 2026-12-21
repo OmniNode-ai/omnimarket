@@ -62,6 +62,7 @@ class ModelRsdArmOutcomesConfig(BaseModel):
     history_margin_days: int = Field(ge=0)
     min_tickets_per_arm: int = Field(ge=1)
     standing_tickets: tuple[str, ...] = ()
+    rollout_tickets: tuple[str, ...] = ()
     handoff_recipient: str = Field(min_length=1)
     blocked_listed: int = Field(ge=0)
 
@@ -209,6 +210,7 @@ class ModelRsdArmOutcomesResult(BaseModel):
     baseline_covered_days: float
     assignment_violations: tuple[str, ...]
     standing_excluded: int
+    rollout_excluded: int
     history_excluded: int
     none_only: int
     unassigned: int

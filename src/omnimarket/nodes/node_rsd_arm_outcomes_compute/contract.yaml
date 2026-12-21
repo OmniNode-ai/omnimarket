@@ -101,6 +101,8 @@ config:
     min_tickets_per_arm: 20
     # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
     standing_tickets: ["OMN-17427"]
+    # The rollout's own build work (this ticket and its children) is in neither arm and not in the baseline: its lanes were briefed by hand with arm= cells before the assignment rule ran. Add each child when it is minted.
+    rollout_tickets: ["OMN-28005"]
     handoff_recipient: landing-controller
     blocked_listed: 20
 
