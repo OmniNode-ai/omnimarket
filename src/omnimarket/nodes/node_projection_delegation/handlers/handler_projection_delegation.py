@@ -872,10 +872,7 @@ class HandlerProjectionDelegation:
             )
             return result.model_dump(mode="json")
         canonical_counterfactual = None
-        canonical_terminal = (
-            "delegation-completed" in event_type or "delegation-failed" in event_type
-        )
-        if canonical_terminal:
+        if "delegation-completed" in event_type or "delegation-failed" in event_type:
             canonical_counterfactual = (
                 ModelTaskDelegatedSavingsSource.counterfactual_from_canonical_payload(
                     payload, counterfactual_builder=build_premium_counterfactual
@@ -885,10 +882,7 @@ class HandlerProjectionDelegation:
 
         event = ModelTaskDelegatedEvent.model_validate(payload)
         result = self.project(
-            event,
-            db_raw,
-            canonical_counterfactual=canonical_counterfactual,
-            canonical_terminal=canonical_terminal,
+            event, db_raw, canonical_counterfactual=canonical_counterfactual
         )
         return result.model_dump(mode="json")
 
@@ -898,7 +892,6 @@ class HandlerProjectionDelegation:
         db: DatabaseAdapter,
         *,
         canonical_counterfactual: ModelPremiumCounterfactual | None = None,
-        canonical_terminal: bool = False,
     ) -> ModelProjectionResult:
         """UPSERT a single delegation event."""
         now = datetime.now(tz=UTC).isoformat()
@@ -987,11 +980,6 @@ class HandlerProjectionDelegation:
         )
         row.update(evidence)
         stored = _preserve_existing_evidence(db, row)
-        # OMN-26623 AC9: a cloud run's canonical terminal names its rungs only as
-        # escalation_history; without an attempt history the weekly quality view
-        # drops the run, so the hosted table read 0 runs.
-        if canonical_terminal:
-            _stamp_canonical_attempt_history(db, row, event.escalation_history)
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         # OMN-20303: the canonical completion can outlive the outer handler
         # during shutdown. Keep the same token-derived baseline the savings
@@ -2530,6 +2518,9 @@ def _stamp_terminal_trace_and_routing(
         row, event.requested_model, event.queue_wait_ms, event.execution_ms
     )
     _stamp_terminal_turn_count(row, event.turn_count)
+    # OMN-26623 AC9: both typed writers (sync and asyncpg) stamp terminals here,
+    # before their merge, so the derived attempt history rides the same step.
+    _stamp_canonical_attempt_history(row, event)
 
 
 def _nonnegative_int_or_none(value: object) -> int | None:
@@ -2759,6 +2750,7 @@ def _preserve_terminal_failure(
     failure in either delivery order. A failed terminal also reconciles a
     completed outcome and a usable/correct verdict with its typed cause.
     """
+    _keep_stored_attempt_history(existing, row)
     if supersedes_handler_failure(existing, row):
         row["terminal_failure_cause"] = None
         row["terminal_ok"] = True
@@ -2879,31 +2871,45 @@ def _canonical_attempt_history(
 
 
 def _stamp_canonical_attempt_history(
-    db: DatabaseAdapter,
-    row: dict[str, object],
-    rungs: Iterable[object],
+    row: dict[str, object], event: ModelProjectionTaskDelegatedEvent
 ) -> None:
-    """OMN-26623 AC9: stamp a derived attempt history, never over a stored one.
+    """OMN-26623 AC9: a typed terminal's rungs become its attempt history.
 
-    A history another writer stored (the local delegate-skill terminal's own
-    ladder, or an earlier terminal of the same run) is never replaced: the stored
-    row is read just before the write. Two terminals of one run landing at the
-    same moment can both find none; their derived ids are deterministic, so the
-    worst case is the later rung list.
+    A cloud run's canonical terminal names its rungs only as escalation_history,
+    and the weekly quality view counts only rows with an attempt history, so the
+    hosted table read 0 runs. ``_keep_stored_attempt_history`` drops the derived
+    list again in the merge when the run already stored one.
     """
-    if _has_attempt_history(row.get("attempt_history")):
-        return
     correlation_id = row.get(CONFLICT_KEY)
-    history = _canonical_attempt_history(correlation_id, rungs)
-    if not history or not correlation_id:
+    if not correlation_id or _has_attempt_history(row.get("attempt_history")):
         return
-    filters: dict[str, object] = {CONFLICT_KEY: correlation_id}
-    if row.get("tenant_id"):
-        filters["tenant_id"] = row["tenant_id"]
-    existing = db.query(TABLE, filters)
-    if existing and _has_attempt_history(existing[0].get("attempt_history")):
+    history = _canonical_attempt_history(correlation_id, event.escalation_history)
+    if history:
+        row["attempt_history"] = history
+
+
+def _keep_stored_attempt_history(
+    existing: dict[str, object], row: dict[str, object]
+) -> None:
+    """OMN-26623 AC9: a derived attempt history never replaces a stored one.
+
+    The stored list may be the local delegate-skill terminal's own ladder or an
+    earlier terminal's; without the column the upsert leaves it as it is. A
+    derived list is known by its first attempt id. Two terminals of one run
+    landing at the same moment can both find none stored; the ids are
+    deterministic, so the worst case is the later rung list.
+    """
+    history = row.get("attempt_history")
+    if not isinstance(history, list) or not history:
         return
-    row["attempt_history"] = history
+    first = history[0]
+    derived_id = str(uuid5(_CANONICAL_ATTEMPT_NAMESPACE, f"{row.get(CONFLICT_KEY)}:0"))
+    if (
+        isinstance(first, Mapping)
+        and first.get("attempt_id") == derived_id
+        and _has_attempt_history(existing.get("attempt_history"))
+    ):
+        del row["attempt_history"]
 
 
 def _is_blank(value: object) -> bool:

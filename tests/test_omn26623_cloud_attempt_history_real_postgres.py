@@ -19,6 +19,8 @@ Failure modes, each a test below:
      later write must land (its score changes) while the ladder stays
   P3 a rung carrying a non-finite number (Postgres refuses NaN/Infinity in
      JSONB) drops the whole event instead of only the derived history
+  P4 a ladder another writer stored (not derived, read back from JSONB as a
+     string) is replaced by a later canonical terminal's derived history
 
 Skips, never errors, without ``INTEGRATION_POSTGRES_*``, like the module whose
 harness it reuses.
@@ -32,6 +34,9 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillAttemptRecord,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_escalation_attempt import (
     EnumDelegationAcceptanceDecision,
     EnumDelegationAcceptanceReason,
@@ -200,3 +205,47 @@ class TestCanonicalTerminalAttemptHistoryRealPostgres:
             )
             assert row is not None, "the event must still project"
             assert _history(row["attempt_history"]) == []
+
+    async def test_a_ladder_another_writer_stored_is_kept(self) -> None:
+        """P4: the local delegate-skill ladder survives a later canonical terminal."""
+        async with _provisioned_runner() as (runner, admin_conn, _schema):
+            correlation_id = str(uuid4())
+            bare = _real_delegation_completed_payload(
+                correlation_id=correlation_id, tenant_id="beta-business-proof"
+            )
+            bare["escalation_history"] = []
+            assert await runner.project_event(
+                runner._topic_delegation_completed,
+                bare,
+                MessageMeta(partition=0, offset=0, fallback_id=correlation_id),
+            )
+            ladder = [
+                ModelDelegateSkillAttemptRecord(
+                    tier="local",
+                    backend_id="local-backend",
+                    model_id="local/model",
+                    quality_gate_passed=True,
+                    attempt_id=uuid4(),
+                ).model_dump(mode="json")
+            ]
+            await admin_conn.execute(
+                "UPDATE delegation_events SET attempt_history = $1::jsonb "
+                "WHERE correlation_id = $2",
+                json.dumps(ladder),
+                correlation_id,
+            )
+
+            assert await runner.project_event(
+                runner._topic_delegation_completed,
+                _climbed_then_accepted(correlation_id),
+                MessageMeta(partition=0, offset=1, fallback_id=correlation_id),
+            )
+
+            after = _history(
+                await admin_conn.fetchval(
+                    "SELECT attempt_history FROM delegation_events "
+                    "WHERE correlation_id = $1",
+                    correlation_id,
+                )
+            )
+            assert after == ladder
