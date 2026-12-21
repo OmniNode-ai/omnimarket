@@ -67,6 +67,13 @@ requirements:
       3,528 log lines from 2026-12-20T21:30Z) -- falsifier:
       tests/nodes/node_projection_metering_summary/test_omn27474_metering_late_run.py, whose L1, L2 and L3 fail at
       the merge base.'
+  - id: AC36
+    statement: 'AC36: a run on the customer''s own key with a provider charge (cost_measurement_source metered on the
+      tenant overlay tier, positive cost) is a measured saving, and an own-key run whose cost is an unpriced zero
+      (source no_cost_model) stays unknown spend (cloud dev 2026-12-21: run 5e953a84 stored cost_usd 0.00005373,
+      source metered, yet read savings_measurement unknown_spend, because the source was not among the derivation''s
+      input columns) -- falsifier: tests/projection/test_omn27474_run_savings_own_key.py, whose R1 fails at the
+      merge base and R4 fails with backend_id among the inputs.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -202,4 +209,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/nodes/node_projection_metering_summary/test_omn27474_metering_late_run.py
+    cwd: .
+- id: dod-omn27474-ac36-own-key-run-savings
+  description: 'AC36: an own-key run with a provider charge is a measured saving; an unpriced zero on an own key stays
+    unknown spend. R1 fails at the merge base.'
+  source: manual
+  binds_ac:
+  - AC36
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/projection/test_omn27474_run_savings_own_key.py
     cwd: .

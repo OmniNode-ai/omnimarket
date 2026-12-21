@@ -114,6 +114,18 @@ class HandlerLaneFillTick:
             )
             return refused(kind, str(exc), ceiling=ceiling, running=running)
 
+        if request.dry_run:
+            return ModelLaneFillTickResult(
+                min_lanes=request.min_lanes,
+                ceiling=ceiling,
+                running=running,
+                room=room,
+                leased=0,
+                placed=0,
+                pending=0,
+                dry_run=True,
+            )
+
         try:
             plan = self._plan(room, lanes)
             launched = self._launch(plan, placer, request.run_seconds)
