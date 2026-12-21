@@ -101,6 +101,7 @@ _POLICY_READ = ModelGithubHttpResponse(
                     "number": 2962,
                     "headRefOid": _HEAD,
                     "baseRefName": "dev",
+                    "baseRefOid": "a" * 40,
                     "isDraft": False,
                     "title": "feat: a change",
                     "state": "OPEN",

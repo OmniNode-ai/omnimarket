@@ -677,23 +677,21 @@ def _intent(
     )
 
 
+_CANCELS = {
+    _I.GITHUB_DISARM: _PRODUCT_ARMS,
+    **{kind: frozenset({_I.GITHUB_DISARM}) for kind in _PRODUCT_ARMS},
+}
+
+
 def _enqueue(
     outbox: tuple[ModelPrLandingIntent, ...], intents: Iterable[ModelPrLandingIntent]
 ) -> tuple[ModelPrLandingIntent, ...]:
-    """F6: a disarm removes an unsent arm of the product PR, and an arm a disarm."""
+    """F6: opposing intents cancel only unsent commands for the product PR."""
     queued = list(outbox)
     for new in intents:
-        if new.target_pr is None and new.kind is _I.GITHUB_DISARM:
+        if new.target_pr is None and (cancel := _CANCELS.get(new.kind)):
             queued = [
-                q
-                for q in queued
-                if not (q.target_pr is None and q.kind in _PRODUCT_ARMS)
-            ]
-        elif new.target_pr is None and new.kind in _PRODUCT_ARMS:
-            queued = [
-                q
-                for q in queued
-                if not (q.target_pr is None and q.kind is _I.GITHUB_DISARM)
+                q for q in queued if q.target_pr is not None or q.kind not in cancel
             ]
         queued.append(new)
     return tuple(queued)
@@ -713,7 +711,13 @@ def _apply(
     if entered:
         data["state_entry_generation"] = row.state_entry_generation + 1
         data["entered_state_at"] = obs.observed_at
-    data["outbox"] = _enqueue(row.outbox, move.intents)
+    queued = row.outbox
+    if obs.kind is _K.GATE_WITHHELD:
+        # A fresh PR read may revoke authorization before the command is sent.
+        queued = tuple(
+            i for i in queued if i.target_pr is not None or i.kind not in _PRODUCT_ARMS
+        )
+    data["outbox"] = _enqueue(queued, move.intents)
     return ModelPrLandingState.model_validate(data)
 
 

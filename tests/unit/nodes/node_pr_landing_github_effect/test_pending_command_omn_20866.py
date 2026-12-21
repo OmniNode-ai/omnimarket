@@ -66,7 +66,7 @@ pytestmark = pytest.mark.unit
 
 
 async def _dispatch_arm(
-    name: str, store: InMemoryPrLandingRowStore
+    name: str, store: InMemoryPrLandingRowStore, *, base_sha: str | None = "a" * 40
 ) -> tuple[HandlerPrLandingOrchestrator, ModelPrLandingGithubRequest]:
     target = _command(name)
     pr, head = target.pr_number, target.required_head_sha()
@@ -83,7 +83,7 @@ async def _dispatch_arm(
     )
     read = only_request(await handler.handle(gate._observed(pr, head)))
     state = gate._pr_state(pr, head).model_copy(
-        update={"pr_node_id": target.pr_node_id}
+        update={"pr_node_id": target.pr_node_id, "base_sha": base_sha}
     )
     checks = only_request(await handler.handle(answer(read, pr_state=state)))
     emitted = await handler.handle(
@@ -93,6 +93,48 @@ async def _dispatch_arm(
     assert command.operation is target.operation
     assert command.mode is target.mode
     return handler, command
+
+
+@pytest.mark.parametrize(
+    "name", ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"]
+)
+@pytest.mark.parametrize(
+    ("frozen", "observed", "allowed"),
+    [
+        ("a" * 40, "a" * 40, True),
+        ("a" * 40, "b" * 40, False),
+        ("a" * 40, None, False),
+        ("a" * 40, "a" * 39, False),
+        (None, "a" * 40, False),
+        (None, None, False),
+    ],
+)
+async def test_dispatch_requires_same_known_base_commit(
+    name: str, frozen: str | None, observed: str | None, allowed: bool
+) -> None:
+    """Keep repository, PR, head, target name, authority and green checks identical."""
+    store = InMemoryPrLandingRowStore()
+    _, command = await _dispatch_arm(name, store, base_sha=frozen)
+    scenario = load_scenario(name).model_dump(mode="json")
+    read, _ = scenario["exchanges"]
+    pr = read["response"]["body"]["data"]["repository"]["pullRequest"]
+    if observed is None:
+        pr.pop("baseRefOid", None)
+    else:
+        pr["baseRefOid"] = observed
+    fake = FakeGithubLandingTransport(ModelFixtureScenario.model_validate(scenario))
+    result = await HandlerPrLandingGithubEffect(
+        fake,
+        gate_facts_factory=lambda _: FixedGateFacts(pass_every_head=True),
+        command_pending=partial(is_command_pending, load=landing_reader(store)),
+    ).handle(command)
+    if allowed:
+        assert isinstance(result, ModelPrLandingGithubCompleted)
+        fake.assert_drained()
+        return
+    assert len(fake.sent) == 1
+    assert isinstance(result, ModelPrLandingGithubFailed)
+    assert result.detail == "mutation_not_authorized"
 
 
 @pytest.mark.parametrize(
@@ -263,8 +305,10 @@ async def test_same_correlation_is_insufficient(change: dict[str, object]) -> No
     key = f"{arm.repository}#{arm.pr_number}"
     # Force the same serialized row even if the lookup key changed.
     load = AsyncMock(return_value=await landing_reader(store)(key))
-    assert await is_command_pending(arm, "dev", load=load)
-    assert not await is_command_pending(arm.model_copy(update=change), "dev", load=load)
+    assert await is_command_pending(arm, "dev", "a" * 40, load=load)
+    assert not await is_command_pending(
+        arm.model_copy(update=change), "dev", "a" * 40, load=load
+    )
 
 
 async def test_ownership_read_cannot_extend_ledger_freshness() -> None:
@@ -275,9 +319,13 @@ async def test_ownership_read_cannot_extend_ledger_freshness() -> None:
     assert gate_config is not None
     clock = [2_000_000_000.0]
 
-    async def delayed(command: ModelPrLandingGithubRequest, base_ref: str) -> bool:
+    async def delayed(
+        command: ModelPrLandingGithubRequest, base_ref: str, base_sha: str | None
+    ) -> bool:
         clock[0] += gate_config.ledger_freshness_bound.total_seconds() + 1
-        return await is_command_pending(command, base_ref, load=landing_reader(store))
+        return await is_command_pending(
+            command, base_ref, base_sha, load=landing_reader(store)
+        )
 
     fake = FakeGithubLandingTransport.for_scenario(name)
     result = await HandlerPrLandingGithubEffect(

@@ -296,11 +296,13 @@ def landing_reader(store: InMemoryPrLandingRowStore) -> LoadLanding:
 
 def pending_command(
     expected: ModelPrLandingGithubRequest,
-) -> Callable[[ModelPrLandingGithubRequest, str], Awaitable[bool]]:
+) -> Callable[[ModelPrLandingGithubRequest, str, str | None], Awaitable[bool]]:
     """One exact outstanding request for isolated GitHub transport fixtures."""
 
-    async def matches(command: ModelPrLandingGithubRequest, base_ref: str) -> bool:
-        return command == expected and base_ref == "dev"
+    async def matches(
+        command: ModelPrLandingGithubRequest, base_ref: str, base_sha: str | None
+    ) -> bool:
+        return command == expected and base_ref == "dev" and base_sha == "a" * 40
 
     return matches
 

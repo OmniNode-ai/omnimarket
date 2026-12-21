@@ -1150,7 +1150,10 @@ def match_in_flight(
 
 
 def owns_mutation(
-    row: ModelPrLandingWorkflowRow, command: ModelPrLandingGithubRequest, base_ref: str
+    row: ModelPrLandingWorkflowRow,
+    command: ModelPrLandingGithubRequest,
+    base_ref: str,
+    base_sha: str | None,
 ) -> bool:
     """A previously sent product arm still belongs to this READY workflow."""
     landing = row.landing
@@ -1161,6 +1164,8 @@ def owns_mutation(
         and landing.head_sha == command.head_sha
         and row.pr_node_id == command.pr_node_id
         and row.base_ref == base_ref
+        and base_sha is not None
+        and row.base_sha == base_sha
         # _request leaves the merge method to the typed contract's default.
         and command.merge_method
         == ModelPrLandingGithubRequest.model_fields["merge_method"].default
@@ -1254,6 +1259,7 @@ async def _apply_snapshot(
     fact = message.pr_state
     if fact is None:  # 304: unchanged since the last read, nothing newer to apply
         return
+    authorized_base = (leg.row.base_ref, leg.row.base_sha)
     leg.row = leg.row.model_copy(
         update={
             "pr_node_id": fact.pr_node_id,
@@ -1273,8 +1279,22 @@ async def _apply_snapshot(
     )
     for observation in observations:
         await leg.apply_and_evaluate(observation)
-    # READY and ARMED are entered only on a green head, and a push leaves both.
+    # A read can overtake a queued decision. Never rebind its green verdict
+    # to a new target by overwriting the workflow row before dispatch.
     landing = leg.row.landing
+    if (
+        landing is not None
+        and landing.state is EnumPrLandingState.READY
+        and any(is_product_arm(entry) for entry in landing.outbox)
+        and (fact.base_sha is None or authorized_base != (fact.base_ref, fact.base_sha))
+    ):
+        await _withhold_arm(
+            leg,
+            PR_LANDING_GITHUB_COMPLETED_TOPIC_V1,
+            message.correlation_id,
+            EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value,
+        )
+        landing = leg.row.landing
     leg.conflict_request(
         green=landing is not None
         and landing.state in (EnumPrLandingState.READY, EnumPrLandingState.ARMED)
@@ -1337,6 +1357,30 @@ async def _apply_head_checks(
     leg.conflict_request(green=verdict.verdict is EnumHeadCheckVerdict.GREEN)
 
 
+async def _withhold_arm(leg: _Leg, topic: str, correlation: UUID, reason: str) -> None:
+    row = leg.row
+    if row.landing is None:
+        return
+    moved = await leg.apply(
+        ModelPrLandingObservation(
+            repository=row.repository,
+            pr_number=row.pr_number,
+            landing_key=row.landing_key,
+            head_sha=row.landing.head_sha,
+            kind=EnumPrLandingObservationKind.GATE_WITHHELD,
+            observed_at=leg.now,
+            source_topic=topic,
+            source_event_id=str(correlation),
+        ),
+        withheld_reason=reason,
+    )
+    if moved:
+        # A release or new proof need not change GitHub's ETags.
+        leg.row = leg.row.model_copy(
+            update={"pr_state_etag": None, "head_checks_etag": None}
+        )
+
+
 async def _on_github_failed(
     row: ModelPrLandingWorkflowRow,
     message: ModelPrLandingGithubFailedIngress,
@@ -1366,24 +1410,12 @@ async def _on_github_failed(
         ports=ports,
     )
     if withheld:
-        moved = await leg.apply(
-            ModelPrLandingObservation(
-                repository=row.repository,
-                pr_number=row.pr_number,
-                landing_key=row.landing_key,
-                head_sha=message.head_sha,
-                kind=EnumPrLandingObservationKind.GATE_WITHHELD,
-                observed_at=leg.now,
-                source_topic=PR_LANDING_GITHUB_FAILED_TOPIC_V1,
-                source_event_id=str(message.correlation_id),
-            ),
-            withheld_reason=message.detail,
+        await _withhold_arm(
+            leg,
+            PR_LANDING_GITHUB_FAILED_TOPIC_V1,
+            message.correlation_id,
+            message.detail,
         )
-        if moved:
-            # A release or new proof need not change GitHub's ETags.
-            leg.row = leg.row.model_copy(
-                update={"pr_state_etag": None, "head_checks_etag": None}
-            )
         return _finish(leg, row)
     leg.dispatch()
     return _finish(leg, row)

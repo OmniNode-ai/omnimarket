@@ -169,6 +169,7 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
             "pr_number": value["pr_number"],
             "head_sha": value["head_sha"],
             "base_ref": "dev",
+            "base_sha": "a" * 40,
             "draft": False,
             # A ticket token, or the workflow parks the PR (the record's own
             # title is replaced with neutral text in the fixture).

@@ -60,10 +60,14 @@ async def _load(key: str) -> tuple[str, int] | None:
 
 
 async def is_command_pending(
-    command: ModelPrLandingGithubRequest, base_ref: str, *, load: LoadLanding = _load
+    command: ModelPrLandingGithubRequest,
+    base_ref: str,
+    base_sha: str | None,
+    *,
+    load: LoadLanding = _load,
 ) -> bool:
     """A stale refusal must not be undone by a later delivery of that request."""
     stored = await load(landing_key(command.repository, command.pr_number))
     return stored is not None and owns_mutation(
-        decode_row(stored[0]), command, base_ref
+        decode_row(stored[0]), command, base_ref, base_sha
     )

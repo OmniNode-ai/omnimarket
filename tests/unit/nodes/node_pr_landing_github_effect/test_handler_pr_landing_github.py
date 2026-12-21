@@ -217,6 +217,7 @@ def _policy(
                         "number": 2962,
                         "headRefOid": _HEAD,
                         "baseRefName": "dev",
+                        "baseRefOid": "a" * 40,
                         "isDraft": draft,
                         "title": title,
                         "state": "OPEN",

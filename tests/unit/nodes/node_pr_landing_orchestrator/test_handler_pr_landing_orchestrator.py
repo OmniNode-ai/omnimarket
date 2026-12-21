@@ -10,6 +10,8 @@ state entry (R2a, R2b) and the dedup of agent-needed and terminal events (P4).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from pydantic import BaseModel
 
@@ -233,6 +235,52 @@ async def test_one_effect_in_flight_the_arm_waits_behind_a_read() -> None:
     row = await _row(store)
     assert row.landing is not None
     assert [i.kind for i in row.landing.outbox] == [EnumPrLandingIntentKind.GITHUB_ARM]
+
+
+@pytest.mark.parametrize("queue", [False, True])
+@pytest.mark.parametrize(
+    ("branch", "tip", "same"),
+    [
+        ("dev", "a" * 40, True),
+        ("main", "a" * 40, False),
+        ("dev", "b" * 40, False),
+        ("dev", None, False),
+    ],
+)
+async def test_intervening_read_cannot_rebind_a_waiting_arm(
+    branch: str, tip: str | None, same: bool, queue: bool
+) -> None:
+    config = replace(ENFORCE, queue_repos=frozenset({REPO} if queue else set()))
+    handler, store = _handler(config=config)
+    initial = pr_fact().model_copy(update={"base_sha": "a" * 40})
+    read = only_request(await handler.handle(prompt()))
+    checks = only_request(await handler.handle(answer(read, pr_state=initial)))
+    await handler.handle(prompt(at=later(1)))
+    waiting = only_request(await handler.handle(answer(checks)))
+    op = EnumPrLandingGithubOperation
+    assert waiting.operation is op.READ_PR_STATE
+    fresh = initial.model_copy(update={"base_ref": branch, "base_sha": tip})
+    completed = answer(waiting, pr_state=fresh)
+    emitted = await handler.handle(completed)
+    if same:
+        expected = op.ENQUEUE if queue else op.ARM_AUTO_MERGE
+        assert only_request(emitted).operation is expected
+        return
+    assert not requests_in(emitted)
+    row = await _row(store)
+    assert row.landing is not None
+    assert row.landing.state is EnumPrLandingState.CHECKS_PENDING
+    assert row.landing.armed is None
+    assert row.head_checks_etag is row.pr_state_etag is None
+    assert [i.kind for i in row.landing.outbox] == [
+        EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
+    ]
+    assert not await handler.handle(completed)
+    poll = only_request(await handler.handle(reconcile(later(31))))
+    assert poll.operation is op.READ_PR_STATE
+    reread = only_request(await handler.handle(answer(poll, pr_state=fresh)))
+    assert reread.operation is op.READ_HEAD_CHECKS
+    assert not await handler.handle(completed)
 
 
 async def test_a_disarm_removes_the_unsent_arm_f6() -> None:
