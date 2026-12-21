@@ -149,9 +149,10 @@ def resolve(recording: Recording) -> Resolution:
             return Resolution(False, "", attempt.step, "step_recorded_twice", 0, 0)
         by_step[attempt.step] = attempt
     for step in STEPS:
-        attempt = by_step.get(step)
-        if attempt is None:
+        recorded = by_step.get(step)
+        if recorded is None:
             return Resolution(False, "", step, "step_not_recorded", 0, 0)
+        attempt = recorded
         want = expected_query(step, recording.linear_email, recording.display_name)
         if not want.strip():
             return Resolution(False, "", step, "nothing_to_search_for", 0, 0)
