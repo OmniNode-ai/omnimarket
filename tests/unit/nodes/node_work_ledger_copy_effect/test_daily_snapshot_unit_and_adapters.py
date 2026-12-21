@@ -333,3 +333,14 @@ def test_the_probe_loads_the_overlay_and_runs_no_pass(
     state = tmp_path / "state"
     assert main(["--probe", "--state-dir", str(state)]) == 0
     assert not (state / "last-run.json").exists()
+
+
+@pytest.mark.parametrize(
+    "unit", [UNIT, "work-ledger-daily-freshness-systemd"], ids=["snapshot", "freshness"]
+)
+def test_both_daily_units_read_the_overlay_from_the_hosts_store_snapshot_root(
+    unit: str,
+) -> None:
+    declared: dict[str, Any] = dict(load_units()[unit])
+    roots = dict(declared["environment_append_roots"])["ONEX_SKILL_OVERLAY_ROOTS"]
+    assert roots == ["{home}/.local/state/onex/overlay-store"]
