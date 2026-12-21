@@ -22,12 +22,15 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import ValidationError
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
@@ -46,7 +49,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueSettings,
     launch_tick,
     plan_tick,
-    start_until,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
@@ -68,6 +70,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick imp
     ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
+    ModelPassBudget,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
@@ -227,29 +230,37 @@ def lane_launcher(
     queue: HandlerFloorFillWorkQueue,
     env: Mapping[str, str],
     now: Callable[[], datetime],
+    last_start: datetime,
 ) -> ProtocolLaneLauncher:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def launch(
-        plan: ModelLaneQueuePlan, place: Placer, run_seconds: int, /
+        plan: ModelLaneQueuePlan, place: Placer, _run_seconds: int, /
     ) -> ModelLaneQueueLaunch:
         return launch_tick(
             plan,
             queue,
             place,
             bounds,
-            start_by=start_until(
-                plan.placer,
-                now=now(),
-                execution_seconds=run_seconds,
-                activity_seconds=run_seconds,
-                place_seconds=int(config["place_timeout_seconds"]),
-            ),
+            start_by=last_start,
             now=now,
             on_refused=refusal_appender(config, env, now),
         )
 
     return launch
+
+
+def pass_started(stamp: Path | None, now: datetime) -> datetime:
+    """When the job started: the epoch seconds the prepare step wrote to ``stamp``; with no stamp named, now.
+
+    The CronJob's deadline counts from the job's start, and the prepare step runs before this process does.
+    """
+    if stamp is None:
+        return now
+    try:
+        return datetime.fromtimestamp(int(stamp.read_text(encoding="utf-8")), UTC)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"--started-at-file {stamp}: {exc}") from exc
 
 
 def main(
@@ -287,6 +298,12 @@ def main(
         help="a directory on the registry volume for each placement's scratch: the runner links the ledger archive into it",
     )
     parser.add_argument(
+        "--started-at-file",
+        type=Path,
+        default=None,
+        help="the epoch seconds the job started, written by the prepare step: the pass's deadline counts from it",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
@@ -315,23 +332,29 @@ def main(
                 ),
                 None,
             )
+    budget = ModelPassBudget.model_validate(
+        load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
+    )
+
+    def bad_bounds(detail: str) -> int:
+        return finish(
+            _refusal_result(args.min_lanes, EnumLaneFillRefusal.BAD_BOUNDS, detail),
+            state_dir,
+        )
+
     try:
         request = ModelLaneFillTickRequest(
             min_lanes=args.min_lanes,
             max_lanes=args.max_lanes,
-            # The CronJob's own deadline: nine tenths of the ten minute interval, as the scheduled fill declares it.
-            run_seconds=540,
+            run_seconds=budget.deadline_s,
             dry_run=args.dry_run,
         )
+        started = pass_started(args.started_at_file, clock())
     except ValidationError as exc:
-        return finish(
-            _refusal_result(
-                args.min_lanes,
-                EnumLaneFillRefusal.BAD_BOUNDS,
-                exc.errors()[0]["msg"],
-            ),
-            state_dir,
-        )
+        return bad_bounds(exc.errors()[0]["msg"])
+    except ValueError as exc:
+        return bad_bounds(str(exc))
+    last_start = started + timedelta(seconds=budget.last_start_s)
 
     config = load_queue_config(str(state_dir))
     placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
@@ -357,11 +380,17 @@ def main(
                 args.scratch_dir,
             ),
             plan=lane_planner(config, queue, env, clock, placer_id),
-            launch=lane_launcher(config, queue, env, clock),
+            launch=lane_launcher(config, queue, env, clock, last_start),
             now=clock(),
             lookback_seconds=ModelLaneQueueBounds.model_validate(
                 config["bounds"]
             ).claim_lookback_seconds,
+            clock=clock,
+            last_start=last_start,
+            wave_size=ModelLaneQueueBounds.model_validate(
+                config["bounds"]
+            ).max_parallel,
+            placement_seconds=budget.placement_s,
         )
         result = handler.handle(request)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:

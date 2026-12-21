@@ -11,9 +11,13 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -26,6 +30,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LaneQueueInputError,
     ModelLaneRows,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillTickRequest,
@@ -338,3 +343,96 @@ def test_a_pod_placement_keeps_its_scratch_on_the_named_volume_and_drops_the_sys
     assert (
         pod_placement_config(config)["place_environment"] == config["place_environment"]
     )
+
+
+# OMN-28116: the CronJob counts its deadline from the job's start, and the prepare step and the plan spend most of it.
+
+
+def _budgeted(lab: _Lab, started_ago_s: int, tmp_path: Path) -> int:
+    stamp = tmp_path / "pass-started"
+    stamp.write_text(f"{int(T0.timestamp()) - started_ago_s}\n", encoding="utf-8")
+    return main(
+        [
+            "--state-dir",
+            str(lab.state),
+            "--plans-today-dir",
+            str(lab.plans),
+            "--min-lanes",
+            "30",
+            "--max-lanes",
+            "40",
+            "--started-at-file",
+            str(stamp),
+        ],
+        store=lab.store,
+        environ={},
+        read_lanes=lab._read_lanes,
+        make_placer=lab._make_placer,
+        now=lambda: T0,
+    )
+
+
+def test_the_contract_declares_the_pass_budget_in_seconds() -> None:
+    budget = load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
+    assert isinstance(budget, dict)
+    assert set(budget) == {"deadline_s", "placement_s", "margin_s"}
+    assert budget["placement_s"] + budget["margin_s"] < budget["deadline_s"]
+
+
+def test_a_pass_past_its_last_start_time_leases_nothing_and_says_why(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    budget = load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
+    assert isinstance(budget, dict)
+    last_start = budget["deadline_s"] - budget["placement_s"] - budget["margin_s"]
+    lab = _Lab(tmp_path, settings=_settings(), running=0)
+    assert _budgeted(lab, last_start + 1, tmp_path) == 0
+    assert lab.sent == []
+    assert lab.queue.row("q-1") is None
+    assert (lab.kept()["leased"], lab.kept()["room"]) == (0, 0)
+    assert "no placement can start" in capsys.readouterr().out
+
+
+def test_a_pass_leases_no_more_than_the_waves_it_can_still_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = runtime_fill_tick.load_queue_config
+
+    def two_at_once(root: str) -> dict[str, Any]:
+        config = real(root)
+        return {**config, "bounds": {**config["bounds"], "max_parallel": 2}}
+
+    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", two_at_once)
+    lab = _Lab(tmp_path, settings=_settings(), running=0)
+    assert _budgeted(lab, 250, tmp_path) == 0
+    assert sorted(lab.sent) == ["q-1", "q-2"]
+    assert lab.queue.row("q-3") is None
+    assert lab.kept()["leased"] == 2
+
+
+def test_an_unreadable_start_stamp_refuses_before_any_line_is_leased(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), running=0)
+    code = main(
+        [
+            "--state-dir",
+            str(lab.state),
+            "--plans-today-dir",
+            str(lab.plans),
+            "--min-lanes",
+            "30",
+            "--max-lanes",
+            "40",
+            "--started-at-file",
+            str(tmp_path / "absent"),
+        ],
+        store=lab.store,
+        environ={},
+        read_lanes=lab._read_lanes,
+        make_placer=lab._make_placer,
+        now=lambda: T0,
+    )
+    assert code == 78
+    assert "FILL REFUSED bad-bounds" in capsys.readouterr().out
+    assert lab.queue.row("q-1") is None
