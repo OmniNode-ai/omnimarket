@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The undeclared read check takes the declared_settings register from the newest overlays export (OMN-21261, AC12).
+"""The undeclared read check takes the declared_settings register from the newest settings export (OMN-21261, AC12).
 
 omnimarket is public, so its CI job runs on GitHub-hosted runners that cannot read the settings store. A job on the private
-overlays repository's self-hosted runners exports the register as a file, and this job downloads the newest one. The file is
+private settings repository's self-hosted runners exports the register as a file, and this job downloads the newest one. The file is
 trusted only when its sha256 matches its document and it is fresh: a missing, altered, undated, stale or future-dated export is
 INDETERMINATE (exit 3), never a pass and never a fall back to an overlay file register.
 

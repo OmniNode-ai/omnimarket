@@ -5185,7 +5185,7 @@ jobs:
       OVERLAYS_REF: main
       OVERLAYS_CHECKOUT: .overlays-main
       OVERLAYS_DOCUMENTS_DIR: overlays
-      # OMN-21261: this job runs on a GitHub-hosted runner, which cannot read the settings store. The private overlays
+      # OMN-21261: this job runs on a GitHub-hosted runner, which cannot read the settings store. The private settings
       # repository's self-hosted job exports the declared_settings register; this job downloads the newest export from a
       # successful run on main, and the check trusts it only when its sha256 matches and it is under a day old.
       REGISTER_EXPORT_WORKFLOW: declared-settings-export.yml
@@ -5217,7 +5217,7 @@ jobs:
           persist-credentials: false
       # OMN-21261: a missing export is not an error here. The file is simply absent, and the check below then answers
       # INDETERMINATE (exit 3), which fails this job: a missing register is never a pass.
-      - name: Download the newest declared settings export from overlays (OMN-21261)
+      - name: Download the newest declared settings export (OMN-21261)
         env:
           GH_TOKEN: ${{ steps.overlays-token.outputs.token }}
           OVERLAYS_REPOSITORY: ${{ github.repository_owner }}/${{ env.OVERLAYS_REPOSITORY_NAME }}
@@ -5239,7 +5239,7 @@ jobs:
           fi
           gh api "repos/$OVERLAYS_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/register-export.zip"
           unzip -o -q "$RUNNER_TEMP/register-export.zip" -d "$dir"
-          echo "declared settings export from overlays run $run_id, artifact $artifact_id:"
+          echo "declared settings export from run $run_id, artifact $artifact_id:"
           jq -r '"exported_at=\(.exported_at) sha256=\(.sha256)"' "$REGISTER_EXPORT_FILE"
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7

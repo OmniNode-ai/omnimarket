@@ -52,7 +52,7 @@ EXIT_UNREAD = 3
 REGISTER_OVERLAY_ID = "declared_settings"
 
 ProtocolRegisterReader = Callable[[str], Mapping[str, Any]]
-# OMN-21261: the newest overlays export of the register is trusted for this long. The export job runs every 6 hours and on
+# OMN-21261: the newest settings export of the register is trusted for this long. The export job runs every 6 hours and on
 # every merge to main, so a day leaves room for three missed runs; a future date is allowed only this much clock skew.
 REGISTER_EXPORT_MAX_AGE_SECONDS = 86400
 REGISTER_EXPORT_FUTURE_SKEW_SECONDS = 300
@@ -68,7 +68,7 @@ def read_register_from_store(overlay_id: str) -> Mapping[str, Any]:
 
 
 def _register_sha256(document: Any) -> str:
-    """The digest the overlays export job writes: canonical JSON of the document, sorted keys, no spaces."""
+    """The digest the settings export job writes: canonical JSON of the document, sorted keys, no spaces."""
     return hashlib.sha256(
         json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -77,7 +77,7 @@ def _register_sha256(document: Any) -> str:
 def register_file_reader(
     path: str, max_age_seconds: int, now: Callable[[], datetime] | None = None
 ) -> ProtocolRegisterReader:
-    """A reader over the overlays export file (OMN-21261): trusted only when whole, matching its digest, and fresh."""
+    """A reader over the settings export file (OMN-21261): trusted only when whole, matching its digest, and fresh."""
 
     def read(overlay_id: str) -> Mapping[str, Any]:
         try:
@@ -305,7 +305,7 @@ def main(
     parser.add_argument(
         "--register-file",
         default="",
-        help="read the declared_settings register from the overlays export file (OMN-21261) instead of an overlay file",
+        help="read the declared_settings register from the settings export file (OMN-21261) instead of an overlay file",
     )
     parser.add_argument(
         "--register-max-age-seconds",

@@ -25,10 +25,10 @@ requirements:
   - id: AC6
     statement: 'AC6 (Linear AC46): the installer proof reads the install guide''s uv line with or without @latest and refuses a longer name or a pin, and the one-package check splits the wheel requirements into exact pins and upper-bound caps, keeps every first-party distribution pinned exactly and checks each installed capped version against its cap; Falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py::test_ac1_guide_line_is_read_from_the_page tests/e2e/test_setup_packaged_journey.py::test_ac3_requirements_split_into_pins_and_caps tests/e2e/test_setup_packaged_journey.py::test_ac3_caps_are_read_from_the_installed_versions fails, or the onex installer workflow fails at the guide-line or one-package step.'
 - id: req-omn21261-register-from-overlays-export
-  statement: "On a GitHub-hosted runner the undeclared-read check takes the declared_settings register from the newest overlays export, and trusts it only when whole and fresh."
+  statement: "On a GitHub-hosted runner the undeclared-read check takes the declared_settings register from the newest settings export, and trusts it only when whole and fresh."
   acceptance:
   - id: AC7
-    statement: 'AC7 (Linear AC12): with --register-file the check reads the register from the overlays export and refuses a missing file, a file that is not JSON, an empty or non-mapping document, another overlay, a sha256 that does not match, an exported_at that is missing, unreadable, naive, older than the limit (24 h by default) or dated in the future, as INDETERMINATE (exit 3); --register-file with --register-from-store is a usage error; the undeclared-read-check job downloads the newest export from a successful overlays run on main through the overlays app token; Falsifier: uv run pytest tests/test_undeclared_read_register_file_omn21261.py fails, or the undeclared-read-check job passes with no export, a stale export, or an added undeclared read.'
+    statement: 'AC7 (Linear AC12): with --register-file the check reads the register from the settings export and refuses a missing file, a file that is not JSON, an empty or non-mapping document, another overlay, a sha256 that does not match, an exported_at that is missing, unreadable, naive, older than the limit (24 h by default) or dated in the future, as INDETERMINATE (exit 3); --register-file with --register-from-store is a usage error; the undeclared-read-check job downloads the newest export from a successful export run on main through the GitHub app token; Falsifier: uv run pytest tests/test_undeclared_read_register_file_omn21261.py fails, or the undeclared-read-check job passes with no export, a stale export, or an added undeclared read.'
 evidence_requirements:
 - kind: tests
   description: The run's own switches reach the tests under the suite conftest.
@@ -106,7 +106,7 @@ dod_evidence:
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/tests/e2e/test_setup_packaged_journey.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "_ac3_split_requirements" > /dev/null'
     cwd: .
 - id: dod-omn21261-ac7-register-from-overlays-export
-  description: "The undeclared-read check trusts the overlays export of the register only when it is whole, matches its sha256 and is fresh; every other export is INDETERMINATE."
+  description: "The undeclared-read check trusts the settings export of the register only when it is whole, matches its sha256 and is fresh; every other export is INDETERMINATE."
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
