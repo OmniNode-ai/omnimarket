@@ -1423,10 +1423,11 @@ units:
   # The C15 chain canary check cadence (node_c15_check_trigger_effect, OMN-26963), every 3600 s on a Linux lab host: a systemd user
   # service and timer. One tick publishes one command on onex.cmd.platform.chain-canary-check.v1; omnibase_infra's
   # node_chain_canary_check_effect runs the canary and publishes its verdict on onex.evt.platform.chain-canary-checked.v1. The gateway
-  # URL and tenant are the probe_url and tenant settings of the store's node_c15_check_trigger_effect record (OMN-27062), read on every host through
-  # the store's live snapshot; the optional broker, DSN variable names and budgets are read from the unit's environment file, placed
-  # on the host by its operator and never by this contract; a tick missing one required setting publishes nothing and exits 3. The 150 s run limit is
-  # the node contract's timeout_ms (a tick reads its two settings from the store in one 30 s snapshot window, then publishes) and is under the 3600 s interval. The probe runs the module's start check.
+  # URL, tenant and terminal broker are the probe_url, tenant and terminal_bootstrap_servers settings of the store's node_c15_check_trigger_effect record
+  # (OMN-27062, OMN-28023), read on every host through the store's live snapshot; the optional quarantine broker, DSN variable names and budgets are
+  # read from the unit's environment file, placed on the host by its operator and never by this contract; a tick missing one required setting
+  # publishes nothing and exits 3. The 150 s run limit is
+  # the node contract's timeout_ms (a tick reads its three settings from the store in one 30 s snapshot window, then publishes) and is under the 3600 s interval. The probe runs the module's start check.
   c15-chain-canary-check-systemd:
     platform: systemd
     kind: registry_module_tick
