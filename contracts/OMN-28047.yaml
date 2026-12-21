@@ -43,14 +43,15 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28047-delivery-bound"
     description: >-
-      The existing delivery test, unedited, holds tick period plus run limit plus projection lag under 300 s with the declared
-      limit.
+      The delivery bound, tick period plus run limit plus projection lag under 300 s, holds with the run limit written as one read bound
+      plus the declared start allowance. The test fails at the merge base, where the contract declares no start allowance; the existing
+      delivery test stays unedited.
     source: "manual"
     binds_ac: ["AC3"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_work_ledger_host_mirror.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_streams_concurrent_omn28047.py::test_the_delivery_bound_holds_with_the_start_allowance_in_the_run_limit -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28047-integration-proof"
     description: >-

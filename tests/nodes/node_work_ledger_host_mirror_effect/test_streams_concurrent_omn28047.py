@@ -99,3 +99,18 @@ def test_the_unit_limit_is_one_read_bound_and_the_start_allowance() -> None:
         unit["schedule"]["run_timeout_s"]
         >= read_bound + delivery["tick_start_allowance_seconds"]
     ), "the unit limit is under the read bound it wraps and the start allowance"
+
+
+def test_the_delivery_bound_holds_with_the_start_allowance_in_the_run_limit() -> None:
+    """Tick period, the run limit (one read bound and the start allowance) and the projection lag stay under max_seconds."""
+    delivery = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())["delivery"]
+    unit = yaml.safe_load(UNITS_CONTRACT.read_text())["units"][UNIT]
+    allowance = delivery["tick_start_allowance_seconds"]
+    read_bound = ModelHostMirrorSettings().read_timeout_seconds
+    assert unit["schedule"]["run_timeout_s"] == read_bound + allowance
+    assert (
+        unit["schedule"]["start_interval"]
+        + unit["schedule"]["run_timeout_s"]
+        + delivery["projection_lag_seconds"]
+        <= delivery["max_seconds"]
+    )
