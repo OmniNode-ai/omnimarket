@@ -209,11 +209,11 @@ class PluginDelegation:
             ServiceResolutionError,
         )
 
+        from omnimarket.models.tenant_runtime_models.runtime_models import (
+            TenantRuntimeModels,
+        )
         from omnimarket.nodes.node_gateway_batch_pull_effect.overlay import (
             load_settings,
-        )
-        from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
-            TenantRuntimeModels,
         )
         from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_sessions import (
             SessionRuntimeDirectory,

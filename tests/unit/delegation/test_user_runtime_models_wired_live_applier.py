@@ -20,6 +20,9 @@ from omnibase_infra.runtime.event_bus_subcontract_wiring import (
     load_published_events_map,
 )
 
+from omnimarket.models.tenant_runtime_models.runtime_models import (
+    TenantRuntimeModels,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -29,9 +32,6 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_intent
 from omnimarket.nodes.node_delegation_orchestrator.plugin import (
     _CONTRACT_PATH,
     _build_delegation_result_applier,
-)
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
-    TenantRuntimeModels,
 )
 
 
