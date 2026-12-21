@@ -213,6 +213,10 @@ event_bus:
     - onex.evt.omnimarket.secret-store-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.secret-store-requested.v1
+  # The pod init steps and host units that write a declared env file run the node's own command line (OMN-24239).
+  on_demand:
+    command: python -m omnimarket.nodes.node_secret_store_effect.runtime_secret_store_cli write-env-file --overlay-key <section.key> --folder <folder>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1
 
