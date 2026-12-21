@@ -35,6 +35,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     LabRolloutCommandError,
     LabRolloutConfigError,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines import (
+    failure_summary,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
     ModelLabBranchPin,
@@ -355,11 +358,14 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _named(exc: Exception) -> str:
-        """The key a config error names or the command a command error ran and how it exited, first line only; never a value."""
+        """The key a config error names or the command a command error ran, how it exited and the lines that name its failure.
+
+        One line, no pipe, redacted and bounded by the contract's ``failure_record`` block (OMN-28135); never a value.
+        """
         if not isinstance(exc, LabRolloutConfigError | LabRolloutCommandError):
             return ""
-        first = next((ln.strip() for ln in str(exc).splitlines() if ln.strip()), "")
-        return f" ({first})" if first else ""
+        named = failure_summary(str(exc))
+        return f" ({named})" if named else ""
 
     def _failed_read(
         self,
