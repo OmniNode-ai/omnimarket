@@ -55,6 +55,9 @@ event_bus:
   - onex.evt.omnimarket.host-storage-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-storage-requested.v1
+  # The GPU power caps effect imports this node's subprocess backend and runs it.
+  callers:
+    - path: src/omnimarket/nodes/node_gpu_power_caps_effect/handlers/backend_subprocess.py
 descriptor:
   node_archetype: effect
   purity: effectful

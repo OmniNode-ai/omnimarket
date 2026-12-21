@@ -51,6 +51,9 @@ terminal_event: onex.evt.omnimarket.host-table-copies-drift-run-completed.v1
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_host_table_copies_drift_compute from a host timer, with the overlay, copy source, appender and clock supplied by its own command line.
+  # The host reading effect's table copies probe imports this handler and runs it.
+  callers:
+    - path: src/omnimarket/nodes/node_host_reading_effect/handlers/probe_host_table_copies.py
 
 # The topics by role; the handler's event mapping reads these and holds no topic string.
 topics:
