@@ -5,6 +5,7 @@
 ``python -m omnimarket.nodes.node_omnidash_host_effect <verb>``: ``check`` fails for a duplicate or
 wildcard-bound host row (and, with ``--against-lab-table``, a host the lab host table does not carry),
 ``install`` writes everything for the named host's overlay row and a second run changes nothing,
+``uninstall`` removes the units ``install`` made and leaves builds, tools and status (OMN-28124),
 ``update`` is the updater tick the timer runs, ``run-now`` starts the updater once and ``status``
 prints the status file.
 """
@@ -443,6 +444,64 @@ class OmnidashHostInstaller:
             exit_code=0,
             stdout=output + f"install {host}: {summary}\n",
             changed=changed,
+        )
+
+    def uninstall(self, host: str) -> ModelOmnidashHostInstallResult:
+        """Stop and disable the updater timer and the serve unit, remove the three unit files and reload (OMN-28124).
+
+        The build root, the tools root, the status file and a declared env file are left as they are: only what
+        ``install`` made into the user's unit directory goes. A host whose unit files are already gone exits 0.
+        """
+        found = self.row(host)
+        if isinstance(found, ModelOmnidashHostInstallResult):
+            return found
+        row = found
+        service = f"{service_unit_of(row, self.schedule)}.service"
+        updater = f"{self.schedule.updater_unit}.service"
+        timer = f"{self.schedule.updater_unit}.timer"
+        present = [
+            name
+            for name in (timer, updater, service)
+            if (self.unit_dir / name).exists()
+        ]
+        if not present:
+            return ModelOmnidashHostInstallResult(
+                exit_code=0, stdout=f"uninstall {host}: units already gone\n"
+            )
+        output = ""
+        # The timer first, so no updater tick starts a build while the serve unit is going away.
+        for name, command in (
+            (timer, ["disable", "--now"]),
+            (updater, ["stop"]),
+            (service, ["disable", "--now"]),
+        ):
+            if name not in present:
+                continue
+            done = self.run(["systemctl", "--user", *command, name])
+            if done.returncode:
+                return ModelOmnidashHostInstallResult(
+                    exit_code=done.returncode,
+                    stdout=output,
+                    stderr=done.stderr,
+                    changed=bool(output),
+                )
+            output += f"stopped {name}\n"
+        for name in present:
+            (self.unit_dir / name).unlink()
+            output += f"removed {self.unit_dir / name}\n"
+        reloaded = self.run(["systemctl", "--user", "daemon-reload"])
+        if reloaded.returncode:
+            return ModelOmnidashHostInstallResult(
+                exit_code=reloaded.returncode,
+                stdout=output,
+                stderr=reloaded.stderr,
+                changed=True,
+            )
+        return ModelOmnidashHostInstallResult(
+            exit_code=0,
+            stdout=output
+            + f"uninstall {host}: removed {len(present)} units; build root, tools root and status file left\n",
+            changed=True,
         )
 
     def run_now(self, host: str) -> ModelOmnidashHostInstallResult:
