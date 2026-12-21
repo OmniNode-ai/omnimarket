@@ -4,7 +4,6 @@ title: The lane PR opener splits a comma-joined repo cell into one target per re
 summary: A closeout row that named two repositories in one repo cell reached onex scm pr-list as one target, which the command refuses, and every lab lane-pr-open Job ended failed. The target reader now makes one target per repository, so each repository is listed on its own.
 delivers:
 - AC1
-- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
