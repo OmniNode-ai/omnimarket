@@ -46,6 +46,7 @@ def _direct(**overrides: object) -> ModelHookCloudCaptureOverlay:
         "endpoint": DOOR,
         "token_ref": "env:GATEWAY_INGEST_TOKEN",
         "topic": TOPIC,
+        "concurrent_posts": 1,
     }
     values.update(overrides)
     return ModelHookCloudCaptureOverlay.model_validate(values)
@@ -485,4 +486,4 @@ def test_concurrent_posts_all_refused_is_a_retry(tmp_path: Path) -> None:
 def test_concurrent_posts_stay_within_the_doors_cap() -> None:
     with pytest.raises(ValueError, match="concurrent_posts"):
         _direct(concurrent_posts=9)
-    assert _direct().concurrent_posts == 1
+    assert ModelHookCloudCaptureOverlay().concurrent_posts == 6
