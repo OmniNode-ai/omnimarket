@@ -48,7 +48,8 @@ dod_evidence:
   - id: "dod-omn28115-ac3-state"
     description: >-
       A P0 item naming a workflow_run and a board_probe entry of p0_checks takes its state from their readings, and the
-      milestone's overall state stays works.
+      milestone's overall state stays works. This item is the hosted proof of AC3; the lab run of the same tests is the unbound
+      local item below.
     source: "manual"
     binds_ac: ["AC3"]
     execution_scope: "hosted_and_local"
@@ -61,7 +62,6 @@ dod_evidence:
       On a lab host, at the pushed sha, the two test files run through the lab work unit. It runs the tests the hosted AC3 item
       binds, on a lab host; the Lab line carries the reading.
     source: "manual"
-    binds_ac: ["AC3"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
