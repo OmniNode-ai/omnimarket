@@ -577,7 +577,7 @@ LOCAL_RUN_STORE_STEPS: tuple[
 RUN_SAVINGS_RULE_VERSION = (
     "2026-12-21: priced by the model that ran (model_name, then delegated_to), spend from a named price only;"
     " a free model or free_local route with a cost of 0 or none and tokens recorded is spend 0; a run on the"
-    " customer's own key is priced by its stored metered source or answering backend (OMN-27474)"
+    " customer's own key is priced by its stored metered source (OMN-27474)"
 )
 
 
