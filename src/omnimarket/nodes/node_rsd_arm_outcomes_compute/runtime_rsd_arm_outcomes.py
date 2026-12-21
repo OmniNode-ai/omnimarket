@@ -7,8 +7,10 @@
 
 ``--rows`` is the ledger rows of the window, one line each, as ``node_ledger_rows_loader_effect`` prints them (``-`` is stdin; ``--covers-from`` is then required);
 ``--ledger-window-hours`` reads them through that loader itself (the bus-fed reader, ``--file-ledger`` the counted fallback it allows, at most 720 hours);
-``--ledger-since`` reads a history range from a stamp at any age the store holds (the baseline needs rows from 2026-11-22T23:26:00Z, 14 days before its window;
-the primary reading needs them from 14 days before the intake);
+``--ledger-since`` reads a history range from a stamp at any age the store holds (the baseline needs rows from 2026-10-07T23:26:00Z, the contract's history_margin_days before its window starts;
+the primary reading needs them from that margin before the intake);
+``--history-ledger`` (the live ledger file) and ``--history-archive-glob`` (its archive splits) add the file's rows of that range to a ``--ledger-since`` read, because the bus-fed store
+holds a ticket's first CLAIM only from 2026-12-17: a read that stops at the store reports the baseline as covered and finds no ticket in it (OMN-28005);
 ``--covers-from`` is the earliest instant that read covers (required with ``--rows``; the loader options set it themselves). ``--watcher-state`` is the PR watcher's
 state file: its merged and open pull requests are joined to their tickets by title; it holds no check-run facts of a merged pull
 request, so ``required_green_at_merge`` and ``reds_after_handoff`` stay unread unless ``--pr-facts`` (a ModelPrSource JSON) names them.
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import glob
 import io
 import json
 import re
@@ -42,6 +45,7 @@ from omnimarket.nodes.node_ledger_rows_loader_effect.runtime_rows_loader import 
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.readers import (
     load_rsd_arm_outcomes_config,
     read_file,
+    read_lines,
     read_stdin,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.handler_rsd_arm_outcomes import (
@@ -111,6 +115,32 @@ def _watcher_source(path: Path, now: datetime) -> ModelPrSource:
     )
 
 
+_ROW_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| [A-Z]")
+
+
+def _history_lines(
+    live: str | None, archive_glob: str | None, since: datetime
+) -> list[str]:
+    """The ledger rows of the file ledger (its archive splits first, then the live file) from ``since``, one line each. A named file that does not exist is an error:
+    history that was asked for and not read must never read as no history."""
+    paths = sorted(Path(p) for p in glob.glob(archive_glob)) if archive_glob else []
+    if archive_glob and not paths:
+        raise FileNotFoundError(
+            f"--history-archive-glob {archive_glob} matches no file"
+        )
+    if live:
+        paths.append(Path(live))
+    floor = since.strftime(_STAMP_FORMAT)
+    out: list[str] = []
+    for path in paths:
+        out += [
+            line
+            for line in read_lines(path)
+            if _ROW_PREFIX.match(line) and line[:20] >= floor
+        ]
+    return out
+
+
 def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime, str]:
     """The rows of the window through the loader's own command: its stdout is the rows and its exit says which source answered."""
     argv = ["--reader", args.reader]
@@ -135,12 +165,21 @@ def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime
         else f"last {args.ledger_window_hours}h"
     )
     basis = f"ledger rows through node_ledger_rows_loader_effect reader {args.reader}, {span}, source {source}"
+    text = captured.getvalue()
+    if args.history_ledger or args.history_archive_glob:
+        # the store's rows and the file's are the same lines where they overlap: the union keeps one of each, so no CLAIM is counted twice
+        history = _history_lines(
+            args.history_ledger, args.history_archive_glob, args.ledger_since
+        )
+        merged = dict.fromkeys([*history, *text.splitlines()])
+        text = "\n".join(merged) + "\n"
+        basis += f" plus {len(history)} file ledger rows of the same range"
     covers = (
         args.covers_from
         or args.ledger_since
         or now - timedelta(hours=args.ledger_window_hours)
     )
-    return captured.getvalue(), covers, basis
+    return text, covers, basis
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -150,6 +189,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--ledger-since", type=_stamp)
     parser.add_argument("--reader", default="rsd-arm-outcomes")
     parser.add_argument("--file-ledger")
+    parser.add_argument("--history-ledger")
+    parser.add_argument("--history-archive-glob")
     parser.add_argument("--covers-from", type=_stamp)
     parser.add_argument("--watcher-state", type=Path)
     parser.add_argument("--pr-facts", type=Path)
@@ -172,6 +213,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         parser.error(
             "name exactly one of --rows, --ledger-window-hours or --ledger-since"
+        )
+    if (args.history_ledger or args.history_archive_glob) and args.ledger_since is None:
+        parser.error(
+            "--history-ledger and --history-archive-glob add to a --ledger-since read"
         )
     if args.rows is not None and args.covers_from is None:
         parser.error(

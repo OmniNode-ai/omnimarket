@@ -25,5 +25,10 @@ def read_file(path: Path, load: Callable[[Path], str] = Path.read_text) -> str:
     return load(path)
 
 
+def read_lines(path: Path, load: Callable[..., str] = Path.read_text) -> list[str]:
+    """The lines of a ledger file; a byte that is not UTF-8 reads as a replacement character, never ends the read of a file of ninety thousand rows."""
+    return load(path, encoding="utf-8", errors="replace").splitlines()
+
+
 def read_stdin() -> str:
     return sys.stdin.read()

@@ -1122,3 +1122,97 @@ def test_a_measure_cell_on_a_control_ticket_is_contamination_too() -> None:
     rows = _lane("OMN-28010", D1, 2.0, "control", extra=" | rsd-measure=run")
     result = _handler().handle(_request(rows, [], []))
     assert result.control_contaminated == 1
+
+
+# The baseline read (OMN-28005): the bus-fed store holds a ticket's first CLAIM only from 2026-12-17, the file ledger from months earlier. A read
+# that stopped at the store reported the baseline as covered and found no ticket in it, so the command adds the file ledger's rows of the same range.
+FIXTURES = Path(__file__).parent / "fixtures"
+BASELINE_SINCE = "2026-10-07T23:26:00Z"  # the baseline's start (adoption less 14 days) less the contract's 60 day history margin
+
+
+def _store_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnimarket.nodes.node_rsd_arm_outcomes_compute import (
+        runtime_rsd_arm_outcomes as runtime,
+    )
+
+    stored = (FIXTURES / "recorded_bus_store_rows.txt").read_text(encoding="utf-8")
+
+    def loader(argv: list[str]) -> int:
+        print(stored, end="")
+        return 0
+
+    monkeypatch.setattr(runtime, "rows_loader_main", loader)
+
+
+def _file_ledger(tmp_path: Path) -> tuple[Path, str]:
+    """The file ledger as the Mac holds it: archive splits of the past days and the live file, which repeats the store's rows."""
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (archive / "split-2026-12-08.md").write_text(
+        (FIXTURES / "recorded_file_ledger_rows.txt").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    live = tmp_path / "live.md"
+    live.write_text(
+        "# the live ledger\n"
+        + (FIXTURES / "recorded_bus_store_rows.txt").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return live, str(archive / "*.md")
+
+
+def test_a_baseline_read_from_the_store_alone_finds_only_the_tickets_the_store_holds(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _store_reading(monkeypatch)
+    argv = ["--ledger-since", BASELINE_SINCE, "--now", "2026-12-21T02:00:00Z"]
+    assert main(argv) == 0
+    assert "arm=baseline n=3 " in capsys.readouterr().out
+
+
+def test_the_command_adds_the_file_ledger_so_the_baseline_holds_the_tickets_claimed_before_the_store_began(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store_reading(monkeypatch)
+    live, glob_pattern = _file_ledger(tmp_path)
+    argv = [
+        "--ledger-since",
+        BASELINE_SINCE,
+        "--history-ledger",
+        str(live),
+        "--history-archive-glob",
+        glob_pattern,
+        "--now",
+        "2026-12-21T02:00:00Z",
+    ]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert "baseline covers 14.0 of 14 days" in out
+    assert "arm=baseline n=6 " in out, (
+        "three tickets from the file ledger and three from the store; the store's rows repeated in the live file count once"
+    )
+    assert "plus 14 file ledger rows of the same range" in out
+
+
+def test_a_history_file_asked_for_and_not_found_ends_the_read_it_never_reads_as_no_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _store_reading(monkeypatch)
+    missing = str(tmp_path / "no-such-dir" / "*.md")
+    assert (
+        main(["--ledger-since", BASELINE_SINCE, "--history-archive-glob", missing]) == 2
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "matches no file" in captured.err
+
+
+def test_the_history_options_add_to_a_since_read_and_to_nothing_else(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["--ledger-window-hours", "720", "--history-ledger", str(tmp_path / "x")])
