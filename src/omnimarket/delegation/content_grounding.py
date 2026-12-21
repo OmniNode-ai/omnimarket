@@ -35,11 +35,11 @@ from pathlib import Path
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
-from omnimarket.delegation.counted_items import count_is_listed_in
 from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
+from omnimarket.handlers.counted_items import count_is_listed_in
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
