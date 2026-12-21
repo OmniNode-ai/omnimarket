@@ -51,9 +51,7 @@ from omnimarket.nodes.node_build_loop_orchestrator.container.container_build_loo
     build_build_loop_orchestrator,
     build_closeout,
 )
-from omnimarket.nodes.node_build_loop_orchestrator.contract_timeouts import (
-    timeout_s,
-)
+from omnimarket.nodes.node_build_loop_orchestrator.contract_timeouts import timeout_s
 from omnimarket.nodes.node_build_loop_orchestrator.handlers.model_policy_loader import (
     ModelPolicyLoader,
 )
@@ -643,21 +641,16 @@ class LiveBuildDispatchHandler:
             logger.info("[DISPATCH] Worktree already exists at %s", worktree_path)
             # Reset to clean HEAD — previous failed attempts may have left staged or
             # modified files that contaminate the next dispatch attempt.
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "reset", "HEAD", "--"],
-                capture_output=True,
-                timeout=timeout_s("git_cleanup_s"),
-            )
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "checkout", "--", "."],
-                capture_output=True,
-                timeout=timeout_s("git_cleanup_s"),
-            )
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "clean", "-fd"],
-                capture_output=True,
-                timeout=timeout_s("git_cleanup_s"),
-            )
+            for step in (
+                ["reset", "HEAD", "--"],
+                ["checkout", "--", "."],
+                ["clean", "-fd"],
+            ):
+                subprocess.run(
+                    ["git", "-C", str(worktree_path), *step],
+                    capture_output=True,
+                    timeout=timeout_s("git_cleanup_s"),
+                )
         else:
             try:
                 worktree_path.parent.mkdir(parents=True, exist_ok=True)

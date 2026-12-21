@@ -15,7 +15,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.config.contract_section_layering import (
+from omnimarket.models.model_contract_section_layering import (
     lay_contract_section_under,
 )
 from omnimarket.models.model_lab_work_unit import MAX_TIMEOUT_SECONDS, WorkKind

@@ -13,10 +13,10 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.config.contract_section_layering import (
+from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
+from omnimarket.models.model_contract_section_layering import (
     lay_contract_section_under,
 )
-from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
 from omnimarket.nodes.node_gpu_power_caps_effect.models.model_gpu_power_caps import (
     EnumGpuPowerCapsBackend,
     ModelGpuCard,
