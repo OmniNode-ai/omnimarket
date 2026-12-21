@@ -42,12 +42,12 @@ dod_evidence:
   - id: "dod-omn28105-live-applier-runtime-bus"
     description: >-
       The live applier tests run on the runtime's own bus (omnibase_infra), where the addressed publish was refused
-      before the header model change.
+      before the header model change, together with the live-list tests.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/delegation/test_user_runtime_models_wired_live_applier.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/unit/delegation/test_user_runtime_models_wired_live_applier.py tests/unit/delegation/test_tenant_machine_list_built_live.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28105-integration-proof"
     description: >-
