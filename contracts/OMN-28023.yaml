@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28023
 title: "The C15 check tick takes its terminal broker from the settings store"
 summary: The C15 check tick sent the consumer a command with no terminal broker, because the broker was an optional environment value no host carried, and the consumer read the command as a canary that was never configured. The broker is now a declared setting of the store's node_c15_check_trigger_effect record, required like the probe URL and the tenant, so a tick missing it publishes nothing and exits 3.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
