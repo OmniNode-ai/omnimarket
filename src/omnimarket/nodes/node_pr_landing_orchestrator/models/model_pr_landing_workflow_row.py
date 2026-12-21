@@ -138,6 +138,11 @@ class ModelPrLandingWorkflowRow(BaseModel):
         description="Episodes a merged or closed terminal was already emitted for.",
     )
     pr_state_etag: str | None = Field(default=None, min_length=1)
+    head_checks_head_sha: str | None = Field(
+        default=None,
+        pattern=HEAD_SHA_PATTERN,
+        description="Head owning the check ETag, poll time and run IDs. Absent on legacy rows.",
+    )
     head_checks_etag: str | None = Field(default=None, min_length=1)
     head_checks_read_at: datetime | None = Field(default=None)
     pr_node_id: str | None = Field(default=None, min_length=1)

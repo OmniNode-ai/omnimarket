@@ -41,6 +41,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelGithubPrStateFact,
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
+    ModelPrLandingGithubRequest,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.handlers import (
     HandlerPrLandingOrchestrator,
@@ -57,6 +58,8 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingre
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
+    decode_row,
+    encode_row,
 )
 from omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reducer import (
     HandlerPrLandingReducer,
@@ -69,12 +72,21 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    HEAD_1,
+    HEAD_2,
+    KEY,
+    PR,
+    REPO,
     FixedClassifier,
     FixedGateFacts,
     answer,
+    check_run,
     landing_reader,
+    later,
     only_request,
     passing_gate_facts,
+    pr_fact,
+    requests_in,
 )
 
 pytestmark = pytest.mark.unit
@@ -232,3 +244,312 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
         }
     )
     assert _states(await handler.handle(merged)) == [EnumPrLandingState.MERGED]
+
+
+@pytest.mark.parametrize(
+    ("stranded", "unchanged_pr"), [(False, True), (True, True), (True, False)]
+)
+async def test_watcher_resumes_pending_poll_after_304_and_restart(
+    stranded: bool, unchanged_pr: bool
+) -> None:
+    """Only a matching read restores one poll, still due on the original clock."""
+    op = EnumPrLandingGithubOperation
+    store = InMemoryPrLandingRowStore()
+    handler = _handler(EnumHeadCheckVerdict.PENDING, store)
+    watcher = _route_model().model_validate(
+        {
+            "repo": REPO,
+            "pr_number": PR,
+            "state": "open",
+            "head_sha": HEAD_1,
+            "observed_at": later(0),
+        }
+    )
+    snapshot = pr_fact().model_copy(
+        update={"mergeable_state": "clean", "base_sha": "a" * 40}
+    )
+    read = only_request(await handler.handle(watcher))
+    checks = only_request(
+        await handler.handle(answer(read, pr_state=snapshot, etag="state"))
+    )
+    await handler.handle(answer(checks, etag="waiting"))
+    due = only_request(
+        await handler.handle(watcher.model_copy(update={"observed_at": later(3)}))
+    )
+    poll = only_request(
+        await handler.handle(answer(due, not_modified=True, etag="state"))
+    )
+    assert poll.operation is op.READ_HEAD_CHECKS
+    assert poll.etag == "waiting"
+    unchanged = answer(poll, not_modified=True, etag="waiting")
+    assert not requests_in(await handler.handle(unchanged))
+    row, _ = await store.load(KEY)
+    assert row
+    assert row.landing
+    assert row.landing.state is EnumPrLandingState.CHECKS_PENDING
+    assert len(row.landing.outbox) == 1
+    if stranded:
+        # A pre-repair row serialized after the 304 consumed the last poll.
+        row = row.model_copy(
+            update={"landing": row.landing.model_copy(update={"outbox": ()})}
+        )
+
+    cold = InMemoryPrLandingRowStore()
+    assert await cold.compare_and_set(KEY, 0, decode_row(encode_row(row)))
+    restarted = _handler(EnumHeadCheckVerdict.GREEN, cold)
+    assert await restarted.handle(unchanged) == []
+    assert await cold.load(KEY) == (row, 1)
+
+    early = only_request(
+        await restarted.handle(watcher.model_copy(update={"observed_at": later(4)}))
+    )
+    reply = answer(
+        early, not_modified=unchanged_pr, pr_state=None if unchanged_pr else snapshot
+    )
+    assert not requests_in(await restarted.handle(reply))
+    saved, _ = await cold.load(KEY)
+    assert saved
+    assert saved.landing
+    assert len(saved.landing.outbox) == 1
+    assert saved.head_checks_read_at == later(3)
+    read = only_request(
+        await restarted.handle(watcher.model_copy(update={"observed_at": later(5)}))
+    )
+    fresh = only_request(await restarted.handle(answer(read, not_modified=True)))
+    assert fresh.operation is op.READ_HEAD_CHECKS
+    assert fresh.etag == "waiting"
+    assert fresh.correlation_id != poll.correlation_id
+    before = await cold.load(KEY)
+    assert await restarted.handle(unchanged) == []
+    assert await cold.load(KEY) == before
+    arm = only_request(await restarted.handle(answer(fresh, etag="green")))
+    assert arm.operation is op.ARM_AUTO_MERGE
+
+
+def _watch(head: str, minute: int) -> ModelPrLandingObservedPrompt:
+    return _route_model().model_validate(
+        {
+            "repo": REPO,
+            "pr_number": PR,
+            "state": "open",
+            "head_sha": head,
+            "observed_at": later(minute),
+        }
+    )
+
+
+@pytest.mark.parametrize("unchanged", [False, True])
+async def test_poll_new_head_does_not_inherit_previous_check_read(
+    unchanged: bool,
+) -> None:
+    store = InMemoryPrLandingRowStore()
+    handler = _handler(EnumHeadCheckVerdict.PENDING, store)
+    read = only_request(await handler.handle(_watch(HEAD_1, 0)))
+    first = only_request(await handler.handle(answer(read, pr_state=pr_fact())))
+    runs = (check_run("ci", 11, 101),)
+    await handler.handle(answer(first, check_runs=runs, etag="A"))
+    read = only_request(await handler.handle(_watch(HEAD_1, 3)))
+    old = only_request(await handler.handle(answer(read, not_modified=True)))
+    await handler.handle(
+        answer(
+            old, not_modified=unchanged, check_runs=() if unchanged else runs, etag="A"
+        )
+    )
+
+    read = only_request(await handler.handle(_watch(HEAD_2, 4)))
+    assert read.head_sha == HEAD_1  # Request still echoes A. The new snapshot says B.
+    fresh = only_request(
+        await handler.handle(answer(read, pr_state=pr_fact(head=HEAD_2), etag="pr-B"))
+    )
+    assert fresh.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+    assert fresh.head_sha == HEAD_2
+    assert fresh.etag is None
+    row, _ = await store.load(KEY)
+    assert row
+    assert row.landing
+    assert row.landing.outbox == ()
+    assert row.check_runs == ()
+    assert row.head_checks_read_at is None
+    assert row.pr_state_etag == "pr-B"
+
+
+@pytest.mark.parametrize("unchanged", [False, True])
+@pytest.mark.parametrize("queued", ["A", "AB", "BAB", "B", "current"])
+async def test_poll_recovery_on_same_head_after_restart(
+    queued: str, unchanged: bool
+) -> None:
+    store = InMemoryPrLandingRowStore()
+    handler = _handler(EnumHeadCheckVerdict.PENDING, store)
+    snapshot = pr_fact(head=HEAD_2)
+    read = only_request(await handler.handle(_watch(HEAD_2, 4)))
+    checks = only_request(await handler.handle(answer(read, pr_state=snapshot)))
+    await handler.handle(answer(checks, etag="B"))
+    # A PR read may already be in flight when the upgraded worker takes over.
+    pending = only_request(await handler.handle(_watch(HEAD_2, 5)))
+    row, _ = await store.load(KEY)
+    assert row
+    assert row.landing
+    raw = json.loads(encode_row(row))
+    if queued != "current":
+        # Older rows can hold only B's poll but A's later reply. Timing alone
+        # cannot tell which head the cached checks describe.
+        raw.pop("head_checks_head_sha", None)
+        raw["head_checks_etag"] = "A"
+        raw["check_runs"] = [{"check": "ci", "run_id": 11}]
+        raw["head_checks_read_at"] = later(5 if queued == "B" else 3).isoformat()
+        (poll,) = raw["landing"]["outbox"]
+        raw["landing"]["outbox"] = [
+            dict(poll, head_sha=HEAD_1 if h == "A" else HEAD_2) for h in queued
+        ]
+    cold = InMemoryPrLandingRowStore()
+    assert await cold.compare_and_set(KEY, 0, decode_row(json.dumps(raw)))
+    restarted = _handler(EnumHeadCheckVerdict.PENDING, cold)
+    due = {"B": 7, "current": 6}.get(queued, 5)
+    for tick in range(5, due + 1):
+        request = (
+            pending
+            if tick == 5
+            else only_request(await restarted.handle(_watch(HEAD_2, tick)))
+        )
+        result = await restarted.handle(
+            answer(
+                request,
+                not_modified=unchanged,
+                pr_state=None if unchanged else snapshot,
+            )
+        )
+        if tick < due:
+            assert not requests_in(result)
+    fresh = only_request(result)
+    assert fresh.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+    assert fresh.head_sha == HEAD_2
+    assert fresh.etag == ("B" if queued == "current" else None)
+    saved, _ = await cold.load(KEY)
+    assert saved
+    assert saved.landing
+    assert saved.landing.outbox == ()
+    assert saved.check_runs == ()
+    assert saved.landing.state_entry_generation == row.landing.state_entry_generation
+
+
+@pytest.mark.parametrize("queued_head", [HEAD_1, HEAD_2], ids=["retired", "current"])
+async def test_poll_recovery_consumes_retired_head_in_flight_once(
+    queued_head: str,
+) -> None:
+    store = InMemoryPrLandingRowStore()
+    first = _handler(EnumHeadCheckVerdict.PENDING, store)
+    read = only_request(await first.handle(_watch(HEAD_2, 4)))
+    request = only_request(
+        await first.handle(answer(read, pr_state=pr_fact(head=HEAD_2)))
+    )
+    row, _ = await store.load(KEY)
+    assert row
+    raw = json.loads(encode_row(row))
+    old = raw["effect_in_flight"]["intent"]
+    raw["landing"]["outbox"] = [dict(old, head_sha=queued_head)]
+    old["head_sha"] = HEAD_1
+    cold = InMemoryPrLandingRowStore()
+    assert await cold.compare_and_set(KEY, 0, decode_row(json.dumps(raw)))
+    classifier = FixedClassifier(EnumHeadCheckVerdict.GREEN)
+    restarted = HandlerPrLandingOrchestrator(
+        store=cold, classifier=classifier, gate_facts=passing_gate_facts()
+    )
+    late = answer(request.model_copy(update={"head_sha": HEAD_1}), etag="A")
+    emitted = await restarted.handle(late)
+    assert classifier.calls == 0
+    fresh = only_request(emitted)
+    assert fresh.head_sha == HEAD_2
+    assert fresh.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+    assert fresh.etag is None
+    before = await cold.load(KEY)
+    assert await restarted.handle(late) == []
+    assert await cold.load(KEY) == before
+
+
+def _check_reply(
+    request: ModelPrLandingGithubRequest, *, missing: bool
+) -> ModelPrLandingGithubCompletedIngress:
+    contexts = ("ci", "extra") if missing else ("ci",)
+    return answer(
+        request, check_runs=(check_run("ci", 11, 101),), etag="checks"
+    ).model_copy(update={"required_contexts": contexts})
+
+
+@pytest.mark.parametrize("change", ["ref", "tip", "mergeability", "same", "304"])
+async def test_same_head_rechecks_target_when_due(change: str) -> None:
+    """A head ETag covers neither base rules nor the PR's mergeability."""
+    store = InMemoryPrLandingRowStore()
+    facts = passing_gate_facts()
+    handler = HandlerPrLandingOrchestrator(store=store, gate_facts=facts)
+    snapshot = pr_fact().model_copy(
+        update={"base_sha": "a" * 40, "mergeable_state": "clean"}
+    )
+    initial = (
+        snapshot.model_copy(update={"mergeable_state": "blocked"})
+        if change == "mergeability"
+        else snapshot
+    )
+    read = only_request(await handler.handle(_watch(HEAD_1, 0)))
+    checks = only_request(await handler.handle(answer(read, pr_state=initial)))
+    await handler.handle(_check_reply(checks, missing=change != "mergeability"))
+    target = snapshot.model_copy(
+        update={"ref": {"base_ref": "main"}, "tip": {"base_sha": "b" * 40}}.get(
+            change, {}
+        )
+    )
+    early = only_request(await handler.handle(_watch(HEAD_1, 1)))
+    reply = answer(
+        early,
+        not_modified=change == "304",
+        pr_state=None if change == "304" else target,
+        etag="target",
+    )
+    assert not requests_in(await handler.handle(reply))
+    saved, _ = await store.load(KEY)
+    assert saved
+    assert saved.landing
+    assert len(saved.landing.outbox) == 1
+    assert saved.head_checks_read_at == later(0)
+    assert [ref.run_id for ref in saved.check_runs] == [11]
+    due = only_request(await handler.handle(_watch(HEAD_1, 2)))
+    assert due.etag == "target"
+    poll = only_request(await handler.handle(answer(due, not_modified=True)))
+    assert poll.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+    assert poll.base_ref == target.base_ref
+    if change in ("same", "304"):
+        assert poll.etag == "checks"
+        return
+    assert poll.etag is None
+    pending = await handler.handle(_check_reply(poll, missing=True))
+    assert not requests_in(pending)
+    assert facts.reads == []
+    read = only_request(await handler.handle(_watch(HEAD_1, 4)))
+    fresh = only_request(await handler.handle(answer(read, not_modified=True)))
+    arm = only_request(await handler.handle(_check_reply(fresh, missing=False)))
+    assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    assert len(facts.reads) == 1
+
+
+async def test_same_head_unserved_base_stays_pending_until_retargeted() -> None:
+    facts = passing_gate_facts()
+    handler = HandlerPrLandingOrchestrator(gate_facts=facts)
+    snapshot = pr_fact().model_copy(
+        update={"base_sha": "a" * 40, "mergeable_state": "clean"}
+    )
+    read = only_request(await handler.handle(_watch(HEAD_1, 0)))
+    first = only_request(await handler.handle(answer(read, pr_state=snapshot)))
+    await handler.handle(_check_reply(first, missing=True))
+    read = only_request(await handler.handle(_watch(HEAD_1, 2)))
+    other = snapshot.model_copy(update={"base_ref": "unserved"})
+    poll = only_request(await handler.handle(answer(read, pr_state=other)))
+    assert poll.base_ref == "unserved"
+    pending = await handler.handle(_check_reply(poll, missing=False))
+    assert not requests_in(pending)
+    assert _states(pending) == [EnumPrLandingState.CHECKS_PENDING]
+    assert facts.reads == []
+    read = only_request(await handler.handle(_watch(HEAD_1, 4)))
+    fresh = only_request(await handler.handle(answer(read, pr_state=snapshot)))
+    assert fresh.etag is None
+    arm = only_request(await handler.handle(_check_reply(fresh, missing=False)))
+    assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    assert len(facts.reads) == 1

@@ -159,7 +159,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts impo
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
     PR_LANDING_NAMESPACE,
-    add_intents,
     companion_command_id,
     effect_correlation_id,
     is_product_arm,
@@ -694,11 +693,61 @@ class _Leg:
     def want_read(self) -> None:
         self.row = self.row.model_copy(update={"pending_read": True})
 
-    def dispatch(self) -> None:
-        """Send at most one GitHub effect, and only when none is in flight (R4)."""
+    def _align_check_head(
+        self, landing: ModelPrLandingState, *, restore_poll: bool
+    ) -> None:
+        """Keep one current poll, even when a legacy row retained earlier heads."""
+        head = landing.head_sha
         row = self.row
-        if row.effect_in_flight is not None:
+        kind = EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
+        queued: list[ModelPrLandingIntent] = []
+        has_poll = False
+        for intent in landing.outbox:
+            if intent.kind is kind and intent.target_pr is None:
+                if has_poll or not head or intent.head_sha != head:
+                    continue
+                has_poll = True
+            queued.append(intent)
+        if (
+            restore_poll
+            and head
+            and not queued
+            and landing.state is EnumPrLandingState.CHECKS_PENDING
+        ):
+            queued.append(
+                ModelPrLandingIntent(
+                    kind=kind,
+                    repository=landing.repository,
+                    pr_number=landing.pr_number,
+                    head_sha=head,
+                )
+            )
+        if tuple(queued) != landing.outbox:
+            row = row.model_copy(
+                update={"landing": landing.model_copy(update={"outbox": tuple(queued)})}
+            )
+        if row.head_checks_head_sha != head:
+            # Unbound legacy data cannot authorize a conditional read or a re-run.
+            # Preserve its deadline: a read may have completed on this head.
+            row = row.model_copy(
+                update={
+                    "head_checks_read_at": row.head_checks_read_at
+                    if row.head_checks_head_sha is None
+                    else None,
+                    "head_checks_head_sha": None,
+                    "head_checks_etag": None,
+                    "check_runs": (),
+                }
+            )
+        self.row = row
+
+    def dispatch(self, *, restore_poll: bool = False) -> None:
+        """Send at most one GitHub effect, and only when none is in flight (R4)."""
+        if self.row.effect_in_flight is not None:
             return
+        if self.row.landing is not None:
+            self._align_check_head(self.row.landing, restore_poll=restore_poll)
+        row = self.row
         landing = row.landing
         if row.pending_read:
             read_id = row.reads_issued + 1
@@ -959,36 +1008,6 @@ async def _on_reconcile(
     leg = _Leg(row, now=message.requested_at, config=config, ports=ports)
     await leg.expire_bound()
     landing = leg.row.landing
-    if landing is not None and landing.state is EnumPrLandingState.CHECKS_PENDING:
-        queued = any(
-            i.kind is EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
-            for i in landing.outbox
-        )
-        in_flight = leg.row.effect_in_flight
-        reading = in_flight is not None and (
-            in_flight.intent.kind is EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS
-        )
-        if not queued and not reading and landing.head_sha is not None:
-            # "verdict pending: read again after the poll interval" (row 33).
-            leg.row = leg.row.model_copy(
-                update={
-                    "landing": landing.model_copy(
-                        update={
-                            "outbox": add_intents(
-                                landing.outbox,
-                                (
-                                    ModelPrLandingIntent(
-                                        kind=EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS,
-                                        repository=landing.repository,
-                                        pr_number=landing.pr_number,
-                                        head_sha=landing.head_sha,
-                                    ),
-                                ),
-                            )
-                        }
-                    )
-                }
-            )
     if (
         config.verify_open_companions_on_tick
         and landing is not None
@@ -1007,7 +1026,7 @@ async def _on_reconcile(
             message.requested_at,
         )
     leg.want_read()
-    leg.dispatch()
+    leg.dispatch(restore_poll=True)
     return _finish(leg, row)
 
 
@@ -1232,10 +1251,17 @@ async def _on_github_completed(
         ports=ports,
     )
     operation = message.operation
+    restore_poll = False
     if operation is EnumPrLandingGithubOperation.READ_PR_STATE:
         await _apply_snapshot(leg, message, in_flight)
+        # A watcher read also recovers pending rows saved without a poll.
+        restore_poll = leg.row.reads_answered > row.reads_answered
     elif operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS:
-        await _apply_head_checks(leg, message)
+        # A legacy dispatch can match the slot while naming a retired head.
+        current = row.landing is not None and row.landing.head_sha == message.head_sha
+        if current:
+            await _apply_head_checks(leg, message)
+        restore_poll = not current or message.not_modified
     elif (
         operation
         in (
@@ -1256,7 +1282,7 @@ async def _on_github_completed(
                 source_event_id=str(message.correlation_id),
             )
         )
-    leg.dispatch()
+    leg.dispatch(restore_poll=restore_poll)
     return _finish(leg, row)
 
 
@@ -1275,8 +1301,12 @@ async def _apply_snapshot(
     if fact is None:  # 304: unchanged since the last read, nothing newer to apply
         return
     authorized_base = (leg.row.base_ref, leg.row.base_sha)
+    # A check-runs ETag cannot validate a new target's rules or PR mergeability.
+    base_changed = authorized_base != (fact.base_ref, fact.base_sha)
+    refresh_checks = base_changed or leg.row.merge_state_status != fact.mergeable_state
     leg.row = leg.row.model_copy(
         update={
+            "head_checks_etag": None if refresh_checks else leg.row.head_checks_etag,
             "pr_node_id": fact.pr_node_id,
             "base_ref": fact.base_ref,
             "merge_state_status": fact.mergeable_state,
@@ -1303,7 +1333,7 @@ async def _apply_snapshot(
         and any(is_product_arm(entry) for entry in landing.outbox)
         and (
             fact.base_sha is None
-            or authorized_base != (fact.base_ref, fact.base_sha)
+            or base_changed
             # READY holds a green check verdict, but the newer snapshot can
             # invalidate the arm gate's other inputs without either SHA moving.
             or await leg.arm_method_for(EnumHeadCheckVerdict.GREEN) != landing.armed
@@ -1326,19 +1356,27 @@ async def _apply_head_checks(
     leg: _Leg, message: ModelPrLandingGithubCompletedIngress
 ) -> None:
     leg.row = leg.row.model_copy(
-        update={"head_checks_etag": message.etag, "head_checks_read_at": leg.now}
+        update={
+            "head_checks_head_sha": leg.row.head_checks_head_sha
+            if message.not_modified
+            else message.head_sha,
+            "head_checks_etag": message.etag,
+            "head_checks_read_at": leg.now,
+        }
     )
     if message.not_modified or message.head_sha is None:
-        return  # unchanged: still pending; the tick reads again after the interval
+        return  # No new verdict to classify.
     leg.row = leg.row.model_copy(update={"check_runs": _check_run_refs(message)})
     verdict = await leg.ports.classifier.classify(message, leg.row)
-    if (
-        verdict.verdict is EnumHeadCheckVerdict.GREEN
-        and (leg.row.merge_state_status or "").lower() in _MERGE_STATES_NOT_SETTLED
+    if verdict.verdict is EnumHeadCheckVerdict.GREEN and (
+        (leg.row.merge_state_status or "").lower() in _MERGE_STATES_NOT_SETTLED
+        or (
+            leg.row.base_ref is not None
+            and leg.row.base_ref not in leg.config.served_base_refs
+        )
     ):
-        # Every blocking check passed, but GitHub has not computed the PR's
-        # mergeability yet, or still reports it blocked (a required context not
-        # posted yet): the head is still pending, read again after the interval.
+        # A retarget can leave the PR pending on an unserved base without a
+        # push. Wait for a served, settled snapshot before reading arm evidence.
         verdict = verdict.model_copy(update={"verdict": EnumHeadCheckVerdict.PENDING})
     withheld_reason: str | None = None
     if verdict.verdict is EnumHeadCheckVerdict.GREEN:
