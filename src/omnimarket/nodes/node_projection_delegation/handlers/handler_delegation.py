@@ -87,8 +87,10 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_tic
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     AGGREGATE_READ_RELATIONS,
     ModelProjectionTaskDelegatedEvent,
+    _canonical_attempt_history,
     _canonical_result_to_task_delegated_payload,
     _deciding_rung_stop_reason,
+    _has_attempt_history,
     _inherit_timing_and_turn_count,
     _is_blank,
     _is_zero,
@@ -1531,6 +1533,37 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             self._last_delegation_write_tenant = tenant
         return written
 
+    async def _stamp_canonical_attempt_history_async(
+        self, row: dict[str, object], rungs: Sequence[object]
+    ) -> None:
+        """Async port of ``_stamp_canonical_attempt_history`` (OMN-26623 AC9).
+
+        Derives the attempt history from the terminal's escalation_history with
+        the sync writer's own pure helper, and never replaces a history already
+        stored for the run (read under the write's own tenant, as
+        ``_preserve_existing_evidence_async`` does).
+        """
+        if _has_attempt_history(row.get("attempt_history")):
+            return
+        correlation_id = row.get("correlation_id")
+        history = _canonical_attempt_history(correlation_id, rungs)
+        if not history or not correlation_id:
+            return
+        tenant = resolve_write_tenant(
+            row.get("tenant_id"), table=self._table_delegation
+        )
+        existing_rows = await self.db.execute(
+            f"SELECT attempt_history FROM {self._table_delegation} "
+            "WHERE correlation_id = $1",
+            str(correlation_id),
+            tenant=tenant,
+        )
+        if existing_rows and _has_attempt_history(
+            existing_rows[0].get("attempt_history")
+        ):
+            return
+        row["attempt_history"] = history
+
     async def _preserve_existing_evidence_async(self, row: dict[str, object]) -> bool:
         """Async port of ``handler_projection_delegation._preserve_existing_evidence``.
 
@@ -1711,6 +1744,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         *,
         canonical_counterfactual: ModelPremiumCounterfactual | None = None,
         data_source: str | None = None,
+        canonical_terminal: bool = False,
     ) -> bool:
         """Async port of ``HandlerProjectionDelegation.project()`` (OMN-15905).
 
@@ -1803,6 +1837,13 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         _stamp_terminal_trace_and_routing(row, event)
         _stamp_terminal_stop_reason(row, event.finish_reason, event.truncated)
         stored = await self._preserve_existing_evidence_async(row)
+        # OMN-26623 AC9: same as the sync writer -- a cloud run's canonical
+        # terminal names its rungs only as escalation_history, and without an
+        # attempt history the weekly quality view drops the run.
+        if canonical_terminal:
+            await self._stamp_canonical_attempt_history_async(
+                row, event.escalation_history
+            )
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         # Same fallback as the sync writer: an original pinned counterfactual
         # wins over the canonical savings writer's reconstructed baseline.
@@ -1858,6 +1899,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 )
             ),
             data_source=canonical_terminal_data_source(data),
+            canonical_terminal=True,
         )
 
     async def _project_task_delegated(

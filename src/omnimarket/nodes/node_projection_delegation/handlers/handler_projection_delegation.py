@@ -28,6 +28,7 @@ Target table schema (from omnidash, OMN-2284):
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID, uuid5
 
 import yaml
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
@@ -44,6 +46,7 @@ from omnibase_core.models.delegation.wire import ModelPremiumCounterfactual
 from omnibase_core.models.projection.model_upsert_plan import WRITE_ATTESTATION_COLUMNS
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.enums.enum_delegation_attempt_kind import EnumDelegationAttemptKind
 from omnimarket.events.delegation_judge_verdict import (
     ModelDelegationJudgeVerdictEvent,
 )
@@ -868,7 +871,10 @@ class HandlerProjectionDelegation:
             )
             return result.model_dump(mode="json")
         canonical_counterfactual = None
-        if "delegation-completed" in event_type or "delegation-failed" in event_type:
+        canonical_terminal = (
+            "delegation-completed" in event_type or "delegation-failed" in event_type
+        )
+        if canonical_terminal:
             canonical_counterfactual = (
                 ModelTaskDelegatedSavingsSource.counterfactual_from_canonical_payload(
                     payload, counterfactual_builder=build_premium_counterfactual
@@ -878,7 +884,10 @@ class HandlerProjectionDelegation:
 
         event = ModelTaskDelegatedEvent.model_validate(payload)
         result = self.project(
-            event, db_raw, canonical_counterfactual=canonical_counterfactual
+            event,
+            db_raw,
+            canonical_counterfactual=canonical_counterfactual,
+            canonical_terminal=canonical_terminal,
         )
         return result.model_dump(mode="json")
 
@@ -888,6 +897,7 @@ class HandlerProjectionDelegation:
         db: DatabaseAdapter,
         *,
         canonical_counterfactual: ModelPremiumCounterfactual | None = None,
+        canonical_terminal: bool = False,
     ) -> ModelProjectionResult:
         """UPSERT a single delegation event."""
         now = datetime.now(tz=UTC).isoformat()
@@ -976,6 +986,11 @@ class HandlerProjectionDelegation:
         )
         row.update(evidence)
         stored = _preserve_existing_evidence(db, row)
+        # OMN-26623 AC9: a cloud run's canonical terminal names its rungs only as
+        # escalation_history; without an attempt history the weekly quality view
+        # drops the run, so the hosted table read 0 runs.
+        if canonical_terminal:
+            _stamp_canonical_attempt_history(db, row, event.escalation_history)
         _stamp_not_routed(row, event, stored_ran_inference=stored)
         # OMN-20303: the canonical completion can outlive the outer handler
         # during shutdown. Keep the same token-derived baseline the savings
@@ -2768,6 +2783,118 @@ def _preserve_terminal_failure(
     if isinstance(duration, int):
         cause = row.get("terminal_failure_cause")
         row["execution_ms"] = _failed_zero_to_none(duration, cause)
+
+
+#: OMN-26623 AC9: a derived rung's attempt id is uuid5(this, "<correlation_id>:<index>"), so a
+#: replayed terminal writes the same ids.
+_CANONICAL_ATTEMPT_NAMESPACE = UUID("5b0c1f0e-6a2d-4c55-9d4e-26623a0c0a09")
+_ACCEPTANCE_DECISIONS = frozenset({"accept", "climb", "terminate"})
+
+
+def _has_attempt_history(value: object) -> bool:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return False
+    return isinstance(value, list) and len(value) > 0
+
+
+def _log_dropped_history(correlation_id: object, index: int, why: str) -> None:
+    logger.warning(
+        "OMN-26623: no attempt history derived for run %s: rung %d, %s",
+        correlation_id,
+        index,
+        why,
+    )
+
+
+def _canonical_attempt_history(
+    correlation_id: object, rungs: Iterable[object]
+) -> list[dict[str, object]]:
+    """OMN-26623 AC9: a canonical terminal's escalation_history as attempt records.
+
+    Rung 1 is the first try; each later rung is a whole escalation whose parent is
+    the rung before it. A rung passed the gate only when it was accepted. A rung
+    that is not a mapping, names no model or does not validate makes the whole
+    history empty: a run with no trustworthy ladder stays uncounted, never a
+    guessed pass.
+    """
+    history: list[dict[str, object]] = []
+    parent: UUID | None = None
+    for index, rung in enumerate(rungs):
+        if not isinstance(rung, Mapping):
+            _log_dropped_history(correlation_id, index, "the rung is not a mapping")
+            return []
+        model = rung.get("model_used")
+        if not isinstance(model, str) or not model.strip():
+            _log_dropped_history(correlation_id, index, "the rung names no model")
+            return []
+        decision = rung.get("acceptance_decision")
+        decision = decision if decision in _ACCEPTANCE_DECISIONS else None
+        score = rung.get("quality_score")
+        cost = rung.get("cost_usd")
+        failure_class = rung.get("failure_class")
+        attempt_id = uuid5(_CANONICAL_ATTEMPT_NAMESPACE, f"{correlation_id}:{index}")
+        try:
+            record = ModelDelegateSkillAttemptRecord(
+                tier=str(rung.get("tier_name") or ""),
+                backend_id=str(rung.get("backend_ref") or ""),
+                model_id=model,
+                quality_gate_passed=decision == "accept",
+                quality_score=(
+                    float(score)
+                    if isinstance(score, int | float) and not isinstance(score, bool)
+                    else None
+                ),
+                cost_usd=max(float(cost), 0.0)
+                if isinstance(cost, int | float)
+                else 0.0,
+                failure_class=failure_class if isinstance(failure_class, str) else None,
+                acceptance_decision=decision,
+                attempt_id=attempt_id,
+                attempt_kind=(
+                    EnumDelegationAttemptKind.FIRST_TRY
+                    if index == 0
+                    else EnumDelegationAttemptKind.WHOLE_ESCALATION
+                ),
+                parent_attempt_id=parent,
+            )
+        except ValueError as exc:
+            # The event still projects; only this run's derived history is skipped.
+            _log_dropped_history(correlation_id, index, f"invalid rung: {exc}")
+            return []
+        history.append(record.model_dump(mode="json"))
+        parent = attempt_id
+    return history
+
+
+def _stamp_canonical_attempt_history(
+    db: DatabaseAdapter,
+    row: dict[str, object],
+    rungs: Iterable[object],
+) -> None:
+    """OMN-26623 AC9: stamp a derived attempt history, never over a stored one.
+
+    A history another writer stored (the local delegate-skill terminal's own
+    ladder, or an earlier terminal of the same run) is never replaced: the stored
+    row is read just before the write. Two terminals of one run landing at the
+    same moment can both find none; their derived ids are deterministic, so the
+    worst case is the later rung list.
+    """
+    if _has_attempt_history(row.get("attempt_history")):
+        return
+    correlation_id = row.get(CONFLICT_KEY)
+    history = _canonical_attempt_history(correlation_id, rungs)
+    if not history or not correlation_id:
+        return
+    filters: dict[str, object] = {CONFLICT_KEY: correlation_id}
+    if row.get("tenant_id"):
+        filters["tenant_id"] = row["tenant_id"]
+    existing = db.query(TABLE, filters)
+    if existing and _has_attempt_history(existing[0].get("attempt_history")):
+        return
+    row["attempt_history"] = history
 
 
 def _is_blank(value: object) -> bool:
