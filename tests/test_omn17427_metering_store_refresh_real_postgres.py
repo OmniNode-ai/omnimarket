@@ -704,7 +704,7 @@ class _DevRlsConnectionAdapter(_ScopedConnectionAdapter):
 async def test_omn27474_a_run_stored_after_its_terminal_refresh_lands_at_the_next_schedule() -> (
     None
 ):
-    """OMN-27474 AC32: on Postgres typed as on cloud dev, the schedule refresh folds the late run."""
+    """OMN-27474 AC33: on Postgres typed as on cloud dev, the schedule refresh folds the late run."""
     conn = await _connect_or_skip()
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
