@@ -144,6 +144,9 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  # node_delegation_acceptance_judge_request_compute builds and publishes this command for each completed delegation.
+  callers:
+    - path: src/omnimarket/nodes/node_delegation_acceptance_judge_request_compute/contract.yaml
   command_topic: onex.cmd.omnimarket.delegation-acceptance-judge-requested.v1
 
 externally_consumed_topics:

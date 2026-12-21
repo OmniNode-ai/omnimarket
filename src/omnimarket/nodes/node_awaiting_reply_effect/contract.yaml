@@ -59,6 +59,10 @@ secrets:
     required: false
 terminal_event: onex.evt.omnimarket.awaiting-reply-sent.v1
 runtime_dispatch:
+  # Started by an operator or a skill; no timer or subscription starts it.
+  on_demand:
+    command: uv run onex skill awaiting_reply
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.awaiting-reply-send-requested.v1
 event_bus:
   subscribe_topics:

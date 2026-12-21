@@ -43,6 +43,10 @@ descriptor:
   timeout_ms: 60000
 
 runtime_dispatch:
+  # Started by an operator or a skill; no timer or subscription starts it.
+  on_demand:
+    command: uv run onex node node_delegation_acceptance_judged_publish_effect --input <request.json>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.delegation-acceptance-judged-publish.v1
   terminal_events:
     success: onex.evt.omnimarket.delegation-acceptance-judged-publish-completed.v1
