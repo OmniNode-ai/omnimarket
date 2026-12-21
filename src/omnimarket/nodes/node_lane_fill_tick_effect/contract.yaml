@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lane Fill Tick Effect (OMN-28003, the lab job sender off the Mac)
+#
+# One pass of the job the orchestrator's launchd fill_tick.py ran every ten minutes: count the running lanes, send
+# queued lines until the count reaches the floor and never above the ceiling, print QUEUE-EMPTY when under the floor
+# with nothing to send. The queue is the lab fill's declared store (node_lab_fill_temporal_effect's lane queue), the
+# running count is the ledger's bus read, and a host is chosen by the remote-lane runner's own admission, so this node
+# keeps no host table and reads no scratch file. It composes the lane queue's plan and launch functions in one process.
+name: node_lane_fill_tick_effect
+contract_name: node_lane_fill_tick_effect
+node_name: node_lane_fill_tick_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Runs one lab fill-tick pass for the lab CronJob fill-tick. It reads the lanes running from the ledger over the bus,
+  takes room = min(floor, ceiling) less the running count, leases that many lines from the declared lane queue, places
+  each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
+  with nothing pending). An input it cannot read ends the pass with a typed refusal and exit 69 before any line is
+  leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78.
+
+handler:
+  module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
+  class: HandlerLaneFillTick
+  input_model: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick.ModelLaneFillTickRequest
+
+# HandlerLaneFillTick takes the queue, the lane reader, the settings reader, the placer factory and the clock as
+# constructor parameters, so the node runs through its own CLI (runtime_fill_tick), not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: false
+  side_effects: [queue-lease, lane-placement, ledger-status-append]
+  timeout_ms: 540000
+
+input_model:
+  name: ModelLaneFillTickRequest
+  module: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick
+  description: "The floor, the ceiling and the run's deadline."
+output_model:
+  name: ModelLaneFillTickResult
+  module: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick
+  description: "The pass's reading: running, room, leased, placed, and a typed refusal when it ended refused."
+
+operation: run_lane_fill_tick
+
+terminal_event: onex.evt.omnimarket.lane-fill-tick-completed.v1
+
+runtime_dispatch:
+  external_trigger: true
+  on_demand:
+    command: python -m omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40
+    owner: OmniNode Platform Team
+
+topics:
+  lane_fill_tick_requested: onex.cmd.omnimarket.lane-fill-tick-requested.v1
+  lane_fill_tick_completed: onex.evt.omnimarket.lane-fill-tick-completed.v1
+  lane_fill_tick_failed: onex.evt.omnimarket.lane-fill-tick-failed.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.lane-fill-tick-completed.v1
+  - onex.evt.omnimarket.lane-fill-tick-failed.v1
+
+metadata:
+  ticket: OMN-28003
+  transport_type: inmemory
