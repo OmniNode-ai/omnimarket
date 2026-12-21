@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import re
 import subprocess
@@ -98,6 +99,16 @@ def _as_msg(raw: str, kind: str, cells: Mapping[str, str]) -> str:
     return _SEPARATOR.join([stamp, "MSG", *parts, "from the lane closeout"])
 
 
+def _answer_id(stamp: str, re_id: str) -> str:
+    """The id of the answer to ``re_id``: the pass's stamp, the lane and a digest of the request answered.
+
+    The ledger host refuses a second row with an id it holds (exit 65), and one pass answers many requests under one stamp
+    (OMN-28072), so the request id is part of the answer's id; the same request always yields the same id.
+    """
+    digest = hashlib.sha256(re_id.encode("utf-8")).hexdigest()[:8]
+    return f"{stamp}-{TICK_LANE}-{digest}"
+
+
 def _answer_row(
     *,
     now: datetime,
@@ -112,12 +123,12 @@ def _answer_row(
     detail = " ".join(note.split())[:300]
     if result is not None and result.outcome in _ANSWERED:
         return _SEPARATOR.join([
-            stamp, "ACK", f"from={TICK_LANE}", f"id={stamp}-{TICK_LANE}", f"to={to}",
+            stamp, "ACK", f"from={TICK_LANE}", f"id={_answer_id(stamp, re_id)}", f"to={to}",
             f"re={re_id}", f"ticket={OWNER_TICKET}", f"{subject}: {result.outcome.value}",
         ])  # fmt: skip
     if result is None:
         return _SEPARATOR.join([
-            stamp, "ACK", f"from={TICK_LANE}", f"id={stamp}-{TICK_LANE}", f"to={to}",
+            stamp, "ACK", f"from={TICK_LANE}", f"id={_answer_id(stamp, re_id)}", f"to={to}",
             f"re={re_id}", f"ticket={OWNER_TICKET}", f"{subject}: skipped, {detail}",
         ])  # fmt: skip
     return _SEPARATOR.join([
