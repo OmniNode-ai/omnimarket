@@ -42,6 +42,16 @@ class ProtocolAlarmLedgerReader(Protocol):
         ...
 
 
+class FiveWhysStartError(Exception):
+    """The five whys lane could not be started; the message names why."""
+
+
+class ProtocolFiveWhysStarter(Protocol):
+    def start(self, *, lane: str, ticket: str, brief: str) -> None:
+        """Start one lane on the brief; raises FiveWhysStartError."""
+        ...
+
+
 class ProtocolDeliveryStateStore(Protocol):
     def load(self) -> dict[str, Any]:
         """The episode state (``active``, ``ledger_last_row``, ``ledger_pending``), empty when there is none."""
@@ -51,10 +61,12 @@ class ProtocolDeliveryStateStore(Protocol):
 
 
 __all__ = [
+    "FiveWhysStartError",
     "LedgerAppendError",
     "LedgerReadError",
     "ProtocolAlarmChannel",
     "ProtocolAlarmLedger",
     "ProtocolAlarmLedgerReader",
     "ProtocolDeliveryStateStore",
+    "ProtocolFiveWhysStarter",
 ]
