@@ -950,6 +950,44 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/ledger-file-census/last-run.json
     state_directory: .onex_state/ledger-file-census
+  # The daily RSD arm outcomes report (node_rsd_arm_outcomes_compute, OMN-28005): once a day and at load one tick reads the ledger rows of the
+  # comparison window over the bus, and the PR watcher state, and keeps the printed baseline and per-arm lines at
+  # .onex_state/rsd-arm-outcomes/latest.txt under the registry root. It reads no ledger file and writes no ledger row. The host is one that
+  # holds the watcher state.
+  rsd-arm-outcomes-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-rsd-arm-outcomes
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 86400
+      run_timeout_s: 600
+      run_at_load: true
+      description: once a day and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_rsd_arm_outcomes_compute.runtime_rsd_arm_outcomes_tick
+    entry_file: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
+    evidence_file: .local/state/omni/rsd-arm-outcomes/last-run.json
+    state_directory: .onex_state/rsd-arm-outcomes
   # The capture silence watch (node_capture_silence_watch_effect): the host ran this node from a /tmp copy of the source
   # until this declaration replaced it. The database address (no password) and the reference of the login's password are request
   # inputs persisted in the unit (OMN-24325); the environment file stays an optional place for overrides and is never required.

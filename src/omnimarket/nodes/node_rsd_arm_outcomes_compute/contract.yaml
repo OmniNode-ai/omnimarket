@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - RSD Arm Outcomes Compute (OMN-28005)
-# Direct invocation only: no event bus or terminal event. Pure definition-B compute:
+# No event bus or terminal event: a daily host unit or a direct command runs it. Pure definition-B compute:
 # handle(ModelRsdArmOutcomesRequest) -> ModelRsdArmOutcomesResult. The request carries the ledger rows,
 # the PR watcher's facts, the delegation receipts, the reopen reads and the config block below, each source
 # with its read time and basis; the handler reads no clock, file, network or protocol.
@@ -48,10 +48,24 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "The command python -m omnimarket.nodes.node_rsd_arm_outcomes_compute, or direct invocation of the handler. An operator or a lane reads the report by hand; it never runs on a timer."
+  external_trigger: true
+  # Once a day the systemd timer of node_host_installer_registry_units runs runtime_rsd_arm_outcomes_tick, which reports over the ledger
+  # rows of the comparison window and keeps the printed baseline and per-arm lines at scheduled_report.report_relpath under the registry
+  # root of the host that has the unit installed. A person or a lane may also run the command by hand.
+  host_unit:
+    unit: rsd-arm-outcomes-systemd
   on_demand:
     command: uv run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute --ledger-since STAMP
     owner: OmniNode Platform Team
+# What the daily tick keeps, relative to the registry root. The next reader reads report_relpath: its first line says when it was made,
+# then the baseline, rsd and control lines and the comparison. A failed run leaves the last report in place and records its exit code in
+# the unit's last-run.json. Receipts and reopens are not named to the daily run, so they print unread. The daily run reads the bus-fed
+# ledger store only, and the header's baseline coverage is computed from the range asked for: a span the store does not hold is not
+# detected. A run by hand may add the file ledger's rows (--history-ledger, --history-archive-glob).
+scheduled_report:
+  report_relpath: .onex_state/rsd-arm-outcomes/latest.txt
+  # The PR watcher's state file; when the host holds none, merges print unread.
+  watcher_state_relpath: .claude_scratch/pr-watcher/state.json
 descriptor:
   node_archetype: compute
   purity: pure
