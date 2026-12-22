@@ -143,9 +143,21 @@ class _Lab:
         return dict(json.loads((self.state / LAST_RUN_FILE).read_text())["result"])
 
 
+def _one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Which leased line takes a free slot depends on thread timing; one worker places them in queue order."""
+    real = runtime_fill_tick.load_queue_config
+
+    def one_worker(root: str) -> dict[str, Any]:
+        config = real(root)
+        return {**config, "bounds": {**config["bounds"], "max_parallel": 1}}
+
+    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", one_worker)
+
+
 def test_one_queued_lane_is_sent_end_to_end_and_settled(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _one_at_a_time(monkeypatch)
     lab = _Lab(tmp_path, settings=_settings(), running=29)
     assert lab.run() == 0
     assert lab.sent == ["q-1"]
@@ -429,9 +441,10 @@ def test_a_pass_places_no_more_than_the_waves_it_can_still_start(
 
 
 def test_a_refused_line_gives_its_slot_to_the_next_one_in_the_same_pass(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """2026-12-22T03:20Z: 12 lines leased for a room of 13, 7 placed, and the 5 refused slots stayed empty for ten minutes."""
+    _one_at_a_time(monkeypatch)
     lab = _Lab(tmp_path, settings=_settings(), running=29)
     lab.refuse = {"q-1"}
     assert lab.run() == 0
@@ -453,7 +466,7 @@ def test_a_refused_line_frees_its_place_until_the_room_is_full_or_the_queue_is_e
     lab.queue.enqueue_documents(lane_queue.read_lines(more))
     lab.refuse = {f"q-{n}" for n in range(1, 6)}
     assert lab.run() == 0
-    assert sorted(lab.sent)[-1] == "q-6"
+    assert lab.sent[-1] == "q-6"
     assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
 
 
