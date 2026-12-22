@@ -55,6 +55,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-criteria-hold-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-criteria-hold-failed.v1"
+  # Nothing starts this node on a schedule yet: the lab-hosted landing pass runs it in shadow under OMN-27677 AC4.
+  on_demand:
+    command: uv run onex node node_pr_landing_criteria_hold_compute --input <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   version:
     major: 1
