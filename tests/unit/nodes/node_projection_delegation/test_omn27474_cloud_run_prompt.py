@@ -14,6 +14,9 @@ local prompts). The prompt is only on the run's command,
 Failure modes, one test each (Q1-Q3, Q5-Q8), plus the contract routing (C1) and the
 envelope-tenant seam (Q9). Capture is always on (operator decision 2026-12-23), so the former
 setting test (Q4) is gone.
+Review of omnimarket#8521 added Q11 (a slug on one side and the canonical UUID on the other
+still match), Q12 (the hold is bounded by characters too), Q13 (a terminal whose write did not
+apply keeps the hold for its redelivery) and Q14 (a resolver failure never fails the command).
 """
 
 from __future__ import annotations
@@ -31,8 +34,9 @@ from omnibase_core.models.delegation.wire.model_delegation_wire_request import (
     ModelDelegationRequest,
 )
 
-from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
-    DelegationProjectionRunner,
+from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer import (
+    DelegationProjectionWriter,
+    HandlerCloudRunPrompt,
 )
 from omnimarket.projection.runner import MessageMeta
 from tests.helpers.tenant_registry import (
@@ -99,16 +103,16 @@ def _terminal(tenant: str, correlation_id: str, **extra: object) -> dict[str, An
     }
 
 
-def _runner() -> tuple[DelegationProjectionRunner, AsyncMock]:
-    runner = DelegationProjectionRunner()
+def _runner() -> tuple[HandlerCloudRunPrompt, AsyncMock]:
+    runner = HandlerCloudRunPrompt()
     db = AsyncMock()
     db.execute = AsyncMock(return_value=[])
 
     async def fetchval(query: str, *params: object, **kwargs: object) -> UUID | None:
         if "tenant_uuid" in query and params:
-            if params[0] in {TENANT_A, str(PROJECTION_TENANT_UUID)}:
+            if str(params[0]) in {TENANT_A, str(PROJECTION_TENANT_UUID)}:
                 return PROJECTION_TENANT_UUID
-            if params[0] in {TENANT_B, str(TENANT_B_UUID)}:
+            if str(params[0]) in {TENANT_B, str(TENANT_B_UUID)}:
                 return TENANT_B_UUID
         return None
 
@@ -118,7 +122,7 @@ def _runner() -> tuple[DelegationProjectionRunner, AsyncMock]:
 
 
 def _deliver(
-    runner: DelegationProjectionRunner, topic: str, payload: dict[str, Any]
+    runner: HandlerCloudRunPrompt, topic: str, payload: dict[str, Any]
 ) -> bool:
     meta = MessageMeta(
         partition=0, offset=1, fallback_id=str(payload.get("correlation_id"))
@@ -242,7 +246,9 @@ def test_c1_the_request_topic_is_routed_and_subscribed() -> None:
     assert routed[REQUEST_TOPIC]["message_category"] == "command"
     assert routed[REQUEST_TOPIC]["handler"]["name"] == "DelegationProjectionWriter"
     assert REQUEST_TOPIC in contract["event_bus"]["subscribe_topics"]
-    assert DelegationProjectionRunner()._topic_delegation_request == REQUEST_TOPIC
+    assert HandlerCloudRunPrompt()._topic_delegation_request == REQUEST_TOPIC
+    # The deployed writer builds this runner, not the bare base writer.
+    assert DelegationProjectionWriter.runner_type is HandlerCloudRunPrompt
 
 
 def test_q10_the_sync_handler_holds_and_fills_the_same_way() -> None:
@@ -265,3 +271,71 @@ def test_q10_the_sync_handler_holds_and_fills_the_same_way() -> None:
     rows = db.query(TABLE)
     assert len(rows) == 1
     assert rows[0]["prompt_text"] == PROMPT
+
+
+@pytest.mark.parametrize(
+    ("request_tenant", "terminal_tenant"),
+    [
+        (str(PROJECTION_TENANT_UUID), TENANT_A),
+        (TENANT_A, str(PROJECTION_TENANT_UUID)),
+    ],
+)
+def test_q11_a_slug_and_its_uuid_are_the_same_tenant(
+    request_tenant: str, terminal_tenant: str
+) -> None:
+    runner, db = _runner()
+    cid = str(uuid4())
+    _deliver(runner, REQUEST_TOPIC, _request(request_tenant, cid))
+    assert _deliver(runner, COMPLETED_TOPIC, _terminal(terminal_tenant, cid)) is True
+    assert _stored_prompt(db) == PROMPT
+
+
+def test_q12_the_hold_is_bounded_by_characters() -> None:
+    from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+        CloudRunPromptStore,
+    )
+
+    store = CloudRunPromptStore(max_entries=100, ttl_s=60.0, max_chars=10)
+    store.put("t", "run-1", "abcdef")
+    store.put("t", "run-2", "ghijkl")
+    assert store.get("t", "run-1") is None
+    assert store.get("t", "run-2") == "ghijkl"
+    store.put("t", "run-3", "x" * 11)
+    assert store.get("t", "run-3") is None
+    assert store.get("t", "run-2") == "ghijkl"
+
+
+def test_q13_a_write_that_did_not_apply_keeps_the_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+        CLOUD_RUN_PROMPTS,
+    )
+
+    runner, _db = _runner()
+    monkeypatch.setattr(
+        runner, "_project_typed_event_async", AsyncMock(return_value=False)
+    )
+    cid = str(uuid4())
+    _deliver(runner, REQUEST_TOPIC, _request(TENANT_A, cid))
+    assert _deliver(runner, COMPLETED_TOPIC, _terminal(TENANT_A, cid)) is False
+    assert len(CLOUD_RUN_PROMPTS) == 1
+
+
+def test_q14_a_resolver_failure_never_fails_the_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+        CLOUD_RUN_PROMPTS,
+    )
+
+    runner, db = _runner()
+    monkeypatch.setattr(
+        runner,
+        "_resolve_write_tenant_uuid",
+        AsyncMock(side_effect=RuntimeError("registry read failed")),
+    )
+    cid = str(uuid4())
+    assert _deliver(runner, REQUEST_TOPIC, _request(TENANT_A, cid)) is False
+    assert len(CLOUD_RUN_PROMPTS) == 1
+    assert db.execute.await_count == 0

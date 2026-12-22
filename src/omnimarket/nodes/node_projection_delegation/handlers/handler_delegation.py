@@ -46,11 +46,6 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
 from omnimarket.models.model_projection_derived_write import ModelProjectionDerivedWrite
 from omnimarket.models.model_projection_request import ModelProjectionRequest
-from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
-    CLOUD_RUN_PROMPTS,
-    capture_request_prompt,
-    held_prompt_for_terminal,
-)
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
     AggregateCoalescer,
     window_s_from_contract,
@@ -421,11 +416,6 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # (Locus 1 of the wiring gap, plan §2.1).
         self._topic_quality_gate_result: str = next(
             (t for t in _topics if "quality-gate-result" in t), ""
-        )
-        # OMN-27474 AC5: the run's command, the only place its prompt travels.
-        # Held in memory for the terminal; never a row of its own.
-        self._topic_delegation_request: str = next(
-            (t for t in _topics if "delegation-request" in t), ""
         )
         self._terminal_topic: str | None = self._contract.get("terminal_event")
         # OMN-13548 (D-03): contract-declared DLQ topic for malformed events. A
@@ -881,11 +871,6 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
-        if self._topic_delegation_request and topic == self._topic_delegation_request:
-            # OMN-27474 AC5: acknowledged, never projected. A request-only row
-            # would read as a phantom run, and False also skips the applied emit.
-            capture_request_prompt(data, envelope_tenant_identity(data))
-            return False
         writes_before = self._delegation_writes
         if topic == self._topic_delegated:
             ok = await self._project_task_delegated(data, meta)
@@ -1858,18 +1843,13 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         normalized = _canonical_result_to_task_delegated_payload(data)
         if not normalized.get("correlation_id"):
             normalized["correlation_id"] = meta.fallback_id
-        # OMN-27474 AC5: the cloud terminal carries no prompt (MD-42); fill it
-        # from the held request of the SAME tenant and run, else leave it null.
-        held_prompt = held_prompt_for_terminal(normalized)
-        if held_prompt is not None:
-            normalized["prompt_text"] = held_prompt
         try:
             event = ModelProjectionTaskDelegatedEvent.model_validate(normalized)
         except ValidationError as exc:
             return await self._route_malformed_to_dlq(
                 data, f"delegation terminal event failed model validation: {exc}", meta
             )
-        projected = await self._project_typed_event_async(
+        return await self._project_typed_event_async(
             event,
             meta,
             canonical_counterfactual=(
@@ -1879,13 +1859,6 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             ),
             data_source=canonical_terminal_data_source(data),
         )
-        if held_prompt is not None:
-            # Dropped only after the write, so a redelivery after a failure
-            # still finds it.
-            CLOUD_RUN_PROMPTS.discard(
-                str(normalized["tenant_id"]), str(normalized["correlation_id"])
-            )
-        return projected
 
     async def _project_task_delegated(
         self, data: dict[str, Any], meta: MessageMeta

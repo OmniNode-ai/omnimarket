@@ -87,9 +87,10 @@ from omnimarket.nodes.node_projection_delegation.handlers.byok_actual_cost impor
     byok_priced_actual_cost,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
-    CLOUD_RUN_PROMPTS,
     capture_request_prompt,
+    discard_held_prompt,
     held_prompt_for_terminal,
+    request_tenant,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
@@ -823,7 +824,9 @@ class HandlerProjectionDelegation:
         event_type = str(payload.pop("_event_type", ""))
         if "delegation-request" in event_type:
             # OMN-27474 AC5: same hold as the async runner; never a row.
-            capture_request_prompt(payload, envelope_tenant_identity(input_data))
+            capture_request_prompt(
+                payload, request_tenant(payload, envelope_tenant_identity(input_data))
+            )
             return ModelProjectionResult().model_dump(mode="json")
         if "delegation-judge-verdict" in event_type:
             # OMN-14855: the multi-topic dispatch fan-out injects an envelope-only
@@ -892,7 +895,7 @@ class HandlerProjectionDelegation:
             )
             payload = _canonical_result_to_task_delegated_payload(payload)
             # OMN-27474 AC5: fill a blank prompt from the same tenant's request.
-            held_prompt = held_prompt_for_terminal(payload)
+            held_prompt = held_prompt_for_terminal(payload, payload.get("tenant_id"))
             if held_prompt is not None:
                 payload["prompt_text"] = held_prompt
 
@@ -901,9 +904,7 @@ class HandlerProjectionDelegation:
             event, db_raw, canonical_counterfactual=canonical_counterfactual
         )
         if held_prompt is not None:
-            CLOUD_RUN_PROMPTS.discard(
-                str(payload["tenant_id"]), str(payload["correlation_id"])
-            )
+            discard_held_prompt(payload, payload.get("tenant_id"))
         return result.model_dump(mode="json")
 
     def project(

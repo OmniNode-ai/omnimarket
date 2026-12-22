@@ -26,6 +26,9 @@ from omnibase_core.models.delegation.wire.model_delegation_wire_request import (
 from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
     CLOUD_RUN_PROMPTS,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer import (
+    HandlerCloudRunPrompt,
+)
 from omnimarket.projection.runner import MessageMeta
 from tests.test_omn15909_real_postgres_projection_write_path_gate import (
     _provisioned_runner,
@@ -52,7 +55,9 @@ def _request(correlation_id: str, tenant: str) -> dict[str, object]:
 class TestCloudRunPromptRealPostgres:
     async def test_r1_the_terminal_row_keeps_the_request_prompt(self) -> None:
         CLOUD_RUN_PROMPTS.clear()
-        async with _provisioned_runner() as (runner, admin_conn, _schema):
+        async with _provisioned_runner() as (base, admin_conn, _schema):
+            runner = HandlerCloudRunPrompt()
+            runner._db = base._db
             cid = str(uuid4())
             meta = MessageMeta(partition=0, offset=0, fallback_id=cid)
             written = await runner.project_event(
@@ -83,7 +88,9 @@ class TestCloudRunPromptRealPostgres:
 
     async def test_r2_another_tenant_never_gets_the_prompt(self) -> None:
         CLOUD_RUN_PROMPTS.clear()
-        async with _provisioned_runner() as (runner, admin_conn, _schema):
+        async with _provisioned_runner() as (base, admin_conn, _schema):
+            runner = HandlerCloudRunPrompt()
+            runner._db = base._db
             cid = str(uuid4())
             await runner.project_event(
                 runner._topic_delegation_request,
