@@ -7,7 +7,7 @@ queue-place     place each leased line with the remote-lane runner and settle it
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
                 the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
-                stored, then exit 65
+                stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
@@ -741,6 +741,8 @@ def _answer(
         )
         if launched.shortfall:
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
+        for left in launched.p0_unplaced:
+            sys.stderr.write(f"lane-queue P0-UNPLACED {left.lane}: {left.reason}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
         lines, refused = split_lines(

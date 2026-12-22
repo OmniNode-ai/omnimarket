@@ -250,6 +250,17 @@ def lane_launcher(
     return launch
 
 
+def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
+    """The P0 lines waiting, for a pass that refused; a store that cannot be read is named on stderr instead."""
+    try:
+        return tuple(lane for lane in queue.pending() if queue.is_p0(lane))
+    except (
+        Exception
+    ) as exc:  # the pass is already refusing; its own refusal must still be printed
+        sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
+        return ()
+
+
 def pass_started(stamp: Path | None, now: datetime) -> datetime:
     """When the job started: the epoch seconds the prepare step wrote to ``stamp``; with no stamp named, now.
 
@@ -402,6 +413,7 @@ def main(
                 config["bounds"]
             ).max_parallel,
             placement_seconds=budget.placement_s,
+            read_p0=lambda: p0_waiting(queue),
         )
         result = handler.handle(request)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:

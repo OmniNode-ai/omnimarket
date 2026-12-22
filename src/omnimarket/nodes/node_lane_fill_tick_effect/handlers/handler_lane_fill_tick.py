@@ -11,10 +11,11 @@ Nothing is read from a scratch file. An input the pass cannot read ends it befor
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    REASON_CHARS,
     LaneQueueError,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
@@ -40,6 +41,11 @@ SETTINGS_ABSENT_TEXT = "holds none"
 RUNNER_ABSENT_PREFIX = "runner:"
 
 
+def _left(lane: str, reason: str) -> str:
+    """One P0 line left unplaced, on one line of the pass's output."""
+    return f"{lane}: {' '.join(reason.split())[:REASON_CHARS]}"
+
+
 class HandlerLaneFillTick:
     """The whole pass. Every collaborator is a constructor parameter, so a test runs it with no host and no store."""
 
@@ -57,6 +63,7 @@ class HandlerLaneFillTick:
         last_start: datetime,
         wave_size: int,
         placement_seconds: int,
+        read_p0: Callable[[], Sequence[str]],
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -69,6 +76,7 @@ class HandlerLaneFillTick:
         self._last_start = last_start
         self._wave_size = wave_size
         self._placement_seconds = placement_seconds
+        self._read_p0 = read_p0
 
     def _placeable(self) -> tuple[int, float]:
         """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
@@ -94,6 +102,10 @@ class HandlerLaneFillTick:
                 placed=0,
                 pending=0,
                 refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+                # A refused pass places nothing, so every waiting P0 line is left with the pass's own refusal.
+                p0_unplaced=tuple(
+                    _left(lane, f"{kind.value}: {detail}") for lane in self._read_p0()
+                ),
             )
 
         try:
@@ -169,6 +181,9 @@ class HandlerLaneFillTick:
             leased=plan.leased,
             placed=launched.placed,
             pending=plan.pending,
+            p0_unplaced=tuple(
+                _left(each.lane, each.reason) for each in launched.p0_unplaced
+            ),
             placed_lanes=tuple(
                 p.lane for p in launched.placements if p.outcome == "placed"
             ),
