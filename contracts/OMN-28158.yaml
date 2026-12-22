@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28158"
+title: "The delegation regression waits for the real terminal of a cancelled case and reads a lane address from the environment"
+summary: >-
+  The regression runner gave a budget-timeout row 60 seconds to be replaced by the delegation's real terminal. Measured
+  lags are 1.0, 12.9, 63.8 and 92.3 seconds, so it scored correct refusals of case I8 as timeouts. The wait is now a
+  declared 185 seconds, twice the longest, and the job budget counts it. Every lane but dev takes its broker and
+  database address from the environment and refuses to run without them; its transport stays the lane table's. Delivers AC1, AC2 and AC3; AC4, the run on the lab, stays unbound.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28158-real-terminal-and-injected-address"
+    statement: >-
+      The regression judges a case on the terminal its delegation ends with, on a lane whose address it is given.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a regression test built from the recorded timings of correlation 97bc3852 scores the later failed terminal and not the timeout row -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k recorded"
+      - id: "AC2"
+        statement: "AC2: a case whose timeout row is never superseded still fails as a timeout, and the wait is a declared number with the measurement it was sized from beside it -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k never"
+      - id: "AC3"
+        statement: "AC3: a lane declared as taking its address from the environment refuses to run without one, naming the variable, and never falls back to a committed address -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k address"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28158-real-terminal-and-injected-address"
+    description: >-
+      The recorded timings, the row that is never replaced, the job budget and the three injected names pass; every test
+      in the file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -q --no-cov -p no:randomly"
+        cwd: "."
