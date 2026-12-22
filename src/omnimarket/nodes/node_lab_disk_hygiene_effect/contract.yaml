@@ -40,4 +40,8 @@ metadata:
   origin_tickets:
   - OMN-17427
   transport_type: in_process
+# The host timer of node_host_installer_registry_units runs the tick every six hours on each pool host.
+runtime_dispatch:
+  host_unit:
+    unit: lab-disk-hygiene-systemd
 lifecycle: experimental
