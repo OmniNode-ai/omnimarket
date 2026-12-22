@@ -3501,9 +3501,6 @@ entries:
   - path: src/omnimarket/handlers/handler_host_profile.py
     family: F
     content_sha1: 62e982782704a7dd930b310c62f55ae285fb54c5
-  - path: src/omnimarket/handlers/handler_host_shell.py
-    family: O
-    content_sha1: 1e07e17c0743fe66d44294596e716c09d098a8ff
   - path: src/omnimarket/handlers/handler_lab_fill_live_tickets.py
     family: O
     content_sha1: cbc4c7435d781a4fa45b1b62b085885d357d6296

@@ -157,7 +157,8 @@ def evidence(
     said = str(talk.get("said", ""))
     outcomes, left = _OUTCOME.findall(said), _LEFT.findall(said)
     delegations = _DELEGATION.findall(said)
-    pulls = sorted(talk.get("pulls") or ())  # type: ignore[call-overload]
+    opened = talk.get("pulls")
+    pulls = sorted(opened) if isinstance(opened, set) else []
     found: dict[str, object] = {
         "run": run,
         "started": bool(talk) or os.path.exists(f"{ctx}/run.pid"),

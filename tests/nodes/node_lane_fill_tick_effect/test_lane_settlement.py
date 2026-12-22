@@ -21,6 +21,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
+from omnimarket.handlers.adapter_host_bash import run_bash
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
@@ -44,7 +45,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement im
     ModelLaneSettlementRequest,
     ModelRunEvidence,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import lane_settler
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
+    lane_settler,
+    read_host,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -328,10 +332,10 @@ HOSTS = ModelLaneHosts(
 def _settler(answers, written, *, dry_run=False, refuse=""):
     asked: list[str] = []
 
-    def run(argv, _text, _timeout):
-        asked.append(argv[-2])
-        code, body = answers[argv[-2]]
-        return subprocess.CompletedProcess(argv, code, body, "no route")
+    def run(target, _script, **_limits):
+        asked.append(target)
+        code, body = answers[target]
+        return subprocess.CompletedProcess([], code, body, "no route")
 
     settle = lane_settler(
         {},
@@ -400,17 +404,38 @@ def test_many_endings_are_appended_at_once() -> None:
         lambda: NOW,
         read_hosts=lambda: HOSTS,
         handler=HandlerLaneSettlement(),
-        run=lambda argv, _text, _timeout: subprocess.CompletedProcess(
-            argv,
+        run=lambda target, _script, **_limits: subprocess.CompletedProcess(
+            [],
             0,
             json.dumps(
-                {"live": [], "evidence": ended if argv[-2] == "a.example" else []}
+                {"live": [], "evidence": ended if target == "a.example" else []}
             ),
             "",
         ),
         append=lambda _row, _request: str(together.wait() and ""),
     )
     assert len(settle(_lanes(*(_claim(r) for r in runs))).endings) == 6
+
+
+def test_a_host_is_asked_through_the_shared_shell_and_the_program_arrives_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real program through the real ``bash -s``, run here in place of a host."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    request = {
+        "runs": ["rlane-q-none-cccccc"],
+        "runs_dir": "$HOME/lab-run/runs",
+        "transcripts_dir": "$HOME/.claude/projects",
+        "roots": ["$HOME/it's here"],
+        "git_timeout_s": 15,
+    }
+    got = read_host(
+        HOSTS.hosts[1],
+        request,
+        BOUNDS,
+        lambda _target, script, **_limits: run_bash(None, script, timeout=60),
+    )
+    assert (got.unread, [e.run for e in got.evidence]) == ("", ["rlane-q-none-cccccc"])
 
 
 def test_the_rows_read_carry_each_open_claims_host_and_run(tmp_path: Path) -> None:

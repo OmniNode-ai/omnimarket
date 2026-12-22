@@ -8,7 +8,7 @@ import json
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import ValidationError
 
+from omnimarket.handlers.adapter_host_bash import run_bash
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
     ModelLaneRows,
@@ -39,41 +40,30 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement im
 
 PROGRAM = Path(__file__).with_name("lane_run_evidence.py")
 SSH_CONNECT_FAILED = 255
-Run = Callable[[Sequence[str], str, int], "subprocess.CompletedProcess[str]"]
-
-
-def _run(argv: Sequence[str], text: str, timeout: int) -> Any:
-    return subprocess.run(
-        list(argv),
-        input=text,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+_PROGRAM_END = "LANE_RUN_EVIDENCE_END"
+Run = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
 def read_host(
     row: ModelLaneHost,
     request: Mapping[str, Any],
     bounds: ModelLaneSettlementBounds,
-    run: Run = _run,
+    run: Run = run_bash,
 ) -> ModelHostRuns:
     """One host's answer; its next declared destination is tried only when ssh itself could not connect."""
-    remote = f"python3 - {shlex.quote(json.dumps(request))}"
+    script = (
+        f"python3 - {shlex.quote(json.dumps(request))} <<'{_PROGRAM_END}'\n"
+        f"{PROGRAM.read_text('utf-8')}{_PROGRAM_END}\n"
+    )
     why = ""
     for target in row.targets:
-        argv = [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            f"ConnectTimeout={bounds.connect_timeout_s}",
-            target,
-            remote,
-        ]
         try:
-            done = run(argv, PROGRAM.read_text("utf-8"), bounds.read_timeout_s)
+            done = run(
+                target,
+                script,
+                timeout=bounds.read_timeout_s,
+                connect_timeout=bounds.connect_timeout_s,
+            )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelHostRuns(host=row.name, unread=type(exc).__name__)
         if done.returncode == 0:
@@ -104,7 +94,7 @@ def lane_settler(
     read_hosts: Callable[[], ModelLaneHosts],
     handler: HandlerLaneSettlement,
     dry_run: bool = False,
-    run: Run = _run,
+    run: Run = run_bash,
     append: Callable[[str, str], str] | None = None,
 ) -> Callable[[ModelLaneRows], ModelLaneSettlement]:
     """Reads the lab hosts at once, decides, and appends each ending (none on a dry run).
