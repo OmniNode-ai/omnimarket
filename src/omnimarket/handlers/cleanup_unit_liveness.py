@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Name every cleanup unit that is dead, in each of four ways (OMN-26097).
+"""Name every cleanup unit that is dead, in each of five ways (OMN-26097).
 
 On a lab host a hand-placed drop-in (``90-hold-31d9.conf``, ``ConditionPathExists`` on a path
 that never exists) kept onex-worktree-triage from running for 21 days. Four other cleaners failed
@@ -12,8 +12,9 @@ A cleanup unit is dead when
 
 * it has a drop-in with a ``Condition*`` line and the drop-in file is older than 48 hours,
 * an ExecStart ``path=`` or ``--project`` value does not exist,
-* its last three runs (one entry per distinct InvocationID) did not succeed, or
-* it has been activating longer than its start timeout (an infinite timeout counts as 6 hours).
+* its last three runs (one entry per distinct InvocationID) did not succeed,
+* it has been activating longer than its start timeout (an infinite timeout counts as 6 hours), or
+* its timer is enabled and stopped, so it never runs again (OMN-28174).
 
 The check reads ``systemctl list-unit-files``, ``show`` and ``cat`` output and the drop-in file's
 mtime. It changes no unit. The only write is the run history, in the caller's own state file.
@@ -34,6 +35,7 @@ STALE_CONDITION_DROPIN = "stale-condition-dropin"
 EXECSTART_PATH_MISSING = "execstart-path-missing"
 FAILED_LAST_3 = "failed-last-3"
 ACTIVATING_TOO_LONG = "activating-past-timeout"
+TIMER_STOPPED = "timer-stopped"
 
 DROPIN_MAX_AGE_S = 48 * 3600
 INFINITE_TIMEOUT_CAP_S = 6 * 3600
@@ -109,6 +111,7 @@ def classify_unit(
     exists: Callable[[str], bool],
     mtime: Callable[[str], float | None],
     recent_results: Sequence[str],
+    timer: dict[str, str] | None = None,
 ) -> tuple[str, ...]:
     """The reasons a unit is dead, in a fixed order; () for a healthy unit."""
     reasons: list[str] = []
@@ -134,6 +137,13 @@ def classify_unit(
         limit = INFINITE_TIMEOUT_CAP_S if limit is None else limit
         if since is not None and (now - since).total_seconds() > limit:
             reasons.append(ACTIVATING_TOO_LONG)
+    # A disabled timer was switched off on purpose; an enabled one that is not active was stopped and nobody said so.
+    if (
+        timer
+        and timer.get("UnitFileState") == "enabled"
+        and timer.get("ActiveState") in {"inactive", "failed"}
+    ):
+        reasons.append(TIMER_STOPPED)
     return tuple(reasons)
 
 
@@ -169,6 +179,23 @@ def _load(history_path: Path | None) -> dict[str, list[list[str]]]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _shown(runner: Runner, scope: Sequence[str], unit: str) -> dict[str, str]:
+    """The properties ``systemctl show`` prints of a unit; empty when it cannot be read."""
+    shown = runner(["systemctl", "show", *scope, "--no-pager", unit])
+    if shown.returncode != 0:
+        return {}
+    return dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+
+
+def last_runs(history_path: Path) -> dict[str, tuple[str, str]]:
+    """The last recorded run of each cleanup unit, as (InvocationID, Result)."""
+    return {
+        name: (runs[-1][0], runs[-1][1])
+        for name, runs in _load(history_path).items()
+        if runs and len(runs[-1]) == 2
+    }
 
 
 def check_cleanup_units(
@@ -214,12 +241,9 @@ def check_cleanup_units(
     history = _load(history_path)
     dead: list[tuple[str, tuple[str, ...]]] = []
     for name in names:
-        shown = runner(["systemctl", "show", *scope, "--no-pager", name])
-        if shown.returncode != 0:
+        show = _shown(runner, scope, name)
+        if not show:
             continue
-        show = dict(
-            line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line
-        )
         cat = runner(["systemctl", "cat", *scope, "--no-pager", name]).stdout
         runs = history.get(name, [])
         invocation = show.get("InvocationID", "")
@@ -238,6 +262,7 @@ def check_cleanup_units(
             exists=present,
             mtime=mtime or _mtime,
             recent_results=[result for _, result in runs],
+            timer=_shown(runner, scope, f"{name.removesuffix('.service')}.timer"),
         )
         if reasons:
             dead.append((name, reasons))
