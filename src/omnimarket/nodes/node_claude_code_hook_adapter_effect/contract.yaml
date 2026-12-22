@@ -112,6 +112,11 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.claude-code-hook-adapt.v1
   terminal_events:
     success: onex.evt.omnimarket.claude-code-hook-adapted.v1
+  # Claude Code itself starts this node: each installed binding is a hook that runs the console
+  # entry point, so no tick or schedule triggers it.
+  on_demand:
+    command: onex-claude-code-hook --binding <row name>, run by the installed Claude Code hook
+    owner: OmniNode Platform Team
 
 terminal_event: onex.evt.omnimarket.claude-code-hook-adapted.v1
 
