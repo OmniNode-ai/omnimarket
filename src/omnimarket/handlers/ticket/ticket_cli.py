@@ -116,7 +116,12 @@ def _command(operation: str) -> click.Command:
             if path is not None:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
-                fields[name] = Path(str(path)).read_bytes().decode("utf-8")
+                text = Path(str(path)).read_bytes().decode("utf-8")
+                if name == "line":
+                    # A one-line file ends in one newline (LF or CRLF); the
+                    # criterion is that line without it.
+                    text = text.removesuffix("\n").removesuffix("\r")
+                fields[name] = text
         raw_ticket_ids = fields.get("ticket_ids")
         if isinstance(raw_ticket_ids, tuple):
             fields["ticket_ids"] = [str(item) for item in raw_ticket_ids]

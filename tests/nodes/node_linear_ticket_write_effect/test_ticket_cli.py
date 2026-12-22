@@ -255,3 +255,53 @@ def test_append_criteria_verb(monkeypatch, tmp_path: Path):
     result = CliRunner().invoke(ticket_cli.ticket_group, [*base, "--line", line])
     assert result.exit_code == 1, result.output
     assert bus.commands[0].operation == "append_criteria"
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"], ids=["none", "lf", "crlf"])
+def test_append_criteria_line_file_ending_is_stripped(
+    monkeypatch, tmp_path: Path, ending: str
+):
+    line = "- [ ] AC7: a verb sends the criterion -- falsifier: uv run pytest -q"
+    line_file = tmp_path / "line.txt"
+    line_file.write_bytes((line + ending).encode("utf-8"))
+    bus = Bus()
+    install(monkeypatch, bus)
+    result = CliRunner().invoke(
+        ticket_cli.ticket_group,
+        [
+            "append-criteria",
+            "OMN-20570",
+            "--label",
+            "AC7",
+            "--lane",
+            "lane-a",
+            "--line-file",
+            str(line_file),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert bus.commands[0].criterion_line == line
+
+
+def test_append_criteria_line_file_ending_two_lines_is_refused(
+    monkeypatch, tmp_path: Path
+):
+    line_file = tmp_path / "line.txt"
+    line_file.write_bytes(b"- [ ] AC7: first\nsecond line\n")
+    bus = Bus()
+    install(monkeypatch, bus)
+    result = CliRunner().invoke(
+        ticket_cli.ticket_group,
+        [
+            "append-criteria",
+            "OMN-20570",
+            "--label",
+            "AC7",
+            "--lane",
+            "lane-a",
+            "--line-file",
+            str(line_file),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert bus.commands == []
