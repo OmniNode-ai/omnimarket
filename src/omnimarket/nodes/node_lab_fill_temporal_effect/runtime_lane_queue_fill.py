@@ -7,9 +7,12 @@ queue-place     place each leased line with the remote-lane runner and settle it
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
                 the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
-                stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it
+                stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
+                Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
+                is refused and ends the line as ``needs-split``
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
+queue-scope     ``--ticket``: print each open label of the ticket with the job that holds it, or NONE
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
 queue-retire-gone-prs
                 close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
@@ -49,6 +52,8 @@ from omnimarket.models.lane_settlement import (
     ModelOpenClaim,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    STATE_DONE,
+    STATE_REFUSED,
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
@@ -56,6 +61,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
+    MERGED_REASON_PREFIX,
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -77,6 +83,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     controller_kept_out_reader,
+    delivers_of,
+    open_labels,
     watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
@@ -97,6 +105,7 @@ VERBS = (
     "queue-activate",
     "queue-settings",
     "queue-read",
+    "queue-scope",
     "queue-retire-gone-prs",
 )
 EXIT_INPUT_UNAVAILABLE = 69
@@ -106,6 +115,12 @@ EXIT_LINE_REFUSED = 65
 SETTINGS_KEY = "@placement-settings"
 #: Key prefix of the time a line was loaded; no lane name starts with ``@``.
 LOADED_AT_PREFIX = "@loaded-at/"
+#: Key prefix of a job's delivers list, a JSON list of criterion labels.
+DELIVERS_PREFIX = "@delivers/"
+#: The outcome of a job whose delivers list someone tried to change after its CLAIM.
+NEEDS_SPLIT = "needs-split"
+#: The holder ``queue-scope`` names for a label no job holds.
+UNHELD = "NONE"
 
 
 class LoadRefusedError(Exception):
@@ -753,6 +768,152 @@ def runner_placer(
     return place
 
 
+def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
+    """The stored line's brief cell, or empty."""
+    cells = (queue.document(lane) or "").split("\t")
+    return cells[5].replace("\\n", "\n") if len(cells) > 5 else ""
+
+
+def _recent_lanes(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: datetime,
+) -> ModelLaneRows:
+    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+    until = now + timedelta(minutes=1)
+    since = until - timedelta(seconds=bounds.claim_lookback_seconds)
+    return lane_rows(config["lane_rows"], since, until, env, cache=queue)
+
+
+def _stored_delivers(
+    queue: HandlerFloorFillWorkQueue, lane: str
+) -> tuple[str, ...] | None:
+    """The job's delivers list; a line stored before the list was kept answers from its brief. None for a new lane."""
+    if (stored := queue.document(DELIVERS_PREFIX + lane)) is not None:
+        return tuple(json.loads(stored))
+    brief = _brief_of(queue, lane)
+    return delivers_of(brief) if brief else None
+
+
+def _has_claimed(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    env: Mapping[str, str],
+    now: datetime,
+) -> bool:
+    """Whether the lane's CLAIM exists or is being written: a placed or started line, or a CLAIM the ledger shows."""
+    row = queue.row(lane)
+    if row is None:
+        return False
+    if (
+        row.get("state") == STATE_DONE
+        or row.get("started_at")
+        or str(row.get("reason", "")).startswith(NEEDS_SPLIT)
+    ):
+        return True
+    return lane in _recent_lanes(config, queue, env, now).claimed
+
+
+def _refuse_changed_delivers(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    lines: Mapping[str, str],
+) -> tuple[dict[str, str], list[ModelLineRefusal]]:
+    """Refuse each line that changes a claimed job's delivers list, and end that job's line as ``needs-split``."""
+    kept = dict(lines)
+    refused: list[ModelLineRefusal] = []
+    for lane, raw in lines.items():
+        cells = raw.split("\t")
+        wanted = delivers_of(cells[5].replace("\\n", "\n"))
+        held = _stored_delivers(queue, lane)
+        if held is None or held == wanted:
+            continue
+        if not _has_claimed(config, queue, lane, env, now()):
+            continue
+        del kept[lane]
+        reason = (
+            f"{NEEDS_SPLIT}: {lane} claimed with delivers={','.join(held) or UNHELD} and this load changes it to "
+            f"{','.join(wanted) or UNHELD}; the lane ends outcome={NEEDS_SPLIT}; fix: load the other labels as a "
+            "new line under a new name"
+        )
+        refused.append(ModelLineRefusal(lane=lane, ticket=cells[1], reason=reason))
+        queue.put_document(DELIVERS_PREFIX + lane, json.dumps(list(held)))
+        # A refused line is never sent again, so a lane that ends unfinished is not restarted on the old list.
+        queue.reopen(lane, NEEDS_SPLIT, counted=False)
+        holder = f"queue-load-{_stamp(now())}"
+        if queue.lease(lane, holder):
+            queue.refuse(lane, holder, reason)
+        ended_appender(config, env, now)(lane, cells[1], NEEDS_SPLIT)
+    return kept, refused
+
+
+def ticket_scope(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: datetime,
+    ticket: str,
+) -> dict[str, Any]:
+    """Each open label of ``ticket`` with the queue job that holds it, or ``NONE``.
+
+    The open labels are those of the newest loaded line that quotes the ticket's criteria; with no such line the labels
+    are unread, never an empty list. A placed job holds its labels until its lane writes a TERMINAL.
+    """
+    rows = queue.rows()
+    jobs = sorted(
+        (
+            lane
+            for lane in rows
+            if (queue.document(lane) or "\t").split("\t")[1] == ticket
+        ),
+        key=lambda lane: queue.document(LOADED_AT_PREFIX + lane) or "",
+    )
+    labels = next(
+        (
+            found
+            for lane in reversed(jobs)
+            if (found := open_labels(ticket, _brief_of(queue, lane)))
+        ),
+        (),
+    )
+    if not labels:
+        return {
+            "ticket": ticket,
+            "labels": None,
+            "unread": f"no queue line quotes the open criteria of {ticket}",
+        }
+    lanes: ModelLaneRows | None = None
+    holders: defaultdict[str, list[str]] = defaultdict(list)
+    grace = ModelLaneQueueBounds.model_validate(config["bounds"]).claim_grace_seconds
+    for lane in jobs:
+        row = rows[lane]
+        if row.get("state") == STATE_REFUSED or str(row.get("reason", "")).startswith(
+            MERGED_REASON_PREFIX
+        ):
+            continue
+        if row.get("state") == STATE_DONE:
+            lanes = lanes or _recent_lanes(config, queue, env, now)
+            ended = lanes.terminal_at.get(lane)
+            if lane in lanes.claimed:
+                if ended is not None and ended >= lanes.claim_at[lane]:
+                    continue
+            elif ended is not None or not (
+                (placed := row.get("placed_at"))
+                and now - datetime.fromisoformat(str(placed)) < timedelta(seconds=grace)
+            ):
+                continue
+        for label in _stored_delivers(queue, lane) or ():
+            holders[label].append(lane)
+    return {
+        "ticket": ticket,
+        "labels": {label: ",".join(holders[label]) or UNHELD for label in labels},
+    }
+
+
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
     if verb in ("queue-load", "queue-settings"):
@@ -761,6 +922,8 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--held", action="store_true")
     if verb == "queue-activate":
         parser.add_argument("--lane", action="append", default=[])
+    if verb == "queue-scope":
+        parser.add_argument("--ticket", required=True)
     if verb == "queue-read":
         parser.add_argument("--reasons", action="store_true")
     if verb == "queue-retire-gone-prs":
@@ -843,14 +1006,20 @@ def _answer(
             require_read_at=True,
             open_changes=watcher_open_changes_reader(env),
         )
+        lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
         added = queue.enqueue_documents(lines, held=args.held)
         loaded = _stamp(now())
         for lane in lines:
             queue.put_document(LOADED_AT_PREFIX + lane, loaded)
+            queue.put_document(
+                DELIVERS_PREFIX + lane,
+                json.dumps(list(delivers_of(_brief_of(queue, lane)))),
+            )
         stored = sum(queue.document(lane) is not None for lane in lines)
         append = refusal_appender(config, env, now)
         for each in refused:
             append(each.lane, each.ticket, each.reason)
+        refused = (*refused, *changed)
         loaded_answer = json.dumps(
             {
                 "read": len(lines),
@@ -866,6 +1035,8 @@ def _answer(
         if refused:
             raise LoadRefusedError(loaded_answer, refused)
         return loaded_answer
+    if args.verb == "queue-scope":
+        return json.dumps(ticket_scope(config, queue, env, now(), args.ticket))
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
