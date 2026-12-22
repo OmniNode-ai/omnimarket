@@ -46,3 +46,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28116-refused-line-refill"
+    description: >-
+      A refused line gives its slot to the next leased line in the same pass, and a pass that leases past its room never
+      places past it. Both tests fail with the refill change reverted. It is what AC3 needs; AC3 itself is read on the lab.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k 'gives_its_slot or never_places_past'"
+        cwd: "."
