@@ -69,6 +69,14 @@ runtime_dispatch:
     # writes the Claude configuration the runner places lanes with (settings, marketplace checkout, install record naming the
     # pinned commit) from the image's own tree, so no host's configuration is copied.
 
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob fill-tick runs the node's own command every ten minutes; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one fill-tick pass read from its pod log"
+    host_classes: [lab]
+
 # The pass's time budget (OMN-28116), in seconds. The CronJob ends the pod at its activeDeadlineSeconds, counted from the
 # job's start, so no placement starts later than deadline_s - placement_s - margin_s after that start, and a pass leases
 # only the waves of the queue's max_parallel that can still start. Measured on the lab cluster 2026-12-21: the prepare step
@@ -84,24 +92,6 @@ pass_budget:
   # refused, so the factor is set above any queue length: a pass leases every waiting line, places no more than its room, and returns
   # the rest with no attempt counted (OMN-28116 AC4).
   lease_factor: 1000
-
-# The lanes' runs on the lab hosts (OMN-26673). The pass counts the live processes the hosts report, and writes the TERMINAL of a
-# claimed run that ended without one: the outcome the lane stated, else ``died`` with its signal, worktree and branch. The queue then
-# sends a ``partial`` or ``died`` line once more. A pass closes nothing while a host is unread.
-# Measured 2026-12-21: a lane's engine started 33 to 37 s after its CLAIM. 2026-12-21T20:15Z to 2026-12-22T00:05Z, 28 of 40 lanes ended
-# with a stated result and no TERMINAL and 5 never started, while the CLAIM rows read 26 running and the hosts ran 4.
-lane_runs:
-  # Paths on each lab host, expanded there.
-  runs_dir: "$HOME/lab-run/runs"
-  transcripts_dir: "$HOME/.claude/projects"
-  bounds:
-    start_grace_s: 180
-    end_grace_s: 300
-    read_timeout_s: 60
-    connect_timeout_s: 8
-    git_timeout_s: 15
-    # One append took about 19 s in the pod (11 endings in 211 s one after another, 2026-12-22T01:14Z), and the pass has 590 s.
-    max_parallel_writes: 6
 
 # The lanes' runs on the lab hosts (OMN-26673). The pass counts the live processes the hosts report, and writes the TERMINAL of a
 # claimed run that ended without one: the outcome the lane stated, else ``died`` with its signal, worktree and branch. The queue then
