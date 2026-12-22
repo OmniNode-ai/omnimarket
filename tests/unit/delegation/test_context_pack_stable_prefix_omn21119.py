@@ -30,6 +30,9 @@ from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_w
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
+from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_intent import (
+    ModelInferenceIntent,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -62,13 +65,15 @@ def _outbound(task_type: str, prompt: str, context_pack: str) -> tuple[str, str]
     handler = HandlerDelegationWorkflow(workflows={})
     cid = uuid4()
     handler.handle_delegation_request(
-        ModelDelegationRequest(
-            prompt=prompt,
-            task_type=task_type,  # type: ignore[arg-type]
-            correlation_id=cid,
-            emitted_at=datetime.now(UTC),
-            context_pack=context_pack,
-            context_pack_hash="sha256:fixture" if context_pack else "",
+        ModelDelegationRequest.model_validate(
+            {
+                "prompt": prompt,
+                "task_type": task_type,
+                "correlation_id": cid,
+                "emitted_at": datetime.now(UTC),
+                "context_pack": context_pack,
+                "context_pack_hash": "sha256:fixture" if context_pack else "",
+            }
         )
     )
     intents = handler.handle_routing_decision(
@@ -89,7 +94,8 @@ def _outbound(task_type: str, prompt: str, context_pack: str) -> tuple[str, str]
         )
     )
     (intent,) = intents
-    return intent.system_prompt, intent.prompt  # type: ignore[attr-defined]
+    assert isinstance(intent, ModelInferenceIntent)
+    return intent.system_prompt, intent.prompt
 
 
 def _through_last_stable_block(system: str, user: str) -> tuple[str, str]:
