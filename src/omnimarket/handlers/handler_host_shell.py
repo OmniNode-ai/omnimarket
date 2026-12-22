@@ -24,6 +24,10 @@ from omnimarket.models.model_host_profile import (
     ModelHostStateRequest,
 )
 
+UNIT_LIMITS = ("MemoryHigh", "MemoryMax", "MemorySwapMax", "CPUWeight")
+"""The limits read back for a declared limit unit."""
+_SIZES = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
 ShellRunner = Callable[[ModelHostProfile, str], str]
 """Runs a script on the host named by the profile and returns its stdout."""
 
@@ -36,6 +40,12 @@ def run_script(profile: ModelHostProfile, script: str) -> str:
     if done.returncode != 0:
         raise RuntimeError(f"{profile.host}: host script exited {done.returncode}")
     return done.stdout
+
+
+def shown_limit(value: str) -> str:
+    """A unit file's value as ``systemctl show`` reports it: a size in bytes, any other value as written."""
+    size = _SIZES.get(value[-1:])
+    return str(int(value[:-1]) * size) if size and value[:-1].isdigit() else value
 
 
 def measure_script(profile: ModelHostProfile) -> str:
@@ -92,6 +102,19 @@ def measure_script(profile: ModelHostProfile) -> str:
         lines.append(
             f'[ -f {state} ] && printf "A\\t%s\\n" "$(( $(date +%s) - $(stat -c %Y {state}) ))"; true'
         )
+    for limit in profile.limit_units:
+        unit, declared = q(limit.unit), q(profile.resolve(limit.declared_path))
+        # A file with no limit is unread, not unlimited: grep then ends 1 and the error line is written.
+        lines.append(
+            f"(grep -E {q('^(' + '|'.join(UNIT_LIMITS) + ')=')} {declared} | "
+            f"while IFS= read -r l; do printf 'D\\t%s\\t%s\\n' {unit} \"$l\"; done) || "
+            f"printf 'E\\t%s\\n' {q(limit.unit + ' declared limits unreadable')}"
+        )
+        lines.append(
+            f"(systemctl show {unit} {' '.join('-p ' + name for name in UNIT_LIMITS)} | "
+            f"while IFS= read -r l; do printf 'M\\t%s\\t%s\\n' {unit} \"$l\"; done) || "
+            f"printf 'E\\t%s\\n' {q(limit.unit + ' live limits unreadable')}"
+        )
     glob = q(profile.unit_prefix + "*")
     for scope in ("--user", "--system"):
         lines.append(
@@ -117,6 +140,7 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
     sessions: list[ModelClaudeSession] = []
     hooks_changed: datetime | None = None
     state_age: int | None = None
+    limits: dict[str, dict[str, dict[str, str]]] = {"D": {}, "M": {}}
     for raw in output.splitlines():
         tag, _, rest = raw.partition("\t")
         if tag == "E":
@@ -147,6 +171,12 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             )
         elif tag == "H":
             hooks_changed = datetime.fromtimestamp(int(rest), UTC)
+        elif tag in limits:
+            unit, _, setting = rest.partition("\t")
+            name, _, value = setting.partition("=")
+            limits[tag].setdefault(unit, {})[name] = (
+                shown_limit(value) if tag == "D" else value
+            )
         elif tag == "O":
             kind, _, count = rest.partition("\t")
             if kind == "behind":
@@ -168,6 +198,8 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
         overlay_clone_measured=overlay_measured,
         overlay_clone_behind=overlay_behind,
         overlay_clone_dirty=overlay_dirty,
+        declared_limits=limits["D"],
+        live_limits=limits["M"],
         claude_sessions=tuple(sessions),
         plugin_hooks_changed_at=hooks_changed,
     )
