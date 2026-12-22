@@ -179,10 +179,11 @@ class QuietHostRepairPlanner:
                     self._save()
                     attempted += 1
                     repair = watch.repair()
+                    failed = "not-safe" if repair.held else "failed"
                     repairs.append(
                         ModelHostCaptureRepair(
                             host=host,
-                            state="pending-events" if repair.succeeded else "failed",
+                            state="pending-events" if repair.succeeded else failed,
                             attempted_at=at,
                             detail=repair.detail,
                         )

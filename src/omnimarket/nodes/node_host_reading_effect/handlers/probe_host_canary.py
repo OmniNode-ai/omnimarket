@@ -17,6 +17,12 @@ What it never does (the OMN-22538 pool-read lesson): a canary cut at its deadlin
 read could not reach, or a host the pool read never named (a busy exit with no line for the host)
 is read as a failed host, never as free capacity or a typed busy refusal.
 
+The route's pin is a preference (OMN-21470): when the pool read refuses the pinned host, the canary runs on
+the next admitted one. That typed result is the other host's, so it is never filed under the pinned host
+(OMN-28162: on 2026-12-22T10:25Z one host's free disk, load and memory were written for three); the pinned
+host ends busy or parked with the pool read's refusal and carries no reading. The free disk is written with
+the mount it was read on, so a row never leaves open which volume it means.
+
 A host the pool read admitted whose lane wrapper then exits with the overlay's guard-missing code and
 marker (its installed lane guard copy is absent) is a failed host named ``canary-guard-missing-<host>``;
 the pool read's own refusal for a guard it lacks stays a typed busy refusal.
@@ -59,7 +65,8 @@ _PROBE = EnumHostProbe.HOST_CANARY
 HOST_PLACEHOLDER = "{host}"
 
 #: The canary itself, run by the host's interpreter: argv is marker, nonce, then the disk paths.
-#: It prints one typed line; a path it cannot read is skipped, and none read gives a null disk. It also reads
+#: It prints one typed line; a path it cannot read is skipped, and none read gives a null disk. The smallest free
+#: space is printed with the mount point it was read on (OMN-28162). It also reads
 #: load1 (/proc/loadavg), mem_available_gb (/proc/meminfo MemAvailable) and max_temp_c (the highest
 #: /sys/class/thermal temp, over zero); one it cannot read is null, never zero (OMN-21718).
 CANARY_SOURCE = (
@@ -67,10 +74,16 @@ CANARY_SOURCE = (
     "free=[]\n"
     "for p in sys.argv[3:]:\n"
     "    try:\n"
-    "        free.append(shutil.disk_usage(os.path.expanduser(p)).free)\n"
+    "        m=os.path.realpath(os.path.expanduser(p))\n"
+    "        f=shutil.disk_usage(m).free\n"
+    "        while not os.path.ismount(m):\n"
+    "            m=os.path.dirname(m)\n"
+    "        free.append((f,m))\n"
     "    except OSError:\n"
     "        pass\n"
-    "gb=round(min(free)/1024**3,2) if free else None\n"
+    "least=min(free) if free else None\n"
+    "gb=round(least[0]/1024**3,2) if least else None\n"
+    "volume=least[1] if least else None\n"
     "load1=None\n"
     "try:\n"
     "    load1=round(float(open('/proc/loadavg').read().split()[0]),2)\n"
@@ -95,7 +108,7 @@ CANARY_SOURCE = (
     "        temps.append(t)\n"
     "if temps:\n"
     "    max_temp_c=round(max(temps),1)\n"
-    "print(sys.argv[1]+' '+json.dumps({'nonce':sys.argv[2],'free_disk_gb':gb,'load1':load1,'mem_available_gb':mem_available_gb,'max_temp_c':max_temp_c}),flush=True)\n"
+    "print(sys.argv[1]+' '+json.dumps({'nonce':sys.argv[2],'free_disk_gb':gb,'free_disk_volume':volume,'load1':load1,'mem_available_gb':mem_available_gb,'max_temp_c':max_temp_c}),flush=True)\n"
 )
 
 _SLOTS = re.compile(r"\bslots=(\d+)")
@@ -142,8 +155,8 @@ def _number(value: object) -> float | None:
 
 def _typed_result(
     settings: ModelHostCanaryProbeSettings, text: str, nonce: str
-) -> tuple[bool, float | None, dict[str, float | None]]:
-    """(a typed result carrying this nonce was printed, its free disk, its load/memory/temp)."""
+) -> tuple[bool, float | None, str, dict[str, float | None]]:
+    """(a typed result carrying this nonce was printed, its free disk, the disk's mount, its load/memory/temp)."""
     for line in text.splitlines():
         if not line.startswith(settings.result_marker + " "):
             continue
@@ -157,8 +170,14 @@ def _typed_result(
             key: _number(body.get(key))
             for key in ("load1", "mem_available_gb", "max_temp_c")
         }
-        return True, _number(body.get("free_disk_gb")), extra
-    return False, None, {}
+        volume = body.get("free_disk_volume")
+        return (
+            True,
+            _number(body.get("free_disk_gb")),
+            volume if isinstance(volume, str) else "",
+            extra,
+        )
+    return False, None, "", {}
 
 
 def _pool_line(text: str, host: str, marker: str) -> str | None:
@@ -205,16 +224,25 @@ def classify(
     admitted = _pool_line(text, host, settings.pool_admitted_marker)
     slots_match = _SLOTS.search(admitted) if admitted else None
     slots = int(slots_match.group(1)) if slots_match else None
-    typed, disk, extra = _typed_result(settings, run.stdout, nonce)
+    typed, disk, volume, extra = _typed_result(settings, run.stdout, nonce)
+    refused_here = admitted is None and _pool_named(text, host)
     wrapper_ended = not settings.wrapper_end_marker or any(
         line.startswith(settings.wrapper_end_marker) for line in text.splitlines()
     )
     token = reason_token(host)
     refusal = ""
-    if run.timed_out:
-        ending = EnumCanaryEnding.TIMED_OUT
-    elif _pool_line(text, host, settings.pool_unreadable_marker) is not None:
+    if _pool_line(text, host, settings.pool_unreadable_marker) is not None:
         ending = EnumCanaryEnding.UNREACHABLE
+    elif refused_here:
+        # The pool read refused this host, so whatever ran, ran on another one (or nowhere): its exit,
+        # its deadline and its typed result say nothing about this host (OMN-28162).
+        parked = _refusal_token(text, host, settings.pool_parked_markers)
+        ending = EnumCanaryEnding.PARKED if parked else EnumCanaryEnding.BUSY
+        refusal = parked or _first_refusal_token(
+            text, host, settings.pool_admitted_marker
+        )
+    elif run.timed_out:
+        ending = EnumCanaryEnding.TIMED_OUT
     elif (
         run.exit_code in settings.guard_missing_exit_codes
         and settings.guard_missing_marker in text
@@ -258,6 +286,7 @@ def classify(
         host=host,
         ending=ending,
         free_disk_gb=disk if ending is EnumCanaryEnding.TYPED else None,
+        free_disk_volume=volume if ending is EnumCanaryEnding.TYPED else "",
         slots=slots,
         load1=extra.get("load1") if ending is EnumCanaryEnding.TYPED else None,
         mem_avail_gb=(
@@ -426,6 +455,9 @@ def read_canary(
                 for r in readings
                 if r.free_disk_gb is not None
             ]
+        ),
+        "free_disk_volume": _names(
+            [f"{r.host}:{r.free_disk_volume}" for r in readings if r.free_disk_volume]
         ),
         "slots": _names(
             [f"{r.host}:{r.slots}" for r in readings if r.slots is not None]
