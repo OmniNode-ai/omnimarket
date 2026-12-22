@@ -79,6 +79,12 @@ _SET_NODE = "node_overlay_setting_set_effect"
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
 SEED_ACTOR = "onex-settings-seed"
+# The two refusals whose next step differs from the general one, by the class name the setter reports (OMN-27741): the
+# reported class picks its sentence even when the exit code does not name the cause.
+_REFUSAL_REASONS = {
+    "SettingReplyTimeoutError": EXIT_NO_ANSWER,
+    "SettingBaseRevisionStaleError": EXIT_REVISION_MOVED,
+}
 
 
 def _declared() -> tuple[ModelSettableSetting, ...]:
@@ -328,8 +334,9 @@ def _run_setter(
         code = 1
     if code != 0:
         log_detail(command, setter_stderr.getvalue().strip())
-        typed = _setter_refusal(setter_stderr.getvalue())[1]
-        click.echo(_why_not_set(code, overlay, key), err=True)
+        refusal, typed = _setter_refusal(setter_stderr.getvalue())
+        reason = _REFUSAL_REASONS.get(refusal, code)
+        click.echo(_why_not_set(reason, overlay, key), err=True)
         if typed:
             click.echo(typed, err=True)
         sys.exit(code)

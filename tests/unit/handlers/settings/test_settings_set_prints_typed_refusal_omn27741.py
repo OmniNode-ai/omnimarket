@@ -19,6 +19,11 @@ from omnimarket.handlers.overlay_store.store_in_memory import (
 )
 from omnimarket.handlers.settings import settings_cli
 from omnimarket.handlers.settings.settings_cli import settings_group
+from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    SettingBaseRevisionStaleError,
+    SettingReplyTimeoutError,
+    SettingWriteConflictError,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -91,3 +96,81 @@ def test_settings_get_prints_typed_refusal(
     assert "no first document" in stderr
     assert "second line" not in stderr
     assert "could not read the settings store" in stderr
+
+
+_NOT_CHANGED = "The setting was not changed"
+_READ_BACK = "onex settings get delegation_check_responders responders --with-revision"
+
+
+@pytest.mark.parametrize(
+    ("refusal", "setter_code", "shown", "hidden"),
+    [
+        pytest.param(
+            SettingReplyTimeoutError,
+            70,
+            ("may hold the change", _READ_BACK, "before you set it again"),
+            (_NOT_CHANGED,),
+            id="reply-timeout",
+        ),
+        pytest.param(
+            SettingBaseRevisionStaleError,
+            65,
+            ("Nothing was written", "Read it again", "set it again"),
+            (_NOT_CHANGED,),
+            id="stale-revision",
+        ),
+        pytest.param(
+            SettingWriteConflictError,
+            65,
+            (_NOT_CHANGED,),
+            ("may hold the change", "Read it again"),
+            id="any-other-class",
+        ),
+    ],
+)
+@pytest.mark.parametrize("how", ["reports", "raises"])
+def test_settings_set_prints_typed_refusal_with_its_sentence(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    how: str,
+    refusal: type[Exception],
+    setter_code: int,
+    shown: tuple[str, ...],
+    hidden: tuple[str, ...],
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    message = "first line of the refusal\nsecond line detail"
+
+    def fake_set_main(_argv: list[str]) -> int:
+        if how == "raises":
+            raise refusal(message)
+        # A line another library wrote first must not hide the refusal class.
+        sys.stderr.write("some library warning\n")
+        sys.stderr.write(
+            f"node_overlay_setting_set_effect: {refusal.__name__}: {message}\n"
+        )
+        return setter_code
+
+    monkeypatch.setattr(settings_cli, "_set_main", fake_set_main)
+
+    result = CliRunner().invoke(
+        settings_group,
+        [
+            "set",
+            "delegation_check_responders",
+            "responders",
+            '["new"]',
+            "--actor",
+            "lane-7",
+        ],
+        obj={"table": InMemoryOverlayStore()},
+    )
+
+    stderr = _stderr_text(result)
+    assert result.exit_code == (1 if how == "raises" else setter_code), stderr
+    assert f"{refusal.__name__}: first line of the refusal" in stderr
+    assert "second line detail" not in stderr
+    for text in shown:
+        assert text in stderr
+    for text in hidden:
+        assert text not in stderr
