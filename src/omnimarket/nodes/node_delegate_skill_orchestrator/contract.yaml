@@ -393,6 +393,14 @@ delegation_runtime_dispatch:
 #
 # The runtime tick arrives about once a second; a scan reads every claim with no
 # terminal, so the handler scans at most once per scan_interval_seconds.
+#
+# The bound on a picked-up command is its task class's execution ceiling plus
+# grace_seconds. These values are the default: a settings store record
+# `delegation_reaper` holding all three replaces them at the next runtime start
+# (OMN-18296). Sizing, read from delegation receipts on the dev lane for
+# 2026-12-09 to 2026-12-22: 4932 successful deployed-lane runs, waited p50 27 s,
+# p99 169 s, max 254.4 s. A default-class bound is 240 + 60 = 300 s, a margin of
+# 45.6 s (18%) over the slowest success.
 delegation_reaper:
   grace_seconds: 60
   max_reaps_per_tick: 25
