@@ -36,15 +36,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_alarm/test_dev_tag_heartbeat_reads_lab_rollout.py -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn23937-deploy"
-    description: >-
-      Deploy probe: the heartbeat source adapter is in the runtime package at this head, read from the repository's
-      live API. It does not read the deployed lane and it binds no acceptance criterion.
-    source: "manual"
-    checks:
-      - check_type: "command"
-        check_value: 'bash -o pipefail -c ''gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_alarm/adapters/runtime_adapters.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class LabRolloutHeartbeatSource:" > /dev/null'''
-        cwd: "."
   - id: "dod-omn23937-integration-proof"
     description: >-
       Hosted CI is not the lab, so only the local Done gate runs this unbound check: the lab record tests run on a lab host
