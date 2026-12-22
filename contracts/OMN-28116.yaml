@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC7"]
+delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +33,11 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: a start the lab's hosts refused (exit 75, no-host among them) puts the line back on the next pass, never spends one of its sends and never ends it -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac8"
+    statement: "a ticket with no fix-site line has its site derived from files at the base branch, else is parked needs-site"
+    acceptance:
+      - id: "AC8"
+        statement: "AC8: when a ticket has no fix-site line, the fill backfill derives the site from a repository path named in the ticket text, then a commit citing the ticket, then a named node package, then a unique file name, reading only files that exist at the base branch, and parks it needs-site otherwise -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -104,4 +109,20 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac8-site-derived"
+    description: >-
+      The backfill derives a site from real git clones by named path, citing commit, node package and unique file name,
+      skips a shrink-only path where another resolves, quotes only criteria with a falsifier and acknowledges a merged
+      change. Seven of the eight tests fail at the merge base; the needs-site one already held there.
+    source: "manual"
+    binds_ac: ["AC8"]
+    ac_bindings:
+      - label: "AC8"
+        criterion_hash: "61cc0361f348f4d392de1335130c1984eca0b0020b9352cb2a991385c1578e2e"
+        proposed_by: "lane=q-labfloor-sitederive-1615c"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

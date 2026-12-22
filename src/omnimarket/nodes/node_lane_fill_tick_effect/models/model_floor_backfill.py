@@ -19,6 +19,8 @@ __all__ = [
     "ModelFloorPlan",
     "ModelFloorPlanRequest",
     "ModelFloorSnapshot",
+    "ModelSiteCommit",
+    "ModelSiteRepo",
 ]
 
 
@@ -31,6 +33,36 @@ class ModelFloorBackfillSettings(BaseModel):
     alarm_after_passes: int = Field(ge=1)
     #: A ticket snapshot older than this is an unread source.
     snapshot_max_age_s: int = Field(ge=1)
+    #: Directories, relative to ``OMNI_HOME``, whose child clones a site is derived in.
+    site_roots: tuple[str, ...]
+    #: Clones whose name starts with one of these hold no fix sites.
+    site_skip_prefixes: tuple[str, ...] = ()
+    #: Files listing the paths that may only shrink, read at each repository's base.
+    shrink_only_baselines: tuple[str, ...]
+    #: Commits of each base branch read for the tickets they cite.
+    commit_log_limit: int = Field(ge=1)
+
+
+class ModelSiteCommit(BaseModel):
+    """One commit of a base branch: its subject and the files it changed."""
+
+    model_config = _FROZEN
+
+    subject: str
+    paths: tuple[str, ...]
+
+
+class ModelSiteRepo(BaseModel):
+    """One repository as read at its base branch."""
+
+    model_config = _FROZEN
+
+    repo: str = Field(min_length=1)
+    base: str = Field(min_length=1)
+    tree: frozenset[str]
+    baseline: frozenset[str] = frozenset()
+    #: Newest first; only those whose subject cites a ticket.
+    commits: tuple[ModelSiteCommit, ...] = ()
 
 
 class ModelFloorBackfillRequest(BaseModel):
@@ -77,6 +109,8 @@ class ModelFloorPlanRequest(BaseModel):
     #: Tickets any line of the lane queue names.
     queued_tickets: tuple[str, ...] = ()
     unread: tuple[str, ...] = ()
+    #: The repositories a site is derived in; empty when no line is to be derived.
+    repos: tuple[ModelSiteRepo, ...] = ()
 
 
 class ModelFloorPlan(BaseModel):

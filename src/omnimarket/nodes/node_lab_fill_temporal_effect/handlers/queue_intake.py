@@ -703,12 +703,13 @@ def declare_row_site(
     tree_for: TreeFor,
     *,
     baseline: Collection[str] = (),
+    base: str = SITE_BASE,
 ) -> SiteDecision:
     """The site a producer declares: ``kind: analysis`` for a read-only ask, else the first usable path at the base; none parks."""
     text = f"{ticket_title}\n{ticket_text}"
     if _READ_ONLY_ASK.search(text):
         return SiteDecision("analysis", "kind: analysis", "")
-    tree = tree_for(repo, SITE_BASE)
+    tree = tree_for(repo, base)
     named = [path for path in _named_paths(text) if path in tree]
     chosen = ""
     if pr_files is None:
@@ -724,7 +725,7 @@ def declare_row_site(
         chosen = pick[0] if pick else ""
     if not chosen:
         return SiteDecision("park", "", PARK_REASON_NEEDS_SITE)
-    return SiteDecision("site", f"fix-site: {repo}@{SITE_BASE}:{chosen}", "")
+    return SiteDecision("site", f"fix-site: {repo}@{base}:{chosen}", "")
 
 
 def declare_or_park(
