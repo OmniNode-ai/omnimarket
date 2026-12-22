@@ -134,3 +134,18 @@ dod_evidence:
         check_value: >-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/overlay_store/store_wiring.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "settings store: kind=" > /dev/null'
         cwd: "."
+  - id: "dod-omn27896-store-wiring-log-any-order"
+    description: >-
+      The store wiring log test passes when the same in-memory store was already wired earlier in the process. At the
+      merge base the once-per-process line is already spent and the in-memory case fails.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: >-
+          uv run python -c "import sys, pytest;
+          from omnimarket.handlers.overlay_store.backend_in_memory import BackendInMemory;
+          from omnimarket.handlers.overlay_store.store_wiring import build_overlay_store;
+          build_overlay_store({'ONEX_SETTINGS_STORE_KIND': 'store_in_memory'}, backends={'store_in_memory': BackendInMemory()});
+          sys.exit(pytest.main(['tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py', '-q', '--no-cov', '-p', 'no:randomly']))"
+        cwd: "."
