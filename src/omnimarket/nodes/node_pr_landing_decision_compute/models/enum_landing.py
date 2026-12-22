@@ -154,7 +154,6 @@ class EnumLandingLandSkipReason(StrEnum):
     DRAFT = "draft"
     OWNED = "owned"
     GATE = "gate"
-    BASE_UNREAD = "base_unread"
     COLLABORATOR = "collaborator"
     OPEN_PARENTS = "open_parents"
     LEASED = "leased"
