@@ -31,6 +31,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     RollLockBusyError,
     roll_lock,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_proven_build import (
+    FileProvenBuild,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
     create_handler,
     load_lab_rollout_keys,
@@ -43,6 +46,10 @@ EXIT_UNREADABLE = 3
 #: The state-directory files a scheduled run and a branch deploy share (OMN-27589).
 ROLL_LOCK_FILE = "roll.lock"
 BRANCH_PIN_FILE = "branch-pin.json"
+#: The build this namespace last passed its check on, which another namespace's update may follow (OMN-28156).
+PROVEN_BUILD_FILE = "proven-build.json"
+#: Set by the unit of a namespace that follows another one: the name of that unit's state directory, beside this one.
+FOLLOWS_ENV = "LAB_ROLLOUT_FOLLOWS"
 
 
 class StoreSettingsReader:
@@ -110,6 +117,7 @@ def run_once(
     if state_dir is None:
         sys.stderr.write("--state-dir is required for a run\n")
         return EXIT_UNREADABLE
+    followed = environ.get(FOLLOWS_ENV, "").strip()
     handler = create_handler(
         reader=StoreSettingsReader(values),
         runner=SubprocessCommandPort(
@@ -119,6 +127,12 @@ def run_once(
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
         pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
+        proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
+        follows=(
+            FileProvenBuild(state_dir.parent / followed / PROVEN_BUILD_FILE)
+            if followed
+            else None
+        ),
     )
     tick = ModelRuntimeTick(
         now=now,
