@@ -1,0 +1,23 @@
+name: node_pr_landing_strict_slot_effect
+version: "0.1.0"
+description: "Strict-base update slot, its record for the next tick and the release of deferred updates."
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_pr_landing_strict_slot_effect: "omnimarket.nodes.node_pr_landing_strict_slot_effect"
+capabilities:
+  standalone: true
+  # false until the landing pass runs the step beside the controller: the controller still performs this action.
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external_state
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "pr-landing", "strict-base"]
+pack: "pr_lifecycle"
+display_name: "Strict-base update slot, its record for the next tick and the release of deferred updates."
+node_role: "effect"

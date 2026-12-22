@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodePrLandingStrictSlotEffect
+#
+# Strict-base update slot, its record for the next tick and the release of deferred updates.
+name: "node_pr_landing_strict_slot_effect"
+contract_name: "node_pr_landing_strict_slot_effect"
+node_name: "node_pr_landing_strict_slot_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  The strict-base update slot of one landing tick: the turn and decision-log row of each update-branch action, the loose-base deferral, the release of deferred updates and the strict-slot record the next tick reads, written through an injected store.
+input_model:
+  name: "ModelStrictSlotRequest"
+  module: "omnimarket.nodes.node_pr_landing_strict_slot_effect.models.model_strict_slot"
+  description: "The tick's facts this node reads."
+output_model:
+  name: "ModelStrictSlotResult"
+  module: "omnimarket.nodes.node_pr_landing_strict_slot_effect.models.model_strict_slot"
+  description: "The typed answer."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_strict_slot_effect.handlers.handler_pr_landing_strict_slot"
+  class: "HandlerPrLandingStrictSlot"
+  input_model: "omnimarket.nodes.node_pr_landing_strict_slot_effect.models.model_strict_slot.ModelStrictSlotRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_strict_slot_effect.handlers.handler_pr_landing_strict_slot:HandlerPrLandingStrictSlot"
+  handlers:
+    - operation: "record_strict_slot"
+      handler:
+        name: "HandlerPrLandingStrictSlot"
+        module: "omnimarket.nodes.node_pr_landing_strict_slot_effect.handlers.handler_pr_landing_strict_slot"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-strict-slot-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.pr-landing-strict-slot-completed.v1"
+    failure: "onex.evt.omnimarket.pr-landing-strict-slot-failed.v1"
+descriptor:
+  node_archetype: effect
+  purity: side_effecting
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  deterministic: true
+metadata:
+  description: "Strict-base update slot, its record for the next tick and the release of deferred updates."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags: ["effect", "pr-landing", "strict-base"]
+  related_tickets:
+    - OMN-27678
