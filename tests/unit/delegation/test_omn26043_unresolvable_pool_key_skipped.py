@@ -206,9 +206,7 @@ def _handler_route_ref(
         emitted_at=NOW,
         tenant_id=TENANT,
     )
-    decision = handler.decide(
-        ModelRoutingIntent(payload=request), tenant_served_models=()
-    )
+    decision = handler.decide(ModelRoutingIntent(payload=request), tenant_machine=None)
     return decision.api_key_ref
 
 

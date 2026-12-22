@@ -15,7 +15,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Never
 
@@ -118,6 +118,14 @@ def _log_would_remove(class_name: str, path: str, size: int, action: str) -> Non
     )
 
 
+def _merge_counts(counts: Iterable[Mapping[str, int]]) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for one in counts:
+        for reason, count in one.items():
+            merged[reason] = merged.get(reason, 0) + count
+    return dict(sorted(merged.items()))
+
+
 def run_once(
     *,
     host_name: str,
@@ -181,6 +189,9 @@ def run_once(
                 }
                 if class_name == "cold_store"
                 else {},
+                "kept_by_reason": _merge_counts(
+                    totals.kept_by_reason for totals in result.totals
+                ),
                 "seconds": round(clock() - started, 3),
                 "errors": class_errors,
             }

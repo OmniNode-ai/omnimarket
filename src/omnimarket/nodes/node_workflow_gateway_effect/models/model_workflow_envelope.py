@@ -17,7 +17,7 @@ from uuid import UUID
 from omnibase_core.models.delegation.wire.model_quality_gate import (
     ModelQualityRuleEvaluation,
 )
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.delegation.wire.model_tests_outcome import EnumTestsOutcome
 
@@ -176,6 +176,13 @@ class ModelWorkflowReceipt(BaseModel):
     terminal_latency_ms: int
     route: str | None = None
     provider: str | None = None
+    # OMN-28107: set when the tenant's own machine answered; absent on every other receipt.
+    answering_backend: Literal["customer_local"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    target_runtime_id: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     credential_source: Literal["customer_key", "house", "none"] | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None

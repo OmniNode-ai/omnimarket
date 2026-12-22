@@ -11,6 +11,7 @@ Nothing is read from a scratch file. An input the pass cannot read ends it befor
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -52,6 +53,10 @@ class HandlerLaneFillTick:
         launch: ProtocolLaneLauncher,
         now: datetime,
         lookback_seconds: int,
+        clock: Callable[[], datetime],
+        last_start: datetime,
+        wave_size: int,
+        placement_seconds: int,
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
@@ -60,6 +65,17 @@ class HandlerLaneFillTick:
         self._launch = launch
         self._now = now
         self._lookback_seconds = lookback_seconds
+        self._clock = clock
+        self._last_start = last_start
+        self._wave_size = wave_size
+        self._placement_seconds = placement_seconds
+
+    def _placeable(self) -> tuple[int, float]:
+        """The lines this pass can still start, in whole waves, and the seconds left until its last start time."""
+        left = (self._last_start - self._clock()).total_seconds()
+        if left < 0:
+            return 0, left
+        return self._wave_size * (1 + int(left // self._placement_seconds)), left
 
     def handle(self, request: ModelLaneFillTickRequest) -> ModelLaneFillTickResult:
         def refused(
@@ -126,6 +142,15 @@ class HandlerLaneFillTick:
                 dry_run=True,
             )
 
+        late = ""
+        capacity, left = self._placeable()
+        if room and not capacity:
+            late = (
+                f"no placement can start: the pass is {-left:.0f} s past its last start time, "
+                f"with {room} under the floor"
+            )
+        room = min(room, capacity)
+
         try:
             plan = self._plan(room, lanes)
             launched = self._launch(plan, placer, request.run_seconds)
@@ -149,7 +174,7 @@ class HandlerLaneFillTick:
             ),
             queue_empty=running + launched.placed < request.min_lanes
             and plan.pending == 0,
-            shortfall=launched.shortfall,
+            shortfall=late or launched.shortfall,
         )
 
 

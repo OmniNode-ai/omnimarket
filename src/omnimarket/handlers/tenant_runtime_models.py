@@ -16,6 +16,7 @@ from omnibase_core.errors.error_service_resolution import ServiceResolutionError
 from omnimarket.handlers.tenant_runtime_sessions import (
     SessionRuntimeDirectory,
 )
+from omnimarket.models.model_tenant_machine_model import ModelTenantMachineModel
 from omnimarket.nodes.node_gateway_batch_pull_effect.overlay import load_settings
 from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
 
@@ -49,13 +50,20 @@ class TenantRuntimeModels:
                 return runtime_id
         return None
 
-    async def served_models(self, tenant_id: str | None) -> tuple[str, ...]:
-        """The models of the tenant's machines, in machine then model name order, each named once."""
+    async def machine_model(
+        self, tenant_id: str | None
+    ) -> ModelTenantMachineModel | None:
+        """The first model, in machine then model name order, that a machine of the tenant serves."""
         if tenant_id is None:
-            return ()
+            return None
         held = await self._directory.models_by_runtime(tenant_id)
-        return tuple(
-            dict.fromkeys(model for models in held.values() for model in models)
+        return next(
+            (
+                ModelTenantMachineModel(runtime_id=runtime_id, model=model)
+                for runtime_id, models in held.items()
+                for model in models
+            ),
+            None,
         )
 
 
