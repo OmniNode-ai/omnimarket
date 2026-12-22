@@ -33,13 +33,13 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k lane_queue_p0_line_first --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn24520-deploy-source"
-    description: "The queue handler the lab fill pass runs carries the P0 mark at the pushed revision, read from the repository API."
+    description: "The queue handler the lab fill pass runs carries the P0 mark at the pushed revision, in the checked-out tree and, read from the repository API, at that tree's own head."
     source: "manual"
     binds_ac: ["AC5"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "command"
-        check_value: "gh api 'repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py?ref=cdb2f511b22fe728e32da6c930e999d19956039c' --jq .content | base64 -d | grep -q 'def is_p0'"
+        check_value: "grep -q 'def is_p0' src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -q 'def is_p0'"
         cwd: "."
   - id: "dod-omn24520-integration-proof"
     description: "On a lab host, at the pushed sha, the P0 queue test file runs through the lab work unit."
