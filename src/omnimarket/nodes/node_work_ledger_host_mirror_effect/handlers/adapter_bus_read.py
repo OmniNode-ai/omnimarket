@@ -14,11 +14,14 @@ from pydantic import ValidationError
 
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
     LedgerReadError,
+    LedgerReadTimeoutError,
     ModelLedgerRow,
     ModelLedgerRowsPage,
 )
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# What ``onex ledger query`` prints, and exits 1, when its own bus bound passed with no answer.
+_NO_ANSWER_REFUSAL = "Work-ledger read refused (TimeoutError)"
 
 
 class BusLedgerRowsReader:
@@ -59,12 +62,21 @@ class BusLedgerRowsReader:
                 timeout=self._timeout,
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            raise LedgerReadTimeoutError(
+                f"the ledger read command did not run: {exc}"
+            ) from exc
+        except OSError as exc:
             raise LedgerReadError(
                 f"the ledger read command did not run: {exc}"
             ) from exc
         if done.returncode != 0:
-            raise LedgerReadError(
+            error = (
+                LedgerReadTimeoutError
+                if _NO_ANSWER_REFUSAL in done.stderr
+                else LedgerReadError
+            )
+            raise error(
                 f"the ledger read command exited {done.returncode}: {done.stderr.strip()[-300:]}"
             )
         return self._page(done.stdout)
