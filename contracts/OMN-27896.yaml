@@ -124,7 +124,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27896-deploy-store-wiring-head-content"
+  - id: dod-omn27896-deploy-store-wiring-head-content
     description: >-
       Deploy-gate evidence: the store wiring gains one log line; no topic, migration or image is added. Reads the
       pushed head's wiring module.
