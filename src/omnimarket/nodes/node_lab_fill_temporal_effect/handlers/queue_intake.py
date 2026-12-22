@@ -266,6 +266,11 @@ _FIVE_WHYS_REPORT = re.compile(
     r"(?:five[-_]?whys|fivewhys)[\w./*-]*(?<!-plan)\.md\b", re.IGNORECASE
 )
 APPEND_VERB = "onex ticket append-criteria"
+#: A pytest command as a falsifier writes it, up to the prose that follows it.
+_PYTEST_COMMAND = re.compile(r"\bpytest\b([^,;`]*)")
+_K_FILTER = re.compile(r"(?:^|\s)-k(?=[\s=\w'\"])")
+_TESTS_ROOTS = frozenset({"tests", "tests/", "./tests", "./tests/"})
+_NARROWER_PATH = re.compile(r"^(?:\./)?tests/.|\.py\b|::")
 _ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 _PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
 
@@ -341,13 +346,66 @@ def _criteria_refusals(
     return []
 
 
-def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
-    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
-    own = "\n".join(
+def _own_lines(brief: str) -> str:
+    """The line's own words: no fenced example and no quoted ticket text."""
+    return "\n".join(
         line
         for line in _unfenced(brief).splitlines()
         if not line.lstrip().startswith(">")
     )
+
+
+def _proved(brief: str) -> list[str]:
+    """The labels the ``proves:`` lines name, in order, repeats kept."""
+    return [
+        label.upper()
+        for found in _PROVES_LINE.finditer(brief)
+        for label in _LABEL.findall(found[1])
+    ]
+
+
+def _outruns_lane(criterion: str) -> bool:
+    """An ``integrated:`` criterion, or a falsifier running the whole tests tree behind only a ``-k`` filter."""
+    if criterion.lower().startswith("integrated:"):
+        return True
+    for command in _PYTEST_COMMAND.findall(criterion.partition("falsifier:")[2]):
+        words = command.split()
+        if (
+            _K_FILTER.search(command)
+            and any(word in _TESTS_ROOTS for word in words)
+            and not any(_NARROWER_PATH.search(word) for word in words)
+        ):
+            return True
+    return False
+
+
+def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
+    """A code line may not claim to prove a criterion its one lane cannot show."""
+    if not _KIND_CODE.search(_own_lines(brief)):
+        return []
+    quoted = {
+        found[1]: item[found.end() :].strip()
+        for item in _quoted(ticket, brief)
+        if (found := _QUOTE_LABEL.match(item))
+    }
+    stuck = [
+        label
+        for label in dict.fromkeys(_proved(brief))
+        if _outruns_lane(quoted.get(label, ""))
+    ]
+    if not stuck:
+        return []
+    return [
+        f"CRITERIA-FIT {ticket} `proves:` names {', '.join(stuck)}, which one lane cannot show: an `integrated:` "
+        "criterion, or a falsifier running pytest over the whole tests tree behind only a -k filter; fix: prove a "
+        f"lane-provable criterion or append one with `{APPEND_VERB} {ticket} --label ACn --line-file <f>` and "
+        "declare `appends-criterion: ACn`"
+    ]
+
+
+def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
+    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+    own = _own_lines(brief)
     if not (
         _KIND_CODE.search(own)
         and _OWN_PR_NEW.search(own)
@@ -366,14 +424,12 @@ def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
     """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
     if is_read_only(brief):
         return []
+    if unprovable := _unprovable_refusals(ticket, brief):
+        return unprovable
     if APPEND_VERB in brief and _APPENDS.search(brief):
         return []
     quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
-    named = [
-        label.upper()
-        for found in _PROVES_LINE.finditer(brief)
-        for label in _LABEL.findall(found[1])
-    ]
+    named = _proved(brief)
     if not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
     elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
