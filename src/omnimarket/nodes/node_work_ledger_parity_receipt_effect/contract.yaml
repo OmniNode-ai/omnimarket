@@ -58,6 +58,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.work-ledger-parity-receipt-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-parity-receipt-requested.v1
+  # The hourly host unit declared in the host installer's contract runs the node's tick module (OMN-26490).
+  host_unit:
+    unit: work-ledger-parity-receipt
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.work-ledger-parity-receipt-requested.v1
