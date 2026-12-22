@@ -39,6 +39,7 @@ in the ``state_io`` compare-and-set with retry.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -82,6 +83,9 @@ from omnimarket.events.topics import (
     PR_LANDING_COMPANION_OUTCOME_TOPIC_V1,
     PR_LANDING_GITHUB_COMPLETED_TOPIC_V1,
     PR_MERGED_TOPIC_V1,
+)
+from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
+    ModelLandingFrozenTriple,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
@@ -336,6 +340,14 @@ class PrLandingStepResult:
     row: ModelPrLandingWorkflowRow | None
     emitted: tuple[BaseModel, ...] = ()
     dropped_reason: str | None = None
+
+
+_log = logging.getLogger(__name__)
+
+
+_LANDING_WRITE_KINDS = frozenset(
+    {EnumPrLandingIntentKind.GITHUB_ARM, EnumPrLandingIntentKind.GITHUB_ENQUEUE}
+)
 
 
 class _Leg:
@@ -735,7 +747,33 @@ class _Leg:
         )
         self._send(intent, read_id=None)
 
+    def _moved_members(self, intent: ModelPrLandingIntent) -> tuple[str, ...]:
+        """The frozen members an arm or enqueue of this PR no longer matches."""
+        row = self.row
+        landing, frozen = row.landing, row.frozen_triple
+        if (
+            intent.kind not in _LANDING_WRITE_KINDS
+            or intent.target_pr is not None
+            or frozen is None
+            or landing is None
+            or frozen.head_sha != (intent.head_sha or landing.head_sha)
+        ):
+            return ()
+        return frozen.moved_members(row.base_ref, row.base_sha, landing.head_sha)
+
     def _send(self, intent: ModelPrLandingIntent, *, read_id: int | None) -> None:
+        moved = self._moved_members(intent)
+        if moved:
+            # Never sent; like a failed arm, the row is left to its bound.
+            refusal = f"frozen triple moved: {', '.join(moved)}"
+            _log.warning(
+                "pr-landing %s %s refused: %s",
+                self.row.landing_key,
+                intent.kind.value,
+                refusal,
+            )
+            self.row = self.row.model_copy(update={"write_refusal": refusal})
+            return
         row = self.row
         number = row.dispatches + 1
         correlation = effect_correlation_id(row.landing_key, number, intent)
@@ -804,6 +842,14 @@ class _Leg:
                 fields["armed_method"] = (
                     armed or EnumPrLandingArmMethod.AUTO_MERGE
                 ).value
+        if (
+            intent.kind in _LANDING_WRITE_KINDS
+            and intent.target_pr is None
+            and row.frozen_triple is not None
+        ):
+            # The effect checks the branch name against its own live read. The sha is not
+            # sent: this row's base_sha is the pull request's recorded base, not the tip.
+            fields["frozen_base_ref"] = row.frozen_triple.base_ref
         if (
             fields["head_sha"] is None
             and operation is not EnumPrLandingGithubOperation.READ_PR_STATE
@@ -1264,6 +1310,17 @@ async def _apply_head_checks(
             )
             withheld_reason = gate.reason_text
             leg.row = leg.row.model_copy(update={"head_checks_etag": None})
+    if verdict.verdict is EnumHeadCheckVerdict.GREEN and message.head_sha:
+        leg.row = leg.row.model_copy(
+            update={
+                "frozen_triple": ModelLandingFrozenTriple(
+                    base_ref=leg.row.base_ref,
+                    base_sha=leg.row.base_sha,
+                    head_sha=message.head_sha,
+                ),
+                "write_refusal": None,
+            }
+        )
     arm_method = await leg.arm_method_for(verdict.verdict)
     await leg.apply_and_evaluate(
         ModelPrLandingObservation(

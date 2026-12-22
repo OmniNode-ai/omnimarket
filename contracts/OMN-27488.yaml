@@ -1,0 +1,50 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-27488"
+title: "Precompact mode: read the whole window a compaction is about to replace"
+summary: >-
+  node_compact_package_read_effect gains a precompact mode: the newest compact_boundary record and every record after it, read from the whole transcript with no tail bound and no polling, or every record from the first when there is no boundary. precompact_items is the capture entry the PreCompact hook calls: it prints nothing, never waits and never raises for a bad path. The compact mode is unchanged. The omniclaude hook change that calls precompact_items is not part of this change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC1"]
+requirements:
+  - id: "req-omn27488-precompact-window"
+    statement: "The reader returns the window a compaction is about to replace."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: reader tests: a transcript with no boundary yields every record from the first, a boundary more than 8 MiB from the end is still found, and the compact mode no-boundary test still passes; the PreCompact capture prints nothing and never blocks -- falsifier: uv run pytest tests/nodes/node_compact_package_read_effect -q --no-cov"
+evidence_requirements:
+  - kind: "tests"
+    description: "Precompact window reader tests for OMN-27488."
+    command: "uv run pytest tests/nodes/node_compact_package_read_effect -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27488-ac1-precompact"
+    description: "The precompact window reader and capture entry tests. At merge base 89c44e313f, 10 of 12 failed and 2 passed."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_compact_package_read_effect -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: "dod-omn27488-deploy-probe"
+    description: "Deploy probe: the handler read from GitHub at the checked-out commit defines precompact_package. A head without it fails the probe."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_compact_package_read_effect/handlers/handler_compact_package_read.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'def precompact_package'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn27488-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the precompact window tests run through the lab work unit (hosted CI holds
+      no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27488 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_compact_package_read_effect -q --no-cov -p no:randomly"
+        cwd: "."
