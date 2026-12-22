@@ -67,6 +67,7 @@ async def test_a_delegation_request_and_answer_store_no_text_in_real_postgres() 
     admin_dsn = _dsn()
     if admin_dsn is None:
         pytest.skip("POSTGRES_PASSWORD not set -- skipping live_events real-DB proof")
+    admin: asyncpg.Connection | None = None
     try:
         admin = await asyncpg.connect(admin_dsn)
     except (
@@ -75,6 +76,7 @@ async def test_a_delegation_request_and_answer_store_no_text_in_real_postgres() 
     ) as exc:
         pytest.skip(f"no reachable Postgres for live_events real-DB proof: {exc}")
 
+    assert admin is not None
     schema = f"omn27474_live_{uuid4().hex[:10]}"
     adapter: AsyncpgAdapter | None = None
     try:

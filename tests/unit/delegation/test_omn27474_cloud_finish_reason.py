@@ -53,9 +53,6 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
-from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
-    HandlerInferenceIntent,
-)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     _canonical_result_to_task_delegated_payload,
 )
@@ -119,7 +116,7 @@ def test_the_step_carries_the_finish_reason_the_provider_reported(
         inference_intent, "ModelInferenceResponseData", _NextCoreResponse
     )
     _bind_transport(monkeypatch, _body({"finish_reason": "stop"}))
-    response = HandlerInferenceIntent().handle(_intent())
+    response = inference_intent.HandlerInferenceIntent().handle(_intent())
     assert response.content == "OK"
     assert response.model_dump(mode="json")["finish_reason"] == "stop"
 
@@ -133,7 +130,7 @@ def test_a_reply_with_no_finish_reason_records_none_never_stop(
         inference_intent, "ModelInferenceResponseData", _NextCoreResponse
     )
     _bind_transport(monkeypatch, _body({}))
-    response = HandlerInferenceIntent().handle(_intent())
+    response = inference_intent.HandlerInferenceIntent().handle(_intent())
     assert response.content == "OK"  # control: the call itself succeeded
     assert "finish_reason" not in response.model_dump(mode="json")
 
@@ -146,7 +143,7 @@ def test_an_older_core_without_the_field_sends_none_and_does_not_raise(
     if "finish_reason" in ModelInferenceResponseData.model_fields:
         pytest.skip("the pinned omnibase_core already carries finish_reason")
     _bind_transport(monkeypatch, _body({"finish_reason": "stop"}))
-    response = HandlerInferenceIntent().handle(_intent())
+    response = inference_intent.HandlerInferenceIntent().handle(_intent())
     assert response.content == "OK"
     assert "finish_reason" not in response.model_dump(mode="json")
 
