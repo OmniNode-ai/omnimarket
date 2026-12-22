@@ -87,10 +87,10 @@ def _wants_pr(kind: str, cells: Mapping[str, str]) -> bool:
 
 
 def _as_msg(raw: str, kind: str, cells: Mapping[str, str]) -> str:
-    """The row as the handler reads it: a needs=pr-open MSG with the repo, branch, body and ticket cells."""
+    """The row as the handler reads it: a needs=pr-open MSG with the asking lane, repo, branch, body and ticket cells."""
     if kind == "MSG":
         return raw
-    parts = ["needs=pr-open"] + [
+    parts = ["needs=pr-open", f"from={cells.get('lane') or cells.get('from', '')}"] + [
         f"{key}={cells[key]}"
         for key in ("repo", "branch", "body", "ticket", "base", "title")
         if cells.get(key)
