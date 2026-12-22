@@ -256,6 +256,11 @@ _PROVES_LINE = re.compile(
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
+#: The ``proves:`` line as the remote-lane runner reads it for the CLAIM's ``delivers=`` cell: commas only.
+_RUNNER_PROVES = re.compile(
+    r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 _KIND_CODE = re.compile(
     r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+code\b",
     re.MULTILINE | re.IGNORECASE,
@@ -364,6 +369,29 @@ def _proved(brief: str) -> list[str]:
     ]
 
 
+def delivers_of(brief: str) -> tuple[str, ...]:
+    """The job's delivers list: the labels its ``proves:`` lines name, in order, once each."""
+    return tuple(dict.fromkeys(_proved(brief)))
+
+
+def delivers_line(brief: str) -> str:
+    """The ``proves:`` line the launch text adds so the runner's CLAIM carries the whole list; empty when it already will."""
+    read = [
+        label.upper()
+        for found in _RUNNER_PROVES.finditer(brief)
+        for label in _LABEL.findall(found[1].upper())
+    ]
+    wanted = delivers_of(brief)
+    if tuple(dict.fromkeys(read)) == wanted:
+        return ""
+    return f"proves: {', '.join(wanted)}"
+
+
+def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
+    """The unticked labels of the ticket's criteria as the brief quotes them."""
+    return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
+
+
 def _outruns_lane(criterion: str) -> bool:
     """An ``integrated:`` criterion, or a falsifier running the whole tests tree behind only a ``-k`` filter."""
     if criterion.lower().startswith("integrated:"):
@@ -388,18 +416,22 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
         for item in _quoted(ticket, brief)
         if (found := _QUOTE_LABEL.match(item))
     }
-    stuck = [
-        label
-        for label in dict.fromkeys(_proved(brief))
-        if _outruns_lane(quoted.get(label, ""))
-    ]
+    named = delivers_of(brief)
+    stuck = [label for label in named if _outruns_lane(quoted.get(label, ""))]
     if not stuck:
         return []
+    fix = (
+        f"prove a lane-provable criterion or append one with `{APPEND_VERB} {ticket} --label ACn --line-file <f>` "
+        "and declare `appends-criterion: ACn`"
+    )
+    if provable := [label for label in named if label not in stuck]:
+        fix = (
+            f"split it in two: one code line with `proves: {', '.join(provable)}`, and one proving line with "
+            f"`proves: {', '.join(stuck)}` that waits for the merge"
+        )
     return [
         f"CRITERIA-FIT {ticket} `proves:` names {', '.join(stuck)}, which one lane cannot show: an `integrated:` "
-        "criterion, or a falsifier running pytest over the whole tests tree behind only a -k filter; fix: prove a "
-        f"lane-provable criterion or append one with `{APPEND_VERB} {ticket} --label ACn --line-file <f>` and "
-        "declare `appends-criterion: ACn`"
+        f"criterion, or a falsifier running pytest over the whole tests tree behind only a -k filter; fix: {fix}"
     ]
 
 
