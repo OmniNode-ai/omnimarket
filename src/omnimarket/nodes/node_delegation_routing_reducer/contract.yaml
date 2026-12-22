@@ -16,7 +16,7 @@ contract_name: "node_delegation_routing_reducer"
 node_name: "node_delegation_routing_reducer"
 contract_version:
   major: 0
-  minor: 4
+  minor: 5
   patch: 0
 node_version:
   major: 0
@@ -87,6 +87,8 @@ event_bus:
 # `delegation-failed.v1` is the remaining half of OMN-16812 AC1 and is
 # deliberately not smuggled in here.
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/routing/tenant_overlay_resolver.py
   terminal_events:
     success: "onex.evt.omnibase-infra.routing-decision.v1"
     failure: "onex.evt.omnibase-infra.routing-decision-failed.v1"

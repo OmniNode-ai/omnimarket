@@ -21,6 +21,9 @@ from omnibase_infra.models.runtime.model_resolved_dependencies import (
 from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
+from omnimarket.handlers.tenant_runtime_sessions import (
+    SessionRuntimeDirectory,
+)
 from omnimarket.models.model_gateway_tenant import ModelVerifiedClaims
 from omnimarket.nodes.node_gateway_batch_ingest_effect.asgi import (
     BatchIngestApp,
@@ -51,9 +54,6 @@ from omnimarket.nodes.node_gateway_batch_pull_effect.overlay import (
     contract_document,
     load_caller_rules,
     load_settings,
-)
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_sessions import (
-    SessionRuntimeDirectory,
 )
 from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
 

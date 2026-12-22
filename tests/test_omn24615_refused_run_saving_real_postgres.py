@@ -89,3 +89,33 @@ class TestRefusedRunSavingOnRealPostgres:
             assert rows["tier-rate"] is not None
             assert rows["tier-rate"]["modelled_savings_usd"] is None
             assert rows["tier-rate"]["savings_measurement"] == "unknown_spend"
+
+
+@pytest.mark.integration
+class TestOwnKeyRunSpendOnRealPostgres:
+    async def test_omn27474_an_own_key_run_stores_a_measured_saving(self) -> None:
+        """OMN-27474 AC36: the provider's charge on the customer's own key is measured spend."""
+        async with _provisioned_runner() as (runner, admin_conn, _schema):
+            correlation_id = str(uuid4())
+            data = {
+                **_real_delegation_completed_payload(
+                    correlation_id=correlation_id, tenant_id="beta-business-proof"
+                ),
+                "model_used": "example-vendor/example-model",
+                "cost_tier_name": "tenant_overlay",
+                "cumulative_attempt_cost": 0.00005373,
+            }
+            meta = MessageMeta(partition=0, offset=0, fallback_id=correlation_id)
+            assert await runner.project_event(
+                runner._topic_delegation_completed, data, meta
+            )
+            row = await admin_conn.fetchrow(
+                "SELECT cost_usd, cost_measurement_source, modelled_savings_usd,"
+                " savings_measurement FROM delegation_events WHERE correlation_id = $1",
+                correlation_id,
+            )
+            assert row is not None
+            assert row["cost_measurement_source"] == "metered"
+            assert Decimal(str(row["cost_usd"])) > Decimal("0")
+            assert row["savings_measurement"] == "measured"
+            assert row["modelled_savings_usd"] is not None

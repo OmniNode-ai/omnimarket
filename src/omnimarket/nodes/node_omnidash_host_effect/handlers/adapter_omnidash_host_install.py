@@ -5,6 +5,7 @@
 ``python -m omnimarket.nodes.node_omnidash_host_effect <verb>``: ``check`` fails for a duplicate or
 wildcard-bound host row (and, with ``--against-lab-table``, a host the lab host table does not carry),
 ``install`` writes everything for the named host's overlay row and a second run changes nothing,
+``uninstall`` removes the units ``install`` made and leaves builds, tools and status (OMN-28124),
 ``update`` is the updater tick the timer runs, ``run-now`` starts the updater once and ``status``
 prints the status file.
 """
@@ -24,7 +25,9 @@ from pathlib import Path
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     OVERLAY_ROOTS_ENV,
+    OverlayStoreChoice,
     find_node_overlay,
     load_structured_overlay,
 )
@@ -77,9 +80,16 @@ def load_schedule(path: Path = CONTRACT_PATH) -> ModelOmnidashHostSchedule:
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
 ) -> ModelOmnidashHostOverlay:
+    """The hosts overlay: the settings store's document when the process declares a store that holds one, else the file."""
     return load_structured_overlay(
-        NODE_NAME, ModelOmnidashHostOverlay, environ, file_env=OVERLAY_FILE_ENV
+        NODE_NAME,
+        ModelOmnidashHostOverlay,
+        environ,
+        file_env=OVERLAY_FILE_ENV,
+        store=store,
     )
 
 
@@ -197,13 +207,20 @@ def render_units(
         updater_env.append(
             _env("PYTHONPATH", _safe(row.omnimarket_src, "omnimarket_src"))
         )
+    if row.settings_bootstrap_file:
+        updater_env.append(
+            f"EnvironmentFile={_safe(row.settings_bootstrap_file, 'settings_bootstrap_file')}\n"
+        )
+    store_command = "".join(
+        f"{_safe(word, 'store_env_command word')} " for word in row.store_env_command
+    )
     updater = (
         "# Rendered by the omnidash host node (install): one poll of the omnidash origin.\n"
         "[Unit]\nDescription=OmniDash updater: build the newest branch, switch only when healthy\n"
         "\n[Service]\nType=oneshot\n"
         f"TimeoutStartSec={updater_timeout}\n"
         + "".join(updater_env)
-        + f"ExecStart={python} -m {NODE_MODULE} update --host {_safe(row.name, 'host name')}\n"
+        + f"ExecStart={store_command}{python} -m {NODE_MODULE} update --host {_safe(row.name, 'host name')}\n"
         f"SyslogIdentifier={schedule.updater_unit}\n"
     )
     timer = (
@@ -427,6 +444,64 @@ class OmnidashHostInstaller:
             exit_code=0,
             stdout=output + f"install {host}: {summary}\n",
             changed=changed,
+        )
+
+    def uninstall(self, host: str) -> ModelOmnidashHostInstallResult:
+        """Stop and disable the updater timer and the serve unit, remove the three unit files and reload (OMN-28124).
+
+        The build root, the tools root, the status file and a declared env file are left as they are: only what
+        ``install`` made into the user's unit directory goes. A host whose unit files are already gone exits 0.
+        """
+        found = self.row(host)
+        if isinstance(found, ModelOmnidashHostInstallResult):
+            return found
+        row = found
+        service = f"{service_unit_of(row, self.schedule)}.service"
+        updater = f"{self.schedule.updater_unit}.service"
+        timer = f"{self.schedule.updater_unit}.timer"
+        present = [
+            name
+            for name in (timer, updater, service)
+            if (self.unit_dir / name).exists()
+        ]
+        if not present:
+            return ModelOmnidashHostInstallResult(
+                exit_code=0, stdout=f"uninstall {host}: units already gone\n"
+            )
+        output = ""
+        # The timer first, so no updater tick starts a build while the serve unit is going away.
+        for name, command in (
+            (timer, ["disable", "--now"]),
+            (updater, ["stop"]),
+            (service, ["disable", "--now"]),
+        ):
+            if name not in present:
+                continue
+            done = self.run(["systemctl", "--user", *command, name])
+            if done.returncode:
+                return ModelOmnidashHostInstallResult(
+                    exit_code=done.returncode,
+                    stdout=output,
+                    stderr=done.stderr,
+                    changed=bool(output),
+                )
+            output += f"stopped {name}\n"
+        for name in present:
+            (self.unit_dir / name).unlink()
+            output += f"removed {self.unit_dir / name}\n"
+        reloaded = self.run(["systemctl", "--user", "daemon-reload"])
+        if reloaded.returncode:
+            return ModelOmnidashHostInstallResult(
+                exit_code=reloaded.returncode,
+                stdout=output,
+                stderr=reloaded.stderr,
+                changed=True,
+            )
+        return ModelOmnidashHostInstallResult(
+            exit_code=0,
+            stdout=output
+            + f"uninstall {host}: removed {len(present)} units; build root, tools root and status file left\n",
+            changed=True,
         )
 
     def run_now(self, host: str) -> ModelOmnidashHostInstallResult:

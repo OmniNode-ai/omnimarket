@@ -1,0 +1,496 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The lab fill-tick CronJob's entry: one pass of the lane queue fill (OMN-28003).
+
+    python -m omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick \\
+        --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40 [--dry-run]
+
+Reads the lines from the declared lane queue (the lab fill's shared store), the running lanes from the ledger's bus
+read and the placement settings from the queue's own store; places each leased line through the settings' runner.
+Prints one FILL line, or ``FILL REFUSED <kind>: <detail>`` when it sent nothing. ``--dry-run`` reads the settings, the running
+lanes, this host's runner and the runner's secrets, then prints ``FILL DRY-RUN ...`` with the room a real pass would take: no
+line is leased and nothing is placed, so a pod proves its inputs without sending a lane.
+
+A pass under the floor with nothing queued stores lines derived from the ticket snapshot, and a count under the floor for
+two passes raises one delivered alarm (``--dry-run`` does neither).
+
+Exit 0: the pass ran. Exit 65: the queue refused the pass's own lines. Exit 69: an input was unavailable and no line was
+leased. Exit 78: the arguments or a directory are wrong. The result of every pass is written to ``last-run.json`` under
+``--state-dir``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from pydantic import ValidationError
+
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.lane_settlement import (
+    ModelLaneHost,
+    ModelLaneHosts,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ProtocolFloorStateStore,
+)
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
+    HandlerLabAlarmDeliverRoute,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    reader_from_config,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ModelLaneQueueBounds,
+    ModelLaneQueueLaunch,
+    ModelLaneQueuePlan,
+    ModelLaneQueueSettings,
+    launch_tick,
+    plan_tick,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    LaneQueueInputError,
+    ModelLaneRows,
+    ended_appender,
+    lane_rows,
+    load_queue_config,
+    placement_settings,
+    refusal_appender,
+    runner_placer,
+    store_secrets,
+)
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
+    HostTableError,
+    load_host_table,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill import (
+    HandlerFloorBackfill,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
+    RUNNER_ABSENT_PREFIX,
+    HandlerLaneFillTick,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
+    EnumLaneFillRefusal,
+    ModelLaneFillRefusal,
+    ModelLaneFillTickRequest,
+    ModelLaneFillTickResult,
+    ModelPassBudget,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
+    Placer,
+    ProtocolLaneLauncher,
+    ProtocolLanePlanner,
+    ProtocolLaneRowsReader,
+    ProtocolLaneSettler,
+    ProtocolPlacerFactory,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
+    Deliver,
+    floor_keeper,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
+    lane_settler,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
+    RunnerPlacementError,
+    served_runner,
+)
+from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlement import (
+    HandlerLaneSettlement,
+)
+from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
+    HandlerQueueBackfill,
+)
+
+LAST_RUN_FILE = "last-run.json"
+EXIT_LINE_REFUSED = 65
+EXIT_INPUT_UNAVAILABLE = 69
+EXIT_BAD_CONFIGURATION = 78
+_EXIT = {
+    EnumLaneFillRefusal.BAD_BOUNDS: EXIT_BAD_CONFIGURATION,
+    EnumLaneFillRefusal.DIRECTORY_MISSING: EXIT_BAD_CONFIGURATION,
+    EnumLaneFillRefusal.LINE_REFUSED: EXIT_LINE_REFUSED,
+}
+
+
+def exit_code(result: ModelLaneFillTickResult) -> int:
+    """0 for a pass that ran; a refusal's own code otherwise (anything not listed is an unavailable input)."""
+    if result.refusal is None:
+        return 0
+    return _EXIT.get(result.refusal.kind, EXIT_INPUT_UNAVAILABLE)
+
+
+def _refusal_result(
+    min_lanes: int, kind: EnumLaneFillRefusal, detail: str
+) -> ModelLaneFillTickResult:
+    return ModelLaneFillTickResult(
+        min_lanes=max(0, min_lanes),
+        ceiling=0,
+        running=0,
+        room=0,
+        leased=0,
+        placed=0,
+        pending=0,
+        refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+    )
+
+
+def _write_last_run(
+    state_dir: Path, result: ModelLaneFillTickResult, at: datetime
+) -> None:
+    """Keep the pass's reading beside the state, so a pod that ended is read from the claim and not its log."""
+    body = json.dumps(
+        {
+            "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "result": result.model_dump(mode="json"),
+        }
+    )
+    target = state_dir / LAST_RUN_FILE
+    scratch = state_dir / f".{LAST_RUN_FILE}.tmp"
+    scratch.write_text(body + "\n", encoding="utf-8")
+    scratch.replace(target)
+
+
+def lane_reader(
+    config: Mapping[str, Any], queue: HandlerFloorFillWorkQueue, env: Mapping[str, str]
+) -> ProtocolLaneRowsReader:
+    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store."""
+
+    def read(since: datetime, until: datetime, /) -> ModelLaneRows:
+        return lane_rows(config["lane_rows"], since, until, env, cache=queue)
+
+    return read
+
+
+def pod_placement_config(
+    config: Mapping[str, Any], scratch_dir: Path | None = None
+) -> dict[str, Any]:
+    """The queue's config as a pod places with it: no systemd scope, and scratch on the registry volume when one is named.
+
+    The runner links the ledger's archive into its scratch directory, and a link cannot cross a volume: the queue's own scratch
+    sits under the state directory (a claim volume), the archive under the registry volume. ``scratch_dir`` moves the placement's
+    ``TMPDIR`` onto the registry volume; the task and answer files stay in the state directory, where a ended pod is read from.
+    """
+    placed: dict[str, Any] = {**config, "launch_prefix": []}
+    if scratch_dir is not None:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+        placed["place_environment"] = {
+            **config["place_environment"],
+            "TMPDIR": str(scratch_dir),
+        }
+    return placed
+
+
+def placer_factory(
+    config: Mapping[str, Any],
+    env: Mapping[str, str],
+    mount_roots: Sequence[PurePosixPath] = (),
+    plugins_dir: PurePosixPath | None = None,
+    scratch_dir: Path | None = None,
+) -> ProtocolPlacerFactory:
+    """The runner's placer for these settings; the runner must be on this host, and the secrets come by reference.
+
+    The runner is served where ``served_runner`` puts the stored path: a pod rebases a row in a host's plugin directory
+    onto its own (``--plugins-dir``), the same way its prepare step placed it.
+    """
+
+    def make(settings: ModelLaneQueueSettings, /) -> Placer:
+        try:
+            served = str(served_runner(settings.runner, mount_roots, plugins_dir))
+        except RunnerPlacementError as exc:
+            raise LaneQueueInputError(f"{RUNNER_ABSENT_PREFIX} {exc}") from exc
+        if not Path(served).is_file():
+            raise LaneQueueInputError(
+                f"{RUNNER_ABSENT_PREFIX} {served} is not on this host, so no line can be placed here"
+            )
+        settings = settings.model_copy(update={"runner": served})
+        secrets = store_secrets(config, settings)
+        # The pod is the supervisor: the systemd scope the lab hosts wrap a placement in does not exist here.
+        return runner_placer(
+            pod_placement_config(config, scratch_dir), settings, {**env, **secrets}
+        )
+
+    return make
+
+
+def lane_planner(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    placer_id: str,
+) -> ProtocolLanePlanner:
+    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+
+    def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
+        return plan_tick(
+            queue,
+            placer=placer_id,
+            room=room,
+            claimed=lanes.claimed,
+            crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
+            why=lanes.why,
+            notes=lanes.notes,
+            on_queue_ended=ended_appender(config, env, now),
+            now=now(),
+            bounds=bounds,
+            gone_pr=reader_from_config(config["pr_state"]),
+            on_refused=refusal_appender(config, env, now),
+            no_host=lanes.no_host,
+            host_state=lanes.host_state,
+            runner_refused=lanes.runner_refused,
+        )
+
+    return plan
+
+
+def lane_launcher(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    last_start: datetime,
+) -> ProtocolLaneLauncher:
+    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+
+    def launch(
+        plan: ModelLaneQueuePlan, place: Placer, _run_seconds: int, /
+    ) -> ModelLaneQueueLaunch:
+        return launch_tick(
+            plan,
+            queue,
+            place,
+            bounds,
+            start_by=last_start,
+            now=now,
+            on_refused=refusal_appender(config, env, now),
+        )
+
+    return launch
+
+
+def lane_hosts(env: Mapping[str, str]) -> ModelLaneHosts:
+    """The hosts of the lab host table that can hold a lane; a row out of placement, or this host's own, is not asked."""
+    try:
+        table = load_host_table(env)
+    except HostTableError as exc:
+        raise LaneQueueInputError(f"lane-runs: {exc}") from exc
+    return ModelLaneHosts(
+        hosts=tuple(
+            ModelLaneHost(name=row.name, targets=(row.target, *row.fallback_targets))
+            for row in table.hosts
+            if row.available and not row.local
+        ),
+        roots=tuple(table.registry_root_candidates or ()),
+    )
+
+
+def pass_started(stamp: Path | None, now: datetime) -> datetime:
+    """When the job started: the epoch seconds the prepare step wrote to ``stamp``; with no stamp named, now.
+
+    The CronJob's deadline counts from the job's start, and the prepare step runs before this process does.
+    """
+    if stamp is None:
+        return now
+    try:
+        return datetime.fromtimestamp(int(stamp.read_text(encoding="utf-8")), UTC)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"--started-at-file {stamp}: {exc}") from exc
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    store: ProtocolFloorStateStore | None = None,
+    environ: Mapping[str, str] | None = None,
+    read_lanes: ProtocolLaneRowsReader | None = None,
+    settle_lanes: ProtocolLaneSettler | None = None,
+    make_placer: ProtocolPlacerFactory | None = None,
+    now: Callable[[], datetime] | None = None,
+    deliver_alarm: Deliver | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog="node_lane_fill_tick_effect", description=__doc__
+    )
+    parser.add_argument("--state-dir", required=True)
+    parser.add_argument("--plans-today-dir", required=True)
+    parser.add_argument("--min-lanes", required=True, type=int)
+    parser.add_argument("--max-lanes", required=True, type=int)
+    parser.add_argument(
+        "--mount-root",
+        action="append",
+        default=[],
+        help="a directory the pod mounts for the runner: a stored runner path under it is used as it is",
+    )
+    parser.add_argument(
+        "--plugins-dir",
+        type=PurePosixPath,
+        default=None,
+        help="the pod's own plugin directory: a stored runner path in a host's .claude/plugins is served from here",
+    )
+    parser.add_argument(
+        "--scratch-dir",
+        type=Path,
+        default=None,
+        help="a directory on the registry volume for each placement's scratch: the runner links the ledger archive into it",
+    )
+    parser.add_argument(
+        "--started-at-file",
+        type=Path,
+        default=None,
+        help="the epoch seconds the job started, written by the prepare step: the pass's deadline counts from it",
+    )
+    parser.add_argument(
+        "--wait-until-file",
+        type=Path,
+        default=None,
+        help="written with the epoch seconds at which the pod stops waiting on the runners it detached, inside the deadline",
+    )
+    parser.add_argument(
+        "--snapshot-dir",
+        action="append",
+        type=Path,
+        default=[],
+        help="a directory holding linear-<date>.json, read when nothing is queued (default: --plans-today-dir)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="read the settings, the running lanes, the runner and the secrets, then stop: nothing is leased or placed",
+    )
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    clock = now or (lambda: datetime.now(UTC))
+    env = dict(process_environment() if environ is None else environ)
+
+    def finish(result: ModelLaneFillTickResult, state_dir: Path | None) -> int:
+        sys.stdout.write(result.tick_line() + "\n")
+        if state_dir is not None and state_dir.is_dir():
+            _write_last_run(state_dir, result, clock())
+        return exit_code(result)
+
+    state_dir = Path(args.state_dir)
+    for name, directory in (
+        ("--state-dir", state_dir),
+        ("--plans-today-dir", Path(args.plans_today_dir)),
+    ):
+        if not directory.is_dir():
+            return finish(
+                _refusal_result(
+                    args.min_lanes,
+                    EnumLaneFillRefusal.DIRECTORY_MISSING,
+                    f"{name} {directory} is not a directory",
+                ),
+                None,
+            )
+    budget = ModelPassBudget.model_validate(
+        load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
+    )
+
+    def bad_bounds(detail: str) -> int:
+        return finish(
+            _refusal_result(args.min_lanes, EnumLaneFillRefusal.BAD_BOUNDS, detail),
+            state_dir,
+        )
+
+    try:
+        request = ModelLaneFillTickRequest(
+            min_lanes=args.min_lanes,
+            max_lanes=args.max_lanes,
+            run_seconds=budget.deadline_s,
+            dry_run=args.dry_run,
+        )
+        started = pass_started(args.started_at_file, clock())
+    except ValidationError as exc:
+        return bad_bounds(exc.errors()[0]["msg"])
+    except ValueError as exc:
+        return bad_bounds(str(exc))
+    last_start = started + timedelta(seconds=budget.last_start_s)
+    if args.wait_until_file is not None:
+        # A runner follows its lane until the lane ends, far past this job: the pod waits for them only this long, so the
+        # job ends complete instead of being killed at its deadline.
+        ends = int(started.timestamp()) + budget.deadline_s - budget.margin_s
+        args.wait_until_file.write_text(f"{ends}\n", encoding="utf-8")
+
+    config = load_queue_config(str(state_dir))
+    placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
+    try:
+        if store is None:
+            from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
+                live_store,
+            )
+
+            store = live_store(env)
+        queue = HandlerFloorFillWorkQueue(
+            store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+        )
+        handler = HandlerLaneFillTick(
+            read_settings=lambda: placement_settings(queue),
+            read_lanes=read_lanes or lane_reader(config, queue, env),
+            settle_lanes=settle_lanes
+            or lane_settler(
+                config,
+                load_packaged_contract_section(
+                    "node_lane_fill_tick_effect", "lane_runs"
+                ),
+                env,
+                clock,
+                read_hosts=lambda: lane_hosts(env),
+                handler=HandlerLaneSettlement(),
+                dry_run=args.dry_run,
+            ),
+            make_placer=make_placer
+            or placer_factory(
+                config,
+                env,
+                [PurePosixPath(m) for m in args.mount_root],
+                args.plugins_dir,
+                args.scratch_dir,
+            ),
+            plan=lane_planner(config, queue, env, clock, placer_id),
+            launch=lane_launcher(config, queue, env, clock, last_start),
+            now=clock(),
+            lookback_seconds=ModelLaneQueueBounds.model_validate(
+                config["bounds"]
+            ).claim_lookback_seconds,
+            clock=clock,
+            last_start=last_start,
+            keep_floor=floor_keeper(
+                queue,
+                env,
+                clock,
+                state_dir,
+                tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
+                deliver_alarm or HandlerLabAlarmDeliverRoute().handle,
+                decision=HandlerFloorBackfill(),
+                backfill=HandlerQueueBackfill(),
+            ),
+            wave_size=ModelLaneQueueBounds.model_validate(
+                config["bounds"]
+            ).max_parallel,
+            placement_seconds=budget.placement_s,
+        )
+        result = handler.handle(request)
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        result = _refusal_result(
+            args.min_lanes,
+            EnumLaneFillRefusal.STORE_UNAVAILABLE,
+            f"{type(exc).__name__}: {exc}"[:300],
+        )
+    return finish(result, state_dir)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -211,6 +211,7 @@ async def test_gate_failure_on_a_free_tier_retries_locally_then_completes() -> N
             "ModelInferenceIntent",
             "ModelQualityGateIntent",
             "ModelRoutingIntent",
+            "ModelUsageCallEvent",
             "ModelDelegationCompleted",
         ],
         terminal_fields={

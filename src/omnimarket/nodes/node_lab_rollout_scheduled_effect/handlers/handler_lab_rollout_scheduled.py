@@ -10,6 +10,10 @@ which branch holds the namespace until when; a lapsed pin is removed and the run
 does not carry) is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
 change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
+
+A roll whose check passed records its tag as the namespace's proven build. A namespace that follows another one's
+record never rolls to a newer build than the recorded one, and rolls nothing when there is no record or the registry
+does not list its tag (OMN-28156).
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from typing import Literal
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.handlers.lab_rollout_decision import decide_lab_rollout
+from omnimarket.handlers.lab_rollout_decision import build_time, decide_lab_rollout
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelLabRolloutDecisionRequest,
@@ -31,17 +35,23 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    LabRolloutBundleMissingError,
     LabRolloutCommandError,
     LabRolloutConfigError,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines import (
+    failure_summary,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
     ModelLabBranchPin,
     ModelLabRolloutSettings,
+    ModelProvenBuild,
     ModelRolloutStatusRow,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
+    ProtocolProvenBuild,
 )
 
 NODE_NAME = "node_lab_rollout_scheduled_effect"
@@ -135,6 +145,13 @@ class HandlerLabRolloutScheduled:
             return self._failed_read(
                 request, overlay, "registry", type(exc).__name__, now
             )
+        if ports.follows is not None:
+            followed = self._admissible(ports.follows, tags)
+            if isinstance(followed, str):
+                return self._event(
+                    request, "failed", f"no roll; {followed}; nothing was changed"
+                )
+            tags = followed
         try:
             images = ports.workloads.read_images(overlay.namespace)
         except Exception as exc:
@@ -172,7 +189,31 @@ class HandlerLabRolloutScheduled:
                 request, "completed", f"no roll; newest={decision.newest_tag}"
             )
         try:
+            readiness = ports.workloads.read_readiness(overlay.namespace)
+        except Exception as exc:
+            return self._failed_read(
+                request, overlay, "workloads' readiness", type(exc).__name__, now
+            )
+        unready = next((d for d in readiness if not d.is_ready), None)
+        if unready is not None:
+            # The apply waits on every Deployment and would exit 1 on this one; a rollback would run the same apply
+            # with the old tag. Nothing is applied and nothing is rolled back, so the namespace is left as it is.
+            detail = (
+                f"the roll to {roll.to_tag} was not applied: Deployment {unready.name}"
+                f" is not Ready ({unready.reason}); nothing was changed"
+            )
+            if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
+                detail += "; the STATUS row was not written"
+            return self._event(request, "failed", detail)
+        try:
             ports.applier.apply(roll)
+        except LabRolloutBundleMissingError as exc:
+            # Raised while the images are resolved, before the apply command runs: nothing changed, so
+            # there is nothing to roll back.
+            detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
+            if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
+                detail += "; the STATUS row was not written"
+            return self._event(request, "failed", detail)
         except Exception as exc:
             return self._rolled_back(
                 request,
@@ -217,6 +258,7 @@ class HandlerLabRolloutScheduled:
                 reason,
                 hold=True,
             )
+        self._record_proven(ports, overlay.namespace, roll.to_tag)
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
         if self._left_behind(overlay, roll, tags, now):
             self._write_hold(ports, roll)
@@ -241,6 +283,38 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    @staticmethod
+    def _admissible(
+        follows: ProtocolProvenBuild, tags: tuple[str, ...]
+    ) -> tuple[str, ...] | str:
+        """The tags up to the followed namespace's proven build, or why there is no candidate."""
+        proven = follows.read()
+        if proven is None:
+            return "no proven build is recorded for the namespace this one follows"
+        limit = build_time(proven.tag)
+        if limit is None or proven.tag not in tags:
+            return f"the registry does not list the proven build {proven.tag}"
+        return tuple(
+            tag
+            for tag in tags
+            if tag == proven.tag
+            or ((built := build_time(tag)) is not None and built < limit)
+        )
+
+    def _record_proven(self, ports: LabRolloutPorts, namespace: str, tag: str) -> None:
+        if ports.proven is None:
+            return
+        try:
+            ports.proven.write(
+                ModelProvenBuild(namespace=namespace, tag=tag, proven_at=self._clock())
+            )
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the proven build %s could not be recorded; a namespace that follows this one keeps its build",
+                NODE_NAME,
+                tag,
+            )
 
     def _branch_pin(
         self, ports: LabRolloutPorts, now: datetime
@@ -330,11 +404,14 @@ class HandlerLabRolloutScheduled:
 
     @staticmethod
     def _named(exc: Exception) -> str:
-        """The key a config error names or the command a command error ran and how it exited, first line only; never a value."""
+        """The key a config error names or the command a command error ran, how it exited and the lines that name its failure.
+
+        One line, no pipe, redacted and bounded by the contract's ``failure_record`` block (OMN-28135); never a value.
+        """
         if not isinstance(exc, LabRolloutConfigError | LabRolloutCommandError):
             return ""
-        first = next((ln.strip() for ln in str(exc).splitlines() if ln.strip()), "")
-        return f" ({first})" if first else ""
+        named = failure_summary(str(exc))
+        return f" ({named})" if named else ""
 
     def _failed_read(
         self,

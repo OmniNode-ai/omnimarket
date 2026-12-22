@@ -376,6 +376,8 @@ async def test_the_whole_flow_request_to_result_cost_row_and_reading() -> None:
         "ModelRoutingIntent",
         "ModelInferenceIntent",
         "ModelQualityGateIntent",
+        # OMN-27474 r6 G5: the run's model call, booked into usage by model.
+        "ModelUsageCallEvent",
         "ModelDelegationCompleted",
         "ModelDelegationTerminalCompletedV2",
     ]

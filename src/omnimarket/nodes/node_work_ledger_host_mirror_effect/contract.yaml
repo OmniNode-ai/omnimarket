@@ -25,7 +25,8 @@ contract_version: {major: 0, minor: 1, patch: 0}
 node_version: "0.1.0"
 description: >
   Appends the rows of the ledger of record that a lab host has not seen to the host's ledger mirror file, read
-  over the bus from the work ledger read node, resuming from a watermark and dropping a row by row id. A failed
+  over the bus from the work ledger read node, resuming from a watermark and dropping a row by row id. A tick
+  with no watermark asks a timed-out read again, a bounded number of times. A failed
   read changes nothing; a tick that died between the append and the state write is cut back to the recorded
   length. The receipt carries the mirror's lag behind the record.
 input_model:
@@ -68,8 +69,14 @@ metadata:
 # The seconds a row written on the ledger of record needs to reach a host's mirror: the timer period, the
 # longest the tick runs, and the projection lag measured on 2026-11-18 (newest projected row 20 to 35 s behind
 # the write). Their sum is the bound; tests/nodes/node_work_ledger_host_mirror_effect holds it under max_seconds.
+# OMN-28047, the run limit from measurement. The tick reads its two streams at the same time, so a tick takes the longest single read
+# and the limit is one read bound plus the start allowance: 100 s = 90 s (1.25 x the slowest single read, 71.9 s, over about 7,400 reads
+# per host since 2026-11-18) + 10 s (a quiet host's whole tick, start-up and writes included, ended in 6.6 s at p95 on the quietest lab host). Read one
+# after the other the same two bounds summed to 190 s and the 100 s limit ended 1,765 runs in 7 days (17.7 percent of runs on the busiest lab host),
+# while a limit of 190 s would have put the bound under max_seconds out of reach (120 + 190 + 60 = 370).
 delivery:
   max_seconds: 300
   tick_period_seconds: 120
   tick_run_seconds: 100
+  tick_start_allowance_seconds: 10
   projection_lag_seconds: 60

@@ -214,8 +214,9 @@ class TestPerCaseDeadlineReadsTheBoundThatBinds:
 
     def test_ceiling_is_waves_times_the_per_case_wall(self) -> None:
         concurrency = runner_module.lane_serving_concurrency()
-        per_wave = (
-            runner_module.per_case_timeout_s() + runner_module.projection_margin_s()
+        per_wave = runner_module.per_case_timeout_s() + max(
+            runner_module.superseded_terminal_wait_s(),
+            runner_module.projection_margin_s(),
         )
         waves = -(-9 // concurrency)
         assert runner_module.corpus_wall_clock_ceiling_s(9) == waves * per_wave

@@ -11,6 +11,7 @@ import re
 import shlex
 import subprocess
 from collections.abc import Mapping
+from itertools import pairwise
 
 #: The hint's command words, kept apart so no line of this module reads as a remote git call.
 PUSH_HINT = "git" + " push"
@@ -37,18 +38,25 @@ def _without_heredoc_bodies(command: str) -> str:
     return "\n".join(kept)
 
 
-def _segments(command: str) -> list[str]:
-    """Split shell separators while retaining each segment's original quoting and spacing."""
+def _separated_segments(command: str) -> list[tuple[str, str]]:
+    """Each segment with the separator before it, its quoting and spacing retained."""
     command = _without_heredoc_bodies(command)
     pattern = r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|(?P<separator>&&|\|\||[;|\n])"
-    segments: list[str] = []
+    segments: list[tuple[str, str]] = []
     start = 0
+    before = ""
     for match in re.finditer(pattern, command):
         if match.group("separator"):
-            segments.append(command[start : match.start()].strip())
+            segments.append((before, command[start : match.start()].strip()))
+            before = match.group("separator")
             start = match.end()
-    segments.append(command[start:].strip())
+    segments.append((before, command[start:].strip()))
     return segments
+
+
+def _segments(command: str) -> list[str]:
+    """Split shell separators while retaining each segment's original quoting and spacing."""
+    return [segment for _, segment in _separated_segments(command)]
 
 
 TIMEOUT_VALUE_OPTIONS = frozenset({"-k", "--kill-after", "-s", "--signal"})
@@ -369,14 +377,268 @@ def _lab_command(directory: str | None, segment: str, install_path: str) -> str:
     )
 
 
-def _effective_directory(
-    segments: list[str], heavy_index: int, environ: Mapping[str, str]
+#: A comment, or a redirection with its target; the quoted spans match first so they are kept.
+UNQUOTED_NOISE = re.compile(
+    r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\."
+    r"|(?P<comment>(?<!\S)#.*)"
+    r"|(?P<redirect>(?:\d+|&)?(?:>>?|<{1,3})&?[ \t]*"
+    r"(?:\"[^\"]*\"|'[^']*'|[^\s;&|()<>'\"]+))"
+)
+#: Words that run the command after them, so the search is the next word.
+SEARCH_PREFIXES = frozenset(
+    {"!", "{", "builtin", "command", "do", "elif", "else", "exec", "if", "nohup"}
+    | {"sudo", "then", "time", "until", "while"}
+)
+SUDO_VALUE_OPTIONS = frozenset({"-u", "--user", "-g", "--group"})
+SHELLS = frozenset({"bash", "dash", "sh", "zsh"})
+GREP_SHORT_VALUES = "efmABCDd"
+GREP_LONG_VALUES = frozenset(
+    {"--regexp", "--file", "--max-count", "--after-context", "--before-context"}
+    | {"--context", "--directories", "--devices", "--include", "--exclude"}
+    | {"--exclude-dir", "--exclude-from", "--label", "--binary-files"}
+)
+RG_SHORT_VALUES = "eftTgmABCEjMrd"
+RG_LONG_VALUES = frozenset(
+    {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--type-add"}
+    | {"--type-clear", "--max-depth", "--maxdepth", "--max-count", "--after-context"}
+    | {"--before-context", "--context", "--encoding", "--threads", "--max-columns"}
+    | {"--replace", "--max-filesize", "--color", "--colors", "--sort", "--sortr"}
+    | {"--engine", "--pre", "--pre-glob", "--ignore-file", "--context-separator"}
+    | {"--path-separator", "--dfa-size-limit", "--regex-size-limit", "--generate"}
+)
+FD_SHORT_VALUES = "eEtdxXjSoc"
+FD_LONG_VALUES = frozenset(
+    {"--extension", "--exclude", "--type", "--max-depth", "--maxdepth", "--exact-depth"}
+    | {"--min-depth", "--threads", "--size", "--owner", "--changed-within"}
+    | {"--changed-before", "--color", "--ignore-file", "--max-results", "--format"}
+    | {"--base-directory", "--search-path", "--and", "--path-separator", "--batch-size"}
+)
+SHALLOW_DEPTHS = frozenset({"0", "1"})
+
+
+def _search_options(
+    args: list[str], short_values: str, long_values: frozenset[str]
+) -> tuple[list[str], dict[str, list[str]]]:
+    """The positionals and the options (name to values) of a grep, rg or fd command."""
+    positionals: list[str] = []
+    options: dict[str, list[str]] = {}
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            positionals.extend(words)
+        elif word.startswith("--"):
+            name, attached, value = word.partition("=")
+            if not attached and name in long_values:
+                value = next(words, "")
+            options.setdefault(name, []).append(value)
+        elif word.startswith("-") and len(word) > 1:
+            for index, letter in enumerate(word[1:], start=1):
+                if letter in short_values:
+                    value = word[index + 1 :] or next(words, "")
+                    options.setdefault(f"-{letter}", []).append(value)
+                    break
+                options.setdefault(f"-{letter}", []).append("")
+        else:
+            positionals.append(word)
+    return positionals, options
+
+
+def _values(options: dict[str, list[str]], *names: str) -> list[str]:
+    return [value for name in names for value in options.get(name, [])]
+
+
+def _find_roots(args: list[str]) -> list[str]:
+    """The starting points of a ``find`` that descends below their direct entries."""
+    for index, word in enumerate(args[:-1]):
+        if word == "-maxdepth" and args[index + 1] in SHALLOW_DEPTHS:
+            return []
+    while args and re.fullmatch(r"-[HLP]|-D|-O\d*", args[0]):
+        args = args[2:] if args[0] == "-D" else args[1:]
+    roots: list[str] = []
+    for word in args:
+        if word.startswith("-") or word in {"(", "!", ","}:
+            break
+        roots.append(word)
+    return roots or ["."]
+
+
+def _grep_roots(executable: str, args: list[str]) -> list[str]:
+    positionals, options = _search_options(args, GREP_SHORT_VALUES, GREP_LONG_VALUES)
+    recursive = (
+        executable == "rgrep"
+        or bool({"-r", "-R", "--recursive", "--dereference-recursive"} & set(options))
+        or "recurse" in _values(options, "-d", "--directories")
+    )
+    if not recursive:
+        return []
+    if not {"-e", "-f", "--regexp", "--file"} & set(options):
+        positionals = positionals[1:]
+    return positionals or ["."]
+
+
+def _rg_roots(args: list[str], stdin_fed: bool) -> list[str]:
+    positionals, options = _search_options(args, RG_SHORT_VALUES, RG_LONG_VALUES)
+    if {"--version", "-V", "--help", "-h", "--type-list", "--generate"} & set(options):
+        return []
+    if SHALLOW_DEPTHS & set(_values(options, "-d", "--max-depth", "--maxdepth")):
+        return []
+    lists_files = "--files" in options
+    if not lists_files and not {"-e", "-f", "--regexp", "--file"} & set(options):
+        positionals = positionals[1:]
+    if positionals:
+        return positionals
+    # With no path, rg reads a piped or redirected stdin and not the directory.
+    return [] if stdin_fed and not lists_files else ["."]
+
+
+def _fd_roots(args: list[str]) -> list[str]:
+    for index, word in enumerate(args):
+        if word in {"-x", "-X", "--exec", "--exec-batch"}:
+            args = args[:index]  # the rest is the command fd runs
+            break
+    positionals, options = _search_options(args, FD_SHORT_VALUES, FD_LONG_VALUES)
+    if {"--version", "-V", "--help", "-h"} & set(options):
+        return []
+    depths = _values(options, "-d", "--max-depth", "--maxdepth", "--exact-depth")
+    if SHALLOW_DEPTHS & set(depths):
+        return []
+    roots = positionals[1:] + _values(options, "--search-path")
+    base = _values(options, "--base-directory")
+    if base:
+        return [os.path.join(base[-1], root) for root in roots] or [base[-1]]
+    return roots or ["."]
+
+
+def _expand_home(word: str, home: str) -> str:
+    """``word`` with a leading ``~``, ``~<user>``, ``$HOME`` or ``${HOME}`` as the home folder."""
+    head, slash, rest = word.partition("/")
+    user = os.path.basename(home.rstrip("/"))
+    if head in {"~", f"~{user}", "$HOME", "${HOME}"}:
+        return f"{home}{slash}{rest}"
+    return word
+
+
+def _is_home(root: str, directory: str | None, home: str) -> bool:
+    """True when ``root`` names the home folder itself, or every entry of it (``~/*``)."""
+    path = _expand_home(root, home)
+    if not os.path.isabs(path):
+        if directory is None:
+            return False
+        path = os.path.join(directory, path)
+    path = os.path.normpath(path)
+    if os.path.basename(path) == "*":
+        path = os.path.dirname(path)
+    return os.path.realpath(path) == os.path.realpath(home)
+
+
+def _changed_directory(
+    words: list[str], directory: str | None, home: str | None
 ) -> str | None:
-    """The directory in effect at the heavy segment, after applying earlier ``cd`` commands."""
-    cwd = segments[0] if segments else ""
-    # Determine initial directory from the caller's payload cwd (passed via segments context)
-    # This function receives the raw cwd from decide() and applies cd commands
-    return cwd
+    """The directory after ``words``: a ``cd`` or ``pushd`` to an existing one moves it."""
+    if not words or words[0] not in {"cd", "pushd"}:
+        return directory
+    args = words[2:] if words[1:2] == ["--"] else words[1:]
+    if not args and words[0] == "cd" and home:
+        target = home
+    elif len(args) == 1 and args[0] not in {"-", ""}:
+        target = _expand_home(args[0], home) if home else args[0]
+    else:
+        return directory
+    if not os.path.isabs(target) and directory is not None:
+        target = os.path.join(directory, target)
+    target = os.path.normpath(target)
+    return target if os.path.isdir(target) else directory
+
+
+def _substitutions(segment: str) -> list[str]:
+    """The text inside each ``$(...)`` or backtick pair that the shell would run."""
+    found: list[str] = []
+    quoted = ""
+    index = 0
+    while index < len(segment):
+        char = segment[index]
+        if char == "\\" and quoted != "'":
+            index += 1
+        elif char in "'\"" and quoted in {"", char}:
+            quoted = "" if quoted else char
+        elif quoted != "'" and char == "`":
+            end = segment.find("`", index + 1)
+            end = len(segment) if end < 0 else end
+            found.append(segment[index + 1 : end])
+            index = end
+        elif quoted != "'" and segment.startswith("$(", index):
+            depth, end = 1, index + 2
+            while end < len(segment):
+                depth += {"(": 1, ")": -1}.get(segment[end], 0)
+                if not depth:
+                    break
+                end += 1
+            found.append(segment[index + 2 : end])
+            index = end
+        index += 1
+    return found
+
+
+def _search_words(segment: str) -> tuple[list[str], bool]:
+    """The command's words without comments, redirections and prefixes, and if stdin is fed."""
+    stdin_fed = False
+
+    def drop(match: re.Match[str]) -> str:
+        nonlocal stdin_fed
+        redirect = match.group("redirect")
+        if redirect:
+            stdin_fed = stdin_fed or redirect.lstrip("0123456789").startswith("<")
+        return " " if redirect or match.group("comment") else match.group(0)
+
+    words = _words(UNQUOTED_NOISE.sub(drop, segment).lstrip("( "))
+    while words and words[0] in SEARCH_PREFIXES:
+        sudo = words[0] == "sudo"
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            words = words[2:] if sudo and words[0] in SUDO_VALUE_OPTIONS else words[1:]
+        words = _words(shlex.join(words))
+    if "&" in words:
+        words = words[: words.index("&")]
+    return [word for word in (w.rstrip(")") for w in words) if word], stdin_fed
+
+
+def _home_search(
+    command: str, directory: str | None, home: str, depth: int = 0
+) -> str | None:
+    """The tool of the first recursive search rooted at ``home``, or ``None``."""
+    outer: list[str | None] = []
+    for separator, segment in _separated_segments(command.replace("\\\n", " ")):
+        if depth < 3:
+            for inner in _substitutions(segment):
+                tool = _home_search(inner, directory, home, depth + 1)
+                if tool:
+                    return tool
+        if segment.startswith("("):
+            outer.append(directory)
+        words, stdin_fed = _search_words(segment)
+        if words and "ssh" not in words and words[:2] != ["onex", "lab-work"]:
+            executable, args = words[0].rsplit("/", 1)[-1], words[1:]
+            roots: list[str] = []
+            if executable in {"grep", "egrep", "fgrep", "rgrep"}:
+                roots = _grep_roots(executable, args)
+            elif executable == "rg":
+                roots = _rg_roots(args, stdin_fed or separator == "|")
+            elif executable == "find":
+                roots = _find_roots(args)
+            elif executable in {"fd", "fdfind"}:
+                roots = _fd_roots(args)
+            elif executable in SHELLS and depth < 3:
+                for flag, script in pairwise(args):
+                    if re.fullmatch(r"-[a-z]*c", flag):
+                        tool = _home_search(script, directory, home, depth + 1)
+                        if tool:
+                            return tool
+            if any(_is_home(root, directory, home) for root in roots):
+                return executable
+            directory = _changed_directory(words, directory, home)
+        if outer and segment.endswith(")"):
+            directory = outer.pop()
+    return None
 
 
 def decide(
@@ -388,7 +650,7 @@ def decide(
     environ: Mapping[str, str],
     install_path: str,
 ) -> tuple[int, str]:
-    """Allow a payload unless it requests heavy Bash work above this host's load bar."""
+    """Refuse a search of the whole home folder, and heavy Bash work above the load bar."""
     if payload.get("tool_name") != "Bash":
         return 0, ""
     tool_input = payload.get("tool_input")
@@ -397,16 +659,25 @@ def decide(
     command = tool_input.get("command")
     if not isinstance(command, str):
         return 0, ""
-    cores = max(cores, 1)
-    ratio = load1 / cores
-    if ratio <= bar:
-        return 0, ""
-
     # Determine initial effective directory from payload cwd
     raw_cwd = payload.get("cwd")
     effective: str | None = (
         raw_cwd if isinstance(raw_cwd, str) and os.path.isdir(raw_cwd) else None
     )
+
+    home = environ.get("HOME")
+    tool = _home_search(command, effective, home) if home else None
+    if tool:
+        return 2, (
+            f"BLOCKED (OMN-22598): a recursive {tool} search of the whole home folder is "
+            "refused at any load. Name a folder under it and search that, for example "
+            f"`{tool} ... ~/<folder>`."
+        )
+
+    cores = max(cores, 1)
+    ratio = load1 / cores
+    if ratio <= bar:
+        return 0, ""
 
     segments = _segments(command)
     for segment in segments:
@@ -422,37 +693,7 @@ def decide(
                 "2026-09-29: work may run here when the load is low enough)."
             )
         # Apply cd commands from earlier segments
-        words = _words(segment)
-        if len(words) == 2 and words[0] == "cd":
-            target = words[1]
-        elif len(words) == 3 and words[0] == "cd" and words[1] == "--":
-            target = words[2]
-        else:
-            continue
-
-        if target == "-" or target == "":
-            continue
-
-        # Resolve ~ and ~/x against HOME
-        if target == "~":
-            home = environ.get("HOME")
-            if home is not None:
-                target = home
-        elif target.startswith("~/"):
-            home = environ.get("HOME")
-            if home is not None:
-                target = os.path.join(home, target[2:])
-
-        # Resolve relative paths against current effective directory
-        if not os.path.isabs(target) and effective is not None:
-            target = os.path.join(effective, target)
-
-        # Normalize (collapses .., ., etc.)
-        target = os.path.normpath(target)
-
-        # Only change effective directory if target is an existing directory
-        if os.path.isdir(target):
-            effective = target
+        effective = _changed_directory(_words(segment), effective, home)
 
     return 0, ""
 
