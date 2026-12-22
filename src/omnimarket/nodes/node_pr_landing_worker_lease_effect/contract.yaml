@@ -71,6 +71,9 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+  # A step of the landing workflow, which names this node (worker_spawn).
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
 
 externally_consumed_topics:
   - onex.evt.omnimarket.pr-landing-worker-lease-completed.v1
