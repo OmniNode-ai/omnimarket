@@ -24,6 +24,9 @@ import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.models.overlay_documents.model_registry_documents import (
+    ModelVocabularyOverlay,
+)
 from omnimarket.nodes.node_overlay_store_load_effect import (
     runtime_overlay_store_load as load_module,
 )
@@ -537,3 +540,31 @@ def test_a_yaml_date_reaches_the_store_as_its_text(whole_home: Path) -> None:
         "rows": [{"name": "a", "since": "2026-12-21T21:49:04+00:00"}],
     }
     json.dumps(document)
+
+
+def test_a_vocabulary_with_a_stamp_is_loaded_and_its_stored_form_satisfies_its_model(
+    whole_home: Path, failing_bus: FailingBus, tmp_path: Path
+) -> None:
+    """The document that stopped the lab's loader: a register whose stamp YAML reads as a time."""
+    vocabulary = "omnimarket.models.overlay_documents.model_registry_documents:ModelVocabularyOverlay"
+    clone = clone_of(whole_home)
+    next(clone.glob("*/third_one/overlay.yaml")).write_text(
+        "schema_version: 1\ndeclared_at: 2026-11-22T00:55:00Z\nnames: [a, b]\n",
+        encoding="utf-8",
+    )
+    pins = clone / ".omnimarket-node-pins"
+    pins.write_text(
+        pins.read_text(encoding="utf-8").replace(
+            f"third_one 0000 {MODEL}", f"third_one 0000 {vocabulary}"
+        ),
+        encoding="utf-8",
+    )
+    git(clone, "commit", "-q", "-am", "vocabulary")
+    git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert run_tick(whole_home, tmp_path / "state") == 0
+    assert published_ids(failing_bus) == IDS
+    stored = json.loads(failing_bus.published[-1][2])["document"]
+    assert stored["declared_at"] == "2026-11-22T00:55:00+00:00"
+    ModelVocabularyOverlay.model_validate(stored)
+    with pytest.raises(ValueError, match="neither a list of strings nor a stamp"):
+        ModelVocabularyOverlay.model_validate({**stored, "declared_at": "soon"})
