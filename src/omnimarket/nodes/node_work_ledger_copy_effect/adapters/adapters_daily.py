@@ -32,6 +32,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelFreshnessResult,
     ModelTableFacts,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelStoreSnapshotResult,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
 
 _SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
@@ -480,6 +483,30 @@ class DailyReporter:
                 detail,
             ]
         )
+
+    def stores_row(self, result: ModelStoreSnapshotResult, now: datetime) -> str:
+        """Outcomes and counts only: a store's detail text never goes on the row."""
+        per_store = ",".join(
+            f"{s.store}:{s.outcome.value}:{s.tables}t:{s.rows}r" for s in result.stores
+        )
+        return " | ".join(
+            [
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "STATUS",
+                f"lane={self._r.lane}",
+                "src=ledger-daily-snapshot",
+                f"actor={self._r.actor}",
+                "model=none",
+                f"run={result.run_id}",
+                f"outcome={'stores-verified' if result.ok else 'stores-mismatch'}",
+                f"alert={'raised' if result.alert else 'none'}",
+                f"stores={per_store}",
+                "settings store and key store copies",
+            ]
+        )
+
+    def report_stores(self, result: ModelStoreSnapshotResult) -> None:
+        self._append(self.stores_row(result, datetime.now(UTC)))
 
     def report_freshness(self, result: ModelFreshnessResult) -> None:
         self._append(self.freshness_row(result, datetime.now(UTC)))

@@ -45,6 +45,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_snap
     ModelSnapshotSource,
     ModelSnapshotStore,
     digest_of_digests,
+    host_key,
 )
 
 __all__ = [
@@ -86,4 +87,5 @@ __all__ = [
     "ModelTableFacts",
     "digest_of_digests",
     "find_mismatches",
+    "host_key",
 ]

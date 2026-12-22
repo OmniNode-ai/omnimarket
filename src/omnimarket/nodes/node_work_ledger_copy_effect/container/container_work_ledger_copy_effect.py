@@ -30,6 +30,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_snapshot im
     SqliteTableRebuilder,
     machine_host_name,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_store_snapshot import (
+    KubeStoreDumps,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_copy import (
     HandlerWorkLedgerCopy,
 )
@@ -42,6 +45,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_snapshot import (
     HandlerWorkLedgerRestoreDrill,
     HandlerWorkLedgerSnapshot,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_store_snapshot import (
+    HandlerWorkLedgerStoreSnapshot,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelCopyOverlay,
@@ -135,6 +141,17 @@ def create_handler_work_ledger_daily(
     )
 
 
+def create_handler_work_ledger_store_snapshot(
+    overlay: ModelDailyOverlay,
+) -> HandlerWorkLedgerStoreSnapshot:
+    stores = overlay.stores
+    return HandlerWorkLedgerStoreSnapshot(
+        dumps=None if stores is None else KubeStoreDumps(stores),
+        reporter=DailyReporter(overlay),
+        min_free_bytes=0 if stores is None else stores.min_free_bytes,
+    )
+
+
 def create_handler_work_ledger_daily_freshness(
     overlay: ModelDailyOverlay,
 ) -> HandlerWorkLedgerDailyFreshness:
@@ -151,4 +168,5 @@ __all__ = [
     "create_handler_work_ledger_daily_freshness",
     "create_handler_work_ledger_restore_drill",
     "create_handler_work_ledger_snapshot",
+    "create_handler_work_ledger_store_snapshot",
 ]

@@ -14,9 +14,21 @@ import re
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+)
+
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelDailyStoreDumps,
+)
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -137,6 +149,18 @@ class ModelDailyOverlay(BaseModel):
     # The program that starts the scratch restore container on the store host is a deployment fact, like the host names.
     container_engine: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     timeout_seconds: int = Field(ge=1)
+    # OMN-27588 AC4: the settings store and both key stores. A run without this part raises the alert.
+    stores: ModelDailyStoreDumps | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_stores(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """An overlay without stores serialises as it did before they existed: no ``stores`` key."""
+        data: dict[str, Any] = handler(self)
+        if data.get("stores") is None:
+            data.pop("stores", None)
+        return data
 
 
 class ModelTableFacts(BaseModel):

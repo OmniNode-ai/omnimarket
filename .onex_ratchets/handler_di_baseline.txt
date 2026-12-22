@@ -2168,7 +2168,7 @@ src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5_run.py 2
 src/omnimarket/nodes/node_work_ledger_append_effect/local_serve.py 2
 src/omnimarket/nodes/node_work_ledger_copy_effect/adapters/adapters_snapshot.py 1
-src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 2
+src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_snapshot.py 4
 src/omnimarket/nodes/node_work_ledger_copy_effect/schedule.py 1

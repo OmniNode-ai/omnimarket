@@ -8,7 +8,7 @@ summary: >-
   over the database host's own ssh link to a second host, restored on a scratch database there and compared table by table
   with a manifest read in the dump's own database snapshot. A difference raises the alert. No database password exists for
   the unit. The unit is declared in the host installer registry.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -23,6 +23,8 @@ requirements:
         statement: "AC2: each run restores its dump into a scratch database and compares the row count and newest row of every table with the dump's manifest, and a mismatch raises an alert -- falsifier: a test that drops one row from the restored copy still reports a match"
       - id: "AC3"
         statement: "AC3: no database password is stored on either host for this unit -- falsifier: the unit's environment, its files or its command line hold a password value"
+      - id: "AC4"
+        statement: "AC4: the settings store and both key stores of the lab are dumped daily to a lab host other than the one that holds them, by the same declared unit or one beside it, and each copy is restored and compared without printing a value; an unread or failed store raises a mismatch alert -- falsifier: uv run pytest tests -q -k settings_and_key_store_snapshot fails at the merge base and passes on the change, and fails when one store's restored copy differs from its manifest"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -91,4 +93,25 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_ledger_daily.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-settings-and-key-stores"
+    description: >-
+      The settings store and both key stores are dumped to a second host, restored into a scratch database and compared by
+      row count; a differing, unread, failed or undeclared store raises the alert and no row value appears in a result or
+      STATUS row. The adapter module does not exist at the merge base, so the test fails there.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_settings_and_key_store_snapshot.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-settings-and-key-stores-deploy"
+    description: >-
+      On a lab host, at the pushed sha, the store snapshot tests run through the lab work unit. It binds no acceptance
+      criterion; the deployed unit's run against the three stores is an open step the Lab line names.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-deploy-27588-stores --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_settings_and_key_store_snapshot.py -q --no-cov -p no:randomly"
         cwd: "."
