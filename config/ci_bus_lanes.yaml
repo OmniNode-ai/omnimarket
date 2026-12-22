@@ -96,9 +96,9 @@
 # what let a hosted-runner misroute masquerade as a configured broker, so it ran
 # GREEN and published NOTHING from 2026-08-27 to 2026-08-31 (topic stuck at
 # HIGH-WATERMARK 97, last message PR #2159, while the repo merged through
-# #2249). `runtime-rebuild-trigger.yml` is the one remaining raw-secret
-# publisher and the last of the point-5 follow-up (see also OMN-15009 — it has
-# never published once).
+# #2249). OMN-22949 removed that workflow and `runtime-rebuild-trigger.yml`,
+# the last raw-secret publisher: both asked for a lab runner, which no public
+# repository gets, and neither had published since 2026-12-05.
 
 # SEMANTICS of a lane's optional `projection_readback` block (OMN-18060 -- the
 # DSN is DECLARED BY NAME here, never by value):

@@ -164,6 +164,7 @@ _REFUSAL_REASONS = frozenset(
         "github_refused",
         "head_moved",
         "idempotency_key_conflict",
+        "lab_parity_unreadable",
         "label_not_allowed",
         "lease_expired",
         "lease_fence_stale",

@@ -15,6 +15,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -83,6 +84,9 @@ CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 _RUNNER_ID = re.compile(r"[A-Za-z0-9_-]+")
 RUNNER_WORK = "runner_work"
+PRE_COMMIT_INDEX = "db.db"
+_monotonic = time.monotonic
+_sleep = time.sleep
 UV_CACHE = "uv_cache"
 
 
@@ -590,6 +594,170 @@ def _age_class(
         )
 
 
+@dataclass(frozen=True)
+class _RunnerExcess:
+    """What one mounted folder of a busy runner holds over its limit, measured while the job runs."""
+
+    mount: ModelRunnerMount
+    host_root: Path
+    entries: tuple[tuple[str, int], ...]
+
+    @property
+    def aside(self) -> str:
+        """The folder the excess is renamed into: in the same mount, and one no job reads or resets.
+
+        The before-job hook of the runner image resets the work folder but keeps `_tool`, so an entry set aside there is
+        never deleted on a job's time.
+        """
+        inner = "_tool/.evicted" if self.host_root.name == "work" else ".evicted"
+        return f"{self.mount.container_root}/{inner}"
+
+
+def _disposable_entries(
+    mount: ModelRunnerMount,
+    host_root: Path,
+    bounds: ModelRetentionBounds,
+    out: _Pass,
+) -> list[tuple[Path, int]]:
+    """The folder's direct entries a pass may take, with their sizes, the largest first."""
+    found: list[tuple[Path, int]] = []
+    for entry in sorted(host_root.iterdir(), key=lambda item: item.name):
+        if entry.name in mount.protected_names or (
+            entry.name in bounds.protected_leaf_names_always
+        ):
+            out.keep(RUNNER_WORK, str(entry), "protected")
+        elif any(fnmatch.fnmatch(entry.name, pat) for pat in mount.disposable_patterns):
+            found.append((entry, tree_bytes(entry)))
+    return sorted(found, key=lambda item: (-item[1], item[0].name))
+
+
+def _clear_leftovers(
+    group: ModelRunnerGroup,
+    runner_id: str,
+    bounds: ModelRetentionBounds,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> None:
+    """Remove what an earlier pass set aside and did not finish removing; no job reads it, so it goes while one runs."""
+    container = group.container_template.format(id=runner_id)
+    for mount in group.mounts:
+        host_root = Path(mount.host_root_template.format(id=runner_id))
+        aside = _RunnerExcess(mount, host_root, ()).aside
+        if not (host_root / aside.removeprefix(f"{mount.container_root}/")).is_dir():
+            continue
+        try:
+            ports.runner_remove.remove(
+                container,
+                group.container_user,
+                aside,
+                bounds.runner_aside_remove_seconds,
+            )
+        except OSError as exc:
+            out.errors.append(f"{host_root}: {describe_error(exc)}")
+
+
+def _measure_excess(
+    group: ModelRunnerGroup,
+    runner_id: str,
+    bounds: ModelRetentionBounds,
+    out: _Pass,
+) -> list[_RunnerExcess]:
+    found: list[_RunnerExcess] = []
+    for mount in group.mounts:
+        host_root = Path(mount.host_root_template.format(id=runner_id))
+        if not host_root.is_dir():
+            out.errors.append(f"{host_root}: absent")
+            continue
+        candidates = _disposable_entries(mount, host_root, bounds, out)
+        remaining = sum(size for _, size in candidates)
+        entries: list[tuple[str, int]] = []
+        for entry, size in candidates:
+            if remaining <= mount.keep_gib * _GIB:
+                break
+            entries.append((entry.name, size))
+            remaining -= size
+        if entries:
+            found.append(_RunnerExcess(mount, host_root, tuple(entries)))
+    return found
+
+
+def _propose_excess(container: str, excess: _RunnerExcess, out: _Pass) -> None:
+    for name, size in excess.entries:
+        out.propose(
+            ModelRetentionItem(
+                class_name=RUNNER_WORK,
+                path=str(excess.host_root / name),
+                bytes=size,
+                action="evict",
+                reason=f"{container}:{excess.mount.container_root}/{name}",
+            )
+        )
+
+
+def _evict_in_the_gap(
+    container: str,
+    user: str,
+    excess: list[_RunnerExcess],
+    bounds: ModelRetentionBounds,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> None:
+    """Set the excess of every folder aside first, while no job runs; the slow removals follow and hold no job up."""
+    moved: list[_RunnerExcess] = []
+    for one in excess:
+        names = [name for name, _ in one.entries]
+        if (one.host_root / PRE_COMMIT_INDEX).is_file():
+            # pre-commit trusts its index: a row that names a folder that is gone fails the next hook run.
+            names = [*dict.fromkeys([*names, PRE_COMMIT_INDEX])]
+        try:
+            ports.runner_remove.set_aside(
+                container, user, one.mount.container_root, names, one.aside
+            )
+        except OSError as exc:
+            out.errors.append(f"{one.host_root}: {describe_error(exc)}")
+            continue
+        moved.append(one)
+    for one in moved:
+        try:
+            ports.runner_remove.remove(
+                container, user, one.aside, bounds.runner_aside_remove_seconds
+            )
+        except OSError as exc:
+            out.errors.append(f"{one.host_root}: {describe_error(exc)}")
+            continue
+        for name, size in one.entries:
+            out.done(RUNNER_WORK, size, str(one.host_root / name))
+        _propose_excess(container, one, out)
+
+
+def _wait_for_gaps(
+    group: ModelRunnerGroup,
+    pending: dict[str, list[_RunnerExcess]],
+    bounds: ModelRetentionBounds,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> None:
+    """Look at each busy runner in turn and evict its excess the moment its job has ended."""
+    deadline = _monotonic() + bounds.runner_gap_wait_seconds
+    while pending and _monotonic() < deadline and not out.spent():
+        for container in list(pending):
+            if ports.runner_state.between_jobs(
+                container, bounds.runner_job_setup_seconds
+            ):
+                _evict_in_the_gap(
+                    container,
+                    group.container_user,
+                    pending.pop(container),
+                    bounds,
+                    ports,
+                    out,
+                )
+        if pending:
+            _sleep(bounds.runner_gap_poll_seconds)
+    for container in pending:
+        out.keep(RUNNER_WORK, container, "runner_busy")
+
+
 def _runner_mount(
     group: ModelRunnerGroup,
     mount: ModelRunnerMount,
@@ -605,18 +773,11 @@ def _runner_mount(
     if not host_root.is_dir():
         out.errors.append(f"{host_root}: absent")
         return
-    candidates: list[tuple[Path, int]] = []
-    for entry in sorted(host_root.iterdir(), key=lambda item: item.name):
-        if entry.name in mount.protected_names or (
-            entry.name in bounds.protected_leaf_names_always
-        ):
-            out.keep(RUNNER_WORK, str(entry), "protected")
-        elif any(fnmatch.fnmatch(entry.name, pat) for pat in mount.disposable_patterns):
-            candidates.append((entry, tree_bytes(entry)))
+    candidates = _disposable_entries(mount, host_root, bounds, out)
     budget = mount.keep_gib * _GIB
     remaining = sum(size for _, size in candidates)
     evicting = True
-    for entry, size in sorted(candidates, key=lambda item: (-item[1], item[0].name)):
+    for entry, size in candidates:
         if remaining <= budget or not evicting:
             out.keep(RUNNER_WORK, str(entry), "under_budget")
             continue
@@ -659,13 +820,26 @@ def _runner_group(
     out: _Pass,
 ) -> None:
     out.begin(RUNNER_WORK)
+    pending: dict[str, list[_RunnerExcess]] = {}
+    # Measuring a runner takes minutes; half of the class budget stays for the wait. A runner that is not reached is measured by a
+    # later pass, which reaches it sooner: a runner held to its limit measures fast.
+    whole = out.remaining(2 * bounds.runner_gap_wait_seconds)
     for runner_id in group.ids:
         container = group.container_template.format(id=runner_id)
         idle = ports.runner_state.is_idle(container)
         if idle is None:
             out.keep(RUNNER_WORK, container, "runner_state_unknown")
         elif idle is False:
-            out.keep(RUNNER_WORK, container, "runner_busy")
+            if not dry_run:
+                _clear_leftovers(group, runner_id, bounds, ports, out)
+            measure = whole > 0 and out.remaining(whole) > whole / 2
+            excess = _measure_excess(group, runner_id, bounds, out) if measure else []
+            if not excess or dry_run:
+                out.keep(RUNNER_WORK, container, "runner_busy")
+                for one in excess:
+                    _propose_excess(container, one, out)
+            else:
+                pending[container] = excess
         else:
             for mount in group.mounts:
                 _runner_mount(
@@ -677,6 +851,7 @@ def _runner_group(
                     ports=ports,
                     out=out,
                 )
+    _wait_for_gaps(group, pending, bounds, ports, out)
 
 
 def _uv_cache_free_disk(
