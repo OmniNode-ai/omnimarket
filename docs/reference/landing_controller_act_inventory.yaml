@@ -22,20 +22,19 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 42
-  ported: 18
-  partial: 5
+  ported: 20
+  partial: 4
   private_to_move: 2
-  to_build: 17
+  to_build: 16
 rows:
 - kind: merge
   controller_step: perform (merge branch), pipeline_merges, clean green merge
   effect: github_write
   recorded: 2032
-  status: partial
-  nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
+  status: ported
+  nodes: [node_pr_landing_merge_gate_compute, node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
   gap: >-
-    the effect arms auto-merge or enqueues at the head; the controller merges at the head directly and first applies the
-    memoized merge refusal, the lab-line hold, the criteria hold and the strict-base deferral, which no node does
+    a base with no merge queue in a repository that does not allow auto-merge is refused by the effect's arm
 - kind: update_branch
   controller_step: perform (update_branch branch, strict-base slot, deferred update release), pipeline_merges
   effect: github_write
@@ -319,9 +318,9 @@ rows:
   controller_step: publish_merge_event (the clone-refresh merge event, started detached)
   effect: bus_publish
   recorded: 0
-  status: to_build
-  nodes: []
-  gap: the controller starts the watcher's publisher with source controller; a landing pass names no actor of its own
+  status: ported
+  nodes: [node_pr_landing_github_effect, node_canonical_clone_refresh_effect]
+  gap: ''
 - kind: tick_state
   controller_step: the write-ahead state, sidecar memory, strict-slot record, decision log and tick receipt
   effect: local_state

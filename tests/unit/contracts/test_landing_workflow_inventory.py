@@ -255,3 +255,14 @@ def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic
         == "onex.cmd.omnimarket.pr-landing-tick-state-requested.v1"
     )
     assert "replaces" in step["role"]
+
+
+def test_the_merge_gate_is_the_step_that_replaces_the_controller_merge_holds() -> None:
+    """OMN-27676: the workflow names the merge gate with the command topic its contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "merge_gate" in steps
+    step = steps["merge_gate"]
+    assert step["node"] == "node_pr_landing_merge_gate_compute"
+    contract = _load(NODES / step["node"] / "contract.yaml")
+    assert step["command_topic"] == contract["runtime_dispatch"]["command_topic"]
+    assert steps["merge_event"]["node"] == "node_canonical_clone_refresh_effect"

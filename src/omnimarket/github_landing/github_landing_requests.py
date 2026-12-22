@@ -78,7 +78,8 @@ DEQUEUE_MUTATION = (
 MERGE_AT_HEAD_MUTATION = (
     "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {"
     " mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method,"
-    " expectedHeadOid: $head}) { pullRequest { number merged } } }"
+    " expectedHeadOid: $head}) { pullRequest { number merged"
+    " mergeCommit { oid } } } }"
 )
 # GitHub's documented disablePullRequestAutoMerge mutation.
 DISABLE_AUTO_MERGE_MUTATION = (

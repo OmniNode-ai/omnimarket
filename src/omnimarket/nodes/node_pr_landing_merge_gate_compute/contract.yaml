@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodePrLandingMergeGateCompute
+#
+#   handle(ModelLandingMergeGateRequest) -> ModelLandingMergeGateResult
+#
+# No clock (the tick's time is in the request), no I/O, no model.
+name: "node_pr_landing_merge_gate_compute"
+contract_name: "node_pr_landing_merge_gate_compute"
+node_name: "node_pr_landing_merge_gate_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Pure definition-B gate of one merge candidate of a landing tick: the strict-base
+  deferral, the memoized refusal, the lab-line hold and the criteria hold as one
+  typed refusal. A candidate with none is merged at its head by the landing GitHub
+  effect.
+limits:
+  refusal_memo_ttl_s: 1800  # a refusal is repeated without a new read for this long while its inputs keep the same key
+  refusal_detail_chars: 400  # the longest refusal detail written to a row or kept
+input_model:
+  name: "ModelLandingMergeGateRequest"
+  module: "omnimarket.nodes.node_pr_landing_merge_gate_compute.models.model_landing_merge_gate"
+  description: "One candidate, the reads about it and the clock."
+output_model:
+  name: "ModelLandingMergeGateResult"
+  module: "omnimarket.nodes.node_pr_landing_merge_gate_compute.models.model_landing_merge_gate"
+  description: "The refusal, if any, and the refusal to keep."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_merge_gate_compute.handlers.handler_pr_landing_merge_gate"
+  class: "HandlerPrLandingMergeGate"
+  input_model: "omnimarket.nodes.node_pr_landing_merge_gate_compute.models.model_landing_merge_gate.ModelLandingMergeGateRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_merge_gate_compute.handlers.handler_pr_landing_merge_gate:HandlerPrLandingMergeGate"
+  handlers:
+    - operation: "gate_landing_merge"
+      handler:
+        name: "HandlerPrLandingMergeGate"
+        module: "omnimarket.nodes.node_pr_landing_merge_gate_compute.handlers.handler_pr_landing_merge_gate"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-merge-gate-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.pr-landing-merge-gate-completed.v1"
+    failure: "onex.evt.omnimarket.pr-landing-merge-gate-failed.v1"
+  # A step of the landing workflow; its runner dispatches this node in process.
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  deterministic: true
+metadata:
+  description: "The merge holds of one landing tick candidate."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-22"
+  tags:
+    - compute
+    - pr-landing
+    - landing-controller
+    - pure

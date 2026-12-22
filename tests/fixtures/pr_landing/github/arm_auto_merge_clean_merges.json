@@ -72,7 +72,7 @@
         "method": "POST",
         "path": "/graphql",
         "body": {
-          "query": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { number merged } } }",
+          "query": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { number merged mergeCommit { oid } } } }",
           "variables": {
             "id": "PR_kwDOR6jjtc8AAAABHOa7Kw",
             "method": "SQUASH",
@@ -96,7 +96,10 @@
             "mergePullRequest": {
               "pullRequest": {
                 "number": 3538,
-                "merged": true
+                "merged": true,
+                "mergeCommit": {
+                  "oid": "1111111111111111111111111111111111111111"
+                }
               }
             }
           }

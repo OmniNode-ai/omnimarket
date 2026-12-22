@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
@@ -244,6 +244,7 @@ class _Exchange:
         required_contexts: tuple[str, ...] | None = None,
         pr_state: ModelGithubPrMergeStateFact | None = None,
         started_attempts: tuple[ModelGithubRunAttempt, ...] = (),
+        merge_sha: str | None = None,
     ) -> ModelPrLandingGithubCompleted:
         command = self.command
         return ModelPrLandingGithubCompleted(
@@ -261,6 +262,7 @@ class _Exchange:
             required_contexts=required_contexts,
             pr_state=pr_state,
             started_attempts=started_attempts,
+            merge_sha=merge_sha,
             quota=self.quota,
         )
 
@@ -589,8 +591,16 @@ class HandlerPrLandingGithubEffect:
             mutation = merge_at_head_request(
                 state.pr_node_id, command.merge_method, command.required_head_sha()
             )
-        await exchange.send(mutation)
-        return exchange.completed(pr_state=state)
+        sent = await exchange.send(mutation)
+        return exchange.completed(pr_state=state, merge_sha=_merge_sha(sent.body))
+
+
+def _merge_sha(body: object) -> str | None:
+    """The merge commit a ``mergePullRequest`` answer names, or None."""
+    node: object = body
+    for key in ("data", "mergePullRequest", "pullRequest", "mergeCommit", "oid"):
+        node = node.get(key) if isinstance(node, Mapping) else None
+    return node if isinstance(node, str) else None
 
 
 def _arm_refusal(

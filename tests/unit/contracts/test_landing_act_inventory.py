@@ -180,3 +180,23 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert rows["tick_state"]["status"] == "ported"
     assert "node_pr_landing_bus_tick_effect" in _row_nodes(rows["tick_state"])
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
+
+
+def test_the_merge_rows_are_ported_with_their_nodes() -> None:
+    """OMN-27676: merge and merge_event read ported and name the nodes that perform them."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    expected = {
+        "merge": (
+            "node_pr_landing_merge_gate_compute",
+            "node_pr_landing_github_effect",
+        ),
+        "merge_event": (
+            "node_pr_landing_github_effect",
+            "node_canonical_clone_refresh_effect",
+        ),
+    }
+    for kind, nodes in expected.items():
+        assert rows[kind]["status"] == "ported", kind
+        for node in nodes:
+            assert node in _row_nodes(rows[kind]), kind
+            assert (NODES / node).is_dir(), node

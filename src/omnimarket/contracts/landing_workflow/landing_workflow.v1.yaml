@@ -64,6 +64,10 @@ steps:
     node: node_pr_landing_strict_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-strict-plan-requested.v1
     role: the order of merges and branch updates on strict bases
+  - id: merge_gate
+    node: node_pr_landing_merge_gate_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-merge-gate-requested.v1
+    role: replaces the controller's merge branch holds (strict-base deferral, memoized refusal, lab-line hold, criteria hold); a candidate with no refusal is merged at its head by the write step, and its result folds to the merge row through handlers/merge_rows.py of that node (OMN-27676)
   - id: class_plan
     node: node_pr_landing_class_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-class-plan-requested.v1
@@ -96,6 +100,9 @@ steps:
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
+  - id: merge_event
+    node: node_canonical_clone_refresh_effect
+    role: replaces the controller's publish_merge_event step; the clone-refresh merge event of a merge at head, built by repo_merged_event of the GitHub landing effect and published by this node's publish_repo_merged (OMN-27676)
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1

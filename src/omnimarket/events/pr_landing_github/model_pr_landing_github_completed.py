@@ -80,6 +80,9 @@ class ModelPrLandingGithubCompleted(BaseModel):
     required_contexts: tuple[str, ...] | None = None
     pr_state: GithubPrMergeStateField | None = None
     started_attempts: tuple[ModelGithubRunAttempt, ...] = ()
+    merge_sha: str | None = Field(
+        default=None, description="merge commit of a mergePullRequest answer"
+    )
     quota: ModelGithubQuotaReading | None
 
     @model_validator(mode="after")
