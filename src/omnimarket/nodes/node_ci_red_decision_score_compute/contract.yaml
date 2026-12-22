@@ -50,6 +50,9 @@ handler_routing:
 terminal_event: "onex.evt.omnimarket.ci-red-decision-score-computed.v1"
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.ci-red-decision-score-requested.v1"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ci_red_decision_score_compute < <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - "onex.cmd.omnimarket.ci-red-decision-score-requested.v1"
