@@ -52,6 +52,9 @@ runtime_dispatch:
   # A step of the landing workflow contract; no runtime bus subscription runs it yet.
   callers:
     - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+# HandlerLandingHostileVerdict takes the container and resolves ProtocolHostileJobLog from it; whoever runs the step registers that port.
+dependency_ownership:
+  - hostile_job_log
 descriptor:
   node_archetype: effect
   purity: impure

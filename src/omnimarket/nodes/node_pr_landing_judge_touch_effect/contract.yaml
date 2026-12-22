@@ -53,6 +53,9 @@ runtime_dispatch:
   # A step of the landing workflow contract; no runtime bus subscription runs it yet.
   callers:
     - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+# HandlerPrLandingJudgeTouch takes the container and resolves ProtocolJudgeTouchPort from it; whoever runs the step registers that port.
+dependency_ownership:
+  - judge_touch_port
 descriptor:
   node_archetype: effect
   purity: impure
