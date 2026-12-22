@@ -5,18 +5,15 @@
 Reproduces the live failure where ``database_sweep`` shelled a bare
 ``psql -d <db>`` against the local unix socket (discovering 0 tables on the .201
 remote lanes that have no local Postgres) and left every migration bucket at 0 even
-though every database errored. The fix routes psql through the lane Postgres
-container (mirroring node_data_flow_sweep) and classifies ERROR/NO_TABLE as
-``failed``.
+though every database errored. psql targets the declared lab database (OMN-27589)
+and ERROR/NO_TABLE classify as ``failed``.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.lab_database_psql import LabDatabaseNotDeclaredError
 from omnimarket.nodes.node_database_sweep.handlers import handler_database_sweep as h
 from omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep import (
     ModelMigrationStateResult,
@@ -24,84 +21,49 @@ from omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep import
     _classify_migration_buckets,
     _get_all_tables,
 )
-from tests.node_overlay_support import install_node_overlay
+
+_DB_ENV = {
+    "POSTGRES_HOST": "db.example.test",
+    "POSTGRES_PORT": "6543",
+    "POSTGRES_USER": "lab_reader",
+}
+
+
+@pytest.fixture(autouse=True)
+def _declared_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in _DB_ENV.items():
+        monkeypatch.setenv(name, value)
 
 
 @pytest.mark.unit
 class TestPsqlConnectionTarget:
-    """_build_psql_argv routes through the lane Postgres container, not a socket."""
+    """_build_psql_argv targets the declared lab database, not a socket."""
 
-    def test_remote_lane_uses_ssh_docker_exec(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A configured runtime host => ssh + docker exec into the PG container."""
-        monkeypatch.setenv("ONEX_DATABASE_SWEEP_RUNTIME_HOST", "10.0.0.9")
-        monkeypatch.setenv("ONEX_DATABASE_SWEEP_PG_CONTAINER", "lane-postgres")
-        monkeypatch.setenv("ONEX_DATABASE_SWEEP_PG_USER", "postgres")
-        monkeypatch.setenv("ONEX_DATABASE_SWEEP_SSH_USER", "deploy")
-
+    def test_argv_names_the_declared_database(self) -> None:
         argv = _build_psql_argv("SELECT 1;", "omnidash_analytics")
 
-        assert argv[0] == "ssh"
-        assert argv[1] == "deploy@10.0.0.9"
-        # The remote command runs psql inside the container — never a bare
-        # local-socket psql (the OMN-13717 bug).
-        remote = argv[2]
-        assert "docker exec lane-postgres psql" in remote
-        assert "-d omnidash_analytics" in remote
-        assert argv[0] != "psql"
+        assert argv == [
+            "psql",
+            "-h",
+            "db.example.test",
+            "-p",
+            "6543",
+            "-U",
+            "lab_reader",
+            "-d",
+            "omnidash_analytics",
+            "-tAc",
+            "SELECT 1;",
+        ]
 
-    def test_local_lane_uses_docker_exec_no_socket(
+    def test_undeclared_database_fails_loud_naming_the_settings(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """An empty runtime host => local docker exec, still never a bare psql."""
-        monkeypatch.setenv("ONEX_DATABASE_SWEEP_RUNTIME_HOST", "")
-        monkeypatch.setenv(
-            "ONEX_DATABASE_SWEEP_PG_CONTAINER", "omnibase-infra-postgres"
-        )
-
-        argv = _build_psql_argv("SELECT 1;", "omnidash_analytics")
-
-        assert argv[0] == "docker"
-        assert argv[:3] == ["docker", "exec", "omnibase-infra-postgres"]
-        assert "ssh" not in argv
-
-    def test_runtime_host_comes_from_the_node_overlay(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        """OMN-20935: with no variable set the node overlay supplies the host."""
-        install_node_overlay(
-            monkeypatch,
-            tmp_path,
-            "node_database_sweep",
-            {"runtime_host": "overlay.example.test"},
-        )
-        monkeypatch.delenv("ONEX_DATABASE_SWEEP_RUNTIME_HOST", raising=False)
-        monkeypatch.delenv("ONEX_DATA_FLOW_RUNTIME_HOST", raising=False)
-        assert h._resolve_pg_runtime_host() == "overlay.example.test"
-
-    def test_shared_variable_wins_over_the_node_overlay(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        install_node_overlay(
-            monkeypatch,
-            tmp_path,
-            "node_database_sweep",
-            {"runtime_host": "overlay.example.test"},
-        )
-        monkeypatch.delenv("ONEX_DATABASE_SWEEP_RUNTIME_HOST", raising=False)
-        monkeypatch.setenv("ONEX_DATA_FLOW_RUNTIME_HOST", "shared.example.test")
-        assert h._resolve_pg_runtime_host() == "shared.example.test"
-
-    def test_unconfigured_runtime_host_fails_loud_naming_the_overlay(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """OMN-20935: no variable and no overlay is a refusal, never a lab default."""
-        monkeypatch.delenv("ONEX_DATABASE_SWEEP_RUNTIME_HOST", raising=False)
-        monkeypatch.delenv("ONEX_DATA_FLOW_RUNTIME_HOST", raising=False)
-        monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
-        with pytest.raises(NodeOverlayError, match="ONEX_SKILL_OVERLAY_ROOTS"):
-            h._resolve_pg_runtime_host()
+        """An unset setting is a refusal, never a lab default."""
+        for name in _DB_ENV:
+            monkeypatch.delenv(name, raising=False)
+        with pytest.raises(LabDatabaseNotDeclaredError, match="POSTGRES_HOST"):
+            _build_psql_argv("SELECT 1;", "omnidash_analytics")
 
     def test_table_discovery_with_injected_runner(self) -> None:
         """Given a working psql runner, table discovery returns the tables.
@@ -156,19 +118,6 @@ class TestMigrationBucketClassification:
         current, pending, failed = _classify_migration_buckets(results)
 
         assert (current, pending, failed) == (1, 2, 3)
-
-    def test_default_psql_never_bare_local_socket(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The module default psql builds a container-routed argv, not bare psql.
-
-        Guards against a regression to ``psql -d <db>`` (the local-socket DSN
-        that produced 0 tables in the OMN-13717 receipt).
-        """
-        monkeypatch.setenv("ONEX_DATABASE_SWEEP_RUNTIME_HOST", "runtime.example.test")
-        argv = h._build_psql_argv("SELECT 1;", "omnidash_analytics")
-        assert argv[0] in ("ssh", "docker")
-        assert argv[0] != "psql"
 
 
 @pytest.mark.unit

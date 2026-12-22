@@ -11,14 +11,16 @@ ONEX node type: COMPUTE — deterministic scan, no LLM calls.
 from __future__ import annotations
 
 import os
-import shlex
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import resolve_setting
+from omnimarket.handlers.lab_database_psql import (
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
 
 # Injectable probe seam (OMN-13676). The database sweep collects every signal it
 # classifies by shelling ``psql`` against live projection databases. To make the
@@ -157,71 +159,22 @@ def _run(
 
 
 # ---------------------------------------------------------------------------
-# Connection target (OMN-13717)
+# Connection target
 # ---------------------------------------------------------------------------
-# database_sweep previously shelled bare ``psql -d <db>``, which connects to the
-# local unix socket. On a remote runtime lane there is no local Postgres, so
-# every probe failed with ``connection to server on socket "/tmp/.s.PGSQL.5432"
-# failed`` and the sweep discovered 0 tables and left every migration bucket at 0
-# — even though node_data_flow_sweep reached the same projection tables. The fix
-# aligns the transport with node_data_flow_sweep: run psql INSIDE the lane's
-# Postgres container (over SSH when a remote runtime host is configured). Host,
-# container, user, and ssh-user are env-overridable so the DSN is overlay-driven,
-# never a hardcoded local socket.
-
-# OMN-20935: the runtime host is a deployment fact, supplied by whoever runs the
-# sweep (an environment variable or the node overlay), never by this package.
-_NODE_NAME = "node_database_sweep"
-_OVERLAY_FIELDS = frozenset({"runtime_host"})
-_RUNTIME_HOST_ENV_VARS = (
-    "ONEX_DATABASE_SWEEP_RUNTIME_HOST",
-    "ONEX_DATA_FLOW_RUNTIME_HOST",
-)
-_DEFAULT_PG_CONTAINER = "omnibase-infra-postgres"
-_DEFAULT_PG_USER = "postgres"
-_DEFAULT_SSH_USER = "jonah"
-
-
-def _resolve_pg_runtime_host() -> str:
-    """Resolve the runtime host the projection Postgres lives on.
-
-    ``ONEX_DATABASE_SWEEP_RUNTIME_HOST`` then the shared
-    ``ONEX_DATA_FLOW_RUNTIME_HOST`` (so this sweep agrees with
-    node_data_flow_sweep) win, then the node overlay's ``runtime_host``. An empty
-    variable selects the local docker lane (psql via local ``docker exec``). With
-    none of them set the sweep refuses, naming how to supply the host.
-    """
-    for var in _RUNTIME_HOST_ENV_VARS:
-        if var in os.environ:
-            return os.environ[var].strip()
-    return resolve_setting(_NODE_NAME, "runtime_host", fields=_OVERLAY_FIELDS)
+# OMN-13717: a bare local-socket ``psql -d <db>`` found no database and reported
+# zero tables. The target is always the declared lab database (host, port, user).
 
 
 def _build_psql_argv(query: str, database: str) -> list[str]:
-    """Build the argv that runs ``query`` against ``database`` on the lane.
-
-    Mirrors the node_data_flow_sweep transport: ``[ssh <user>@<host>] docker exec
-    <postgres_container> psql -U <user> -d <database> -tAc <query>``. There is no
-    bare local-socket ``psql`` path — that was the OMN-13717 wrong/empty-DB bug.
-    """
-    container = os.environ.get(
-        "ONEX_DATABASE_SWEEP_PG_CONTAINER", _DEFAULT_PG_CONTAINER
-    )
-    pg_user = os.environ.get("ONEX_DATABASE_SWEEP_PG_USER", _DEFAULT_PG_USER)
-    inner = ["psql", "-U", pg_user, "-d", database, "-tAc", query]
-    docker_argv = ["docker", "exec", container, *inner]
-    host = _resolve_pg_runtime_host()
-    if host:
-        ssh_user = os.environ.get("ONEX_DATABASE_SWEEP_SSH_USER", _DEFAULT_SSH_USER)
-        return ["ssh", f"{ssh_user}@{host}", shlex.join(docker_argv)]
-    return docker_argv
+    """Build the argv that runs ``query`` against ``database`` on the lab database."""
+    return lab_database_psql_argv(database, ["-tAc", query])
 
 
 def _psql(
     query: str, database: str, env: dict[str, str] | None = None
 ) -> tuple[int, str, str]:
     """Run a psql query on the lane projection DB; return (rc, stdout, stderr)."""
-    pg_env = dict(os.environ)
+    pg_env = lab_database_psql_env()
     if env:
         pg_env.update(env)
     argv = _build_psql_argv(query, database)
