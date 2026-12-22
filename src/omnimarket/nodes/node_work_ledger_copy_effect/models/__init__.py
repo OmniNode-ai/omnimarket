@@ -17,9 +17,11 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_copy
     ModelRowFacts,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily import (
+    KUBECTL_ENGINE,
     LEDGER_TABLES,
     EnumDailyOutcome,
     EnumFreshnessOutcome,
+    ModelDailyKubernetes,
     ModelDailyManifest,
     ModelDailyOverlay,
     ModelDailyReplica,
@@ -48,6 +50,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_snap
 )
 
 __all__ = [
+    "KUBECTL_ENGINE",
     "LEDGER_TABLES",
     "EnumCopyOutcome",
     "EnumDailyOutcome",
@@ -63,6 +66,7 @@ __all__ = [
     "ModelCopyResult",
     "ModelCopySource",
     "ModelCopyTarget",
+    "ModelDailyKubernetes",
     "ModelDailyManifest",
     "ModelDailyOverlay",
     "ModelDailyReplica",

@@ -32,4 +32,10 @@ report:
 # a copy whose newest verified run is older than this raises the alert
 freshness_max_age_hours: 26
 container_engine: docker
+# The restore drill runs on the store host. Where that host has no container engine, name the engine kubectl and
+# declare the lab wrapper and namespace; the drill then runs a throwaway pod through the wrapper:
+# container_engine: kubectl
+# kubernetes:
+#   wrapper: example-kubectl-wrapper
+#   namespace: example-namespace
 timeout_seconds: 900
