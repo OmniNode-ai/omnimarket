@@ -12,6 +12,14 @@ delivers: ["AC8"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28116-ac8-site-derived:
+      - label: "AC8"
+        criterion_hash: "61cc0361f348f4d392de1335130c1984eca0b0020b9352cb2a991385c1578e2e"
+        proposed_by: "lane=q-labfloor-sitederive-1615c"
+        accepted_by: "landing-L68894"
+        accepted_at: "2026-12-22T19:52:47Z"
 requirements:
   - id: "req-omn28116-ac3"
     statement: "queued lines each reach a running worker because a pass ends before its deadline"
@@ -117,12 +125,6 @@ dod_evidence:
       change. Eight of the nine tests fail at the merge base; the needs-site one already held there.
     source: "manual"
     binds_ac: ["AC8"]
-    ac_bindings:
-      - label: "AC8"
-        criterion_hash: "61cc0361f348f4d392de1335130c1984eca0b0020b9352cb2a991385c1578e2e"
-        proposed_by: "lane=q-labfloor-sitederive-1615c"
-        accepted_by: "landing-L68894"
-        accepted_at: "2026-12-22T19:52:47Z"
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
