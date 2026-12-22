@@ -998,3 +998,20 @@ def test_pinned_a_superseded_review_row_returns_its_range(tmp_path: Path) -> Non
     assert result.entry_counts["reviewed"] == 0
     assert "ok" in texts(result)
     assert "also keep the canary" in texts(result)
+
+
+def test_live_a_superseded_review_row_range_keeps_outside_prompts_and_is_as_of() -> (
+    None
+):
+    partial = REVIEW_ROW.replace("reviewed=u1..u9", "reviewed=u1..u3")
+    stands = read_live(live_projection((partial,)))
+    assert stands.entry_counts["reviewed"] == 2
+    assert LIVE_UNRECORDED not in texts(stands)
+    # u8 and u9 are outside the range and stay verbatim.
+    assert LIVE_ENCODED in texts(stands)
+    assert "cited by a covers row" in texts(stands)
+
+    # A review row recorded after generated_at does not change that package.
+    later = REVIEW_ROW.replace("07:30:00Z", "08:30:00Z").replace("u1..u9", "u8..u9")
+    again = read_live(live_projection((partial, later)))
+    assert again.model_dump_json() == stands.model_dump_json()
