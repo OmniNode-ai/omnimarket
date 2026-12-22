@@ -39,6 +39,15 @@ from omnimarket.models.model_host_disk_reading import (
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_bus import (
     LaneBusHostDiskPublisher,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
+    DiskFault,
+    baseline_of,
+    grower,
+    load_disk_alarm,
+    raise_disk_alarms,
+    remember,
+    volume_faults,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes import (
     HostDiskClassReader,
     volume_for,
@@ -64,6 +73,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     Level,
     ModelClassScanSkip,
     ModelDeadCleanupUnit,
+    ModelDiskAlarm,
     ModelHostDiskReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
@@ -383,7 +393,13 @@ class HandlerLabDiskWatermark:
         if not request.dry_run:
             self._write(reading_file, reading)
         if settings is None:
-            return reading
+            return reading.model_copy(
+                update={
+                    "disk_alarms": self._disk_alarms(
+                        row, reading, None, reading_file, not request.dry_run
+                    )
+                }
+            )
         # The reading file is written first: the class scan walks whole caches and must never delay the level
         # placement reads (the unit's start timeout is the contract's, and is not widened for it).
         host_disk = self._host_disk(
@@ -400,11 +416,70 @@ class HandlerLabDiskWatermark:
         return reading.model_copy(
             update={
                 "host_disk": host_disk,
+                "disk_alarms": self._disk_alarms(
+                    row, reading, host_disk, reading_file, not request.dry_run
+                ),
                 "scan_skipped": tuple(
                     ModelClassScanSkip(class_name=name, skipped_entries=count)
                     for name, count in self.classes.skipped_by_class()
                 ),
             }
+        )
+
+    def _disk_alarms(
+        self,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        host_disk: ModelHostDiskRead | ModelHostDiskReadFailed | None,
+        reading_file: Path,
+        persist: bool,
+    ) -> tuple[ModelDiskAlarm, ...]:
+        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        declared, now = load_disk_alarm(), self.now()
+        span = declared.min_span_minutes
+        volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
+        class_file = reading_file.with_name(f"{reading_file.name}.class-history.json")
+        volumes, folders = load_history(volume_file), load_history(class_file)
+        sizes: dict[str, int] = {}
+        unread: list[str] = [root.name for root in row.class_roots]
+        if isinstance(host_disk, ModelHostDiskRead):
+            sizes = {
+                c.class_name: c.total_bytes
+                for c in host_disk.classes
+                if c.status == "read"
+            }
+            unread = [c.class_name for c in host_disk.classes if c.status != "read"]
+        faults = [
+            *volume_faults(
+                row.name,
+                reading.volumes,
+                baseline_of(volumes, now, span),
+                now,
+                declared.horizon_hours,
+                grower(baseline_of(folders, now, span), sizes, unread),
+            ),
+            *(
+                DiskFault(
+                    f"cleanup:{dead.unit}",
+                    f"cleanup unit {dead.unit} on {row.name} is dead: {', '.join(dead.reasons)}",
+                )
+                for dead in reading.dead_cleanup_units
+            ),
+        ]
+        if persist:
+            free = {volume.path: volume.free_bytes for volume in reading.volumes}
+            remember(volume_file, volumes, now, free, span)
+            if sizes:
+                remember(class_file, folders, now, sizes, span)
+        return raise_disk_alarms(
+            row.name,
+            faults,
+            declared,
+            now=now,
+            appender=self.inode_appender
+            or build_appender(declared, row.name, self.environ),
+            state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
+            persist=persist,
         )
 
     def _host_disk(
@@ -600,6 +675,7 @@ class HandlerLabDiskWatermark:
                     "growth",
                     "growth_paged",
                     "inodes",
+                    "disk_alarms",
                     "inode_alarms",
                     "inodes_unread",
                     "scan_skipped",

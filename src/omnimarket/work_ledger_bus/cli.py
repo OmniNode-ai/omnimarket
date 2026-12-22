@@ -30,17 +30,16 @@ from omnimarket.events import topics
 from omnimarket.handlers.bus_binding import outbox
 from omnimarket.handlers.bus_binding.guard_ports import local_guard_ports
 from omnimarket.handlers.bus_binding.select import (
+    append_then_settle,
     default_state_dir,
     open_bound_bus,
     positional_opener,
-    replay_outbox,
 )
 from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
     split_writer_principals as _writer_principals,
 )
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
-from omnimarket.models.bus_binding import EnumBusBinding
 from omnimarket.models.pr_handoff import (
     ModelPrHandoffAccepted,
     ModelPrHandoffFailed,
@@ -230,21 +229,15 @@ def append_command(
                 else bound_lane_principal(),
             )
             try:
-                if bound.decision.binding is EnumBusBinding.DURABLE:
-                    replay = await replay_outbox(
-                        bound,
-                        state_dir,
-                        lambda queued: caller.append(queued, timeout_s=timeout_s),
-                        guard=local_guard_ports(state_dir),
-                    )
-                    if replay.replayed or replay.duplicates or replay.refused:
-                        click.echo(
-                            f"bus-binding outbox replayed={replay.replayed} duplicates={replay.duplicates} "
-                            f"refused={replay.refused} remaining={replay.remaining}",
-                            err=True,
-                        )
-                receipt = await outbox.send_once(
-                    state_dir, request, caller.append, timeout_s
+                receipt = await append_then_settle(
+                    bound,
+                    state_dir,
+                    request,
+                    caller.append,
+                    timeout_s,
+                    guard=local_guard_ports(state_dir),
+                    answer=lambda sent: click.echo(sent.model_dump_json()),
+                    note=lambda line: click.echo(line, err=True),
                 )
             except TimeoutError:
                 click.echo(
@@ -255,7 +248,6 @@ def append_command(
                 return 75
             finally:
                 await caller.stop()
-        click.echo(receipt.model_dump_json())
         if receipt.status is EnumWorkLedgerAppendStatus.ERROR:
             return 70
         return receipt.exit_code
