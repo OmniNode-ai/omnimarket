@@ -54,6 +54,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_contract_seams.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24196-ac3-other-side-shapes
+  description: 'AC3: a renamed retention flag, a changed schedule reducer input model, and a renamed lab-work receipt topic or published model each fail a seam test'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_contract_seams.py -q --no-cov -n 0 -p no:randomly -k "hygiene_entry_point or receipt_routes or reducer_consumes_the_model"
+    cwd: .
 - id: dod-omn24196-ac4
   description: 'hosted proxy for AC4: the node suites pass here; the running-runtime reading of a scheduled run dispatching to h053 is posted as a pull request comment naming the head.'
   source: manual
