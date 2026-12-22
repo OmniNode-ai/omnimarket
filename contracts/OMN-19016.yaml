@@ -15,7 +15,7 @@ requirements:
     statement: "A failed delegation terminal does not record a score at or above the required bar."
     acceptance:
       - id: "AC1"
-        statement: "AC1: No terminal records `score_vs_required_bar: at_or_above_bar` together with a failed verdict -- falsifier: the captured `f037b9be` transcript replayed and still producing both."
+        statement: "AC1: no terminal records `score_vs_required_bar: at_or_above_bar` together with a failed verdict -- falsifier: replaying the captured `f037b9be-b242-4b83-9912-3e6a5af83e82` response through the scorer still produces `at_or_above_bar` and a `failed` terminal in one record."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
