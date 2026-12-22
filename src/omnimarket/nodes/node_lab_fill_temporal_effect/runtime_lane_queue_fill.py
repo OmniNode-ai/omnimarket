@@ -914,6 +914,14 @@ def ticket_scope(
     }
 
 
+def _dev_read_prefix(queue: HandlerFloorFillWorkQueue) -> str:
+    """The settings row's dev cluster read prefix; empty when the store holds no settings, so a load still refuses."""
+    try:
+        return placement_settings(queue).dev_runtime_read_prefix
+    except LaneQueueInputError:
+        return ""
+
+
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
     if verb in ("queue-load", "queue-settings"):
@@ -1005,6 +1013,7 @@ def _answer(
             controller_kept_out_reader(env),
             require_read_at=True,
             open_changes=watcher_open_changes_reader(env),
+            dev_read_prefix=_dev_read_prefix(queue),
         )
         lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
         added = queue.enqueue_documents(lines, held=args.held)
