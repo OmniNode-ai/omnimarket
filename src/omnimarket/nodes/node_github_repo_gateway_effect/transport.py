@@ -45,6 +45,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
 )
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 
+# A runaway paging guard: 50 pages of 100 contexts. Past it the answer is unread.
+_MAX_CONTEXT_PAGES = 50
+
 # Single-PR query mirroring the fields the read functions consume. Uses the same
 # inline-fragment shape as the merge-sweep list query (fragments live inside
 # contexts.nodes to avoid GitHub's cannotSpreadFragment error).
@@ -68,9 +71,12 @@ query($owner: String!, $name: String!, $number: Int!) {
       commits(last: 1) {
         nodes {
           commit {
+            oid
             statusCheckRollup {
               state
               contexts(first: 100) {
+                totalCount
+                pageInfo { hasNextPage endCursor }
                 nodes {
                   __typename
                   ... on StatusContext {
@@ -83,6 +89,37 @@ query($owner: String!, $name: String!, $number: Int!) {
                     conclusion
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+# Later pages are read on the first page's commit by oid, so a push between
+# pages cannot mix the contexts of two heads.
+_ROLLUP_PAGE_QUERY = """
+query($owner: String!, $name: String!, $oid: GitObjectID!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) {
+      ... on Commit {
+        statusCheckRollup {
+          contexts(first: 100, after: $after) {
+            totalCount
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on StatusContext {
+                context
+                state
+              }
+              ... on CheckRun {
+                name
+                status
+                conclusion
               }
             }
           }
@@ -128,6 +165,9 @@ class GitHubReadTransportProtocol(Protocol):
                    "isRequired": bool}, ...
               ],
               "rollupState": str,   # SUCCESS/FAILURE/PENDING/... or ""
+              # Contexts the head has and this read did not get; above 0
+              # means the list is partial.
+              "rollupUnread": int,
             }
         """
         ...
@@ -265,7 +305,13 @@ class RealGitHubReadTransport(GitHubReadTransportProtocol):
             rollup_obj = (commit_nodes[0].get("commit") or {}).get(
                 "statusCheckRollup"
             ) or {}
-        rollup_nodes = (rollup_obj.get("contexts") or {}).get("nodes") or []
+        rollup_contexts: list[dict[str, Any]] = []
+        rollup_unread = 0
+        if rollup_obj:
+            head_oid = str((commit_nodes[0].get("commit") or {}).get("oid") or "")
+            rollup_contexts, rollup_unread = self._read_rollup_contexts(
+                owner, name, head_oid, rollup_obj.get("contexts") or {}
+            )
 
         thread_nodes = (pr.get("reviewThreads") or {}).get("nodes") or []
         review_threads = [
@@ -287,9 +333,49 @@ class RealGitHubReadTransport(GitHubReadTransportProtocol):
             if isinstance(merge_commit, dict)
             else None,
             "reviewThreads": review_threads,
-            "statusCheckRollup": _normalize_rollup_contexts(rollup_nodes),
+            "statusCheckRollup": rollup_contexts,
             "rollupState": (rollup_obj.get("state") or "").upper(),
+            "rollupUnread": rollup_unread,
         }
+
+    def _read_rollup_contexts(
+        self, owner: str, name: str, head_oid: str, connection: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Follow every page of a head's contexts, starting at ``connection``.
+
+        Returns the normalized contexts and how many were not read. The list is
+        partial when fewer rows were read than GitHub's ``totalCount``, there is
+        no ``totalCount`` to compare with, or a further page was left unread; a
+        partial list counts at least one unread row.
+        """
+        nodes: list[dict[str, Any]] = []
+        total: object = None
+        more = False
+        for page in range(1, _MAX_CONTEXT_PAGES + 1):
+            total = connection.get("totalCount")
+            nodes.extend(n for n in connection.get("nodes") or [] if n)
+            page_info = connection.get("pageInfo") or {}
+            more = bool(page_info.get("hasNextPage"))
+            cursor = page_info.get("endCursor")
+            if not (more and cursor and head_oid) or page == _MAX_CONTEXT_PAGES:
+                break
+            try:
+                data = graphql(
+                    _ROLLUP_PAGE_QUERY,
+                    {"owner": owner, "name": name, "oid": head_oid, "after": cursor},
+                    token=self._token,
+                )
+            except GitHubApiError as exc:
+                raise GitHubTransportError(f"GitHub request failed: {exc}") from exc
+            commit = (data.get("repository") or {}).get("object") or {}
+            connection = (commit.get("statusCheckRollup") or {}).get("contexts") or {}
+            if not connection:
+                break
+        contexts = _normalize_rollup_contexts(nodes)
+        if isinstance(total, int) and len(contexts) >= total and not more:
+            return contexts, 0
+        expected = total if isinstance(total, int) else 0
+        return contexts, max(expected - len(contexts), 1)
 
 
 __all__: list[str] = [

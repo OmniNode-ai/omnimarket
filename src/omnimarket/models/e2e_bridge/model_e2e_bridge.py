@@ -21,7 +21,9 @@ DEFAULT_CI_INTERVAL_SECONDS = 30
 
 _EVIDENCE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
-EnumE2eCiOverall = Literal["green", "red", "pending", "unreadable", "unparseable"]
+EnumE2eCiOverall = Literal[
+    "green", "red", "pending", "unread", "unreadable", "unparseable"
+]
 
 
 class ModelE2eCiReadRequest(BaseModel):
