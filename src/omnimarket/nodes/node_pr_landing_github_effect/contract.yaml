@@ -129,6 +129,11 @@ modes:
   - dry_run
   - enforce
 
+# The landing orchestrator and merge override alarm both read the v1 reply.
+# Enable only after both deployed readers accept the optional timestamp.
+check_run_evidence:
+  publish_started_at: false
+
 quota_floor:
   # Quota is read only from response headers (x-ratelimit-*), never from the
   # rate_limit endpoint. A call whose resource's last remaining count is under

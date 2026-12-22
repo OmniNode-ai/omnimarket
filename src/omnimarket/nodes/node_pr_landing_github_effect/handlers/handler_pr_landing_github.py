@@ -77,7 +77,7 @@ from omnimarket.merge_control.hold_marker import evaluate_merge_hold
 from omnimarket.models.model_github_pr_merge_state_fact import (
     ModelGithubPrMergeStateFact,
 )
-from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.contract_topics import contract_secret_ref, contract_section
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
 )
@@ -308,6 +308,10 @@ class HandlerPrLandingGithubEffect:
             else (LandingAppTransportSource() if transport is None else None)
         )
         self._floor = quota_floor or ModelGithubQuotaFloor.from_contract(_CONTRACT_PATH)
+        self._publish_check_start = (
+            contract_section(_CONTRACT_PATH, "check_run_evidence", "publish_started_at")
+            is True
+        )
         self._clock = clock
         self._gate_facts_factory = gate_facts_factory
         self._command_pending = command_pending
@@ -510,6 +514,13 @@ class HandlerPrLandingGithubEffect:
         required: tuple[str, ...] | None = None
         if command.base_ref is not None:
             required = await self._required_contexts(exchange, command.base_ref)
+        if not self._publish_check_start:
+            with_attempts = tuple(
+                fact.model_copy(update={"started_at": None})
+                if fact.started_at is not None
+                else fact
+                for fact in with_attempts
+            )
         return exchange.completed(
             etag=etag, check_runs=with_attempts, required_contexts=required
         )

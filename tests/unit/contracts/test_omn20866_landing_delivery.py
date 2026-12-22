@@ -59,3 +59,27 @@ def test_canary_replay_leaves_the_live_acceptance_box_open() -> None:
         ac.id for requirement in contract.requirements for ac in requirement.acceptance
     }
     assert set(contract.delivers) == {"AC1", "AC2"}
+
+
+@pytest.mark.parametrize(("label", "selector"), [("AC1", "config"), ("AC2", "enforce")])
+def test_landing_evidence_covers_the_ticket_suite(label: str, selector: str) -> None:
+    """A single canary file misses the gate facts and per-repository tests."""
+    path = Path(__file__).resolve().parents[3] / "contracts" / "OMN-20866.yaml"
+    contract = ModelTicketContract.from_yaml(path.read_text(encoding="utf-8"))
+    command = (
+        f"uv run pytest tests/unit/nodes/node_pr_landing_orchestrator -q -k {selector}"
+    )
+    criterion = next(
+        ac
+        for requirement in contract.requirements
+        for ac in requirement.acceptance
+        if ac.id == label
+    )
+    assert criterion.statement.partition("-- falsifier: ")[2] == command
+    assert command in {item.command for item in contract.evidence_requirements}
+    assert any(
+        command == check.check_value
+        for item in contract.dod_evidence
+        if label in item.binds_ac
+        for check in item.checks
+    )

@@ -207,7 +207,7 @@ def _decide(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
     if kind in (_K.COMPANION_CONFLICTING, _K.COMPANION_CLOSED):
         return _companion_open_fact(row, obs)
     if kind is _K.MERGED:
-        return _Move("merged", _S.MERGED, _seq_changes(row, obs))
+        return _Move("merged", _S.MERGED, _merged_changes(row, obs))
     if kind is _K.CLOSED:
         if not _newer(row, obs):
             return _Drop("2", "closed not newer by the ordering key")
@@ -260,7 +260,7 @@ def _closed_episode(row: ModelPrLandingState, obs: ModelPrLandingObservation) ->
         trigger = CLOSED_EPISODE_TRIGGERS["16"]
         return _Move(trigger, _S.CLOSED, _record_companion_merged(obs))
     if kind is _K.MERGED:
-        changes = {**_seq_changes(row, obs), "episode": row.episode + 1}
+        changes = {**_merged_changes(row, obs), "episode": row.episode + 1}
         return _Move(CLOSED_EPISODE_TRIGGERS["41"], _S.MERGED, changes)
     if kind is _K.BOUND_EXPIRED:
         return _Drop("43", "no completion bound in CLOSED")
@@ -519,12 +519,13 @@ def _in_flight(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> bool
     )
 
 
-def _seq_changes(
+def _merged_changes(
     row: ModelPrLandingState, obs: ModelPrLandingObservation
 ) -> dict[str, Any]:
-    if _newer(row, obs):
-        return {"source_seq": obs.source_seq}
-    return {}
+    """Only a newer PR snapshot can supply a different head at merge."""
+    if not _newer(row, obs):
+        return {}
+    return {"source_seq": obs.source_seq, "head_sha": obs.head_sha or row.head_sha}
 
 
 def _read_flags(

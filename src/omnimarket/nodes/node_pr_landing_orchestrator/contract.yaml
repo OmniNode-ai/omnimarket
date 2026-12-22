@@ -70,8 +70,13 @@ description: >
   commands (the autobind command with op derive, regenerate or verify; GitHub
   landing effect requests), and emits one transitioned event per transition, an
   agent-needed event for real reds, declined companions, spent budgets and
-  stalls, and exactly one merged or closed terminal per PR. It never merges:
-  GitHub merges an armed or enqueued PR when its required contexts pass.
+  stalls, and one merged or closed terminal per PR episode. On a terminal
+  transition or loading a terminal row, discard the old episode's work.
+  MERGED is final. CLOSED retains pending and outstanding PR reads so a
+  confirmed reopen can start another episode. Queued PR reads retain the
+  latest prompt time even while another effect is outstanding. Reconciliation
+  checks expiry at the tick's own time. GitHub performs the merge once the
+  required contexts pass on an armed or enqueued PR.
 input_model:
   name: "ModelPrLandingObservation"
   module: "omnimarket.nodes.node_pr_landing_orchestrator.models"

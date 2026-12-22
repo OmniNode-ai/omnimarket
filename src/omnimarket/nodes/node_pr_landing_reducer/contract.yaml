@@ -43,9 +43,10 @@ description: >
   landing row and one observation to the next row, the trigger taken and the
   typed intents, following the orchestrator contract's state_machine exactly.
   Drops an observation for a head other than the row's head_sha, except merged,
-  closed, companion facts and the completion bound; applies snapshots only when
-  newer by the ordering key. Never merges, never reads a clock, never performs
-  I/O.
+  closed, companion facts and the completion bound. Applies snapshots only when
+  newer by the ordering key. A confirmed merge is final. Only a newer merge
+  snapshot that names a head replaces the stored head. Never merges, never
+  reads a clock, never performs I/O.
 input_model:
   name: "ModelPrLandingReduceInput"
   module: "omnimarket.nodes.node_pr_landing_reducer.models"

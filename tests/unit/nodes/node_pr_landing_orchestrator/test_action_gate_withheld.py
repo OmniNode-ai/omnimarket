@@ -15,16 +15,28 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason i
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation as Op,
 )
+from omnimarket.events.pr_landing_github.model_github_quota_reading import (
+    ModelGithubQuotaReading,
+)
 from omnimarket.events.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
 )
+from omnimarket.nodes.node_github_git_credential_effect.protocols import (
+    GitCredentialMintRefusedError,
+)
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    HandlerPrLandingGithubEffect,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.handlers import (
     HandlerPrLandingOrchestrator,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models import EnumPrLandingState
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_conflict_command import (
+    ModelPrLandingConflictCommand,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingGithubFailedIngress,
     ModelPrLandingReconcileCommand,
@@ -38,6 +50,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store impor
     encode_row,
 )
 from omnimarket.nodes.node_pr_landing_reducer.handlers import HandlerPrLandingReducer
+from tests.unit.nodes.node_pr_landing_github_effect import (
+    test_landing_app_identity_omn_23777 as app,
+)
 from tests.unit.nodes.node_pr_landing_orchestrator import (
     test_pr_landing_gate_facts_omn_20866 as gate,
 )
@@ -69,8 +84,53 @@ def _refusal(req: ModelPrLandingGithubRequest) -> ModelPrLandingGithubFailedIngr
     )
 
 
+async def _app_refusal(
+    arm: ModelPrLandingGithubRequest, reason: Reason
+) -> ModelPrLandingGithubFailedIngress:
+    if reason is Reason.LANDING_IDENTITY_NOT_APP:
+        minter = app._Minter(
+            error=GitCredentialMintRefusedError("refused", http_status=403)
+        )
+    elif reason is Reason.MINTED_PERMISSIONS_INSUFFICIENT:
+        minter = app._Minter(permissions={})
+    else:
+        assert reason is Reason.QUOTA_FLOOR
+        minter = app._Minter()
+    transport = app._Recorder(app._APP_TOKEN)
+    source = app._source(minter, transport)
+    effect = HandlerPrLandingGithubEffect(
+        transport, mutation_transport_source=source, clock=lambda: 1_000.0
+    )
+    if reason is Reason.QUOTA_FLOOR:
+        effect.quota_readings.record(
+            ModelGithubQuotaReading.from_response_headers(
+                app._headers(0, "graphql"), identity=source.identity
+            )
+        )
+    result = await effect.handle(arm)
+    assert not transport.sent
+    refusal = ModelPrLandingGithubFailedIngress.model_validate(result.model_dump())
+    assert refusal.reason is reason
+    assert refusal.pr_state is None
+    assert refusal.http_status is None
+    assert (refusal.quota is not None) is (reason is Reason.QUOTA_FLOOR)
+    return refusal
+
+
 @pytest.mark.parametrize("operation", [Op.ARM_AUTO_MERGE, Op.ENQUEUE])
-async def test_gate_refusal_requires_fresh_poll(operation: Op) -> None:
+@pytest.mark.parametrize(
+    "reason",
+    [
+        Reason.GATE_WITHHELD,
+        Reason.LANDING_IDENTITY_NOT_APP,
+        Reason.MINTED_PERMISSIONS_INSUFFICIENT,
+        Reason.QUOTA_FLOOR,
+    ],
+)
+@pytest.mark.parametrize("queued", [False, True])
+async def test_gate_refusal_requires_fresh_poll(
+    operation: Op, reason: Reason, queued: bool
+) -> None:
     facts = FixedGateFacts(pass_every_head=True)
     store = InMemoryPrLandingRowStore()
     config = replace(
@@ -91,19 +151,38 @@ async def test_gate_refusal_requires_fresh_poll(operation: Op) -> None:
     checks = only_request(await handler.handle(answer(read, pr_state=snapshot)))
     arm = only_request(await handler.handle(gate._head_checks_answer(checks, recorded)))
     assert arm.operation is operation
-    refusal = _refusal(arm)
+    if reason is Reason.GATE_WITHHELD:
+        refusal = _refusal(arm)
+        expected_code = refusal.detail
+    else:
+        refusal = await _app_refusal(arm, reason)
+        expected_code = "mutation_not_authorized"
+    prompt = gate._observed(3639, head)
+    later = prompt.observed_at + timedelta(minutes=2)
+    if queued:
+        assert (
+            await handler.handle(prompt.model_copy(update={"observed_at": later})) == []
+        )
+    else:
+        saved, _ = await store.load(refusal.landing_key)
+        assert saved is not None
+        store = InMemoryPrLandingRowStore()
+        assert await store.compare_and_set(
+            refusal.landing_key, 0, decode_row(encode_row(saved))
+        )
+        handler = HandlerPrLandingOrchestrator(
+            store=store, config=config, gate_facts=facts
+        )
     events = await handler.handle(refusal)
-    assert requests_in(events) == []
     (moved,) = gate._transitions(events)
     assert moved.trigger == "gate_withheld"
     assert moved.from_state is EnumPrLandingState.READY
     assert moved.to_state is EnumPrLandingState.CHECKS_PENDING
-    assert moved.withheld_reason == refusal.detail
+    assert moved.withheld_reason == expected_code
     assert await handler.handle(refusal) == []
     row, _ = await store.load(refusal.landing_key)
     assert row is not None
     assert row.landing is not None
-    assert row.effect_in_flight is None
     assert row.landing.armed is None
     assert row.head_checks_etag is None
     assert row.pr_state_etag is None
@@ -116,7 +195,16 @@ async def test_gate_refusal_requires_fresh_poll(operation: Op) -> None:
         tick_id="still-held",
         requested_at=row.updated_at + timedelta(minutes=2),
     )
-    fresh = only_request(await handler.handle(poll))
+    if queued:
+        fresh = only_request(events)
+        assert row.effect_in_flight is not None
+        assert row.effect_in_flight.sent_at == row.updated_at == later
+        assert not row.pending_read
+    else:
+        assert requests_in(events) == []
+        assert row.effect_in_flight is None
+        fresh = only_request(await handler.handle(poll))
+    assert fresh.etag is None
     assert fresh.operation is Op.READ_PR_STATE
     reread = only_request(await handler.handle(answer(fresh, pr_state=snapshot)))
     assert reread.operation is Op.READ_HEAD_CHECKS
@@ -143,6 +231,7 @@ async def test_gate_refusal_requires_fresh_poll(operation: Op) -> None:
     )
     assert next_arm.operation is operation
     assert next_arm.correlation_id != arm.correlation_id
+    assert await handler.handle(refusal) == []
     assert len(facts.reads) == 3
 
 
@@ -272,6 +361,9 @@ async def test_queued_arm_cannot_follow_a_different_ticket(
         {"repository": "OmniNode-ai/omnibase_core"},
         {"correlation_id": UUID(int=1)},
         {"detail": "untrusted diagnostic text"},
+        # An App refusal cannot have observed PR state.
+        {"reason": Reason.LANDING_IDENTITY_NOT_APP, "quota": None, "http_status": None},
+        {"reason": Reason.QUOTA_FLOOR, "http_status": None},
     ],
 )
 async def test_unrelated_refusal_cannot_release_arm(change: dict[str, object]) -> None:
@@ -302,11 +394,39 @@ async def test_wrong_completion_cannot_confirm_an_in_flight_arm(
     )
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [Reason.QUOTA_FLOOR, Reason.LANDING_IDENTITY_NOT_APP, Reason.GATE_WITHHELD],
+)
+async def test_refusal_cannot_resolve_an_uncertain_prior_delivery(
+    reason: Reason,
+) -> None:
+    handler, store, _, out = await gate._green_head_answer(
+        FixedGateFacts(pass_every_head=True)
+    )
+    arm = only_request(out)
+    refusal = (
+        _refusal(arm)
+        if reason is Reason.GATE_WITHHELD
+        else await _app_refusal(arm, reason)
+    )
+    key = refusal.landing_key
+    row, version = await store.load(key)
+    assert row is not None
+    raw = json.loads(encode_row(row))
+    raw["failure_reason"] = "unconfirmed"
+    assert await store.compare_and_set(key, version, decode_row(json.dumps(raw)))
+    before = await store.load(key)
+    assert await handler.handle(refusal) == []
+    assert await store.load(key) == before
+
+
 async def test_uncertain_mutation_does_not_rearm() -> None:
     handler, store, _, out = await gate._green_head_answer(
         FixedGateFacts(pass_every_head=True)
     )
-    failure = _refusal(only_request(out)).model_copy(
+    arm = only_request(out)
+    failure = _refusal(arm).model_copy(
         update={
             "reason": Reason.TRANSPORT_ERROR,
             "quota": None,
@@ -315,6 +435,7 @@ async def test_uncertain_mutation_does_not_rearm() -> None:
         }
     )
     assert await handler.handle(failure) == []
+    assert await handler.handle(await _app_refusal(arm, Reason.QUOTA_FLOOR)) == []
     row, _ = await store.load(failure.landing_key)
     assert row is not None
     assert row.landing is not None
@@ -330,3 +451,38 @@ async def test_uncertain_mutation_does_not_rearm() -> None:
     read = only_request(await handler.handle(poll))
     assert read.operation is Op.READ_PR_STATE
     assert await handler.handle(answer(read, not_modified=True)) == []
+
+    # A provisional arm survives a restart. Only a fresh positive reading
+    # may spend the conflict request for this head and base.
+    assert arm.head_sha is not None
+    snapshot = gate._pr_state(arm.pr_number, arm.head_sha)
+    for minute, armed, expected in ((3, False, 0), (4, True, 1), (5, True, 0)):
+        saved, _ = await store.load(failure.landing_key)
+        assert saved is not None
+        store = InMemoryPrLandingRowStore()
+        assert await store.compare_and_set(
+            failure.landing_key, 0, decode_row(encode_row(saved))
+        )
+        handler = gate._handler(FixedGateFacts(pass_every_head=True), store)
+        prompt = gate._observed(arm.pr_number, arm.head_sha)
+        prompt = prompt.model_copy(
+            update={"observed_at": row.updated_at + timedelta(minutes=minute)}
+        )
+        read = only_request(await handler.handle(prompt))
+        assert read.operation is Op.READ_PR_STATE
+        dirty = snapshot.model_copy(
+            update={
+                "base_sha": "b" * 40,
+                "mergeable_state": "dirty",
+                "auto_merge_armed": armed,
+                "auto_merge_method": "SQUASH" if armed else None,
+            }
+        )
+        events = await handler.handle(answer(read, pr_state=dirty))
+        conflicts = [e for e in events if isinstance(e, ModelPrLandingConflictCommand)]
+        assert len(conflicts) == expected
+        assert all(e.dry_run for e in conflicts)
+        assert not requests_in(events)
+        current, _ = await store.load(failure.landing_key)
+        assert current is not None
+        assert len(current.conflict_requested) == int(armed)
