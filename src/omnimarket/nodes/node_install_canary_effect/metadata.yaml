@@ -24,6 +24,7 @@ capabilities:
 dependencies:
 - pydantic>=2.0
 - omnibase_infra
+- omnibase-spi
 authors:
 - OmniNode Platform Team
 license: MIT
