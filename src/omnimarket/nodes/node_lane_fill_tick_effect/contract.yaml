@@ -31,20 +31,10 @@ handler:
   class: HandlerLaneFillTick
   input_model: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick.ModelLaneFillTickRequest
 
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    # Pure: which lines the floor step derives and whether it alarms, from what runtime_floor_backfill read (OMN-28003).
-    - operation: plan_floor_backfill
-      handler:
-        name: HandlerFloorBackfill
-        module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill
-      event_model:
-        name: ModelFloorPlanRequest
-        module: omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill
-
 # HandlerLaneFillTick takes the queue, the lane reader, the settings reader, the placer factory and the clock as
 # constructor parameters, so the pass runs through the node's own CLI (runtime_fill_tick), not handler_routing.
+# That CLI also builds the floor step's pure HandlerFloorBackfill (OMN-28003). The node declares no handler_routing
+# table because it subscribes to no command topic.
 
 descriptor:
   node_archetype: effect
