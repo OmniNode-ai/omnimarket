@@ -11,6 +11,10 @@ The delegation routing overlay resolves store-first (OMN-23826): the explicit
 overlay, with no packaged or home-directory file. A store document that fails
 to load refuses rather than falling through to a lower source.
 
+A runtime that declares a settings store and mirrors none of it to files takes
+its local model endpoints from the store's own ``delegation_routing`` record
+(OMN-28167), whatever its pinned file names.
+
 The ONE derivation of where the delegation routing tier ladder lives. Both the
 routing authority (``node_delegation_routing_reducer``, which parses the file
 into the tier config) and the delegation orchestrator
@@ -34,7 +38,12 @@ import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 from pydantic import ValidationError
 
-from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV, find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    find_node_overlay,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.inference.delegation_config_provenance import (
     DELEGATION_ROUTING_OVERLAY_CONFIG_KEY,
     resolve_optional_path_config,
@@ -142,6 +151,31 @@ def resolve_delegation_routing_overlay_path(
     return _resolve_routing_overlay(overlay_path)[0]
 
 
+def _with_declared_local_endpoints(
+    overlay: ModelDelegationRoutingOverlay,
+) -> ModelDelegationRoutingOverlay:
+    """``overlay`` with the local endpoints of the settings store this process declares (OMN-28167).
+
+    Which model servers a deployment has is a setting, so it lives in the store. A lab runtime declared the store and
+    still read one server from its mounted file while the store named six, so its requests queued behind that one. Only
+    ``local_endpoints`` is taken: the record's harness tiers and escalation chains are the house's own, and a runtime
+    that answers customers must not gain them. No declared store, no record or no such section leaves ``overlay``; a
+    declared store that does not answer refuses, as every settings read does.
+    """
+    try:
+        stored = load_structured_overlay(
+            ROUTING_OVERLAY_STORE_ID,
+            ModelDelegationRoutingOverlay,
+            files=False,
+            default=EMPTY_DELEGATION_ROUTING_OVERLAY,
+        )
+    except NodeOverlayError as exc:
+        raise ProtocolConfigurationError(str(exc)) from exc
+    if stored.local_endpoints is None:
+        return overlay
+    return overlay.model_copy(update={"local_endpoints": stored.local_endpoints})
+
+
 def load_delegation_routing_overlay(
     overlay_path: Path | None = None,
 ) -> ModelDelegationRoutingOverlay:
@@ -159,7 +193,9 @@ def load_delegation_routing_overlay(
     The path resolves through :func:`resolve_delegation_routing_overlay_path`:
     the explicit ``overlay_path``, then the ``delegation_routing`` document
     under ``ONEX_SKILL_OVERLAY_ROOTS`` (OMN-23826), then
-    ``DELEGATION_ROUTING_OVERLAY_PATH``; nothing bound is the empty overlay.
+    ``DELEGATION_ROUTING_OVERLAY_PATH``; nothing bound is the empty overlay. The
+    last two take their local endpoints from a declared settings store that names
+    some (:func:`_with_declared_local_endpoints`).
 
     A bound selector (or an explicit ``overlay_path``) naming a missing,
     unreadable, non-YAML or invalid file raises
@@ -172,16 +208,19 @@ def load_delegation_routing_overlay(
     """
     path, source = _resolve_routing_overlay(overlay_path)
     if path is None:
-        return EMPTY_DELEGATION_ROUTING_OVERLAY
+        return _with_declared_local_endpoints(EMPTY_DELEGATION_ROUTING_OVERLAY)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             msg = "Expected YAML mapping at root"
             raise ValueError(msg)
-        return ModelDelegationRoutingOverlay.model_validate(data)
+        overlay = ModelDelegationRoutingOverlay.model_validate(data)
     except (OSError, UnicodeError, yaml.YAMLError, ValidationError, ValueError) as exc:
         msg = f"{source} overlay at {path} is invalid: {exc}"
         raise ProtocolConfigurationError(msg) from exc
+    if overlay_path is not None or source == OVERLAY_ROOTS_ENV:
+        return overlay
+    return _with_declared_local_endpoints(overlay)
 
 
 def load_harness_tiers(

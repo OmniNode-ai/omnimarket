@@ -25,6 +25,7 @@ from pathlib import Path
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import pytest
+from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
 from omnimarket.handlers.routing.endpoint_load_pick import pick_least_busy_index
 from omnimarket.handlers.routing.endpoint_load_reader import (
@@ -38,9 +39,13 @@ from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    ModelTenantRoutingOverlayBackend,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
+from omnimarket.nodes.node_delegation_routing_reducer import routing_intent_decider
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
@@ -335,6 +340,77 @@ def test_the_customer_local_path_reads_the_load_for_its_initial_backend(
         assert _initial_backends()[_RUNG] > 0
     finally:
         port._ACTIVE_PROMPT.reset(token)
+
+
+# --- the deployed runtime's decision (OMN-28167) --------------------------------
+
+
+def _decide_deployed(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot: ModelEndpointLoadSnapshot | None,
+    *,
+    tenant_overlay: ModelTenantRoutingOverlayBackend | None = None,
+    backend_id: str | None = None,
+) -> tuple[Counter[str], int]:
+    """What the deployed decision picks for every key, and how often it read the servers' queues."""
+    reads: list[None] = []
+
+    def read() -> ModelEndpointLoadSnapshot | None:
+        reads.append(None)
+        return snapshot
+
+    monkeypatch.setattr(routing_intent_decider, "read_spread_load_snapshot", read)
+    monkeypatch.setattr(
+        routing_intent_decider,
+        "resolve_tenant_overlay",
+        lambda *_a, **_k: tenant_overlay,
+    )
+    decider = routing_intent_decider.RoutingIntentDecider()
+    picks: Counter[str] = Counter()
+    for key in _KEYS:
+        tenant_id = tenant_overlay.tenant_id if tenant_overlay is not None else None
+        payload = _request(key).model_copy(
+            update={"backend_id": backend_id, "tenant_id": tenant_id}
+        )
+        decision = decider.decide(ModelRoutingIntent(payload=payload))
+        picks[str(decision.selected_backend_ref)] += 1
+    return picks, len(reads)
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_the_deployed_decision_picks_the_least_busy_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The counts of 2026-12-22T06:04:48Z: the server the lab update's check waited on, and an idle peer.
+    picks, reads = _decide_deployed(monkeypatch, _snapshot(rung=16, peer=0))
+    assert picks == {_PEER: len(_KEYS)}
+    assert reads == len(_KEYS)
+    # Positive control: with no reading the hash still sends requests to the busy server.
+    assert _decide_deployed(monkeypatch, None)[0][_RUNG] > 0
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_the_deployed_decision_reads_no_queue_when_there_is_nothing_to_pick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pinned = _decide_deployed(monkeypatch, _snapshot(rung=16, peer=0), backend_id=_RUNG)
+    assert pinned == ({_RUNG: len(_KEYS)}, 0)
+    own_provider = ModelTenantRoutingOverlayBackend(
+        tenant_id="d562bf4a-a3f1-4016-8e33-7d4214f62fce",
+        task_type="document",
+        backend_id="byok-route",
+        endpoint_url="https://provider.test/v1/chat/completions",
+        model_name="provider-model",
+        provider="openrouter",
+        secret_ref="tenant-key-ref",
+        max_tokens=4096,
+    )
+    assert (
+        _decide_deployed(
+            monkeypatch, _snapshot(rung=16, peer=0), tenant_overlay=own_provider
+        )[1]
+        == 0
+    )
 
 
 # --- the pure pick -------------------------------------------------------------
