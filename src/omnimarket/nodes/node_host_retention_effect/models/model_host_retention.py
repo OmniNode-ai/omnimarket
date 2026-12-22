@@ -611,6 +611,8 @@ class ModelRetentionKept(_Frozen):
         "excluded",
         "verify_failed",
         "changed_during_copy",
+        "already_gone",
+        "class_held_elsewhere",
     ]
 
 

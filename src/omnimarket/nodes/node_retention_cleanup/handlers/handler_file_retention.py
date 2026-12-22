@@ -452,12 +452,17 @@ class NodeFileRetention:
                     counts["verified"] += len(unit.files)
                 if not request.dry_run:
                     if references is not None:
-                        HandlerRetentionReferences().handle(
+                        references = HandlerRetentionReferences().handle(
                             ModelRetentionReferencesRequest(
                                 patterns=entry.reference_paths,
+                                names=tuple(f.name for u in units for f in u.files),
                                 expected_snapshot=references.snapshot,
                             )
                         )
+                        cited |= references.cited_names
+                        if any(file.name in cited for file in unit.files):
+                            referenced += 1
+                            continue
                     for file in _remove_verified(unit, snapshots):
                         counts["files"] += 1
                         counts["bytes"] += snapshots[file][2]
