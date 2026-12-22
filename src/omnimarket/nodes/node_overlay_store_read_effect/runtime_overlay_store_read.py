@@ -74,6 +74,18 @@ def _snapshot(overlay: ModelOverlayStoreReadOverlay) -> FileOverlaySnapshot:
     return FileOverlaySnapshot(Path(os.path.expanduser(overlay.snapshot_root)))
 
 
+def host_snapshot_root(environ: Mapping[str, str]) -> Path | None:
+    """Where this host keeps its copy of the store, or None when its overlay home declares no reader."""
+    try:
+        # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+        overlay = load_structured_overlay(
+            NODE, ModelOverlayStoreReadOverlay, environ, store=None
+        )
+    except NodeOverlayError:
+        return None
+    return _snapshot(overlay).root
+
+
 class _BusReporter:
     """Publishes each reading on the contract's topic; the floor reads the newest of each host."""
 
@@ -373,6 +385,7 @@ __all__ = [
     "build_handler",
     "exit_for",
     "fleet",
+    "host_snapshot_root",
     "main",
     "read_overlay",
 ]

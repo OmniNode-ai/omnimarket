@@ -33,6 +33,13 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_overlay_setting_set_effect --overlay <id> --key <declared key> --value-json <json> --actor <who>
     owner: OmniNode Platform Team
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or a lane runs the set command; it publishes the write and waits for the store's reply on the log."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one set of a setting read back with its revision"
+    host_classes: [lab]
 event_bus:
   # The store's answer to the write, committed or conflict, under the write id, is read by the command itself on its own
   # consumer (the READ grants below), as it reads the snapshot topic; no dispatcher handles it, so it is not subscribed here.

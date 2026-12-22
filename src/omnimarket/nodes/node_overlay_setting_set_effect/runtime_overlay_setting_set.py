@@ -24,6 +24,9 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.overlay_store.store_bus_snapshot import BusSnapshotOverlayStore
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    OverlayStoreEndNotReachedError,
+)
 from omnimarket.models.overlay_store import (
     ModelOverlayStoreLoadOverlay,
     ModelOverlayWriteReply,
@@ -249,7 +252,13 @@ def main(argv: list[str] | None = None) -> int:
     except SettingReplyTimeoutError as exc:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
         return 70
-    except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
+    except (
+        NodeOverlayError,
+        OverlayStoreEndNotReachedError,
+        ValidationError,
+        ValueError,
+        OSError,
+    ) as exc:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
         return 65
     sys.stdout.write(result.model_dump_json() + "\n")
