@@ -506,7 +506,8 @@ def test_an_overlay_the_loader_cannot_turn_into_a_record_is_refused_alone(
     def read(self: OverlayHomeSource, overlay_id: str) -> Any:
         document, ref = real(self, overlay_id)
         if overlay_id == "second_one":
-            document["schema_version"] = {1, 2}  # type: ignore[assignment]
+            held: Any = document
+            held["schema_version"] = {1, 2}
             monkeypatch.setattr(
                 "omnimarket.nodes.node_overlay_store_load_effect.handlers."
                 "handler_overlay_store_load.HandlerOverlayStoreLoad._validate",
