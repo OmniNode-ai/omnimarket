@@ -14,6 +14,7 @@ from datetime import datetime
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.setting_paths import paths_outside
 from omnimarket.handlers.overlay_store.store_operator_values import (
     keep_operator_values,
 )
@@ -27,7 +28,7 @@ from omnimarket.models.overlay_store import (
     ModelOverlayWriteReply,
 )
 
-_WRITE_ONLY_FIELDS = {"write_id", "based_on_revision", "audit"}
+_WRITE_ONLY_FIELDS = {"write_id", "based_on_revision", "audit", "removed_paths"}
 
 
 class InMemoryOverlayStore:
@@ -135,13 +136,16 @@ class InMemoryOverlayStore:
             )
         new_revision = revision + 1
         current = self._records.get(overlay_id)
-        paths = sorted({*_operator_paths(current), *write.operator_paths})
+        before = [*_operator_paths(current), *write.operator_paths]
+        paths = paths_outside(before, write.removed_paths)
         # Everything below is built aside and committed last, so a failure leaves the store as it was.
         audits = dict(self._audits)
         self._write_audit(audits, write_id, audit)
         provenance = dict(self._provenance.get(overlay_id, {}))
         provenance[audit.setting_path] = ModelOverlayPathProvenance(
-            source=EnumOverlayValueSource.OPERATOR,
+            source=EnumOverlayValueSource.REMOVED
+            if audit.removed
+            else EnumOverlayValueSource.OPERATOR,
             actor=audit.actor,
             revision=new_revision,
             write_id=write_id,

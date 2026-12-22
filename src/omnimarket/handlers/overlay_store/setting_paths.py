@@ -161,6 +161,29 @@ class Refresh:
     drift: tuple[Drift, ...]
 
 
+def remove_at(document: dict[str, JsonValue], path: str) -> None:
+    """Delete the value at ``path`` of ``document``; a document that holds none there is left as it is."""
+    *parents, last = parse_path(path)
+    node: JsonValue | _Missing = document
+    if parents:
+        node = get_at(document, "/".join(parents))
+    if isinstance(node, dict):
+        node.pop(_unescape_key(last), None)
+    elif isinstance(node, list):
+        position = _find(node, last)
+        if position is not None:
+            del node[position]
+
+
+def paths_outside(paths: Sequence[str], removed: Sequence[str]) -> list[str]:
+    """``paths`` less each one that is a removed path or sits under one, sorted."""
+    return sorted(
+        path
+        for path in set(paths)
+        if not any(path == gone or path.startswith(f"{gone}/") for gone in removed)
+    )
+
+
 def _names_removed_item(document: Mapping[str, JsonValue], path: str) -> bool:
     """True when ``path`` goes through a named list item that ``document`` no longer holds (OMN-27078).
 
@@ -222,7 +245,9 @@ __all__ = [
     "get_at",
     "named_item",
     "parse_path",
+    "paths_outside",
     "refresh_document",
+    "remove_at",
     "set_at",
     "value_digest",
 ]

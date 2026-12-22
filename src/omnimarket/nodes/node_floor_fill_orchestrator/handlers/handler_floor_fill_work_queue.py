@@ -13,12 +13,16 @@ is completed by the next one. Every row change is a conditional write by the row
 before it is sent, and the mark outlives a lapsed lease, so a placer that takes the line over knows a send was attempted
 and can look for its lane first. ``release`` puts a line back (after a delay, with its reason), ``refuse`` ends it with
 its reason, and a held line is stored but not placeable until ``activate``.
+
+A work item whose document carries ``priority: P0`` on a line of its own is pending before every item that does not;
+load order holds within each of the two.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -26,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ProtocolFloorStateBulkReader,
     ProtocolFloorStateStore,
 )
 
@@ -45,6 +50,8 @@ _MAX_ATTEMPTS = 50
 # The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
 END_MARK = "Previous end of this lane"
 _ENDED_PREFIX = "ended-"
+# The declared P0 mark: a whole line of the work's document.
+_P0_MARK = re.compile(r"^[ \t]*priority:[ \t]*P0[ \t]*$", re.MULTILINE | re.IGNORECASE)
 
 
 class NotBeforeError(ValueError):
@@ -112,7 +119,16 @@ class HandlerFloorFillWorkQueue:
     def rows(self) -> dict[str, dict[str, Any]]:
         """Every queued key with its row, in queue order (an empty row for a key nothing happened to yet)."""
         held, _ = self._index()
-        return {item: self.row(item) or {} for item in held}
+        if not isinstance(self._store, ProtocolFloorStateBulkReader):
+            return {item: self.row(item) or {} for item in held}
+        read = self._store.load_many([LEASE_PREFIX + item for item in held])
+        found = {key: found.payload for key, found in read.items() if found.payload}
+        return {
+            item: json.loads(found[LEASE_PREFIX + item])
+            if LEASE_PREFIX + item in found
+            else {}
+            for item in held
+        }
 
     def counts(self) -> dict[str, int]:
         """How many keys are in each state."""
@@ -122,15 +138,24 @@ class HandlerFloorFillWorkQueue:
     def pending(
         self, rows: Mapping[str, Mapping[str, Any]] | None = None
     ) -> tuple[str, ...]:
-        """The queued keys that are neither placed, refused nor held, in queue order.
+        """The queued keys that are neither placed, refused nor held: the P0 ones first, each group in queue order.
 
         ``rows`` is a reading the caller already took with ``rows()``: the live store answers one key at a time, so a
         caller that asks several questions of one moment reads once.
         """
         read = self.rows() if rows is None else rows
-        return tuple(
+        waiting = [
             item for item, row in read.items() if row.get("state") not in _CLOSED
-        )
+        ]
+        return tuple(sorted(waiting, key=lambda item: not self.is_p0(item)))
+
+    def is_p0(self, item: str) -> bool:
+        """Whether the item's document declares the P0 mark.
+
+        A lane line writes its line breaks as a literal ``\\n`` between tab cells. The paragraph the queue appends when a
+        lane ends quotes that lane's own words, so it never marks a line."""
+        base = (self.document(item) or "").replace("\\n", "\n").replace("\t", "\n")
+        return bool(_P0_MARK.search(base.partition("\n\n" + END_MARK)[0]))
 
     def document(self, item: str) -> str | None:
         """The item's work, or None when it carries none."""
@@ -378,7 +403,7 @@ def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
 def lease_next(
     queue: HandlerFloorFillWorkQueue, placer: str, wanted: int
 ) -> Sequence[str]:
-    """Lease up to ``wanted`` pending keys for ``placer``, in queue order; the keys it won."""
+    """Lease up to ``wanted`` pending keys for ``placer``, in ``pending`` order; the keys it won."""
     won: list[str] = []
     for item in queue.pending():
         if len(won) >= wanted:

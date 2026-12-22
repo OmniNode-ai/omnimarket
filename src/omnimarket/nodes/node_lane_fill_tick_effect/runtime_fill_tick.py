@@ -283,6 +283,17 @@ def lane_launcher(
     return launch
 
 
+def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
+    """The P0 lines waiting, for a pass that refused; a store that cannot be read is named on stderr instead."""
+    try:
+        return tuple(lane for lane in queue.pending() if queue.is_p0(lane))
+    except (
+        Exception
+    ) as exc:  # the pass is already refusing; its own refusal must still be printed
+        sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
+        return ()
+
+
 def lane_hosts(env: Mapping[str, str]) -> ModelLaneHosts:
     """The hosts of the lab host table that can hold a lane; a row out of placement, or this host's own, is not asked."""
     try:
@@ -483,6 +494,7 @@ def main(
             ).max_parallel,
             placement_seconds=budget.placement_s,
             lease_factor=budget.lease_factor,
+            read_p0=lambda: p0_waiting(queue),
         )
         result = handler.handle(request)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:

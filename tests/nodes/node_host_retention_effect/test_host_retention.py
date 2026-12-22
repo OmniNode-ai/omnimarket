@@ -373,6 +373,7 @@ def test_a_runner_that_is_busy_or_unread_is_never_touched(
 
     assert big.exists()
     assert remover.calls == []
+    assert remover.requests == []
     assert [k.reason for k in result.kept] == [reason]
 
 

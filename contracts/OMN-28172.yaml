@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28172
+title: "Every cache and work folder on a lab host has a size limit that is enforced"
+summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
+delivers: [AC6, AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28172-busy-runner-limit
+    statement: A runner that is never idle for long still ends at its declared folder limits, and no job loses a file it uses.
+    acceptance:
+      - id: AC7
+        statement: "AC7: a runner that is busy when the retention pass starts is held to its declared limits in the gap after its job, by a rename no job waits for, and is not touched while a job runs -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k runner_cache_limit fails when the excess stays after the gap or moves while a job runs"
+  - id: req-omn28172-builder-cache-limit
+    statement: Every image builder of a lab host is held to one declared cache size.
+    acceptance:
+      - id: AC6
+        statement: "AC6: the scheduled Docker upkeep holds each running dedicated image builder to the declared cache size -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect -k dedicated_builder_cache fails when a builder is not pruned to it"
+evidence_requirements:
+  - kind: tests
+    description: The two nodes' tests pass; at the merge base the new cases fail.
+    command: uv run pytest tests/nodes/node_host_retention_effect tests/nodes/node_lab_disk_hygiene_effect -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28172-busy-runner-limit
+    description: The excess of a busy runner goes in the gap after its job and nothing moves while the job runs.
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_busy_runner_omn28172.py -k runner_cache_limit -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-builder-cache-limit
+    description: Each running dedicated builder is pruned to the declared size; none is pruned in a dry run.
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_dedicated_builder_cache_omn28172.py -k dedicated_builder_cache -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-integration-proof
+    description: On the lab host named by LAB_HOST, the last scheduled retention pass exited 0, so it measured the busy runners and moved their excess without an error. It reads that host's service manager, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: ssh "$LAB_HOST" systemctl --user show onex-host-retention-uv-cache.service -p ExecMainStatus | grep -qx ExecMainStatus=0
+        cwd: .
