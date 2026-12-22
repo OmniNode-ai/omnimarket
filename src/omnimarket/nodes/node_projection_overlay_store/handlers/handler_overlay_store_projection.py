@@ -11,11 +11,17 @@ only on that revision, in one transaction with its provenance and its audit row.
 row read from the table, and the reply topic carries the committed or conflict answer under the write id. A
 delivery of a write id that was applied before is answered again and applies nothing; it publishes the audit row
 only if an earlier delivery did not.
+
+A load the store has no use for is dropped: one older than the record it holds, or one that repeats that record within the
+period the contract names (``writer.repeat_within_s``). While a load is delivered, the sets queued behind it are applied first
+(``SetsAhead``), so nobody waits for loads to be told that a setting was written (OMN-24028).
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +30,9 @@ from typing import Any
 import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
+from omnimarket.handlers.container.container_bus_record_reader import (
+    log_reader_from_environment,
+)
 from omnimarket.handlers.handler_projection_runtime_writer import (
     RuntimeProjectionWriter,
 )
@@ -40,12 +49,20 @@ from omnimarket.models.overlay_store import (
     ModelOverlayStoreRecord,
     ModelOverlayStoreWrite,
 )
+from omnimarket.nodes.node_projection_overlay_store.handlers.sets_ahead import (
+    SetsAhead,
+)
 from omnimarket.projection.envelope import strip_runner_injected_keys
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta, PublishFn
+from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
 
 PublishKeyedFn = Callable[[str, bytes | None, bytes], Coroutine[Any, Any, None]]
 StoreFactory = Callable[[Any], Any]
 MirrorStoreFactory = Callable[[], ProtocolOverlayStore | None]
+
+AheadReaderFactory = Callable[[], ProtocolBusRecordReader]
+
+logger = logging.getLogger(__name__)
 
 _STORE_TABLE = "overlay_store"
 _SNAPSHOT_MARK = "onex.snapshot."
@@ -66,6 +83,29 @@ def mirror_store_from_environment(
     )
 
 
+def brings_nothing(
+    held: Mapping[str, Any] | None, load: ModelOverlayStoreWrite, repeat_within_s: float
+) -> bool:
+    """True for a load older than the held record, or one that repeats it before readers need its age renewed.
+
+    A load of the held record's own time is a redelivery, not a repeat: an earlier delivery may have stored it and failed to
+    publish it. Where an operator set a value the held digest differs from the loader's, so there the same source revision,
+    written by a commit, is what says the overlay home has not changed."""
+    if held is None:
+        return False
+    age_s = (
+        load.loaded_at - datetime.fromisoformat(str(held["loaded_at"]))
+    ).total_seconds()
+    if age_s <= 0:
+        return age_s < 0
+    same = held["digest"] == load.digest or (
+        bool(held.get("operator_paths"))
+        and held["source_ref"] == load.source_ref
+        and not load.source_ref.endswith("@uncommitted")
+    )
+    return same and age_s < repeat_within_s
+
+
 class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
     """One delivery: validate, store, read back, publish."""
 
@@ -78,6 +118,8 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         store_factory: StoreFactory | None = None,
         mirror_store_factory: MirrorStoreFactory | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        ahead_reader_factory: AheadReaderFactory | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(publish_fn=publish_fn)
         self._publish_keyed_fn = publish_keyed_fn
@@ -95,6 +137,28 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         write_topics = self._contract["write_topics"]
         self._audit_topic: str = write_topics["audit"]
         self._reply_topic: str = write_topics["write_reply"]
+        self._ahead_reader_factory = ahead_reader_factory
+        self._monotonic = monotonic
+        self._ahead: SetsAhead | None = None
+
+    def _sets_ahead(self) -> SetsAhead:
+        """Built once: it remembers how far it has read. A runner whose publisher is injected reads ahead only with the
+        reader it is given, because its broker is not the environment's."""
+        if self._ahead is None:
+            factory = self._ahead_reader_factory
+            if (
+                factory is None
+                and self._publish_keyed_fn is None
+                and self.kafka_bootstrap_servers
+            ):
+                factory = log_reader_from_environment
+            self._ahead = SetsAhead(
+                factory,
+                self.subscribe_topics[0],
+                float(self._contract["writer"]["look_ahead_every_s"]),
+                self._monotonic,
+            )
+        return self._ahead
 
     def _environment_store(self) -> ProtocolOverlayStore | None:
         """Built once from the bootstrap inputs: a delivery reuses the one client."""
@@ -148,6 +212,29 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         # Looked up at the call, so a test that replaces the module's store class reaches it.
         make_store = self._store_factory or PostgresOverlayStore
         store = make_store(self.db_for(_STORE_TABLE, operation="write").pool)
+        await self._deliver(store, write)
+        if write.write_id is None:
+            try:
+                for behind in await self._sets_ahead().behind(meta):
+                    await self._deliver(store, behind)
+            except Exception as exc:
+                # The delivered load is applied. What stands behind it is applied in its own turn, as before.
+                logger.warning(
+                    "overlay-store: sets behind %s not applied ahead: %s: %s",
+                    meta,
+                    type(exc).__name__,
+                    exc,
+                )
+        return True
+
+    async def _deliver(self, store: Any, write: ModelOverlayStoreWrite) -> None:
+        """Store one record and publish what the store then holds; a load that brings nothing does neither."""
+        if write.write_id is None and brings_nothing(
+            await store.read_current(write.overlay_id),
+            write,
+            float(self._contract["writer"]["repeat_within_s"]),
+        ):
+            return
         reply = await store.apply_write(write)
         current = await store.read_current(write.overlay_id)
         # The settings store the readers query holds what the table holds: the record is put there before anything is
@@ -160,7 +247,7 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
             )
         publish = await self.get_keyed_publish_fn()
         if publish is None:
-            return True
+            return
         committed = reply.outcome is EnumOverlayWriteOutcome.COMMITTED
         if write.write_id is not None and committed:
             # The audit topic carries the row the table holds, once: a delivery after a failed publish sends it.
@@ -186,7 +273,6 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
                 write.write_id.encode("utf-8"),
                 reply.model_dump_json().encode("utf-8"),
             )
-        return True
 
 
 class OverlayStoreProjectionWriter(RuntimeProjectionWriter):

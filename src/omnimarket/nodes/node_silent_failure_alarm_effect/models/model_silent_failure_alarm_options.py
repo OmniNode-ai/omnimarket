@@ -17,6 +17,7 @@ from ..host_table import HostTableError, own_host_id, read_host_aliases
 from .model_closer_liveness_options import ModelCloserLivenessOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
+from .model_settings_wait_options import ModelSettingsWaitOptions
 
 # The open ticket that owns the thing each alarm class watches (OMN-27751). A class with no entry
 # names no ticket and its rows say so; none falls back to an umbrella. Throughput-results,
@@ -24,6 +25,7 @@ from .model_quiet_host_repair import ModelHostDrainerCommand
 ALARM_CLASS_TICKETS: dict[str, str] = {
     "controller-merges": "OMN-26950",  # sibling on the same count: OMN-27710
     "drainer-dead": "OMN-23976",
+    "settings-store-wait": "OMN-24052",
 }
 # The open ticket that owns each launchd job, by label: the rows loader and answerer timeout.
 JOB_TICKETS: dict[str, str] = {
@@ -183,6 +185,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # The ticket closer's staleness check (OMN-20718). None means this caller configured none,
     # which the tick reports as UNCONFIGURED and never treats as a pass.
     closer: ModelCloserLivenessOptions | None = None
+    # The settings store's writer this host watches (OMN-24052). None means this caller configured none, which the
+    # tick reports as UNCONFIGURED and never treats as a pass.
+    settings_wait: ModelSettingsWaitOptions | None = None
     bash: str = "bash"
     python: str = Field(default_factory=lambda: sys.executable)
 

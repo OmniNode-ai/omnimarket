@@ -31,6 +31,9 @@ from ..models.model_lab_disk_hygiene_result import (
 )
 
 OVERLAY_ENV = "OMNIMARKET_LAB_DISK_HYGIENE_OVERLAY"
+BUILDER_CACHE_KEY = "dedicated_builder_cache_max_gb"
+# buildx names a builder's container `buildx_buildkit_<builder><node number>`.
+BUILDER_CONTAINER_PREFIX = "buildx_buildkit_"
 
 
 class LabDiskHygieneConfigurationError(ValueError):
@@ -63,9 +66,14 @@ def load_deployment_overlay() -> ModelLabDiskHygieneDeployment | None:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("overlay must be a mapping")
-        if set(raw) != {"census_path"}:
-            raise ValueError("overlay must contain exactly census_path")
-        return ModelLabDiskHygieneDeployment(census_path=raw["census_path"])
+        if not {"census_path"} <= set(raw) <= {"census_path", BUILDER_CACHE_KEY}:
+            raise ValueError(
+                f"overlay must contain census_path and may contain {BUILDER_CACHE_KEY}"
+            )
+        return ModelLabDiskHygieneDeployment(
+            census_path=raw["census_path"],
+            dedicated_builder_cache_max_gb=raw.get(BUILDER_CACHE_KEY),
+        )
     except (OSError, UnicodeError, yaml.YAMLError, ValueError, TypeError) as exc:
         raise LabDiskHygieneConfigurationError(
             f"{source}: invalid deployment overlay ({type(exc).__name__})"
@@ -271,10 +279,12 @@ class HandlerLabDiskHygiene:
 
     def handle(self, request: ModelLabDiskHygieneRequest) -> ModelLabDiskHygieneResult:
         census = request.census
+        builder_cap = request.dedicated_builder_cache_max_gb
         if census is None:
             deployment = self._overlay or load_deployment_overlay()
             if deployment is not None:
                 census = request.omni_home / deployment.census_path
+                builder_cap = deployment.dedicated_builder_cache_max_gb or builder_cap
         before = self._disk_free(request.omni_home)
         errors: list[str] = []
         tmp_removed, tmp_bytes = self._stale_tmp(request, errors)
@@ -320,6 +330,7 @@ class HandlerLabDiskHygiene:
         )
         if not request.dry_run:
             self._prunes(request, _major(version.stdout), steps, errors)
+            self._dedicated_builders(builder_cap, steps, errors)
         return ModelLabDiskHygieneResult(
             docker="dry-run" if request.dry_run else "ran",
             free_bytes_before=before,
@@ -461,6 +472,53 @@ class HandlerLabDiskHygiene:
         if doomed and not request.dry_run:
             self._step("containers", ["docker", "rm", *doomed], steps, errors)
         return removed, kept, running, ghosts
+
+    def _dedicated_builders(
+        self,
+        cap_gb: float,
+        steps: list[ModelLabDiskHygieneStep],
+        errors: list[str],
+    ) -> None:
+        """Hold each running dedicated image builder to the cap.
+
+        `docker builder prune` reaches the daemon's own builder only, and a dedicated one keeps the ceiling it was created
+        with, so a lowered ceiling never reached it: 105 GB sat in an idle one on 2026-12-22 (OMN-28172).
+        """
+        listed = self._run(
+            [
+                "docker",
+                "ps",
+                "--filter",
+                f"name={BUILDER_CONTAINER_PREFIX}",
+                "--format",
+                "{{.Names}}",
+            ]
+        )
+        if listed.returncode != 0:
+            errors.append(f"builders unread: {_tail(listed.stderr)}")
+            return
+        nodes = [
+            line.strip().removeprefix(BUILDER_CONTAINER_PREFIX)
+            for line in listed.stdout.splitlines()
+            if line.strip().startswith(BUILDER_CONTAINER_PREFIX)
+        ]
+        # The last digit is the node number; a builder of ten nodes does not exist here.
+        for builder in sorted({n[:-1] for n in nodes if n[-1:].isdigit()} - {""}):
+            self._step(
+                f"builder_cache:{builder}",
+                [
+                    "docker",
+                    "buildx",
+                    "prune",
+                    "--builder",
+                    builder,
+                    "-af",
+                    "--max-used-space",
+                    f"{cap_gb:g}gb",
+                ],
+                steps,
+                errors,
+            )
 
     def _prunes(
         self,
