@@ -104,16 +104,17 @@ def _cited(
 
 
 def test_a_reader_grew_by_the_second_half_of_a_name(tmp_path: Path) -> None:
-    assert _cited(tmp_path / "a", "detail=row-", "2.txt\n") == {"row-2.txt"}
+    assert _cited(tmp_path / "a.jsonl", "detail=row-", "2.txt\n") == {"row-2.txt"}
 
 
-def test_a_reader_grew_and_only_the_new_part_is_read(tmp_path: Path) -> None:
+def test_a_reader_grew_and_only_the_new_part_of_a_log_is_read(tmp_path: Path) -> None:
     long = "x" * 200
-    assert _cited(tmp_path / "a", f"row-1.txt {long}", " row-2.txt") == {"row-2.txt"}
+    cited = _cited(tmp_path / "a.jsonl", f"row-1.txt {long}", " row-2.txt")
+    assert cited == {"row-2.txt"}
 
 
-def test_a_reader_grew_from_a_new_file_and_is_read_from_its_start(
-    tmp_path: Path,
-) -> None:
+def test_a_reader_grew_because_it_was_written_again(tmp_path: Path) -> None:
+    # The new file often gets the old one's inode, so a longer report must be read from its start.
     after = "row-1.txt " + "y" * 400
-    assert _cited(tmp_path / "a", "z" * 100, after, replace=True) == {"row-1.txt"}
+    cited = _cited(tmp_path / "report.md", "z" * 100, after, replace=True)
+    assert cited == {"row-1.txt"}

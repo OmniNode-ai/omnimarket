@@ -18,6 +18,8 @@ from omnimarket.nodes.node_retention_cleanup.models.model_retention_references i
 )
 
 _CHUNK = 1 << 20
+# Session transcripts and lane outputs: their writers only append.
+_APPENDED = frozenset({".jsonl", ".out"})
 _REFERENCE_TOKEN = re.compile(rb"[A-Za-z0-9_.-]+")
 
 
@@ -68,12 +70,18 @@ def _reader_snapshot(
 def _unread(
     source: ModelRetentionReaderSnapshot, seen: ModelRetentionReaderSnapshot | None
 ) -> int:
-    """Where to go on reading ``source``: after what was read of it, or at its start when it is new or was rewritten."""
-    if seen is None or (seen.device, seen.inode) != (source.device, source.inode):
+    """Where to go on reading ``source``: at its end when nothing changed, after what was read of a log, else at its start.
+
+    Only a log is known to change at its end alone. Any other file may have been written again in place, or removed and
+    made anew under the same inode, and then a longer file says nothing about its first part.
+    """
+    if seen is None:
         return 0
-    if (seen.size, seen.modified_ns) == (source.size, source.modified_ns):
+    if source == seen:
         return source.size
-    return seen.size if source.size > seen.size else 0
+    grown = (seen.device, seen.inode) == (source.device, source.inode)
+    log = Path(source.path).suffix in _APPENDED
+    return seen.size if log and grown and source.size > seen.size else 0
 
 
 class HandlerRetentionReferences:
