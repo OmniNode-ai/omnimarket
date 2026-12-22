@@ -8,7 +8,7 @@ from typing import Protocol
 
 from pydantic import SecretStr
 
-from omnimarket.handlers.handler_drift_state_file import DriftStateUnreadableError
+from omnimarket.handlers.adapter_drift_state_file import DriftStateUnreadableError
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelDriftState,

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from omnimarket.handlers.handler_drift_state_file import FileDriftOpenItems
+from omnimarket.handlers.adapter_drift_state_file import FileDriftOpenItems
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelLiveLanes,

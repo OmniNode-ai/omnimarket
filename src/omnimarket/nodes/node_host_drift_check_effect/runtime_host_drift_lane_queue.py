@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from omnimarket.handlers.handler_drift_state_file import (
+from omnimarket.handlers.adapter_drift_state_file import (
     DriftStateUnreadableError,
     FileDriftOpenItems,
 )
