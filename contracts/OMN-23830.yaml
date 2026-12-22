@@ -8,21 +8,6 @@ interface_change: true
 interfaces_touched:
 - events
 requirements:
-- id: req-omn23830-ac1
-  statement: Declared here and carried by other changes; this contract binds no evidence to it.
-  acceptance:
-  - id: AC1
-    statement: 'AC1: a rerun request for a failed job on the current head is decided rerun once; a second request for the same head and job is answered duplicate; a request past the per-head limit read from the overlay is answered limit_reached; a request whose head moved is answered head_moved -- falsifier: uv run pytest tests/nodes/node_pr_landing_tick_orchestrator/test_rerun_request.py -q fails at the merge base, where no request fact exists'
-- id: req-omn23830-ac2
-  statement: Declared here and carried by other changes; this contract binds no evidence to it.
-  acceptance:
-  - id: AC2
-    statement: 'AC2: onex scm rerun-request publishes the typed request from any principal and prints the typed answer, and a golden chain test and an error chain test (limit reached, job not failed) read the completed and failed events on the in-memory bus -- falsifier: the chain tests fail with the verb absent from SCM_VERBS (rerun sits in SCM_REFUSED_VERBS of src/omnimarket/handlers/scm/handler_scm_dispatch.py today)'
-- id: req-omn23830-ac3
-  statement: Declared here and carried by other changes; this contract binds no evidence to it.
-  acceptance:
-  - id: AC3
-    statement: 'AC3: integrated: one real request from a lab lane for a failed job is answered by the running landing tick orchestrator (observe on the launching Mac now, act after OMN-23405), the answer read from the dev bus within one tick, and after act mode the job''s new attempt read from the PR watcher -- falsifier: no answer event on the dev bus within one tick of the request, or no new attempt for the job after act mode'
 - id: req-omn23830-ac4-unread-pull-request
   statement: A request for a pull request the tick does not read gets a verdict that says so.
   acceptance:
