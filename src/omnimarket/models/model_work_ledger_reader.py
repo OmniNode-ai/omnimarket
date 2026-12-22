@@ -188,6 +188,8 @@ class ModelPointAnswer(BaseModel):
     watermark: AwareDatetime | None = None
     newest_projected_at: AwareDatetime | None = None
     parity: str | None = None
+    #: The days of the parity window that have no receipt row, as ISO dates.
+    unreceipted_days: tuple[str, ...] = ()
     next_cursor: str | None = None
     error: str | None = None
 
