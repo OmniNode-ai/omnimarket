@@ -42,6 +42,9 @@ def test_contract_declares_one_command_topic_and_one_terminal_event() -> None:
     assert subscribe, "no subscribe topic: the runtime never attaches this node"
     assert contract["runtime_dispatch"]["command_topic"] == subscribe[0]
     assert contract["terminal_event"] in contract["event_bus"]["publish_topics"]
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.ci-red-decision-score-computed.v1"
+    ]
 
 
 async def test_command_on_the_declared_topic_is_handled_and_answered() -> None:
