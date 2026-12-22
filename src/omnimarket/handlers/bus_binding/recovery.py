@@ -243,6 +243,16 @@ def health_read_policy() -> HealthReadPolicy:
     return HealthReadPolicy(attempts, backoff)
 
 
+def settlement_read_budget_seconds() -> float:
+    """The seconds all ledger reads of one command's refusal settlement share (OMN-21959)."""
+    budget = float(_contract()["recovery_policy"]["settlement_read_budget_seconds"])
+    if not 0 < budget < float("inf"):
+        raise ValueError(
+            "bus binding settlement read budget must be finite and positive"
+        )
+    return budget
+
+
 def record_recovery_event(state_dir: Path, event: ModelBusBindingRecoveryEvent) -> None:
     """Append the typed event of a binding that healed on its own; it is a record, never an exception row."""
     path = state_dir / "bus-binding" / "recovery-events.jsonl"

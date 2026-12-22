@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21959
 title: The bus binding reports degraded, naming the missing topic, when appends are queued and a required topic is unknown; a clash on a request id names both digests; the three bus-binding exception classes resolve in code
 summary: The binding reducer counts a durable bus with a queued outbox and an unknown required topic as failed instead of healthy, and open_bound_bus takes a topic probe that feeds it. The ledger append handler names the request id and both digests when a request id already belongs to different rows, and a replay of the same rows stays a duplicate. A detector recognises bus-binding-degraded, bus-binding-outage and bus-binding-outbox-refused from their evidence blocks, and an actor resolves each in code or emits the one case it cannot. The default topic probe against a broker is not part of this change.
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +23,11 @@ requirements:
         statement: 'open_bound_bus resolves this lane''s recorded non-decision bus-binding-degraded rows on a healthy durable command with empty outbox, without needing remembered episode, while decision rows and rows with queued requests stay open -- falsifier: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_wired.py --no-cov -q -k "recorded_row_left_open or decision_row or requests_still_queued"'
       - id: AC5
         statement: 'one degraded episode appends only one alarm row even after external closure, and a subsequent episode appends a new row -- falsifier: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_wired.py --no-cov -q -k episode'
+  - id: req-omn21959-append-sends-first
+    statement: A ledger append publishes its row before it settles anything, and the settlement read is narrowed and bounded.
+    acceptance:
+      - id: AC6
+        statement: 'AC6: a ledger append publishes its own row before any refusal settlement or ledger read runs, so a slow or refused read cannot hold back or lose the row -- falsifier: uv run pytest tests -q -k append_sends_before_settlement fails at the merge base with a reader stub that blocks, and passes on the change'
 evidence_requirements:
   - kind: tests
     description: The bus-binding suites run at the pushed head on a lab host.
@@ -155,4 +161,23 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_exception_actor_recovery.py -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21959-ac6-send-before-settlement
+    description: AC6 runs the real append command over a healthy binding with a ledger reader process that blocks, and expects the command's own row sent before any read, the settlement bounded and nothing lost when it breaks.
+    source: manual
+    binds_ac:
+      - AC6
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/bus_binding/test_append_sends_before_settlement.py -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21959-deploy-probe-append-order
+    description: 'Deploy probe: this hosted smoke runs the append command with the bus binding settlement policy loaded from node_bus_binding_reducer/contract.yaml and expects the row sent before the settlement read.'
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac:
+      - AC6
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/handlers/bus_binding/test_append_sends_before_settlement.py --no-cov -q -k reads_a_blocking_reader
         cwd: .
