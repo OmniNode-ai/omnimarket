@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28172
 title: "Every cache and work folder on a lab host has a size limit that is enforced"
 summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
-delivers: [AC6, AC7]
+delivers: [AC10]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -12,6 +12,11 @@ requirements:
     acceptance:
       - id: AC7
         statement: "AC7: a runner that is busy when the retention pass starts is held to its declared limits in the gap after its job, by a rename no job waits for, and is not touched while a job runs -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k runner_cache_limit fails when the excess stays after the gap or moves while a job runs"
+  - id: req-omn28172-every-gap
+    statement: The pass sees the gap of every busy runner while it waits.
+    acceptance:
+      - id: AC10
+        statement: "AC10: the pass sets the excess of every busy runner aside before it removes any, so a slow removal hides no other runner's gap -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -k sets_every_runner_aside fails when a removal comes before the last runner is set aside"
   - id: req-omn28172-builder-cache-limit
     statement: Every image builder of a lab host is held to one declared cache size.
     acceptance:
@@ -33,6 +38,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_busy_runner_omn28172.py -k runner_cache_limit -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-every-gap
+    description: Two busy runners are both set aside before the first removal; the merged code removes the first one's excess in between.
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_busy_runner_omn28172.py -k sets_every_runner_aside -q --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn28172-builder-cache-limit
     description: Each running dedicated builder is pruned to the declared size; none is pruned in a dry run.
