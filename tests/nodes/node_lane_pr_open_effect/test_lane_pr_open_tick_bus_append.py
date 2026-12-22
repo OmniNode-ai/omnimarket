@@ -34,7 +34,9 @@ NO_BRANCH_ROW = (
 def _main_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run: Mock) -> int:
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     monkeypatch.setattr(
-        tick, "read_ledger_rows_via_node", lambda _reader, _hours: (NO_BRANCH_ROW,)
+        tick,
+        "read_ledger_rows_via_node",
+        lambda _reader, _hours, **_: (NO_BRANCH_ROW,),
     )
     monkeypatch.setattr(append_module.subprocess, "run", run)
     return tick.main(["--state-dir", str(tmp_path)])

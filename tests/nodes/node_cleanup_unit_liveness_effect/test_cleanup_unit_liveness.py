@@ -175,7 +175,8 @@ class FakeSystemctl:
             return subprocess.CompletedProcess(
                 argv, 0, "".join(f"{n} enabled enabled\n" for n in self.units), ""
             )
-        show, cat = self.units[argv[-1]]
+        timer = {"UnitFileState": "enabled", "ActiveState": "active"}
+        show, cat = self.units.get(argv[-1], (timer, ""))
         if argv[1] == "show":
             return subprocess.CompletedProcess(
                 argv, 0, "".join(f"{k}={v}\n" for k, v in show.items()), ""

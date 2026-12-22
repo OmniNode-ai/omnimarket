@@ -114,6 +114,7 @@ class _Lab:
         )
         self.running = running
         self.claimed_tickets = claimed_tickets
+        self.environ: dict[str, str] = {}
         self.sent: list[str] = []
         self.alarms: list[ModelLabAlarmDeliveryRequest] = []
         self.fail_delivery = False
@@ -170,7 +171,7 @@ class _Lab:
                 *flags,
             ],
             store=self.store,
-            environ={},
+            environ=self.environ,
             read_lanes=self._read_lanes,
             settle_lanes=self._settle_lanes,
             make_placer=self._make_placer,

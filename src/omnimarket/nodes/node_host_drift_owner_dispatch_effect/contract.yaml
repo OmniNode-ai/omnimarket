@@ -70,6 +70,14 @@ topics:
   dispatch_completed: onex.evt.omnimarket.host-drift-owner-dispatch-completed.v1
   dispatch_failed: onex.evt.omnimarket.host-drift-owner-dispatch-failed.v1
 
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab timer unit onex-host-drift-owner-dispatch runs the node's own command; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one pass of the unit read from its log"
+    host_classes: [lab]
+
 event_bus:
   subscribe_topics: []
   publish_topics: []

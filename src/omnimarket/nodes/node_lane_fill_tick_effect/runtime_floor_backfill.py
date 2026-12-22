@@ -4,19 +4,24 @@
 
 ``HandlerFloorBackfill`` decides and the queue backfill compute derives (both built by the node's entry); this reads the newest ``linear-<date>.json``, the lane queue's tickets and the run of
 passes under the floor, stores each candidate line the queue's own intake accepts, and hands the alarm to the lab alarm
-delivery node. A source it cannot read is named and ends nothing.
+delivery node. When lines are to be derived it also reads each cloned repository's tree, shrink-only paths and ticket
+commits at its base branch from the clones beside ``OMNI_HOME`` (OMN-28116 AC8). A source it cannot read is named and ends
+nothing.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import subprocess
 import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
@@ -37,6 +42,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
+    load_baseline,
     watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
@@ -48,6 +54,8 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
     ModelFloorBackfillSettings,
     ModelFloorPlanRequest,
     ModelFloorSnapshot,
+    ModelSiteCommit,
+    ModelSiteRepo,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     ProtocolFloorDecision,
@@ -59,6 +67,9 @@ ALARM_CONDITION = "lane_fill_under_floor"
 ALARM_SUBJECT = "lab-fill"
 STATE_FILE = "under-floor.json"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+#: The registry root that holds the clones a site is derived from.
+CLONES_ENV = "OMNI_HOME"
+_TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
 Deliver = Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult]
@@ -120,6 +131,119 @@ def _watcher_unread(env: Mapping[str, str]) -> str:
     except (OSError, ValueError) as exc:
         return f"the watcher state is not readable ({type(exc).__name__})"
     return ""
+
+
+def _git(clone: Path, bound_s: float, *args: str) -> str:
+    """One read of a clone. The pod's clones belong to the host's user, so the clone is named safe for this call."""
+    done = subprocess.run(
+        ["git", "-C", str(clone), "-c", f"safe.directory={clone}", *args],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=bound_s,
+        check=False,
+        env=scrub_git_location_env(),
+    )
+    if done.returncode != 0:
+        raise OSError(f"git {args[0]} rc={done.returncode}")
+    return done.stdout
+
+
+def _base_ref(clone: Path, bound_s: float) -> str:
+    """The clone's default branch as ``origin/<branch>``."""
+    try:
+        return _git(
+            clone, bound_s, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
+        ).strip()
+    except OSError:
+        pass
+    for ref in ("origin/dev", "origin/main"):
+        try:
+            _git(clone, bound_s, "rev-parse", "-q", "--verify", ref)
+        except OSError:
+            continue
+        return ref
+    raise OSError("no origin/HEAD, origin/dev or origin/main")
+
+
+def _read_repo(
+    clone: Path, settings: ModelFloorBackfillSettings, bound_s: float
+) -> ModelSiteRepo:
+    ref = _base_ref(clone, bound_s)
+    tree = frozenset(
+        _git(clone, bound_s, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")
+    ) - {""}
+    baseline: set[str] = set()
+    for name in settings.shrink_only_baselines:
+        if name in tree:
+            baseline |= load_baseline(_git(clone, bound_s, "show", f"{ref}:{name}"))
+    log = _git(
+        clone,
+        bound_s,
+        "-c",
+        "core.quotePath=false",
+        "log",
+        f"--max-count={settings.commit_log_limit}",
+        "--name-only",
+        "--format=%x01%s",
+        ref,
+    )
+    commits: list[ModelSiteCommit] = []
+    for record in log.split("\x01")[1:]:
+        subject, _, files = record.partition("\n")
+        if _TICKET.search(subject):
+            commits.append(
+                ModelSiteCommit(
+                    subject=subject,
+                    paths=tuple(f for f in files.split("\n") if f in tree),
+                )
+            )
+    return ModelSiteRepo(
+        repo=clone.name,
+        base=ref.removeprefix("origin/"),
+        tree=tree,
+        baseline=frozenset(baseline),
+        commits=tuple(commits),
+    )
+
+
+def _clones(root: Path, settings: ModelFloorBackfillSettings) -> list[Path]:
+    """The clones under the declared directories, one per name; ``OMNI_HOME`` itself is the registry, not a source."""
+    found: dict[str, Path] = {}
+    for relative in settings.site_roots:
+        for child in sorted((root / relative).resolve().glob("*")):
+            if (
+                child != root
+                and not child.name.startswith(settings.site_skip_prefixes)
+                and (child / ".git").exists()
+            ):
+                found.setdefault(child.name, child)
+    return list(found.values())
+
+
+def _site_repos(
+    env: Mapping[str, str], settings: ModelFloorBackfillSettings
+) -> tuple[tuple[ModelSiteRepo, ...], list[str]]:
+    """Each repository this host holds, and why any could not be read."""
+    named = env.get(CLONES_ENV, "").strip()
+    if not named:
+        return (), [f"repo-trees: {CLONES_ENV} is not set"]
+    timeouts = cast(
+        "Mapping[str, float]",
+        load_packaged_contract_section("node_lane_fill_tick_effect", "timeouts"),
+    )
+    bound_s = float(timeouts["git_s"])
+    read: list[ModelSiteRepo] = []
+    unread: list[str] = []
+    clones = _clones(Path(named).resolve(), settings)
+    if not clones:
+        unread.append(f"repo-trees: no clone under {CLONES_ENV}")
+    for clone in clones:
+        try:
+            read.append(_read_repo(clone, settings, bound_s))
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            unread.append(f"repo-tree: {clone.name}: {exc}"[:200])
+    return tuple(read), unread
 
 
 def _queued_tickets(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
@@ -230,6 +354,10 @@ def floor_keeper(
             except (OSError, ValueError, RuntimeError) as exc:
                 unread.append(f"lane-queue: {type(exc).__name__}")
                 snapshot = None
+        repos: tuple[ModelSiteRepo, ...] = ()
+        if snapshot is not None:
+            repos, unread_repos = _site_repos(env, settings)
+            unread.extend(unread_repos)
 
         plan = decision.handle(
             ModelFloorPlanRequest(
@@ -240,6 +368,7 @@ def floor_keeper(
                 snapshot=snapshot,
                 queued_tickets=queued,
                 unread=tuple(unread),
+                repos=repos,
             )
         )
 

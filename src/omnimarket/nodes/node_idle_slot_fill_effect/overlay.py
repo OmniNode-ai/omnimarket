@@ -9,6 +9,7 @@ from typing import Any
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
+    NodeOverlayNotFoundError,
     find_node_overlay,
     load_structured_overlay,
     not_configured_message,
@@ -16,12 +17,14 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.nodes.node_idle_slot_fill_effect.models.model_idle_slot_fill_overlay import (
     ModelBoardOverlay,
     ModelCloudBacklogOverlay,
+    ModelFillPriorityOverlay,
     ModelIdleSlotFillOverlay,
     ModelReposRoles,
 )
 
 OVERLAY_ID = "idle_slot_fill"
 BOARD_OVERLAY_ID = "idle_slot_fill_board"
+FILL_PRIORITY_ID = "fill_priority"
 REPOS_ID = "repos"
 ROLES = ("private_data", "plugin_source", "deploy", "knowledge_base")
 
@@ -99,3 +102,15 @@ def board(environ: Mapping[str, str] | None = None) -> ModelBoardOverlay | None:
     (the fill reads no board). It is its own overlay so the ``idle_slot_fill`` document, which lives in a frozen repository,
     is not edited for it."""
     return load_structured_overlay(BOARD_OVERLAY_ID, ModelBoardOverlay, environ)
+
+
+def fill_priority(
+    environ: Mapping[str, str] | None = None,
+) -> ModelFillPriorityOverlay | None:
+    """The fill's send order and holds (OMN-24520), or ``None`` when nothing supplies them; an invalid one raises."""
+    try:
+        return load_structured_overlay(
+            FILL_PRIORITY_ID, ModelFillPriorityOverlay, environ
+        )
+    except NodeOverlayNotFoundError:
+        return None
