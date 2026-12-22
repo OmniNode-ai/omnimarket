@@ -16,7 +16,6 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -99,10 +98,10 @@ class FakeProcessTable:
         return None
 
 
-def _handler(table: FakeProcessTable | None = None) -> HandlerPrLandingWorkerKill:
-    container = MagicMock()
-    container.get_service_optional.return_value = table
-    return HandlerPrLandingWorkerKill(container)
+def _handler(table: FakeProcessTable) -> HandlerPrLandingWorkerKill:
+    handler = HandlerPrLandingWorkerKill()
+    handler.process_table = table
+    return handler
 
 
 def _action(
@@ -234,7 +233,7 @@ def test_kill_ends_a_real_tagged_process_of_this_host() -> None:
             worker_host=socket.gethostname(),
             kills=(_action(1, child.pid, child.pid, tag),),
         )
-        result = _handler().handle(request)
+        result = HandlerPrLandingWorkerKill().handle(request)
         assert result.rows[0].outcome == "killed"
         assert child.wait(timeout=10) < 0
     finally:

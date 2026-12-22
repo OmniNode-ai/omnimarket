@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kill import (
     ModelProcessEntry,
@@ -21,9 +21,6 @@ from omnimarket.nodes.node_pr_landing_worker_kill_effect.models.model_worker_kil
     ModelWorkerKillResult,
     ModelWorkerKillRow,
 )
-
-if TYPE_CHECKING:
-    from omnibase_core.container import ModelONEXContainer
 
 
 @runtime_checkable
@@ -37,10 +34,6 @@ class ProtocolHostProcessTable(Protocol):
     def group_alive(self, pgid: int) -> bool: ...
     def send(self, target: int, sig: int) -> None: ...
     def sleep(self, seconds: float) -> None: ...
-
-
-# A Protocol is the container's service key; it is never instantiated here.
-PROCESS_TABLE_PROTOCOL: type[Any] = ProtocolHostProcessTable
 
 
 class LocalHostProcessTable:
@@ -177,18 +170,11 @@ class LocalHostProcessTable:
 class HandlerPrLandingWorkerKill:
     """Kill the named workers and stray tagged processes on the host that started them.
 
-    The process table comes from the container; a container that registers none gets the table of this host.
+    The handler takes no constructor dependency: the table it reads is the one of the host it runs on, so the local
+    and the deployed runtime both build it as it is. A test replaces ``process_table`` on the instance.
     """
 
-    def __init__(self, container: ModelONEXContainer) -> None:
-        self._container = container
-
-    @property
-    def process_table(self) -> ProtocolHostProcessTable:
-        registered: ProtocolHostProcessTable | None = (
-            self._container.get_service_optional(PROCESS_TABLE_PROTOCOL)
-        )
-        return registered if registered is not None else LocalHostProcessTable()
+    process_table: ProtocolHostProcessTable = LocalHostProcessTable()
 
     def handle(self, request: ModelWorkerKillRequest) -> ModelWorkerKillResult:
         hostname = self.process_table.hostname()
