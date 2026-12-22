@@ -141,6 +141,36 @@ def test_error_chain_a_host_past_the_page_mark_advertises_it_and_takes_no_unit(
     assert "disk watermark" in placement.verdicts[0].reason
 
 
+def test_the_refusal_names_the_volume_its_free_space_the_need_and_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-28162: "a volume is past its page mark" named no volume, no figure and no setting."""
+    _reading(tmp_path, 85)
+    (verdict,) = _place(_advertise(tmp_path, monkeypatch)).verdicts
+    assert verdict.reason == (
+        "disk watermark: / has 15.0 GiB free, 85.0% used of 100.0 GiB, limit 80%, "
+        "needs 5.0 GiB more free (setting node_lab_disk_watermark_effect "
+        "hosts[pool-a].volumes[/].page_percent)"
+    )
+
+
+def test_an_advertisement_from_an_older_host_still_refuses_without_the_figures() -> (
+    None
+):
+    ad = ModelHostCapacityAdvertisement(
+        host_name="pool-a",
+        cores=8,
+        load1=0.5,
+        mem_available_bytes=40 * GIB,
+        tools=["git", DISK_WATERMARK_PAGE_TOOL],
+        advertised_at=NOW,
+        cadence_seconds=10,
+    )
+    placement = _place(ad)
+    assert placement.decision is EnumPlacementDecision.REFUSED
+    assert placement.verdicts[0].reason.startswith("disk watermark: a volume is past")
+
+
 def test_a_host_with_no_overlay_or_no_reading_yet_advertises_no_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

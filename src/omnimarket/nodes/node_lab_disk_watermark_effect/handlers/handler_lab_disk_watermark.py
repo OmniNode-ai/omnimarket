@@ -81,6 +81,7 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 )
 
 NODE_NAME = "node_lab_disk_watermark_effect"
+_GIB = 1024**3
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
 CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
@@ -178,13 +179,10 @@ def check_page_mark_above_floor(
         )
 
 
-def read_level(
-    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
-) -> Level | None:
-    """The level in the host's reading file; None when no overlay is deployed, the host has no row or no file is written yet.
-
-    A reading file that exists and cannot be parsed raises, so a page is never lost to a corrupt file.
-    """
+def _read_reading_file(
+    host_name: str, environ: Mapping[str, str] | None, home: Path | None
+) -> tuple[Path, dict[str, object]] | None:
+    """The host's reading file and its path; None when no overlay is deployed, the host has no row or no file is written yet."""
     try:
         overlay = load_structured_overlay(
             NODE_NAME,
@@ -202,11 +200,50 @@ def read_level(
         text = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    level = json.loads(text).get("level")
+    body = json.loads(text)
+    if not isinstance(body, dict):
+        raise WatermarkRefusalError(f"{target} holds no JSON object")
+    return target, body
+
+
+def read_level(
+    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
+) -> Level | None:
+    """The level in the host's reading file; None when no overlay is deployed, the host has no row or no file is written yet.
+
+    A reading file that exists and cannot be parsed raises, so a page is never lost to a corrupt file.
+    """
+    found = _read_reading_file(host_name, environ, home)
+    if found is None:
+        return None
+    target, body = found
     for known in LEVEL_ORDER:
-        if level == known:
+        if body.get("level") == known:
             return known
     raise WatermarkRefusalError(f"{target} holds no level of ok, warn or page")
+
+
+def read_paged_volumes(
+    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
+) -> tuple[str, ...]:
+    """One line per volume of the host's reading file that is past its page mark: the mount, what is free, what
+    is needed to get back under the mark, and the setting that holds the mark (OMN-28162)."""
+    found = _read_reading_file(host_name, environ, home)
+    if found is None:
+        return ()
+    listed = found[1].get("volumes")
+    lines: list[str] = []
+    for item in listed if isinstance(listed, list) else []:
+        volume = ModelVolumeReading.model_validate(item)
+        if volume.level != "page":
+            continue
+        total, over = volume.total_bytes, volume.used_percent - volume.page_percent
+        lines.append(
+            f"{volume.path} has {volume.free_bytes / _GIB:.1f} GiB free, {volume.used_percent:.1f}% used of "
+            f"{total / _GIB:.1f} GiB, limit {volume.page_percent}%, needs {max(0.0, over) / 100 * total / _GIB:.1f} GiB "
+            f"more free (setting {NODE_NAME} hosts[{host_name}].volumes[{volume.path}].page_percent)"
+        )
+    return tuple(lines)
 
 
 def expand(value: str, home: Path) -> Path:
