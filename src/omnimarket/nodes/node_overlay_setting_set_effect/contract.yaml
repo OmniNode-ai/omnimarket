@@ -33,12 +33,12 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_overlay_setting_set_effect --overlay <id> --key <declared key> --value-json <json> --actor <who>
     owner: OmniNode Platform Team
-# OMN-28118: the node consumes no topic, so no runtime wires it; it runs as the command above.
+# It subscribes to no topic, so no runtime wires or logs it; a person or a lane runs its command.
 lab_proof_surface:
   runs_by: command
-  reason: "A person or an agent runs it on demand; it publishes the write and reads the store's reply itself, and subscribes to no topic."
+  reason: "The node's own command publishes the write and reads the store's reply itself; it subscribes to no topic."
   substitute_proof:
-    how: "Run the node's command, or its focused tests, at the head on a lab host."
+    how: "The node's own tests at the change's exact head on a lab host"
     host_classes: [lab]
 event_bus:
   # The store's answer to the write, committed or conflict, under the write id, is read by the command itself on its own
@@ -73,6 +73,35 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
+  # ``document``; after that one quantity of a container the record already holds is set on its own.
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.requests.cpu"
+    path: "{environment}/{node}/{container}/requests/cpu"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.requests.memory"
+    path: "{environment}/{node}/{container}/requests/memory"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.limits.cpu"
+    path: "{environment}/{node}/{container}/limits/cpu"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.limits.memory"
+    path: "{environment}/{node}/{container}/limits/memory"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
   # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
   # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
   # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
