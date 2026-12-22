@@ -470,6 +470,44 @@ def reading_repeat_refusals(
     )
 
 
+#: The words of a line that reads whether a change or criterion is running.
+_RUNNING_READ = re.compile(r"\bseen running\b|\bchange where it runs\b", re.IGNORECASE)
+_WHETHER_LABEL_RUNNING = re.compile(
+    r"\bwhether (?:AC\d+|the criterion) is running\b", re.IGNORECASE
+)
+_TRIGGER_LINE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]*)?trigger:[ \t]*(?:command|event|schedule)[ \t]+(\S.*?)[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def reading_trigger_refusals(ticket: str, brief: str) -> tuple[str, ...]:
+    """READING-NO-TRIGGER for a read-only line that reads whether a criterion is running and names nothing that runs it.
+
+    The line's own words are read, never a fenced example or quoted ticket text. A line reads a criterion when its
+    ``proves:`` names a label, or it asks whether that criterion is running.
+    """
+    if not is_read_only(brief):
+        return ()
+    own = "\n".join(
+        line
+        for line in _unfenced(brief).splitlines()
+        if not line.lstrip().startswith(">")
+    )
+    if not (
+        _WHETHER_LABEL_RUNNING.search(own)
+        or (_PROVES_LINE.search(own) and _RUNNING_READ.search(own))
+    ) or any(
+        found[1].lower() not in _PLACEHOLDERS for found in _TRIGGER_LINE.finditer(own)
+    ):
+        return ()
+    return (
+        f"READING-NO-TRIGGER {ticket} reads whether a criterion is running and names nothing that makes the path "
+        "run; fix: name the command, event or schedule that makes it run with a "
+        "`trigger: command|event|schedule <name>` line",
+    )
+
+
 def row_verdict(
     ticket: str,
     repo: str,
@@ -503,6 +541,7 @@ def row_verdict(
         *_criteria_refusals(ticket, brief, live_criteria),
         *_text_refusals(brief, repo, public_repos, host),
         *reading_repeat_refusals(ticket, brief, last_partial_at, latest_roll_at),
+        *reading_trigger_refusals(ticket, brief),
     ]
     if refusals and _parked_within_window(parked, park_key(ticket, pr, brief), now):
         return (f"PARKED {'; '.join(refusals)}",)
