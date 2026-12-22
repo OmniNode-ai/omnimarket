@@ -72,7 +72,7 @@ async def test_a_delegation_request_and_answer_store_no_text_in_real_postgres() 
     except (
         OSError,
         asyncpg.PostgresError,
-    ) as exc:  # pragma: no cover - infra-dependent
+    ) as exc:
         pytest.skip(f"no reachable Postgres for live_events real-DB proof: {exc}")
 
     schema = f"omn27474_live_{uuid4().hex[:10]}"
