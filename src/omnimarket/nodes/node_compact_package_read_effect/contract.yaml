@@ -52,6 +52,11 @@ event_bus:
   - onex.evt.omnimarket.compact-package-read-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.compact-package-read-start.v1
+  # Runs when a session compacts, never on a timer (OMN-26490).
+  on_demand:
+    command: the onex plugin's hook_content_capture.py --kind compact, run at
+      PostCompact, which loads this node's handler by file path
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.compact-package-read-completed.v1
 metadata:
