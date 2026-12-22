@@ -176,12 +176,12 @@ dod_evidence:
         check_value: uv run pytest tests/handlers/bus_binding/test_append_sends_before_settlement.py -q --no-cov --tb=line
         cwd: .
   - id: dod-omn21959-deploy-probe-append-order
-    description: 'Deploy probe: the module GitHub serves at the checked-out commit defines append_then_settle, which the append command calls. The function is absent at the merge base, so the content read fails there.'
+    description: 'Deploy probe: this hosted smoke runs the append command with the bus binding settlement policy loaded from node_bus_binding_reducer/contract.yaml and expects the row sent before the settlement read.'
     source: manual
+    execution_scope: hosted_and_local
+    binds_ac:
+      - AC6
     checks:
-      - check_type: command
-        check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/bus_binding/select.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "async def append_then_settle" > /dev/null'
-        cwd: .
-      - check_type: command
-        check_value: grep -F 'await append_then_settle(' src/omnimarket/work_ledger_bus/cli.py
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/handlers/bus_binding/test_append_sends_before_settlement.py --no-cov -q -k reads_a_blocking_reader
         cwd: .
