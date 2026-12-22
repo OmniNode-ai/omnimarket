@@ -338,6 +338,18 @@ class ModelOrgSecretSetsOverlay(BaseModel):
         return self
 
 
+class ModelLabParityOverlay(BaseModel):
+    """Where a repository keeps its lab parity manifest; the path is not named in code.
+
+    pr_create and pr_edit supply the manifest's statements to a repository whose base
+    branch carries this file.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    manifest_path: str = Field(pattern=r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")
+
+
 class ModelRepoWriteOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -347,6 +359,7 @@ class ModelRepoWriteOverlay(BaseModel):
     runner_removals: ModelRunnerRemovalOverlay | None = None
     runner_group_reads: ModelRunnerGroupReadOverlay | None = None
     org_secret_sets: ModelOrgSecretSetsOverlay | None = None
+    lab_parity: ModelLabParityOverlay | None = None
     event_bus: ModelNodeEventBus | None = None
     comment_author_logins: tuple[str, ...] | None = None
 

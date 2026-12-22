@@ -4,11 +4,13 @@
 
 The host reconcile re-renders a unit naming only the unit, so without these the installer refuses every unit whose
 environment holds a placeholder. Each value is read back from the installed unit through the unit's own declared
-templates, so a new variable needs no code here.
+templates, so a new variable needs no code here. When the installed unit names no marketplace root, that root comes
+from the host's Claude marketplace record.
 """
 
 from __future__ import annotations
 
+import json
 import plistlib
 import re
 import shlex
@@ -64,6 +66,39 @@ def _values_of(template: str, value: str) -> dict[str, str]:
     return matched.groupdict() if matched else {}
 
 
+def _marketplace_root_from_record(home: Path, unit: Mapping[str, Any]) -> str:
+    """The one registered marketplace holding every path the unit's templates require; empty otherwise."""
+    required = {
+        part.removeprefix("{marketplace_root}/")
+        for template in (unit.get("environment") or {}).values()
+        for part in str(template).split(":")
+        if part.startswith("{marketplace_root}/")
+    }
+    if not required:
+        return ""
+    try:
+        loaded = json.loads(
+            (home / ".claude" / "plugins" / "known_marketplaces.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(loaded, dict):
+        return ""
+    matches: list[str] = []
+    for entry in loaded.values():
+        if not isinstance(entry, dict):
+            continue
+        location = entry.get("installLocation")
+        if not isinstance(location, str) or not Path(location).is_absolute():
+            continue
+        root = Path(location)
+        if all((root / relative).is_dir() for relative in required):
+            matches.append(location)
+    return matches[0] if len(matches) == 1 else ""
+
+
 def with_installed_inputs(
     request: ModelRegistryUnitsRequest, unit: Mapping[str, Any]
 ) -> ModelRegistryUnitsRequest:
@@ -92,6 +127,10 @@ def with_installed_inputs(
             }
         if len(named) == 1:
             found["host_name"] = found["ledger_host_name"] = next(iter(named))
+    if not request.marketplace_root and not found.get("marketplace_root"):
+        recovered = _marketplace_root_from_record(home, unit)
+        if recovered:
+            found["marketplace_root"] = recovered
     update = {
         field: found[field]
         for field in (*_RECOVERED, "ledger_host_name")

@@ -175,6 +175,7 @@ class EnumRepoWriteRefusal(StrEnum):
     LEASE_EXPIRED = "lease_expired"
     LEASE_UNREADABLE = "lease_unreadable"
     CONTRACT_REQUIRED = "contract_required"
+    LAB_PARITY_UNREADABLE = "lab_parity_unreadable"
     NOT_FOUND = "not_found"
     THREAD_NOT_REPLIED = "thread_not_replied"
     LABEL_NOT_ALLOWED = "label_not_allowed"
