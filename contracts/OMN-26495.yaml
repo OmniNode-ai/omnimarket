@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26495
 title: A settings refresh fills only settings that have no live value and reports drift, so a change made through the store sticks
 summary: The overlay store loader reads the live record before it loads. A setting an operator set through the store keeps its live value, every other setting takes the settings repository's value, and each setting where the two differ is reported on a contract-declared topic by overlay id, setting path and two digests, never a value. A live record the store cannot read refuses the run and replaces nothing. The record carries the operator-set setting paths and the store keeps them in a new column.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -23,6 +24,11 @@ requirements:
     statement: 'AC5: a live record the store cannot read ends in a reported refusal and is never replaced by the repository''s document, on a golden chain and an error chain under one correlation id -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store/test_refresh_drift_report.py -q -n 0 --no-cov -k "chain or unreadable_live_record"'
   - id: AC6
     statement: 'AC6: integrated: after the merge reaches the running runtime, a probe setting set through the store command keeps its value across one loader run on the dev lane and the run reports drift for it -- falsifier: the probe setting in the store snapshot on h053 reads the settings repository''s value, or no drift report names it, after one loader run (read the stamp loaded_at and the snapshot file, never edit a stored value by hand)'
+- id: req-omn26495-remove
+  statement: An operator removes one declared setting's stored value through the store, with the audit row and revision check of a set.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: onex settings remove deletes one declared setting''s stored value with the same audit row and revision check a set writes, and refuses a setting that is not declared -- falsifier: uv run pytest tests/unit/cli/test_settings_remove_verb.py -q, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The three new test files and the neighbouring overlay store tests pass at the pushed head; on origin/dev the new files fail.
@@ -100,4 +106,23 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26495 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_store -q --no-cov
+    cwd: .
+- id: dod-omn26495-ac7
+  description: 'AC7: the remove verb test passes at the head; on the merge base the command does not exist and the test fails.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/cli/test_settings_remove_verb.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26495-ac7-hosted-deploy-check
+  description: 'Deploy check the hosted runner can run: the setter node takes --remove and both stores drop the removed path through one helper. This binds no criterion by itself.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -q -- '"--remove"' src/omnimarket/nodes/node_overlay_setting_set_effect/runtime_overlay_setting_set.py
+    cwd: .
+  - check_type: command
+    check_value: grep -q 'paths_outside(before, write.removed_paths)' src/omnimarket/handlers/overlay_store/store_postgres.py
     cwd: .

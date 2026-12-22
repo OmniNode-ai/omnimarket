@@ -158,6 +158,20 @@ overlay:
     own_machine_runtime_id: ""
     own_machine_endpoint_url: ""
 
+# OMN-28109: CPU and memory of the containers of a workload that answers with this node on a user's machine (the lab
+# customer runtime). node_runtime_resources_render_compute writes these into the manifest; the settings store's
+# runtime_resources record overrides them per environment. Measured: 103m and 142Mi on the attach-only pod 75 s after
+# ready (2026-12-21); 191Mi peak resident in a lab-host run with one answered request (2026-12-22).
+runtime_resources:
+  containers:
+    prepare:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {cpu: 100m, memory: 128Mi}
+    customer-runtime:
+      requests: {cpu: 110m, memory: 200Mi}
+      limits: {cpu: 500m, memory: 400Mi}
+      need: {memory: 191Mi}
+
 # Handlers receive these through the container, built from the lane overlay's
 # binding of each protocol and from nothing else (OMN-21595). The overlay's
 # ProtocolOverlayDocument binding carries two named documents: "codex_harness"

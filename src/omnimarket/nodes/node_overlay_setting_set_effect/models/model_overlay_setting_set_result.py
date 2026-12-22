@@ -29,6 +29,8 @@ class ModelOverlaySettingSetResult(BaseModel):
     write_id: str
     revision: int
     attempts: int
+    # True: the stored value was deleted and ``new_value`` is null.
+    removed: bool = False
 
 
 __all__ = ["ModelOverlaySettingSetResult"]
