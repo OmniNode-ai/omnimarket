@@ -18,6 +18,7 @@ import yaml
 
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
+    last_good_runs,
     status_line,
 )
 from omnimarket.handlers.node_overlay_reader import (
@@ -38,6 +39,10 @@ from omnimarket.models.model_host_disk_reading import (
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_bus import (
     LaneBusHostDiskPublisher,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.daily_disk_verdict import (
+    DAY_SUFFIX,
+    next_day_record,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
     DiskFault,
@@ -69,6 +74,9 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
     raise_alarms,
     read_inodes,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_daily_disk_verdict import (
+    ModelDailyDiskVerdictDeclaration,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
     ModelClassScanSkip,
@@ -93,6 +101,7 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 NODE_NAME = "node_lab_disk_watermark_effect"
 _GIB = 1024**3
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
+OWN_UNIT = "onex-disk-watermark.service"
 CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
 
@@ -158,6 +167,12 @@ def load_overlay(overlay_file: str = "") -> ModelLabDiskWatermarkOverlay:
 def load_schedule() -> ModelLabDiskWatermarkSchedule:
     document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     return ModelLabDiskWatermarkSchedule(**document["schedule"]["cadence"])
+
+
+def load_daily_verdict() -> ModelDailyDiskVerdictDeclaration:
+    """The daily verdict's bounds as the contract declares them; a contract with none refuses (OMN-28174)."""
+    document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    return ModelDailyDiskVerdictDeclaration(**document["daily_verdict"])
 
 
 def host_row(overlay: ModelLabDiskWatermarkOverlay, name: str) -> ModelWatermarkHost:
@@ -295,6 +310,7 @@ class HandlerLabDiskWatermark:
         inode_appender: ProtocolReadingAppender | None = None,
         cleanup_units: Callable[[], Sequence[tuple[str, tuple[str, ...]]]]
         | None = None,
+        upkeep_runs: Callable[[], Sequence[tuple[str, datetime | None]]] | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -310,6 +326,18 @@ class HandlerLabDiskWatermark:
             cleanup_units
             if cleanup_units is not None
             else (lambda: (*check_cleanup_units(), *check_cleanup_units(user=True)))
+        )
+        # The good runs the daily verdict reads (OMN-28174); this node's own unit is proven by the reading file.
+        self.upkeep_runs = (
+            upkeep_runs
+            if upkeep_runs is not None
+            else (
+                lambda: tuple(
+                    run
+                    for user in (False, True)
+                    for run in last_good_runs(user=user, exclude=(OWN_UNIT,))
+                )
+            )
         )
 
     def handle(
@@ -392,6 +420,7 @@ class HandlerLabDiskWatermark:
         )
         if not request.dry_run:
             self._write(reading_file, reading)
+            self._write_day(row.name, reading_file, volumes)
         if settings is None:
             return reading.model_copy(
                 update={
@@ -425,6 +454,25 @@ class HandlerLabDiskWatermark:
                 ),
             }
         )
+
+    def _write_day(
+        self, host_name: str, reading_file: Path, volumes: list[ModelVolumeReading]
+    ) -> None:
+        """Carry the day record beside the reading file forward, for the daily disk verdict (OMN-28174)."""
+        day_file = reading_file.with_name(f"{reading_file.name}{DAY_SUFFIX}")
+        try:
+            previous = day_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            previous = ""
+        day = next_day_record(
+            host_name,
+            previous,
+            self.now(),
+            volumes,
+            self.upkeep_runs(),
+            load_daily_verdict(),
+        )
+        self._write_text(day_file, day.model_dump_json(indent=2) + "\n")
 
     def _disk_alarms(
         self,

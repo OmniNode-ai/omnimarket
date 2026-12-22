@@ -251,6 +251,53 @@ def check_cleanup_units(
     return tuple(dead)
 
 
+def last_good_runs(
+    *,
+    run: Runner | None = None,
+    user: bool = False,
+    patterns: Sequence[str] = CLEANUP_UNIT_PATTERNS,
+    exclude: Sequence[str] = (),
+) -> tuple[tuple[str, datetime | None], ...]:
+    """Every cleanup service of one scope with the end of its last run when that run succeeded, else None.
+
+    A unit that is running, has never run or failed its last run reads None; the caller keeps the good run it saw
+    before. A scope systemctl cannot read yields () (OMN-28174).
+    """
+    runner = run or _run
+    scope = ["--user"] if user else []
+    listed = runner(
+        [
+            "systemctl",
+            "list-unit-files",
+            *scope,
+            "--type=service",
+            "--no-legend",
+            "--plain",
+        ]
+    )
+    if listed.returncode != 0:
+        return ()
+    names = sorted(
+        {
+            line.split()[0]
+            for line in listed.stdout.splitlines()
+            if line.split()
+            and line.split()[0] not in exclude
+            and any(fnmatch.fnmatch(line.split()[0], p) for p in patterns)
+        }
+    )
+    runs: list[tuple[str, datetime | None]] = []
+    for name in names:
+        shown = runner(["systemctl", "show", *scope, "--no-pager", name])
+        show = dict(
+            line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line
+        )
+        good = shown.returncode == 0 and show.get("Result") == "success"
+        ended = _stamp(show.get("ExecMainExitTimestamp", "")) if good else None
+        runs.append((name, ended))
+    return tuple(runs)
+
+
 def alarm_lines(dead: Sequence[tuple[str, Sequence[str]]]) -> tuple[str, ...]:
     """One alarm line per dead unit, for the status line and the disk alarm."""
     return tuple(f"cleanup unit dead: {name} ({', '.join(why)})" for name, why in dead)

@@ -81,6 +81,13 @@ disk_alarm:
   ticket: OMN-28171
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
+# OMN-28174: each reading keeps a day record beside the reading file, and `verdict` reads both files of every declared host. It is
+# red when a volume passed its page mark within the window, when a host was not read or had a gap between readings longer
+# than the maximum, and when an upkeep unit had no good run within the window. A host that cannot be read is never good.
+daily_verdict:
+  window_hours: 24
+  max_gap_minutes: 30
+  read_timeout_seconds: 30
 event_bus:
   publish_topics:
     - onex.evt.omnimarket.host-disk-read.v1

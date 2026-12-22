@@ -151,6 +151,34 @@ class ModelVolumeReading(_Frozen):
     level: Level
 
 
+class ModelWatermarkPastMark(_Frozen):
+    """A volume that was past its page mark, and the newest reading that saw it there."""
+
+    path: NonEmptyStr
+    at: NonEmptyStr
+
+
+class ModelWatermarkUpkeepRun(_Frozen):
+    """An upkeep unit and the end of the newest good run a reading saw; empty when none was seen."""
+
+    unit: NonEmptyStr
+    last_good_at: str = ""
+
+
+class ModelWatermarkDayRecord(_Frozen):
+    """The last day of one host, written beside its reading file for the daily disk verdict (OMN-28174).
+
+    The reading file keeps its shape. ``read_at`` is the tick that wrote the record; ``watched_since`` starts the
+    unbroken run of readings: a gap longer than the contract's restarts it.
+    """
+
+    host_name: NonEmptyStr
+    read_at: NonEmptyStr
+    watched_since: NonEmptyStr
+    past_mark: tuple[ModelWatermarkPastMark, ...] = ()
+    upkeep: tuple[ModelWatermarkUpkeepRun, ...] = ()
+
+
 class ModelLabDiskWatermarkReading(_Frozen):
     """One reading; ``level`` is the worst of its volumes and ``paged`` is True at ``page``."""
 

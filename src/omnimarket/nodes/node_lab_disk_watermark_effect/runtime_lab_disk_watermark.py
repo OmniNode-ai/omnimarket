@@ -3,7 +3,8 @@
 """Command line of the watermark node: ``run`` one reading, or a ``schedule`` verb.
 
 ``run`` exits 0 at ``ok`` and ``warn``, 2 at ``page`` (the service fails, the journal holds a PAGE line),
-3 when the overlay or request is unusable and 4 when the host disk reading ended in its typed failure event (the
+3 when the overlay or request is unusable, ``verdict`` exits 0 when the daily disk verdict is green and 2 when it
+is red, and ``run`` exits 4 when the host disk reading ended in its typed failure event (the
 reading file is already written, and the journal holds a READING-FAILED line naming the reason).
 """
 
@@ -22,12 +23,19 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.daily_disk_verdict import (
+    HandlerDailyDiskVerdict,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     WatermarkRefusalError,
     host_row,
+    load_daily_verdict,
     load_overlay,
     load_schedule,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_daily_disk_verdict import (
+    ModelDailyDiskVerdictRequest,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelLabDiskWatermarkOverlay,
@@ -63,6 +71,9 @@ def _parser() -> argparse.ArgumentParser:
         type=float,
         help="class scan budget in seconds (default: the contract's share of the unit start timeout, 0 disables it)",
     )
+    verdict = commands.add_parser("verdict")
+    verdict.add_argument("--host", required=True, help="this host, read without ssh")
+    verdict.add_argument("--overlay", default="")
     verbs = commands.add_parser("schedule").add_subparsers(
         dest="verb", required=True, parser_class=_Parser
     )
@@ -85,6 +96,8 @@ def main(argv: Sequence[str]) -> int:
         args = _parser().parse_args(list(argv))
         if args.command == "run":
             return _run(args)
+        if args.command == "verdict":
+            return _verdict(args)
         return _schedule(args)
     except (
         NodeOverlayError,
@@ -164,6 +177,22 @@ def _run(args: argparse.Namespace) -> int:
         )
         return code or EXIT_READING_FAILED
     return code
+
+
+def _verdict(args: argparse.Namespace) -> int:
+    handler = HandlerDailyDiskVerdict()
+    verdict = handler.handle(
+        ModelDailyDiskVerdictRequest(
+            local_host=args.host,
+            hosts=load_overlay(args.overlay).hosts,
+            declared=load_daily_verdict(),
+        )
+    )
+    sys.stdout.write(verdict.model_dump_json() + "\n")
+    for host in verdict.hosts:
+        for reason in host.reasons:
+            sys.stderr.write(f"DISK-VERDICT-RED {host.host_name}: {reason}\n")
+    return 0 if verdict.green else EXIT_PAGE
 
 
 def _schedule(args: argparse.Namespace) -> int:

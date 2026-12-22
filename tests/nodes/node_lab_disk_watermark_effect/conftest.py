@@ -34,3 +34,4 @@ def _no_dead_cleanup_units(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         handler_lab_disk_watermark, "check_cleanup_units", lambda **_k: ()
     )
+    monkeypatch.setattr(handler_lab_disk_watermark, "last_good_runs", lambda **_k: ())
