@@ -17,8 +17,10 @@ from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.handler_silent_f
     HandlerSilentFailureAlarm,
 )
 from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.settings_wait_reader import (
+    groups_behind,
     records_behind,
     writer_group,
+    writer_groups,
 )
 from omnimarket.nodes.node_silent_failure_alarm_effect.models import (
     ModelSilentFailureAlarmOptions,
@@ -183,6 +185,46 @@ def test_the_group_is_the_one_the_writers_own_contract_names() -> None:
         "local.omnimarket.projection_overlay_store.consume.1.0.0.__i.runtime-main.__t."
         + topic
     )
+
+
+def test_every_topic_the_writer_subscribes_has_its_group_watched() -> None:
+    """Sets arrive on a command topic beside the loads (OMN-26635)."""
+    groups = writer_groups(environment="local", instance="runtime-main")
+    assert [topic for _group, topic in groups] == [
+        "onex.evt.omnimarket.overlay-store-loaded.v1",
+        "onex.cmd.omnimarket.overlay-store-write-requested.v1",
+    ]
+    assert all(group.endswith(f".__i.runtime-main.__t.{t}") for group, t in groups)
+
+
+class _StartedConsumer(_GroupConsumer):
+    async def start(self) -> None:
+        pass
+
+    async def stop(self) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("commands", "committed", "expected"),
+    [(3, 0, (9, 6)), (0, None, (6, 3))],
+    ids=["sets-waiting", "no-set-ever-written"],
+)
+async def test_the_wait_adds_up_over_loads_and_set_commands(
+    commands: int, committed: int | None, expected: tuple[int, int]
+) -> None:
+    broker = Broker({("load", 0): (0, [b"x"] * 10), ("set", 0): (0, [b"x"] * commands)})
+    offsets = {"g-load": 4, "g-set": committed}
+
+    def consumer_for(group: str) -> Any:
+        consumer = _StartedConsumer(broker)
+        consumer.committed_at = offsets[group]
+        return consumer
+
+    groups = (("g-load", "load"), ("g-set", "set"))
+    now = NOW + timedelta(seconds=10)
+    assert await groups_behind(consumer_for, groups, now, 3) == expected
 
 
 def test_the_host_unit_declares_the_writer_it_watches_and_where_the_lane_is_found() -> (
