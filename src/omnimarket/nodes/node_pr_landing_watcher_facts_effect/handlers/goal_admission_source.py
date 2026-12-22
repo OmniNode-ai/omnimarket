@@ -10,6 +10,7 @@ parent and project from one batched Linear read per level of the tree, bounded b
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 
 from omnimarket.handlers.goal_scope_overlay import (
@@ -27,8 +28,12 @@ from omnimarket.models.goal_scope_admission import (
 from omnimarket.models.goal_scope_admission.declared_ticket import (
     declared_ticket,
 )
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
+    WatcherFactsSourceError,
+)
 
 _MAX_PAGE = 100
+_log = logging.getLogger(__name__)
 _QUERY = """
 query WatcherFactsGoalTickets($numbers: [Float!], $first: Int) {
   issues(first: $first, filter: {team: {key: {eq: "OMN"}}, number: {in: $numbers}}) {
@@ -83,7 +88,21 @@ class LiveGoalAdmissionSource:
     def admission_request(
         self, candidates: dict[str, ModelGoalCandidate]
     ) -> ModelGoalScopeAdmissionRequest | None:
-        rule, scope = self._rule(), self._scope()
+        try:
+            rule = self._rule()
+        except ValueError as exc:
+            raise WatcherFactsSourceError(f"goal rule unreadable: {exc}") from None
+        try:
+            scope = self._scope()
+        except ValueError as exc:
+            # An unusable scope is named and only the ticket rule decides: fewer
+            # admitted, never more. With no rule either, nothing can decide.
+            if rule is None:
+                raise WatcherFactsSourceError(
+                    f"ticket scope unreadable and no goal rule: {exc}"
+                ) from None
+            _log.warning("ticket scope unreadable, the rule alone decides: %s", exc)
+            scope = None
         if rule is None and scope is None:
             return None
         depth = rule.max_depth if rule is not None else 0

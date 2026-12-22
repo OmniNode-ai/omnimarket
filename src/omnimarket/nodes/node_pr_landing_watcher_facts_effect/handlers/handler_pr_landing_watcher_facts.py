@@ -363,6 +363,11 @@ class HandlerPrLandingWatcherFacts:
             )
         try:
             held = goal_held(state, self._overlay, self._goal)
+        except WatcherFactsSourceError as exc:
+            return self._fail(
+                request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
+            )
+        try:
             facts = map_watcher_state(state, self._overlay, self._required, held=held)
             where = self._sink.write(facts)
         except (OSError, WatcherFactsSourceError) as exc:

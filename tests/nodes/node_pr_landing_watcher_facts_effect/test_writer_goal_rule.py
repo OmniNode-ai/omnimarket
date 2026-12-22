@@ -24,6 +24,9 @@ from omnimarket.models.goal_scope_admission import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
+    LiveGoalAdmissionSource,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
 )
@@ -32,6 +35,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_fact
     InMemoryWatcherStateSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
+    EnumWatcherFactsFailureReason,
     ModelWatcherFactsRequest,
     ModelWatcherFactsResult,
 )
@@ -137,3 +141,35 @@ def test_writer_goal_rule_gives_an_undeclared_login_no_writer_treatment() -> Non
         in (result.written.goal_held["OmniNode-ai/omnimemory#3"])
     )
     assert "OmniNode-ai/omnimemory#5" in result.written.goal_held
+
+
+def _broken() -> None:
+    raise ValueError("carries unknown keys")
+
+
+def _live(*, rule: ModelGoalTicketRule | None) -> LiveGoalAdmissionSource:
+    return LiveGoalAdmissionSource(
+        admission=HandlerGoalScopeAdmission().handle,
+        post=lambda _query, _variables: {"issues": {"nodes": []}},
+        rule=lambda: rule,
+        scope=_broken,  # type: ignore[arg-type]
+        write_logins=frozenset,
+    )
+
+
+def test_writer_goal_rule_an_unusable_scope_leaves_the_rule_deciding() -> None:
+    request = _live(rule=RULE).admission_request({})
+    assert request is not None
+    assert (request.rule, request.scope) == (RULE, None)
+
+
+def test_writer_goal_rule_nothing_readable_writes_no_facts() -> None:
+    sink = InMemoryLandingFactsSink()
+    result = HandlerPrLandingWatcherFacts(
+        state_source=InMemoryWatcherStateSource({"last_tick": STAMP, "prs": {}}),
+        sink=sink,
+        now=lambda: NOW,
+        goal_admission=_live(rule=None),
+    ).handle(ModelWatcherFactsRequest(correlation_id=RUN))
+    assert result.failure_reason is EnumWatcherFactsFailureReason.GOAL_UNREADABLE
+    assert sink.written == []
