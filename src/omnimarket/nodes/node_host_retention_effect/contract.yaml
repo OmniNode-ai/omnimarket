@@ -127,6 +127,7 @@ retention_bounds:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}
     git-v1/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
+    git-v2/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
     # uv's sdists buckets (`<bucket>/<kind>/<hash>`, kind one of editable, git, path): a source build uv redoes when it is missing; no hard link
     # into a virtual environment guards an entry, so the changed-within-keep_days and live-process guards are the only ones.
     sdists-v9: {depth: 2, keep_linked: false}

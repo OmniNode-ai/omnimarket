@@ -117,6 +117,16 @@ lane_runs:
 floor_backfill:
   alarm_after_passes: 2
   snapshot_max_age_s: 21600
+  # OMN-28116 AC8: where a ticket with no fix-site line has its site derived. Every clone found directly under each of
+  # these directories, relative to OMNI_HOME, is read at its default branch; the first clone of a name wins. The parent of
+  # OMNI_HOME is not declared: on a lab host it also holds install and lane trees, and reading it took 277 s.
+  site_roots:
+    - "."
+  site_skip_prefixes:
+    - knowledge
+  shrink_only_baselines:
+    - .onex_ratchets/canonical_file_shape_baseline.txt
+  commit_log_limit: 3000
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:
@@ -128,6 +138,20 @@ floor_decision:
 # load_packaged_contract_section; the code holds none of its own.
 timeouts:
   git_s: 120
+
+# OMN-28066: CPU and memory of the containers of the lab fill-tick CronJob, which names this node.
+# node_runtime_resources_render_compute writes these into the manifest; the settings store's runtime_resources record
+# overrides them per environment. Quantities are those the CronJob ran with; the fill-tick need is the measured
+# container peak of 451 MiB on a lab host (2026-12-21).
+runtime_resources:
+  containers:
+    prepare:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {cpu: 1000m, memory: 1Gi}
+    fill-tick:
+      requests: {cpu: 100m, memory: 1Gi}
+      limits: {cpu: 1000m, memory: 4Gi}
+      need: {memory: 451Mi}
 
 topics:
   lane_fill_tick_requested: onex.cmd.omnimarket.lane-fill-tick-requested.v1

@@ -51,6 +51,12 @@ ADMISSIONS_FILE = "admissions.jsonl"
 STATE_DIR_ENV = "LANDING_STATE_DIR"
 STATE_DIR_FALLBACK = ".local/state/omni/landing"
 
+_DOCKER_DEV_READ = re.compile(
+    r"\bdocker[ \t]+(?:logs|exec|inspect)\b[^;|&`\n]*?(?<![\w-])omninode-runtime[\w-]*"
+    r"|\breads?\b[^\n]*?\bdev[ -]runtime\b[^\n]*?\bomni-201\b(?:[ \t]+dev[ -]runtime)?",
+    re.IGNORECASE,
+)
+
 #: Answers why the landing controller keeps a pull request (``repo#n``) out, or "" when it admits it or says nothing.
 KeptOut = Callable[[str], str]
 #: Open pull requests (``repo#n``) of the operator account on ``(ticket, repo)``; an unreadable snapshot answers none.
@@ -74,6 +80,40 @@ def _unfenced(brief: str) -> str:
         elif fence is None:
             kept.append(line)
     return "\n".join(kept)
+
+
+def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
+    """DEV-RUNTIME-DOCKER for each own line that reads the dev runtime from the retired Docker copy.
+
+    Quoted text, fenced examples and Evidence lines report what was read and order nothing.
+    """
+    prefix = read_prefix.strip()
+    hint = (
+        ""
+        if prefix
+        else " (set dev_runtime_read_prefix in queue-settings to have it named here)"
+    )
+    fix = (
+        "fix: read the dev cluster with "
+        f"`{prefix or '<cluster reader> -n <dev namespace>'} logs deploy/omninode-runtime --since=<window>`{hint}"
+    )
+    out: list[str] = []
+    fence: str | None = None
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        marker = text[:3]
+        if marker in _FENCE:
+            fence = None if fence == marker else marker if fence is None else fence
+        elif (
+            fence is None
+            and not text.lstrip("-* ").startswith((">", "Evidence"))
+            and (found := _DOCKER_DEV_READ.search(text))
+        ):
+            out.append(
+                f"DEV-RUNTIME-DOCKER: line {number} reads the dev runtime from the Docker dev copy "
+                f"({found.group(0)}), which does not run recent merges; {fix}"
+            )
+    return out
 
 
 def _umbrella_refusals(
@@ -166,6 +206,7 @@ def intake_problems(
     environ: Mapping[str, str] | None = None,
     repo: str = "",
     open_changes: OpenChanges | None = None,
+    dev_read_prefix: str = "",
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -200,6 +241,7 @@ def intake_problems(
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
     problems.extend(_criteria_fit_refusals(ticket, brief))
+    problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
     if pr == "-" and open_changes is not None and repo:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
@@ -735,12 +777,13 @@ def declare_row_site(
     tree_for: TreeFor,
     *,
     baseline: Collection[str] = (),
+    base: str = SITE_BASE,
 ) -> SiteDecision:
     """The site a producer declares: ``kind: analysis`` for a read-only ask, else the first usable path at the base; none parks."""
     text = f"{ticket_title}\n{ticket_text}"
     if _READ_ONLY_ASK.search(text):
         return SiteDecision("analysis", "kind: analysis", "")
-    tree = tree_for(repo, SITE_BASE)
+    tree = tree_for(repo, base)
     named = [path for path in _named_paths(text) if path in tree]
     chosen = ""
     if pr_files is None:
@@ -756,7 +799,7 @@ def declare_row_site(
         chosen = pick[0] if pick else ""
     if not chosen:
         return SiteDecision("park", "", PARK_REASON_NEEDS_SITE)
-    return SiteDecision("site", f"fix-site: {repo}@{SITE_BASE}:{chosen}", "")
+    return SiteDecision("site", f"fix-site: {repo}@{base}:{chosen}", "")
 
 
 def declare_or_park(
