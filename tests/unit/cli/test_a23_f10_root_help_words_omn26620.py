@@ -12,6 +12,7 @@ which hides it from the root help (H2). test_onex_cli_help_table_omn26615 keeps 
 
 from __future__ import annotations
 
+import importlib
 import tomllib
 from pathlib import Path
 
@@ -27,7 +28,11 @@ def _declared() -> dict[str, str]:
     root = Path(__file__).resolve().parents[3]
     with (root / "pyproject.toml").open("rb") as handle:
         points = tomllib.load(handle)["project"]["entry-points"]
-    return dict(points["onex.cli.help"])
+    declared = {}
+    for name, reference in points["onex.cli.help"].items():
+        module_name, attr = reference.split(":", 1)
+        declared[name] = getattr(importlib.import_module(module_name), attr)
+    return declared
 
 
 @pytest.mark.parametrize("name", _NAMES)

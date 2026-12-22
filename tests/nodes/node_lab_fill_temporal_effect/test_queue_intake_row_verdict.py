@@ -262,3 +262,55 @@ def test_ac2_a_lab_bound_brief_pasting_the_failure_lines_inline_is_sent() -> Non
 def test_ac3_a_mac_bound_brief_citing_a_scratch_path_is_not_refused(host: str) -> None:
     brief = f"{SITE}\n{QUOTE}\nread {SCRATCH_PATH} first"
     assert row_verdict("OMN-1", "pkg", "-", brief, host=host, **_kw()) == ()
+
+
+REPORT = "five-whys-fix-lines-door-refused-2026-12-17.md"
+CODE_NEW_PR = f"kind: code\nown-pr=new\n{SITE}\n{QUOTE_ONLY}\nproves: AC1"
+APPENDS_DECLARED = f"appends-criterion: AC2\n{APPEND}"
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        f"Context: see {REPORT}",
+        "Report: reports/five-whys-*-2026-12-17.md",
+        "Roots: docs/fivewhys-1119/roots.md",
+    ],
+)
+def test_five_whys_appends_missing_is_refused(citation: str) -> None:
+    result = _verdict(f"{CODE_NEW_PR}\n{citation}")
+    assert len(result) == 1
+    assert result[0].startswith("CRITERIA-FIT")
+    for text in ("OMN-1", "five whys report", "`appends-criterion: ACn`"):
+        assert text in result[0]
+
+
+def test_five_whys_appends_declared_is_accepted() -> None:
+    brief = f"{CODE_NEW_PR}\n{APPENDS_DECLARED}\nContext: see {REPORT}"
+    assert _verdict(brief) == ()
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        # no report cited, only the words
+        f"{CODE_NEW_PR}\nTask: refuse a line that cites a five whys report",
+        # a five whys plan is not a report
+        f"{CODE_NEW_PR}\nContext: see 2026-11-12-dev-deploy-five-whys-plan.md",
+        # the report name sits in the ticket quote, not in the line's own text
+        CODE_NEW_PR.replace("proves: AC1", f"> {REPORT}\nproves: AC1"),
+        # not an own-pr=new line
+        f"{CODE_NEW_PR.replace('own-pr=new', 'own-pr=existing')}\n{REPORT}",
+        # not a code line
+        f"{CODE_NEW_PR.replace('kind: code', 'kind: docs')}\n{REPORT}",
+    ],
+)
+def test_five_whys_appends_other_lines_are_not_refused(brief: str) -> None:
+    assert not _has(_verdict(brief), "CRITERIA-FIT")
+
+
+def test_five_whys_appends_batch_load_refuses_the_stored_form() -> None:
+    brief = f"{CODE_NEW_PR}\nContext: see {REPORT}".replace("\n", "\\n")
+    rows = [["q-1", "OMN-1", "pkg", "-", "-", brief, "sonnet"]]
+    [(_, refusals)] = batch_verdicts(rows, **_kw())
+    assert [r.split()[0] for r in refusals] == ["CRITERIA-FIT"]

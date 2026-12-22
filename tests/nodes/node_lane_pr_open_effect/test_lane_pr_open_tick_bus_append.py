@@ -77,7 +77,13 @@ def test_pr_list_failure_isolated_to_its_repository(tmp_path: Path) -> None:
             return False
 
         def create_pr(
-            self, repo: str, branch: str, base: str | None, title: str, body: str
+            self,
+            repo: str,
+            branch: str,
+            base: str | None,
+            title: str,
+            body: str,
+            lane: str,
         ) -> tuple[int, str]:
             created.append(f"{repo}:{branch}")
             return 0, "ok"
