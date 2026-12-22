@@ -328,3 +328,17 @@ async def test_ledgermsg_records_land_on_the_declared_event_topics() -> None:
     )
     assert log.records("onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1")
     assert log.records("onex.evt.omnimarket.pr-landing-parent-note-recorded.v1")
+
+
+class _BootContainer:
+    """The boot container of a runtime that binds none of the relay's services."""
+
+    def get_service(self, key: Any) -> Any:
+        raise LookupError(f"no service registered for {key.__name__}")
+
+
+async def test_ledgermsg_boot_wiring_needs_no_service_and_a_request_does() -> None:
+    container: Any = _BootContainer()
+    node = HandlerPrLandingLedgerRelay(container)
+    with pytest.raises(LookupError, match="no service registered"):
+        await node.handle(_request())

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from importlib import resources
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
@@ -203,17 +204,33 @@ def _park_verdict(park: ModelRelayPark) -> tuple[str, dict[str, Any]]:
 
 
 class HandlerPrLandingLedgerRelay:
-    """The ledger appender, the topic log and the contract's settings are resolved from the container."""
+    """The ledger appender, the topic log and the contract's settings are resolved from the container.
+
+    They are resolved on the first ``handle``, not at construction: auto-wiring builds the handler in a
+    boot container that binds none of them, and a refusal there stops a strict-wiring kernel. A request
+    served by a container without them still raises.
+    """
 
     def __init__(self, container: ModelONEXContainer) -> None:
-        log_key: Any = ProtocolTopicLog
-        appender_key: Any = ProtocolLandingLedgerAppender
-        settings_key: Any = ModelRelaySettings
-        self._settings: ModelRelaySettings = container.get_service(settings_key)
-        self._log: ProtocolTopicLog = container.get_service(log_key)
-        self._appender: ProtocolLandingLedgerAppender = container.get_service(
-            appender_key
-        )
+        self._container = container
+
+    @cached_property
+    def _settings(self) -> ModelRelaySettings:
+        key: Any = ModelRelaySettings
+        settings: ModelRelaySettings = self._container.get_service(key)
+        return settings
+
+    @cached_property
+    def _log(self) -> ProtocolTopicLog:
+        key: Any = ProtocolTopicLog
+        log: ProtocolTopicLog = self._container.get_service(key)
+        return log
+
+    @cached_property
+    def _appender(self) -> ProtocolLandingLedgerAppender:
+        key: Any = ProtocolLandingLedgerAppender
+        appender: ProtocolLandingLedgerAppender = self._container.get_service(key)
+        return appender
 
     async def handle(self, request: ModelRelayRequest) -> ModelRelayResult:
         act = request.mode is EnumRelayMode.ACT
