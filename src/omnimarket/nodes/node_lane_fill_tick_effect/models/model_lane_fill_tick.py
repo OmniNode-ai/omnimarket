@@ -8,6 +8,10 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorBackfillResult,
+)
+
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 __all__ = [
@@ -108,11 +112,18 @@ class ModelLaneFillTickResult(BaseModel):
     refusal: ModelLaneFillRefusal | None = None
     #: The pass read every input it places with and leased nothing (a dry run); ``room`` is what a real pass would take.
     dry_run: bool = False
+    #: What the floor step did; None on a pass that did not run it.
+    floor: ModelFloorBackfillResult | None = None
 
     def tick_line(self) -> str:
         """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
+        floor = (
+            "".join(f"\n{each}" for each in self.floor.lines()) if self.floor else ""
+        )
         if self.refusal is not None:
-            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}"
+            return (
+                f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}{floor}"
+            )
         label = "FILL DRY-RUN" if self.dry_run else "FILL"
         line = (
             f"{label} running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
@@ -124,4 +135,4 @@ class ModelLaneFillTickResult(BaseModel):
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
         if self.shortfall:
             line += f"\nSHORTFALL {self.shortfall}"
-        return line
+        return line + floor

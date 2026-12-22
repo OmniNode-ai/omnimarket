@@ -11,6 +11,9 @@ Prints one FILL line, or ``FILL REFUSED <kind>: <detail>`` when it sent nothing.
 lanes, this host's runner and the runner's secrets, then prints ``FILL DRY-RUN ...`` with the room a real pass would take: no
 line is leased and nothing is placed, so a pod proves its inputs without sending a lane.
 
+A pass under the floor with nothing queued stores lines derived from the ticket snapshot, and a count under the floor for
+two passes raises one delivered alarm (``--dry-run`` does neither).
+
 Exit 0: the pass ran. Exit 65: the queue refused the pass's own lines. Exit 69: an input was unavailable and no line was
 leased. Exit 78: the arguments or a directory are wrong. The result of every pass is written to ``last-run.json`` under
 ``--state-dir``.
@@ -39,6 +42,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
+    HandlerLabAlarmDeliverRoute,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     reader_from_config,
 )
@@ -61,6 +67,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     runner_placer,
     store_secrets,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill import (
+    HandlerFloorBackfill,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
@@ -79,9 +88,16 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolLaneRowsReader,
     ProtocolPlacerFactory,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
+    Deliver,
+    floor_keeper,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
     RunnerPlacementError,
     served_runner,
+)
+from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
+    HandlerQueueBackfill,
 )
 
 LAST_RUN_FILE = "last-run.json"
@@ -271,6 +287,7 @@ def main(
     read_lanes: ProtocolLaneRowsReader | None = None,
     make_placer: ProtocolPlacerFactory | None = None,
     now: Callable[[], datetime] | None = None,
+    deliver_alarm: Deliver | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -308,6 +325,13 @@ def main(
         type=Path,
         default=None,
         help="written with the epoch seconds at which the pod stops waiting on the runners it detached, inside the deadline",
+    )
+    parser.add_argument(
+        "--snapshot-dir",
+        action="append",
+        type=Path,
+        default=[],
+        help="a directory holding linear-<date>.json, read when nothing is queued (default: --plans-today-dir)",
     )
     parser.add_argument(
         "--dry-run",
@@ -398,6 +422,16 @@ def main(
             ).claim_lookback_seconds,
             clock=clock,
             last_start=last_start,
+            keep_floor=floor_keeper(
+                queue,
+                env,
+                clock,
+                state_dir,
+                tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
+                deliver_alarm or HandlerLabAlarmDeliverRoute().handle,
+                decision=HandlerFloorBackfill(),
+                backfill=HandlerQueueBackfill(),
+            ),
             wave_size=ModelLaneQueueBounds.model_validate(
                 config["bounds"]
             ).max_parallel,

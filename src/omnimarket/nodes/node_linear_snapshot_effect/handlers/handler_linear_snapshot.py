@@ -550,12 +550,18 @@ def render_text(snapshot: ModelLinearSnapshot) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+PUBLISHED_MODE = 0o644
+
+
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
+        # mkstemp creates 0600, which only the writer's account reads; the lab fill pod reads the snapshot as another
+        # user through a read-only mount (OMN-28003).
+        os.chmod(tmp, PUBLISHED_MODE)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
