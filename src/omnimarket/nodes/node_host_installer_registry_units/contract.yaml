@@ -790,6 +790,42 @@ units:
     required_environment_inputs: [ONEX_HOST_DRIFT_OWNER_RUNNER, ONEX_LEDGER_HOST_NAME, ONEX_LEDGER_PATH]
     evidence_file: .local/state/omni/host-drift-owner-dispatch/last-run.json
     state_directory: .onex_state/host-drift-owner-dispatch
+  # The host limit check (node_host_drift_check_effect, OMN-28045): every 900 s on a Linux lab host it reads the limit
+  # units the host declares against their merged unit files, so a merged runner pool limit that was never installed reads as
+  # drift within one pass. It only observes. The host's name is the install's host_name; the limit units are the node's
+  # overlay found under ONEX_SKILL_OVERLAY_ROOTS. A pass that read every limit exits 0, drifted or not (its DRIFT lines and
+  # last-run.json carry the answer); a pass that could not read one, or a host with no declaration, exits 2.
+  host-limit-drift-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-host-limit-drift
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 900
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 900 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_drift_check_effect.runtime_host_limit_drift_tick
+    entry_file: src/omnimarket/nodes/node_host_drift_check_effect/runtime_host_limit_drift_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_HOST_LIMIT_DRIFT_HOST: "{host_name}"
+    evidence_file: .local/state/omni/host-limit-drift/last-run.json
+    state_directory: .onex_state/host-limit-drift
   # Lane context ledger archive dedupe (OMN-23297, node_lane_ctx_ledger_dedupe_effect): every lab host links the ledger archive
   # rolls of its lane context directories to one shared copy, so the rolls stop filling the runs mount. The runs root, the
   # store directory and the settle window are the node's overlay in the overlays repository; this unit holds none of them. A

@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values. The deployment's file lives at <root>/node_host_drift_check_effect/overlay.yaml under a root named in
+# ONEX_SKILL_OVERLAY_ROOTS. One key per host table row name; a host with no key is refused, a host with no limit unit says [].
+hosts:
+  example-pool-host:
+    - unit: example-runners.slice
+      declared_path: $OMNI_HOME/infra/systemd/pools/example-pool/example-runners.slice
+  example-plain-host: []

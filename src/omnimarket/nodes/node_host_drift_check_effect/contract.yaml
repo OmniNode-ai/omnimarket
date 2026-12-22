@@ -39,10 +39,19 @@ event_bus:
   - onex.evt.omnimarket.host-drift-check-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-drift-check-requested.v1
-  # No schedule runs this check yet (read 2026-12-22): the lab hosts' drift unit runs an older observer of another repository.
+  # The lab's schedule (OMN-28045): a Linux host timer runs this node's handler over the host's declared limit units
+  # and reports the limit findings. Which units a host carries is <root>/node_host_drift_check_effect/overlay.yaml.
+  external_trigger: One host timer tick on each lab host runs python -m omnimarket.nodes.node_host_drift_check_effect.runtime_host_limit_drift_tick every 900 s.
+  host_unit:
+    unit: host-limit-drift-systemd
+  callers:
+  - path: src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml
   on_demand:
     command: python -m omnimarket.nodes.node_host_drift_check_effect.runtime_host_drift_check --host <host> --profiles <profiles.yaml>
     owner: OmniNode Platform Team
+runtime:
+  # The scheduled tick reads this host's name from this variable; the registry unit sets it.
+  host_env: ONEX_HOST_LIMIT_DRIFT_HOST
 descriptor:
   node_archetype: effect
   purity: effectful

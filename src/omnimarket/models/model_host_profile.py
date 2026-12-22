@@ -107,6 +107,12 @@ class ModelProfileLimitUnit(_Frozen):
     )
 
 
+class ModelHostLimitUnits(_Frozen):
+    """Per host table row name, the limit units that host carries. An empty list says the host carries none."""
+
+    hosts: dict[str, tuple[ModelProfileLimitUnit, ...]]
+
+
 class ModelProfileLiveness(_Frozen):
     rows_target: str = Field(
         description="file the host's derived liveness rows are written to"
