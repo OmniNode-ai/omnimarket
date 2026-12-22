@@ -254,8 +254,8 @@ def check_cleanup_units(
             runs = [*runs, [invocation, show.get("Result", "")]][-HISTORY_KEEP:]
         history[name] = runs
         timer = _shown(runner, scope, f"{name.removesuffix('.service')}.timer")
-        if timer.get("UnitFileState") != "enabled":
-            # Nothing starts this unit, so no run of it is due.
+        if timer.get("UnitFileState") == "disabled":
+            # Switched off on purpose: no run of this unit is due.
             history.pop(name)
         reasons = classify_unit(
             name,
