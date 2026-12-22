@@ -196,10 +196,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC4
-  ac_bindings:
-  - label: AC4
-    criterion_hash: "6e31920dde39815479e8986d891047ed505810a124a746b1729353c5d40d1ac3"
-    proposed_by: "lane=q-5wackloop-2145c"
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k ack_loop --no-cov -p no:randomly
@@ -209,4 +205,4 @@ dod_evidence:
   source: manual
   checks:
   - check_type: command
-    check_value: gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/placement_verdict.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q 'stale-ack-refused='
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/placement_verdict.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "stale-ack-refused=" > /dev/null'
