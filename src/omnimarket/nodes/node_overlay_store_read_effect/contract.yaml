@@ -41,7 +41,7 @@ externally_consumed_topics:
   # The floor reads each host's published view of the fleet through node_floor_projection_read_effect (OMN-23391).
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
   - onex.snapshot.projection.floor-overlay-store-fleet.v1
-# Read directly by a host's bus client within read_window_s, never dispatched by a runtime, so it is no
+# Read directly by a host's bus client to its end offset (OMN-28081), never dispatched by a runtime, so it is no
 # subscription of this node: node_projection_overlay_store publishes it.
 snapshot_read:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
