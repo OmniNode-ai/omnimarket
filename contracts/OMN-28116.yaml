@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC3", "AC4"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -23,6 +23,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: a lab fill pass leases past a refused or held line until its placements equal the room or the queue is empty, so a pass with 50 lines waiting does not place one to three -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k refused_line_frees_its_place fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac5"
+    statement: "every node contract parses with no mapping key given twice"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: every node contract on omnimarket dev parses with no mapping key given twice, so the runtime image build that admits nodes through the duplicate-refusing loader does not fail on one -- falsifier: uv run pytest tests/ci/test_node_contracts_unique_keys_omn28116.py fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -72,4 +77,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k refused_line_frees_its_place"
+        cwd: "."
+  - id: "dod-omn28116-ac5-unique-contract-keys"
+    description: >-
+      Every node contract is read through core's duplicate-refusing loader, the one the runtime image build uses. Red at the
+      merge base, where node_lane_fill_tick_effect names lane_runs twice.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_node_contracts_unique_keys_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
