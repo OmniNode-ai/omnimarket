@@ -883,6 +883,12 @@ units:
       - /usr/bin/python3.13
       - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_host_reconcile_effect.runtime_pinned_tree_tick
+    # The node package reads the lab host table, and a re-render of a unit that names {overlays_root} reads it
+    # too: the roots are declared, never a worktree (OMN-23323). The install names --host-name.
+    environment_path_overrides: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     entry_file: src/omnimarket/nodes/node_host_reconcile_effect/runtime_pinned_tree_tick.py
     probe_argv: ["--probe"]
     project_path_override:
