@@ -35,6 +35,7 @@ from pathlib import Path
 
 from omnibase_core.container import ModelONEXContainer
 
+from omnimarket.handlers.declared_repositories import UndeclaredRepositoryError
 from omnimarket.handlers.ledger_append_via_node import append_row_via_bus
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_via_node
@@ -47,6 +48,9 @@ from omnimarket.nodes.node_lane_pr_open_effect.models import (
     EnumLanePrOpenOutcome,
     ModelLanePrOpenRequest,
     ModelLanePrOpenResult,
+)
+from omnimarket.nodes.node_lane_pr_open_effect.protocols.onex_scm_pr_opener import (
+    scm_argv,
 )
 
 TICK_LANE = "lane-pr-open-tick"
@@ -261,6 +265,16 @@ def run_tick(
                 continue
             try:
                 exists = pr_exists(repo, branch)
+            except UndeclaredRepositoryError as exc:
+                results.append(
+                    ModelLanePrOpenResult(
+                        outcome=EnumLanePrOpenOutcome.REFUSED,
+                        repo=repo,
+                        branch=branch,
+                        detail=str(exc),
+                    )
+                )
+                continue
             except RuntimeError as exc:
                 unlisted[repo] = " ".join(str(exc).split())[:300]
                 if append(_listing_failure_row(now, repo, unlisted[repo])):
@@ -311,7 +325,7 @@ def scm_pr_exists(repo: str, branch: str, onex: Sequence[str] = ("onex",)) -> bo
         ("pr-heads", ["--branch", branch]),
     ):
         done = subprocess.run(
-            [*onex, "scm", verb, repo, "--bus-lane", "dev", *extra],
+            scm_argv(onex, verb, repo, "dev", *extra),
             capture_output=True, text=True, timeout=600, check=False,
         )  # fmt: skip
         if done.returncode != 0:
