@@ -38,7 +38,13 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.handlers.operator_capture_raw_rows import read_captures
-from omnimarket.models.operator_capture import ModelCapturesReadRequest
+from omnimarket.models.operator_capture import (
+    ModelCapturesReadRequest,
+    ModelUtteranceClassification,
+)
+from omnimarket.nodes.node_operator_capture_effect.handlers.capture_ports import (
+    LedgerAppender,
+)
 
 STORE_ENV = "ONEX_OPERATOR_CAPTURE_DIR"
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
@@ -303,12 +309,54 @@ def record_capture(root: Path, rows: tuple[str, ...]) -> None:
     _atomic_write(path, "".join(f"{line}\n" for line in lines))
 
 
-def dead_letter(root: Path, path: Path, record: Mapping[str, Any]) -> Path:
-    """Move an inbox record that cannot append to ``dead-letter/``, out of the retry loop."""
+def restamp(row: str, stamp: str) -> str:
+    """The planned row stamped now; a message's id carries its stamp, so it moves with it."""
+    old = row[:20]
+    out = stamp + row[20:]
+    return out.replace(f" | id={old}-", f" | id={stamp}-", 1)
+
+
+def classification_summary(
+    classification: ModelUtteranceClassification | None,
+) -> dict[str, Any] | None:
+    """The classification as the pending record keeps it between runs."""
+    if classification is None:
+        return None
+    return {
+        "origin": classification.origin.value,
+        "classifier": classification.classifier.value,
+        "classifier_model": classification.classifier_model,
+        "reason": classification.reason,
+        "items": [i.model_dump(mode="json") for i in classification.items],
+        "drops": list(classification.drops),
+    }
+
+
+def dead_letter(
+    root: Path,
+    path: Path,
+    record: dict[str, Any],
+    *,
+    capture_id: str,
+    stamp: str,
+    friction_existing: str,
+    append: LedgerAppender,
+) -> str:
+    """Move a prompt that failed its last allowed append out of the inbox, with a FRICTION row."""
+    friction = (
+        f"{stamp} | FRICTION | lane=operator-capture | existing={friction_existing} "
+        f"| class=capture-dead-letter | cost=~0.1 lane-hours per stuck prompt | "
+        f"capture {capture_id} moved to dead-letter after "
+        f"{record['attempts']} failed appends"
+    )
+    ok, detail = append(friction)
+    record["friction_row"] = None if ok else friction
     target = root / "dead-letter" / path.name
-    _atomic_write(target, json.dumps(dict(record), ensure_ascii=False, default=str))
+    _atomic_write(target, json.dumps(record, ensure_ascii=False, default=str))
     path.unlink(missing_ok=True)
-    return target
+    return f"{path.name}: dead-lettered after {record['attempts']} attempts" + (
+        "" if ok else f" (FRICTION row not appended: {detail})"
+    )
 
 
 def read_pushed(root: Path) -> dict[str, str]:
@@ -346,6 +394,7 @@ def worker_lock(root: Path) -> Iterator[bool]:
 
 __all__ = [
     "STORE_ENV",
+    "classification_summary",
     "dead_letter",
     "derive_captures",
     "ingest",
@@ -357,6 +406,7 @@ __all__ = [
     "record_machine",
     "remember_reply",
     "reply_before",
+    "restamp",
     "rewrite_pending",
     "session_digests",
     "store_dir",

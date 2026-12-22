@@ -20,6 +20,7 @@ import yaml
 from omnimarket.handlers import ledger_row_grammar
 from omnimarket.models.operator_capture import (
     ModelCaptureProcessRequest,
+    ModelCaptureProcessResult,
     ModelCapturesReadRequest,
 )
 from omnimarket.nodes.node_operator_capture_compute.handlers.handler_captures_read import (
@@ -79,7 +80,7 @@ def _ingest(root: Path, text: str, prompt_id: str, session: str = "s1") -> None:
     )
 
 
-def _run(root: Path, ledger: FakeLedger, **extra: object) -> object:
+def _run(root: Path, ledger: FakeLedger, **extra: object) -> ModelCaptureProcessResult:
     handler = HandlerCaptureProcess(delegate=_no_model, append=ledger, now=NOW)
     return handler.handle(
         ModelCaptureProcessRequest(store_dir=root, delegate=False, **extra)
@@ -157,7 +158,7 @@ def test_chat_prompt_has_a_raw_row(tmp_path: Path) -> None:
     root, ledger = tmp_path / "store", FakeLedger()
     _ingest(root, "ok thanks, sounds good", "22222222-2222-4222-8222-222222222222")
     result = _run(root, ledger)
-    assert result.pending == 0  # type: ignore[attr-defined]
+    assert result.pending == 0
     (row,) = _raw(ledger)
     assert "| prompt=22222222-2222-4222-8222-222222222222 |" in row
     assert "part=1/1" in row

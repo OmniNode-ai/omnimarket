@@ -126,7 +126,7 @@ def read_captures(request: ModelCapturesReadRequest) -> ModelCapturesRead:
         said = datetime.strptime(head["said"], STAMP_FORMAT).replace(tzinfo=UTC)
         if said < request.since:
             continue
-        expected = int(_PART.match(head["part"]).group(2))  # type: ignore[union-attr]
+        expected = int(head["part"].partition("/")[2])
         complete = set(parts) == set(range(1, expected + 1))
         captures.append(
             ModelCapture(

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from omnimarket.handlers.operator_capture_raw_rows import build_raw_rows
@@ -129,7 +128,7 @@ class HandlerCaptureProcess:
                 # A run that appended part of this prompt's rows planned them; the rest go out
                 # as planned (restamped to now), never reclassified, so no row is written twice.
                 stamp = (self._now or datetime.now(UTC)).strftime(STAMP_FORMAT)
-                rows = tuple(_restamp(str(r), stamp) for r in planned)
+                rows = tuple(capture_store.restamp(str(r), stamp) for r in planned)
                 classification = None
             elif is_machine_injection(text):
                 capture_store.record_machine(
@@ -150,7 +149,10 @@ class HandlerCaptureProcess:
                 # Plan before the first append, so a crash after it resumes from the plan and
                 # never reclassifies a prompt that already has rows in the ledger.
                 record["rows_planned"] = remaining[:]
-                record.setdefault("classification", _summary(classification))
+                record.setdefault(
+                    "classification",
+                    capture_store.classification_summary(classification),
+                )
                 capture_store.rewrite_pending(path, record)
             if remaining:
                 # OMN-20275: all of a prompt's rows go as ONE append, so one request carries them to the
@@ -168,9 +170,24 @@ class HandlerCaptureProcess:
             if failed:
                 record["rows_planned"] = remaining
                 record["attempts"] = int(record.get("attempts", 0)) + 1
-                record.setdefault("classification", _summary(classification))
+                record.setdefault(
+                    "classification",
+                    capture_store.classification_summary(classification),
+                )
                 if record["attempts"] >= request.dead_letter_after_attempts:
-                    errors.append(self._dead_letter(request, path, record, utterance))
+                    errors.append(
+                        capture_store.dead_letter(
+                            root,
+                            path,
+                            record,
+                            capture_id=utterance.capture_id,
+                            stamp=(self._now or datetime.now(UTC)).strftime(
+                                STAMP_FORMAT
+                            ),
+                            friction_existing=request.friction_existing,
+                            append=self._append,
+                        )
+                    )
                 else:
                     capture_store.rewrite_pending(path, record)
                 continue
@@ -183,28 +200,6 @@ class HandlerCaptureProcess:
             machine=machine,
             pending=len(capture_store.pending(root)),
             errors=tuple(errors),
-        )
-
-    def _dead_letter(
-        self,
-        request: ModelCaptureProcessRequest,
-        path: Path,
-        record: dict[str, Any],
-        utterance: ModelUtterance,
-    ) -> str:
-        """Move a prompt that failed its last allowed append out of the inbox, with a FRICTION row."""
-        stamp = (self._now or datetime.now(UTC)).strftime(STAMP_FORMAT)
-        friction = (
-            f"{stamp} | FRICTION | lane=operator-capture | existing={request.friction_existing} "
-            f"| class=capture-dead-letter | cost=~0.1 lane-hours per stuck prompt | "
-            f"capture {utterance.capture_id} moved to dead-letter after "
-            f"{record['attempts']} failed appends"
-        )
-        ok, detail = self._append(friction)
-        record["friction_row"] = None if ok else friction
-        capture_store.dead_letter(request.store_dir, path, record)
-        return f"{path.name}: dead-lettered after {record['attempts']} attempts" + (
-            "" if ok else f" (FRICTION row not appended: {detail})"
         )
 
     def _classify(
@@ -280,28 +275,6 @@ class HandlerCaptureProcess:
             )
             rows += promotion.rows
         return classification, rows
-
-
-def _restamp(row: str, stamp: str) -> str:
-    """The planned row stamped now; a message's id carries its stamp, so it moves with it."""
-    old = row[:20]
-    out = stamp + row[20:]
-    return out.replace(f" | id={old}-", f" | id={stamp}-", 1)
-
-
-def _summary(
-    classification: ModelUtteranceClassification | None,
-) -> dict[str, Any] | None:
-    if classification is None:
-        return None
-    return {
-        "origin": classification.origin.value,
-        "classifier": classification.classifier.value,
-        "classifier_model": classification.classifier_model,
-        "reason": classification.reason,
-        "items": [i.model_dump(mode="json") for i in classification.items],
-        "drops": list(classification.drops),
-    }
 
 
 __all__ = ["HandlerCaptureProcess", "capture_id_for"]
