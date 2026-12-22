@@ -1,0 +1,83 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - MCP Uncertain Delivery Recovery Effect (OMN-28176)
+name: node_mcp_uncertain_delivery_recovery_effect
+contract_name: node_mcp_uncertain_delivery_recovery_effect
+node_name: node_mcp_uncertain_delivery_recovery_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Caller-side recovery of an MCP gateway call that answered delivery_uncertain. Keeps the signed receipt byte for byte, reads the
+  dispatch status by invocation id only, and records a completed answer that echoes the same invocation, tool and idempotency key as a
+  separate observation linked to the receipt. It never sends the tool call; every other answer stays unresolved.
+
+handler:
+  module: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.handlers.handler_mcp_uncertain_delivery_recovery
+  class: HandlerMcpUncertainDeliveryRecovery
+  input_model: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_uncertain_delivery_recovery.ModelUncertainDeliveryRecoveryRequest
+  output_model: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_uncertain_delivery_recovery.ModelUncertainDeliveryRecoveryResult
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerMcpUncertainDeliveryRecovery
+        module: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.handlers.handler_mcp_uncertain_delivery_recovery
+      event_model:
+        name: ModelUncertainDeliveryRecoveryRequest
+        module: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_uncertain_delivery_recovery
+
+input_model:
+  name: ModelUncertainDeliveryRecoveryRequest
+  module: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_uncertain_delivery_recovery
+output_model:
+  name: ModelUncertainDeliveryRecoveryResult
+  module: omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_uncertain_delivery_recovery
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 15000
+  runtime_profiles: [effects]
+  side_effects:
+    - reads one dispatch status over HTTP; writes the receipt and at most one observation under the state directory
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.mcp-uncertain-delivery-recovery-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1
+
+terminal_event: onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1
+
+published_events:
+  - event_type: ModelUncertainDeliveryRecoveryResult
+    topic: onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.mcp-uncertain-delivery-recovery-requested.v1
+  external_trigger: A caller that received delivery_uncertain for a tool call and holds its signed receipt.
+  on_demand:
+    command: uv run onex node node_mcp_uncertain_delivery_recovery_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mcp-uncertain-delivery-recovery-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mcp-uncertain-delivery-recovery-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-28176
+  transport_type: http

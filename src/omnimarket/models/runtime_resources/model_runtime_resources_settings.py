@@ -4,13 +4,26 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import RootModel
+from pydantic import AfterValidator, RootModel
+
+from omnimarket.models.runtime_resources.model_container_resources import (
+    ModelResourceQuantities,
+)
 
 Bound = Literal["requests", "limits"]
 Resource = Literal["cpu", "memory"]
-ContainerOverrides = dict[str, dict[Bound, dict[Resource, str]]]
+
+
+def _well_formed(quantities: dict[Resource, str]) -> dict[Resource, str]:
+    """Refuse a CPU or memory quantity the contract default's model would refuse, so a set cannot store it."""
+    ModelResourceQuantities.model_validate(quantities)
+    return quantities
+
+
+Quantities = Annotated[dict[Resource, str], AfterValidator(_well_formed)]
+ContainerOverrides = dict[str, dict[Bound, Quantities]]
 
 
 class ModelRuntimeResourcesSettings(
