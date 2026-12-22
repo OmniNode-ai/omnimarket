@@ -44,15 +44,15 @@ from omnimarket.handlers.rules_unit_roots import (
     pinned_plugin_cache_version,
     under_worktrees,
 )
-from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
-from omnimarket.models.overlay_keys import ModelLabHostsTable
-from omnimarket.nodes.node_host_installer_registry_units.handlers.branch_checkout import (
+from omnimarket.handlers.scm.scm_branch_checkout import (
     checkout_path,
     default_expiry,
     make_checkout,
     pushed_revision,
     require_entry_file,
 )
+from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
+from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
     bootstrap_apply,
