@@ -34,6 +34,15 @@ handler_routing:
         name: OverlayStoreProjectionWriter
         module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
       handler_module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
+      topic: onex.evt.omnimarket.overlay-store-loaded.v1
+      message_category: event
+    - operation: overlay_store_projection_writer
+      handler:
+        name: OverlayStoreProjectionWriter
+        module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
+      handler_module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
+      topic: onex.cmd.omnimarket.overlay-store-write-requested.v1
+      message_category: command
 
 # onex-topic-allow: a projection snapshot topic has the projection's own name form.
 terminal_event: onex.snapshot.projection.overlay-store.v1
@@ -47,10 +56,10 @@ descriptor:
 event_bus:
   subscribe_topics:
     - onex.evt.omnimarket.overlay-store-loaded.v1
-    # OMN-26635: the store answers a set, so it consumes a command topic. The runtime attaches such a contract at
-    # boot, on every lane and before it reports Ready. With event topics only, it was started by the first record
-    # after a roll, behind every other deferred start, and on the dev lane a set waited about 11 minutes while the
-    # command gave up after 150 s. Nothing publishes here yet; a write sent here is applied like a loaded one.
+    # OMN-26635: the store answers a set, so node_overlay_setting_set_effect sends it as a command. The runtime attaches a
+    # contract that consumes a command topic at boot, on every lane and before it reports Ready. With event topics only,
+    # it was started by the first record after a roll, behind every other deferred start, and on the dev lane a set
+    # waited about 11 minutes while the command gave up after 150 s. Loads still arrive on the event topic.
     - onex.cmd.omnimarket.overlay-store-write-requested.v1
   publish_topics:
     # onex-topic-allow: a projection snapshot topic has the projection's own name form.

@@ -40,7 +40,8 @@ event_bus:
   publish_topics:
     # The write: node_projection_overlay_store stores it as the overlay's current version, with its audit row, when the
     # revision it names is the current one.
-    - onex.evt.omnimarket.overlay-store-loaded.v1
+    # OMN-26635: a set is a command to the store, so the store attaches at boot and is there to answer it.
+    - onex.cmd.omnimarket.overlay-store-write-requested.v1
 # OMN-18013 sink declaration: no node contract subscribes to the audit row, which node_projection_overlay_store publishes
 # from the table row of the committed write; it is read from the topic by operators and audit tooling.
 externally_consumed_topics:
@@ -50,8 +51,8 @@ externally_consumed_topics:
 broker_acl_grants:
   - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
     grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-loaded.v1, operation: WRITE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-loaded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: DESCRIBE}
       - {resource_type: GROUP, pattern: PREFIXED, name: node_overlay_setting_set_effect.reply, operation: READ}

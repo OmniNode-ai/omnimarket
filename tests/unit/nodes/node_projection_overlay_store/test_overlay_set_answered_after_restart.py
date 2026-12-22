@@ -16,7 +16,7 @@ import json
 from importlib import resources
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from aiokafka.structs import TopicPartition
@@ -35,6 +35,7 @@ from tests.unit.nodes.node_projection_overlay_store.support import (
     LOADED_TOPIC,
     OVERLAY_ID,
     PROJECTION_NODE,
+    SET_TOPIC,
     Loopback,
     default_load,
 )
@@ -61,7 +62,7 @@ class _RollingRuntime(Loopback):
     async def publish(
         self, topic: str, key: bytes | None, value: bytes, headers: Any = None
     ) -> None:
-        assert topic == LOADED_TOPIC, topic
+        assert topic == SET_TOPIC, topic
         payload = json.loads(value)
         if self.attached:
             await self.deliver(payload)
@@ -97,7 +98,7 @@ class _RollingRuntime(Loopback):
             await asyncio.Event().wait()
 
         boot = await split_boot_set_by_demand(
-            [(SimpleNamespace(contract_name=contract.name), contract)],  # type: ignore[list-item]
+            cast("Any", [(SimpleNamespace(contract_name=contract.name), contract)]),
             watch_idle_topics=watch_idle_topics,
             start=queued_behind_every_other_start,
             exclude=lambda *_: None,
