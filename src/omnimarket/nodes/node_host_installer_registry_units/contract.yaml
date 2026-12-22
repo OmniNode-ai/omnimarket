@@ -736,6 +736,15 @@ units:
     schedule:
       start_interval: 900
       run_timeout_s: 600
+      run_limit_basis:
+        longest_run_s: 486.56
+        finished_runs: 821
+        margin: 1.23
+        limit_cuts_runs: false
+        measured: >-
+          Four lab hosts, user journals 2026-12-20T15:00Z to 2026-12-22T18:10Z; no run ended on the limit in that window.
+          Before it, under load: one host finished a run of 577.28 s on 2026-12-17, and another ended 31 runs on this limit
+          from 2026-12-17 to 2026-12-19. The limit is also the node contract's timeout_ms and stays under the 900 s interval.
       run_at_load: false
       description: every 900 s
     registry_project: omnimarket
@@ -841,6 +850,15 @@ units:
     schedule:
       start_interval: 120
       run_timeout_s: 100
+      run_limit_basis:
+        longest_run_s: 66.11
+        finished_runs: 6406
+        margin: 1.25
+        limit_cuts_runs: false
+        measured: >-
+          Four lab hosts, user journals 2026-12-20T15:00Z to 2026-12-22T18:10Z, after the load that ended runs on this limit;
+          no run ended on the limit in that window. The longest finished run was 66.11 s; 1.25 x 66.11 s is 83 s, and the limit
+          stays at the tick's own bound of one 90 s read and a 10 s start allowance (OMN-28047).
       run_at_load: true
       description: every 120 s and at load
     registry_project: omnimarket
@@ -3068,6 +3086,15 @@ units:
       # is 1.25: ceil(1.25 x 43.95 s) = 55 s. A run ends within its 60 s interval (a test holds it); a run on a loaded host that needs
       # more is not given more by this limit, and its cause is the load, not the limit.
       run_timeout_s: 55
+      run_limit_basis:
+        longest_run_s: 50.06
+        finished_runs: 6116
+        margin: 1.09
+        limit_cuts_runs: true
+        measured: >-
+          Two lab hosts, user journals 2026-12-20T15:00Z to 2026-12-22T18:10Z. Read again after the note above: one host still
+          had the former 50 s limit installed, ran up to 50.06 s and ended 4 runs on it in that window; the other finished 3,065
+          runs, at most 46.20 s. The margin is under 1.25 because the 60 s interval caps the limit: 1.25 x 50.06 s is 63 s.
       run_at_load: true
       description: every 60 s and at load
     registry_project: omnimarket
