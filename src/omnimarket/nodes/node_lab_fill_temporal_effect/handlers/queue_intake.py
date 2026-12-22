@@ -256,6 +256,15 @@ _PROVES_LINE = re.compile(
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
+_KIND_CODE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+code\b",
+    re.MULTILINE | re.IGNORECASE,
+)
+_OWN_PR_NEW = re.compile(r"^[ \t]*own-pr=new[ \t]*$", re.MULTILINE)
+#: A five whys report is cited by its file name; the words alone, or a ``-plan.md`` file, cite none.
+_FIVE_WHYS_REPORT = re.compile(
+    r"(?:five[-_]?whys|fivewhys)[\w./*-]*(?<!-plan)\.md\b", re.IGNORECASE
+)
 APPEND_VERB = "onex ticket append-criteria"
 _ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 _PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
@@ -332,6 +341,27 @@ def _criteria_refusals(
     return []
 
 
+def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
+    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+    own = "\n".join(
+        line
+        for line in _unfenced(brief).splitlines()
+        if not line.lstrip().startswith(">")
+    )
+    if not (
+        _KIND_CODE.search(own)
+        and _OWN_PR_NEW.search(own)
+        and _FIVE_WHYS_REPORT.search(own)
+    ) or _APPENDS.search(own):
+        return []
+    return [
+        f"CRITERIA-FIT {ticket} takes a repair from a five whys report on a new pull request, and the line carries "
+        f"no `appends-criterion:` line: a `proves:` line alone can name a criterion the repair does not prove; "
+        f"fix: order the first step `{APPEND_VERB} {ticket} --label ACn --line-file <f>` for the criterion this "
+        "change proves and declare `appends-criterion: ACn`"
+    ]
+
+
 def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
     """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
     if is_read_only(brief):
@@ -349,7 +379,7 @@ def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
     elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
     else:
-        return []
+        return _five_whys_refusals(ticket, brief)
     return [
         f"CRITERIA-FIT {ticket} lists no criterion this change is shown to prove: {why}; fix: add `proves: AC<n>` "
         f"with a quoted label this change proves, or order the first step `{APPEND_VERB} {ticket} --label ACn "

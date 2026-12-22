@@ -65,7 +65,7 @@ class ChannelFromSlackApi:
     The alert-channel library's ``alert_channel_alarm`` returns 0 on a delivered post and prints no timestamp, so the
     library sender can only answer with the constant exit-0 reference, never the Slack timestamp the digest records. The credentials resolve the way the library's
     alarm class resolves them: the environment first, then the named keys of ``OMNIBASE_OPERATOR_ENV_FILE`` (default
-    ``~/.omnibase/.env``), read and never sourced.
+    ``~/.omnibase/.env``), read and never sourced, then the settings store by reference.
     """
 
     def __init__(

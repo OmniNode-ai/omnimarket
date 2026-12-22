@@ -15,6 +15,7 @@ __all__ = [
     "ModelLaneFillRefusal",
     "ModelLaneFillTickRequest",
     "ModelLaneFillTickResult",
+    "ModelPassBudget",
 ]
 
 
@@ -42,6 +43,28 @@ class ModelLaneFillRefusal(BaseModel):
 
     kind: EnumLaneFillRefusal
     detail: str = Field(min_length=1)
+
+
+class ModelPassBudget(BaseModel):
+    """The contract's ``pass_budget``: the CronJob's deadline and what one placement and the pod's end cost inside it."""
+
+    model_config = _FROZEN
+
+    deadline_s: int = Field(ge=1)
+    #: The longest one placement was measured to take with a full wave of them running.
+    placement_s: int = Field(ge=1)
+    margin_s: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _a_placement_fits(self) -> ModelPassBudget:
+        if self.placement_s + self.margin_s >= self.deadline_s:
+            raise ValueError("no placement fits inside the pass's deadline")
+        return self
+
+    @property
+    def last_start_s(self) -> int:
+        """The latest a placement may start, in seconds after the job's start."""
+        return self.deadline_s - self.placement_s - self.margin_s
 
 
 class ModelLaneFillTickRequest(BaseModel):

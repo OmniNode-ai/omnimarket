@@ -28,6 +28,7 @@ from omnimarket.inference.provider_quota_state import (
     read_provider_quota_snapshot,
 )
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.model_tenant_machine_model import ModelTenantMachineModel
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
     SecretStoreRefusedError,
@@ -37,6 +38,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.own_machine_decision import (
+    own_machine_decision,
 )
 from omnimarket.routing.dod_overlay import (
     ProtocolDodOutcomeReader,
@@ -149,9 +153,16 @@ class RoutingIntentDecider:
         )
 
     def decide(
-        self, intent: ModelRoutingIntent, *, tenant_served_models: tuple[str, ...] = ()
+        self,
+        intent: ModelRoutingIntent,
+        *,
+        tenant_machine: ModelTenantMachineModel | None = None,
     ) -> ModelRoutingDecision:
-        """The decision, given the models the tenant's own connected machines serve (OMN-28105)."""
+        """The decision, given the tenant's own machine that serves a model, if it holds one (OMN-28105)."""
+        # OMN-28107: a tenant's own machine answers before any provider key is looked at, so no provider read can stop it.
+        # A backend the caller pinned is the caller's choice and keeps the request.
+        if tenant_machine is not None and not intent.payload.backend_id:
+            return own_machine_decision(intent.payload, machine=tenant_machine)
         # OMN-14402: getattr-guarded so this consumer degrades gracefully
         # against a core pin that predates the excluded_backend_refs field
         # (mirrors the OMN-14280 tenant_id rollout-skew pattern) instead of
@@ -252,7 +263,6 @@ class RoutingIntentDecider:
             ),
             quota_state=quota_snapshot,
             capability_map=capability_map,
-            tenant_served_models=tenant_served_models,
         )
         logger.info(
             "RoutingIntentDecider resolved: model=%s endpoint=%s tier=%s correlation_id=%s",

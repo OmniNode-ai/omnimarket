@@ -17,7 +17,7 @@ A cleanup unit is dead when
 
 The check reads ``systemctl list-unit-files``, ``show`` and ``cat`` output and the drop-in file's
 mtime. It changes no unit. The only write is the run history, in the caller's own state file.
-Times are read as UTC, which every lab host runs.
+A timestamp is read in the zone ``systemctl`` printed it in: ``UTC`` when it says so, else the host's local time (OMN-28162).
 """
 
 from __future__ import annotations
@@ -63,8 +63,9 @@ _UNIT_S = {
     "w": 604800.0,
 }
 _PATH = re.compile(r"\bpath=([^\s;]+)")
-_PROJECT = re.compile(r"--project[ =](\S+)")
-_STAMP = re.compile(r"^\s*(?:\w{3}\s+)?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+# The value may be quoted inside a ``bash -c`` command line; the quotes are not part of the path (OMN-28162).
+_PROJECT = re.compile(r"""--project[ =]["']?([^\s;"']+)""")
+_STAMP = re.compile(r"^\s*(?:\w{3}\s+)?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:\s+(\S+))?")
 
 
 def _seconds(text: str) -> float | None:
@@ -79,7 +80,13 @@ def _stamp(text: str) -> datetime | None:
     found = _STAMP.match(text)
     if not found:
         return None
-    return datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    printed = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S")
+    # A naive time's astimezone() reads it as this process's local time, the zone systemctl printed it in.
+    return (
+        printed.replace(tzinfo=UTC)
+        if found.group(2) == "UTC"
+        else printed.astimezone(UTC)
+    )
 
 
 def _dropins(cat: str) -> list[tuple[str, str]]:

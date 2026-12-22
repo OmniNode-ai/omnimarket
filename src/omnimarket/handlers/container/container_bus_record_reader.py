@@ -38,6 +38,13 @@ class UnreadableBusRecordReader:
         raise BusReadUnavailableError(self._reason)
         yield  # makes this an async generator, which the context manager needs
 
+    @asynccontextmanager
+    async def open_since(
+        self, topics: tuple[str, ...], since: datetime
+    ) -> AsyncIterator[ProtocolBusReadSession]:
+        raise BusReadUnavailableError(self._reason)
+        yield  # makes this an async generator, which the context manager needs
+
     async def read_since(
         self, topic: str, since: datetime
     ) -> tuple[ModelBusRecord, ...]:

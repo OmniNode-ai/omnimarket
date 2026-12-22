@@ -2614,7 +2614,6 @@ def delta(
     quota_state: ModelProviderQuotaSnapshot | None = None,
     capability_map: ModelCapabilityMapRead | None = None,
     load_state: ModelEndpointLoadSnapshot | None = None,
-    tenant_served_models: tuple[str, ...] = (),
 ) -> ModelRoutingDecision:
     """Compute routing decision for a delegation request.
 
@@ -2854,7 +2853,6 @@ def delta(
             estimated_tokens=estimated_tokens,
             dod_resolution=dod_resolution,
             size_band=size_band,
-            tenant_served_models=tenant_served_models,
             system_prompt=_SYSTEM_PROMPTS.get(
                 task_type,
                 f"You are a helpful assistant completing a {task_type} task.",

@@ -417,7 +417,8 @@ class TestGradedResponsesKeepTheirScoreAndGetAVerdict:
         assert isinstance(terminal, ModelDelegationFailed)
         assert terminal.operational_outcome is _OUTCOME.QUALITY_REJECTED
         assert terminal.content_verdict is _VERDICT.UNUSABLE
-        assert terminal.quality_score == pytest.approx(1.0)
+        # OMN-19016: a refused answer never reads at or above the bar.
+        assert terminal.quality_score == 0.0
 
 
 class TestGateOutcomePair:

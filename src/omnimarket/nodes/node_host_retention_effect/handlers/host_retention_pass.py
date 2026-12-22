@@ -39,6 +39,8 @@ class _Pass:
     ran: list[str] = field(default_factory=list)
     on_removed: Callable[[str, str, int], None] | None = None
     clock: Callable[[], float] | None = None
+    # Classes whose time budget ended before every candidate was visited, with the candidates left unvisited.
+    unvisited: dict[str, int] = field(default_factory=dict)
     deadline: float | None = None
 
     def spent(self) -> bool:
@@ -58,6 +60,35 @@ class _Pass:
     def keep(self, class_name: str, path: str, reason: str) -> None:
         self.kept.append(
             ModelRetentionKept(class_name=class_name, path=path, reason=reason)
+        )
+
+    def budget_spent(self, class_name: str, unvisited: int) -> None:
+        self.unvisited[class_name] = unvisited
+
+    def kept_by_reason(self, class_name: str) -> dict[str, int]:
+        """The kept entries of one class counted per reason, reasons in name order."""
+        counts: dict[str, int] = {}
+        for item in self.kept:
+            if item.class_name == class_name:
+                counts[item.reason] = counts.get(item.reason, 0) + 1
+        return dict(sorted(counts.items()))
+
+    def stalled_classes(self) -> list[str]:
+        """Classes whose budget ended with nothing removed while entries were kept."""
+        return [
+            name
+            for name in self.unvisited
+            if self.removed.get(name, 0) == 0 and self.kept_by_reason(name)
+        ]
+
+    def stalled_text(self, class_name: str) -> str:
+        counts = ", ".join(
+            f"{reason}={count}"
+            for reason, count in self.kept_by_reason(class_name).items()
+        )
+        return (
+            f"{class_name}: time budget spent with removed 0; kept {counts}; "
+            f"{self.unvisited[class_name]} candidates not visited"
         )
 
     def propose(self, item: ModelRetentionItem) -> None:
