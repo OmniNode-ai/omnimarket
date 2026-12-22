@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24196
 title: A scheduled host hygiene orchestrator runs each lab machine's due clean-ups
 summary: 'Two omnimarket nodes: node_host_hygiene_decision_compute (pure: per host and per cleanup, due or not, from the host''s newest disk reading, a used-fraction threshold, a minimum interval and an unread-reading policy) and node_host_hygiene_orchestrator (holds the newest disk reading per host; on a runtime tick gated by its overlay''s run interval it decides, sends one lab work unit per due cleanup to its host, and publishes one run event with every decision and each unit''s typed result plus one schedule run event). Every threshold, host, repository, commit, lane and command word is in the node overlay.'
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
