@@ -222,7 +222,7 @@ _LANE_ERROR_TEXT = "ended status=lane-error"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 5
+_DIGEST_SHAPE = 6
 
 
 class ModelOpenClaim(BaseModel):
@@ -254,6 +254,8 @@ class ModelLaneRows(NamedTuple):
     no_host: Mapping[str, str] = {}
     #: For a lane whose newest STATUS row ended exit=75 on a status other than ``no-host``: that row's stamp and status.
     host_state: Mapping[str, tuple[datetime, str]] = {}
+    #: For a lane its runner refused on the host before any CLAIM: the newest refusal's stamp, exit code and words.
+    runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
     #: The remote lanes whose newest CLAIM no TERMINAL has closed, with the host and run each names.
     open_claims: tuple[ModelOpenClaim, ...] = ()
 
@@ -358,7 +360,28 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for status in [cells.get("status", "")]
             if cells.get("exit") == "75" and status and status != "no-host"
         ],
+        "runner_refused": [
+            [
+                str(r["row_lane"]),
+                _stamp_of(r),
+                int(cells["exit"]),
+                _refusal_lines(str(r["raw_row"]), cells),
+            ]
+            for r in rows
+            if r["row_type"] == "STATUS"
+            for cells in [_cells(r)]
+            if cells.get("status")
+            and cells.get("host") == "none"
+            and cells.get("exit", "").isdigit()
+            and cells["exit"] not in ("0", "75")
+        ],
     }
+
+
+def _refusal_lines(raw: str, cells: Mapping[str, str]) -> str:
+    """What the runner printed when it refused a line on its host, one statement a line, as a placement's output reads."""
+    said = raw.rsplit(" | ", 1)[-1].split("; ")
+    return "\n".join([*said, f"status={cells['status']} exit={cells['exit']}"])
 
 
 def _stamp_of(row: Mapping[str, Any]) -> str:
@@ -496,6 +519,14 @@ def lane_rows(
             for lane, stamp, status in digests[start]["host_state"]
         )
     }
+    runner_refused = {
+        lane: (at, code, said)
+        for at, lane, code, said in sorted(
+            (_row_time({"row_timestamp": stamp}), lane, code, said)
+            for start in starts
+            for lane, stamp, code, said in digests[start]["runner_refused"]
+        )
+    }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     newest_claim = {
         lane: (at, host, run, ticket)
@@ -523,6 +554,7 @@ def lane_rows(
         },
         no_host=no_host,
         host_state=host_state,
+        runner_refused=runner_refused,
         open_claims=tuple(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
             for lane, (at, host, run, ticket) in newest_claim.items()
@@ -760,6 +792,7 @@ def _answer(
             on_refused=refusal_appender(config, env, now),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
+            runner_refused=lanes.runner_refused,
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())

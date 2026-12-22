@@ -36,7 +36,7 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_settlement.py tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_settlement.py tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py tests/nodes/node_lab_fill_temporal_effect/test_runner_refusal_settles_line.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn26673-integration-proof"
     description: >-

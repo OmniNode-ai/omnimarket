@@ -235,6 +235,7 @@ def lane_planner(
             on_refused=refusal_appender(config, env, now),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
+            runner_refused=lanes.runner_refused,
         )
 
     return plan
