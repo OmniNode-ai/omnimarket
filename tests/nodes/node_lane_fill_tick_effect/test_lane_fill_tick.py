@@ -18,6 +18,9 @@ import pytest
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.models.lane_settlement import (
+    ModelLaneSettlement,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -41,9 +44,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
     LAST_RUN_FILE,
     main,
-)
-from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
-    ModelLaneSettlement,
 )
 
 pytestmark = pytest.mark.unit

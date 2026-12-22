@@ -25,6 +25,14 @@ from omnimarket.handlers.adapter_host_bash import run_bash
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.models.lane_settlement import (
+    ModelHostRuns,
+    ModelLaneHost,
+    ModelLaneHosts,
+    ModelLaneSettlementBounds,
+    ModelLaneSettlementRequest,
+    ModelRunEvidence,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
     ModelLaneRows,
@@ -40,14 +48,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
 )
 from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlement import (
     HandlerLaneSettlement,
-)
-from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
-    ModelHostRuns,
-    ModelLaneHost,
-    ModelLaneHosts,
-    ModelLaneSettlementBounds,
-    ModelLaneSettlementRequest,
-    ModelRunEvidence,
 )
 
 pytestmark = pytest.mark.unit
