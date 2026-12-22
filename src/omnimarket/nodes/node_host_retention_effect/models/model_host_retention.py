@@ -613,6 +613,7 @@ class ModelRetentionKept(_Frozen):
         "changed_during_copy",
         "already_gone",
         "class_held_elsewhere",
+        "still_removing",
     ]
 
 

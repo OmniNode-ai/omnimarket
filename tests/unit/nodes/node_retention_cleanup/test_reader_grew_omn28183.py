@@ -55,7 +55,7 @@ def test_a_reader_grew_during_the_run(
         # The session goes on while the run removes its first file, and names the second one.
         with reader.open("a") as out:
             out.write(f"detail={second}\n")
-        return remove(unit, snapshots)  # type: ignore[arg-type]
+        return remove(unit, snapshots)
 
     monkeypatch.setattr(module, "_remove_verified", growing)
     result = module.NodeFileRetention().handle(

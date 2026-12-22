@@ -45,6 +45,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     HostRetentionPorts,
     LaneLedgerState,
     LaneReceiptsPort,
+    NotFinishedError,
     PreCommitStorePort,
     UvCacheInUseError,
     read_references_portable,
@@ -813,6 +814,10 @@ def _remove_set_aside(
             ports.runner_remove.remove(
                 container, user, one.aside, bounds.runner_aside_remove_seconds
             )
+        except NotFinishedError:
+            # The removal goes on in the container, and the next pass removes what is left of it.
+            out.keep(RUNNER_WORK, str(one.host_root), "still_removing")
+            continue
         except OSError as exc:
             out.errors.append(f"{one.host_root}: {describe_error(exc)}")
             continue

@@ -114,5 +114,19 @@ class HandlerRetentionReferences:
                     cited.update(names.intersection(_REFERENCE_TOKEN.findall(block)))
                     tail = block[-overlap:]
         return ModelRetentionReferencesResult(
-            snapshot=snapshot, cited_names=frozenset(name.decode() for name in cited)
+            patterns=request.patterns,
+            snapshot=snapshot,
+            cited_names=frozenset(name.decode() for name in cited),
+        )
+
+    def follow(
+        self, read: ModelRetentionReferencesResult | None, names: tuple[str, ...]
+    ) -> ModelRetentionReferencesResult | None:
+        """What the readers of ``read`` gained since; None for an entry that declares no readers."""
+        if read is None:
+            return None
+        return self.handle(
+            ModelRetentionReferencesRequest(
+                patterns=read.patterns, names=names, expected_snapshot=read.snapshot
+            )
         )
