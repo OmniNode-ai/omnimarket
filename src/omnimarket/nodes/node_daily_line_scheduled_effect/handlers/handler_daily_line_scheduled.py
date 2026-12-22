@@ -1,16 +1,21 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Run one daily line when the runtime tick reaches its schedule (OMN-25163).
+"""Run one daily line when the runtime tick reaches its schedule (OMN-25163, OMN-22925).
 
-A missing overlay refuses once. A due tick builds and runs the daily line runner,
-returning a typed event that reports the publication or names the failure.
+The schedule is the daily line effect contract's ``schedule.cadence``: one run a day at that wall-clock time in that
+time zone. The overlay's ``grace_seconds`` is how long after that time a tick may still start the day's run. A missing
+overlay refuses once. A due tick builds and runs the daily line runner, returning a typed event that reports the
+publication or names the failure, and logs one line saying which.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
@@ -24,6 +29,7 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
 from omnimarket.nodes.node_daily_line_compute import HandlerDailyLine
 from omnimarket.nodes.node_daily_line_effect import (
     HandlerDailyLineRun,
+    load_schedule,
 )
 from omnimarket.nodes.node_daily_line_effect import (
     build_runner as build_daily_line_runner,
@@ -36,9 +42,18 @@ NODE_NAME = "node_daily_line_scheduled_effect"
 #: The most characters one run event's detail carries.
 DETAIL_LIMIT = 300
 
+logger = logging.getLogger(__name__)
+
+
+@cache
+def _declared_slot() -> tuple[time, ZoneInfo]:
+    """The effect contract's daily time and time zone, read once per process: every runtime tick asks."""
+    schedule = load_schedule()
+    return schedule.local_time(), ZoneInfo(schedule.cadence.time_zone)
+
 
 class HandlerDailyLineScheduled:
-    """Gate on the schedule, build the runner, publish one daily line and report."""
+    """Gate on the daily schedule, build the runner, publish one daily line and report."""
 
     def __init__(
         self,
@@ -56,6 +71,16 @@ class HandlerDailyLineScheduled:
         )
         self._clock = clock
         self._refusals = ScheduledOverlayRefusalLatch(NODE_NAME)
+        self._ran_on: date | None = None
+
+    def _due_day(self, now: datetime, grace_seconds: int) -> date | None:
+        """The schedule's local day when ``now`` is in its window and that day has not run, else ``None``."""
+        at, zone = _declared_slot()
+        local = now.astimezone(zone)
+        slot = datetime.combine(local.date(), at, zone)
+        if not slot <= local < slot + timedelta(seconds=grace_seconds):
+            return None
+        return None if self._ran_on == local.date() else local.date()
 
     def _event(
         self,
@@ -64,6 +89,14 @@ class HandlerDailyLineScheduled:
         outcome: Literal["completed", "failed"],
         detail: str,
     ) -> ModelScheduleRunEvent:
+        logger.log(
+            logging.INFO if outcome == "completed" else logging.ERROR,
+            "daily line scheduled run: node=%s outcome=%s scheduled_for=%s detail=%s",
+            NODE_NAME,
+            outcome,
+            request.now.astimezone(UTC).isoformat(),
+            detail,
+        )
         return self._gate.run_event(
             tick_id=str(request.tick_id),
             scheduled_for=request.now,
@@ -82,10 +115,10 @@ class HandlerDailyLineScheduled:
         except NodeOverlayNotFoundError as exc:
             self._refusals.refuse(exc)
             return None
-        now = request.now.astimezone(UTC)
-        if not self._gate.due(now):
+        day = self._due_day(request.now, overlay.grace_seconds)
+        if day is None:
             return None
-        self._gate.mark(now)
+        self._ran_on = day
         # The run blocks for up to the node's 300 s limit: fired_at is when it began, so it is read before the run.
         fired_at = self._clock()
         try:

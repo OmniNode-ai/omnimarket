@@ -25,6 +25,7 @@ import asyncio
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 import sys
 import uuid
@@ -318,6 +319,18 @@ def run_tick(
     return TickReport(opened=opened, skipped=skipped, failed=failed)
 
 
+def _append_environ(environ: Mapping[str, str]) -> Mapping[str, str]:
+    """``environ`` with a bus append command that names the ``append`` subcommand.
+
+    A host unit's command carries it. A CronJob's single-program command forwards only what follows its first
+    argument, so without the word it drops ``--lane`` and every answer is refused (OMN-27013).
+    """
+    command = environ[BUS_APPEND_COMMAND_ENV]
+    if "append" in shlex.split(command):
+        return environ
+    return {**environ, BUS_APPEND_COMMAND_ENV: f"{command} append"}
+
+
 def scm_pr_exists(repo: str, branch: str, onex: Sequence[str] = ("onex",)) -> bool:
     """True when ``onex scm`` lists a PR (open) or a merged head for the branch; an unread answer raises."""
     for verb, extra in (
@@ -364,11 +377,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write("PROBE ok\n")
         return 0
     handler = HandlerLanePrOpen(ModelONEXContainer())
+    append_environ = _append_environ(environ)
 
     def append(row: str) -> str:
         ok, message = append_row_via_bus(
             row, lane=TICK_LANE, request_id=uuid.uuid5(uuid.NAMESPACE_URL, f"onex:{TICK_LANE}:{row}"),
-            command_env=BUS_APPEND_COMMAND_ENV, environ=environ,
+            command_env=BUS_APPEND_COMMAND_ENV, environ=append_environ,
         )  # fmt: skip
         return "" if ok else message
 

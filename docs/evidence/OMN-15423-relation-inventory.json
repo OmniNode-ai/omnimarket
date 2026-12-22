@@ -9366,6 +9366,7 @@
         "node_runtime_resources_render_compute",
         "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
+        "node_silent_failure_alarm_effect",
         "node_sprint_closer_effect",
         "node_stability_gateway_key_provision_effect",
         "node_stability_lane_refresh_effect",
