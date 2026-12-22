@@ -19,6 +19,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters i
     InMemoryAlarmChannel,
     InMemoryAlarmLedger,
     InMemoryDeliveryState,
+    InMemoryFiveWhysStarter,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.policy_gated_channel import (
     PolicyGatedChannel,
@@ -27,14 +28,20 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters im
     BusLedger,
     BusLedgerReader,
     ChannelFromSlackApi,
+    CommandFiveWhysStarter,
     FileDeliveryState,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
     HandlerLabAlarmDeliver,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
+from omnimarket.nodes.node_lab_alarm_deliver_effect.placement_outage import (
+    PlacementOutageEpisodes,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
+    ProtocolDeliveryStateStore,
+    ProtocolFiveWhysStarter,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
     InMemoryEventSink,
@@ -61,6 +68,7 @@ def _inmemory(
         ledger=InMemoryAlarmLedger(),
         state=InMemoryDeliveryState(),
         clock=clock,
+        placement_outage=_placement_outage(overlay),
     )
 
 
@@ -124,6 +132,35 @@ def _runtime(
         ),
         clock=clock,
         ledger_reader=_ledger_reader(overlay),
+        placement_outage=_placement_outage(overlay),
+    )
+
+
+def _placement_outage(overlay: ModelDeliveryOverlay) -> PlacementOutageEpisodes | None:
+    """The placement outage step of the overlay's backend; None when the overlay declares no outage."""
+    settings = overlay.placement_outage
+    if settings is None:
+        return None
+    state: ProtocolDeliveryStateStore
+    five_whys: ProtocolFiveWhysStarter
+    if overlay.backend == "inmemory":
+        state, five_whys = InMemoryDeliveryState(), InMemoryFiveWhysStarter()
+    else:
+        path = resolve_state_path(
+            overlay.state_path, purpose="node_lab_alarm_deliver_effect state"
+        )
+        # Its own file: the delivery rewrites its state file with its own keys only.
+        state = FileDeliveryState(path.with_name("placement-outage-state.json"))
+        five_whys = CommandFiveWhysStarter(
+            settings.five_whys_command,
+            path.parent / "five-whys",
+            settings.five_whys_timeout_seconds,
+        )
+    return PlacementOutageEpisodes(
+        settings=settings,
+        request_namespace=overlay.ledger.request_namespace,
+        five_whys=five_whys,
+        state=state,
     )
 
 
