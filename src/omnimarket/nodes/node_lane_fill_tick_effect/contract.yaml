@@ -69,6 +69,14 @@ runtime_dispatch:
     # writes the Claude configuration the runner places lanes with (settings, marketplace checkout, install record naming the
     # pinned commit) from the image's own tree, so no host's configuration is copied.
 
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob fill-tick runs the node's own command every ten minutes; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one fill-tick pass read from its pod log"
+    host_classes: [lab]
+
 # The pass's time budget (OMN-28116), in seconds. The CronJob ends the pod at its activeDeadlineSeconds, counted from the
 # job's start, so no placement starts later than deadline_s - placement_s - margin_s after that start, and a pass leases
 # only the waves of the queue's max_parallel that can still start. Measured on the lab cluster 2026-12-21: the prepare step
@@ -84,15 +92,6 @@ pass_budget:
   # refused, so the factor is set above any queue length: a pass leases every waiting line, places no more than its room, and returns
   # the rest with no attempt counted (OMN-28116 AC4).
   lease_factor: 1000
-
-# Where the lab sees this node run (OMN-28118). It subscribes to no command topic, so no runtime consumes or logs it.
-lab_proof_surface:
-  runs_by: schedule
-  reason: >-
-    Runs as the lab CronJob fill-tick through its own runtime_fill_tick command, never through a runtime consumer.
-  substitute_proof:
-    how: "The node's focused tests and the lane queue tests at the change's exact head on a lab host."
-    host_classes: [lab]
 
 # The lanes' runs on the lab hosts (OMN-26673). The pass counts the live processes the hosts report, and writes the TERMINAL of a
 # claimed run that ended without one: the outcome the lane stated, else ``died`` with its signal, worktree and branch. The queue then
