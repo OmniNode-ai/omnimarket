@@ -30,14 +30,17 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+from omnimarket.handlers.session_opt_in import session_opted_in
 from omnimarket.models.claude_code_binding import (
     ADDITIVE_TEXT_CAP_CHARS,
     EnumAdditiveMissReason,
     EnumAdditiveStartScope,
     EnumClientVerdictAction,
+    EnumSessionRecoveryFailure,
     ModelAdditiveClientBinding,
     ModelAdditiveMissRecord,
     ModelClientBinding,
+    ModelSessionRecoveryClientBinding,
 )
 from omnimarket.models.claude_code_binding.model_compaction_client_binding import (
     compaction_arm,
@@ -51,7 +54,9 @@ from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.additive_sta
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.handler_client_verdict import (
     compute_client_verdict,
+    compute_session_recovery_verdict,
     hook_output_for,
+    recovery_failure_verdict,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.handler_compaction_verdict import (
     COMPACTION_VERDICT_COMPUTE,
@@ -86,6 +91,8 @@ def reply_principal_pattern() -> str:
 INVOCATION_ID_SOURCE = "@invocation_id"
 INPUT_MESSAGES_HASH_SOURCE = "@input_messages_hash"
 SESSION_BARRIER_SOURCE = "@session_barrier"
+#: True: a command carrying it is published only for an opted-in session (OMN-27486).
+SESSION_OPT_IN_SOURCE = "@session_opt_in"
 #: An additive row's own profile and binding kind, so its command names both without a literal.
 PROFILE_SOURCE = "@profile"
 BINDING_KIND_SOURCE = "@binding_kind"
@@ -101,6 +108,7 @@ RESERVED_SOURCES = frozenset(
         SESSION_BARRIER_SOURCE,
         PROFILE_SOURCE,
         BINDING_KIND_SOURCE,
+        SESSION_OPT_IN_SOURCE,
     }
 )
 
@@ -147,6 +155,8 @@ def build_command_payload(
     derived: dict[str, JsonValue] = {}
     if invocation_id is not None:
         derived[INVOCATION_ID_SOURCE] = str(invocation_id)
+    if SESSION_OPT_IN_SOURCE in sources:
+        derived[SESSION_OPT_IN_SOURCE] = recovery_opted_in(hook_input)
     if sources & {PROFILE_SOURCE, BINDING_KIND_SOURCE}:
         if not isinstance(binding, ModelAdditiveClientBinding):
             raise ValueError(
@@ -179,6 +189,21 @@ def build_command_payload(
         else resolve_source(hook_input, a.source)
         for a in binding.arguments
     }
+
+
+def recovery_opted_in(hook_input: dict[str, JsonValue]) -> bool:
+    """The session's opt-in marker, keyed on its session id; never the working directory."""
+    session_id = hook_input.get("session_id")
+    return isinstance(session_id, str) and session_opted_in(session_id)
+
+
+def recovery_wanted(
+    binding: ModelSessionRecoveryClientBinding, hook_input: dict[str, JsonValue]
+) -> bool:
+    """True for the row's SessionStart source in an opted-in session."""
+    return hook_input.get("source") == binding.matcher_tool and recovery_opted_in(
+        hook_input
+    )
 
 
 class HandlerClaudeCodeHookAdapter:
@@ -293,7 +318,55 @@ class HandlerClaudeCodeHookAdapter:
             return done(none, EnumAdditiveMissReason.OVER_CAP)
         return done(verdict)
 
+    def _handle_recovery(
+        self,
+        binding: ModelSessionRecoveryClientBinding,
+        request: ModelHookAdapterRequest,
+    ) -> ModelHookAdapterResult:
+        """Inject the recovery block, or the failure line; silent and unpublished otherwise."""
+        invocation_id = self._invocation_ids()
+        if not recovery_wanted(binding, request.hook_input):
+            verdict = ModelClientVerdict(action=EnumClientVerdictAction.NONE)
+        else:
+            verdict = self._recover(binding, request.hook_input, invocation_id)
+        return ModelHookAdapterResult(
+            invocation_id=invocation_id,
+            client_verdict=verdict,
+            hook_output=hook_output_for(binding, verdict),
+        )
+
+    def _recover(
+        self,
+        binding: ModelSessionRecoveryClientBinding,
+        hook_input: dict[str, JsonValue],
+        invocation_id: UUID,
+    ) -> ModelClientVerdict:
+        if self._client is None:
+            raise RuntimeError("no receipt-mode client is bound to this handler")
+        started = self._clock()
+        try:
+            events = self._client.publish_and_await(
+                topic=binding.command_topic,
+                command_type=binding.command_type,
+                payload=build_command_payload(
+                    binding, hook_input, invocation_id=invocation_id
+                ),
+                awaited_events=binding.awaited_events,
+                deadline_ms=binding.deadline_ms,
+            )
+        except TimeoutError:
+            return recovery_failure_verdict(binding, EnumSessionRecoveryFailure.TIMEOUT)
+        except (OSError, RuntimeError):
+            return recovery_failure_verdict(
+                binding, EnumSessionRecoveryFailure.NEVER_STARTED
+            )
+        if round((self._clock() - started) * 1000) > binding.deadline_ms:
+            return recovery_failure_verdict(binding, EnumSessionRecoveryFailure.TIMEOUT)
+        return compute_session_recovery_verdict(binding, events)
+
     def handle(self, request: ModelHookAdapterRequest) -> ModelHookAdapterResult:
+        if isinstance(request.binding, ModelSessionRecoveryClientBinding):
+            return self._handle_recovery(request.binding, request)
         if isinstance(request.binding, ModelAdditiveClientBinding):
             return self._handle_additive(request.binding, request)
         if (

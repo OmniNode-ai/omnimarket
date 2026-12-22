@@ -6,6 +6,12 @@ The adapter's only decisions live here, as functions of the binding row and the
 events: reassemble a chunked reply by content-record id (P15), check its sha256
 against the echoed hash, and map the typed action to the hook's output shape by
 table lookup.
+
+For the SessionStart recovery row (OMN-27486) a block-ready reply whose text matches its sha256
+is injected under the row's marker; anything else is the row's one failure line naming why,
+never a partial block. The block is not held to the additive context-package size cap: a
+recovery block is normally larger than it, and the client keeps a larger hook output in a file
+the session is pointed at.
 """
 
 from __future__ import annotations
@@ -15,9 +21,14 @@ import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
+
 from omnimarket.models.claude_code_binding import (
     EnumClientVerdictAction,
+    EnumSessionRecoveryFailure,
     ModelClientBinding,
+    ModelSessionRecoveryClientBinding,
+    ModelSessionRecoveryReply,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.models import (
     ModelClientVerdict,
@@ -134,3 +145,42 @@ def hook_output_for(
 ) -> dict[str, JsonValue] | None:
     """Table lookup: the hook's own output shape for a verdict, or None for no output."""
     return _OUTPUT_TABLE[verdict.action](binding, verdict)
+
+
+def recovery_failure_verdict(
+    binding: ModelSessionRecoveryClientBinding, reason: EnumSessionRecoveryFailure
+) -> ModelClientVerdict:
+    """Inject the row's failure line with its reason filled in."""
+    return ModelClientVerdict(
+        action=EnumClientVerdictAction.INJECT,
+        text=binding.failure_line.replace("{reason}", reason.value),
+    )
+
+
+def compute_session_recovery_verdict(
+    binding: ModelSessionRecoveryClientBinding,
+    events: tuple[ModelReceiptEvent, ...],
+) -> ModelClientVerdict:
+    """The awaited events are (block ready, failed); the last one received decides."""
+    if not events:
+        return recovery_failure_verdict(binding, EnumSessionRecoveryFailure.TIMEOUT)
+    reply = events[-1]
+    if reply.topic != binding.awaited_events[0]:
+        return recovery_failure_verdict(
+            binding, EnumSessionRecoveryFailure.ORCHESTRATOR_FAILED
+        )
+    try:
+        ready = ModelSessionRecoveryReply.model_validate(reply.payload)
+    except ValidationError:
+        return recovery_failure_verdict(
+            binding, EnumSessionRecoveryFailure.ORCHESTRATOR_FAILED
+        )
+    if sha256_text(ready.block_text) != ready.block_sha256:
+        return recovery_failure_verdict(
+            binding, EnumSessionRecoveryFailure.HASH_MISMATCH
+        )
+    return ModelClientVerdict(
+        action=EnumClientVerdictAction.INJECT,
+        text=f"{binding.block_marker}\n{ready.block_text}",
+        package_sha256=ready.block_sha256,
+    )

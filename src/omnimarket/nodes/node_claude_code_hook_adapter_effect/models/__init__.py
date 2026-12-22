@@ -27,6 +27,7 @@ from omnimarket.nodes.node_claude_code_hook_adapter_effect.models.model_receipt_
 
 __all__ = [
     "EnumCompactionLatencyTemperature",
+    "EnumSessionRecoveryFailure",
     "ModelClientSection",
     "ModelClientVerdict",
     "ModelCompactionLatencyCase",
@@ -36,4 +37,5 @@ __all__ = [
     "ModelHookAdapterRequest",
     "ModelHookAdapterResult",
     "ModelReceiptEvent",
+    "ModelSessionRecoveryReply",
 ]
