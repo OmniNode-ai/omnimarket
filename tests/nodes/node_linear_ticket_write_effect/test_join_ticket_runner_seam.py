@@ -102,6 +102,7 @@ REQUEST_KEYS: Final = frozenset(
         "criterion_label",
         "requesting_principal",
         "criterion_line",
+        "replacement_line",
         "project",
         "draft",
         "draft_id",
