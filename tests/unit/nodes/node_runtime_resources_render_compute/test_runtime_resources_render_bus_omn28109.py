@@ -9,6 +9,7 @@ from importlib import resources
 import pytest
 import yaml
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
+from omnibase_infra.event_bus.models import ModelEventMessage
 
 from omnimarket.models.runtime_resources import (
     ModelRuntimeResourcesRenderRequest,
@@ -37,18 +38,14 @@ async def test_render_command_on_the_bus_answers_on_the_declared_event_topic() -
     await bus.start()
     answers: list[ModelRuntimeResourcesRenderResult] = []
 
-    async def on_command(message: object) -> None:
-        request = ModelRuntimeResourcesRenderRequest.model_validate_json(
-            message.value  # type: ignore[attr-defined]
-        )
+    async def on_command(message: ModelEventMessage) -> None:
+        request = ModelRuntimeResourcesRenderRequest.model_validate_json(message.value)
         result = handler.handle(request)
         await bus.publish(RENDERED_TOPIC, None, result.model_dump_json().encode())
 
-    async def on_rendered(message: object) -> None:
+    async def on_rendered(message: ModelEventMessage) -> None:
         answers.append(
-            ModelRuntimeResourcesRenderResult.model_validate_json(
-                message.value  # type: ignore[attr-defined]
-            )
+            ModelRuntimeResourcesRenderResult.model_validate_json(message.value)
         )
 
     try:
