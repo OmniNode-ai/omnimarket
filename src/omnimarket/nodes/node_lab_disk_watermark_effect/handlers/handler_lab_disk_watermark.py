@@ -172,7 +172,9 @@ def load_schedule() -> ModelLabDiskWatermarkSchedule:
 def load_daily_verdict() -> ModelDailyDiskVerdictDeclaration:
     """The daily verdict's bounds as the contract declares them; a contract with none refuses (OMN-28174)."""
     document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
-    return ModelDailyDiskVerdictDeclaration(**document["daily_verdict"])
+    declared = dict(document["daily_verdict"])
+    declared.pop("handler", None)  # the contract's handler binding, not a bound
+    return ModelDailyDiskVerdictDeclaration(**declared)
 
 
 def host_row(overlay: ModelLabDiskWatermarkOverlay, name: str) -> ModelWatermarkHost:
