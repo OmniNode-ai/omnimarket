@@ -17,6 +17,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     ModelLaneRows,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
+    ModelLaneSettlement,
+)
 
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
@@ -26,6 +29,13 @@ class ProtocolLaneRowsReader(Protocol):
     """Reads the lanes of the lookback from the ledger over the bus; raises ``LaneQueueInputError`` when it cannot."""
 
     def __call__(self, since: datetime, until: datetime, /) -> ModelLaneRows: ...
+
+
+class ProtocolLaneSettler(Protocol):
+    """Reads the lab hosts' live runs and writes the TERMINAL of each claimed run that ended without one; raises
+    ``LaneQueueInputError`` when no host answers."""
+
+    def __call__(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement: ...
 
 
 class ProtocolPlacerFactory(Protocol):

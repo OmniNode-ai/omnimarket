@@ -38,7 +38,7 @@ from typing import Any, NamedTuple, Protocol, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
@@ -128,6 +128,21 @@ def _status_appender(
 ) -> Callable[[str, str, str], None]:
     """Append one STATUS row (``row_of``) through the append command the step environment carries; a row the ledger
     cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry."""
+    write = ledger_appender(config, environ)
+
+    def append(lane: str, ticket: str, detail: str) -> None:
+        row = row_of(lane, ticket, detail, now())
+        refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:{kind}:{row}")))
+        if refused:
+            sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {lane} {what}: {refused}\n")
+
+    return append
+
+
+def ledger_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str]
+) -> Callable[[str, str], str]:
+    """Appends one row under a request id through the declared append command; answers why it was not taken, else empty."""
     route = config["ledger_append"]
     # A verb run over ssh carries no step environment: the contract's own value is the fallback.
     declared = config.get("step_environment") or {}
@@ -141,19 +156,17 @@ def _status_appender(
         or socket.gethostname()
     )
 
-    def append(lane: str, ticket: str, detail: str) -> None:
-        lost = f"lane-queue LEDGER-ROW-LOST {lane} {what}"
+    def write(row: str, request_id: str) -> str:
         if not command:
-            sys.stderr.write(f"{lost}: {route['command_env']} is not set\n")
-            return
-        row = row_of(lane, ticket, detail, now())
+            return f"{route['command_env']} is not set"
         result = CommandLedgerAppender(
             command, str(route["lane"]), host, int(route["timeout_seconds"])
-        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:{kind}:{row}")))
-        if result.status not in ("accepted", "duplicate"):
-            sys.stderr.write(f"{lost}: append {result.status}: {result.message}\n")
+        ).append(row, request_id)
+        if result.status in ("accepted", "duplicate"):
+            return ""
+        return f"append {result.status}: {result.message}"
 
-    return append
+    return write
 
 
 def refusal_appender(
@@ -203,13 +216,25 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
 _CRASH_TEXT = "ended status=crashed"
 _FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked"})
 #: Outcomes that leave a fix unmerged: the lane ended, and its line is sent again (``partial`` and ``needs-pr-open`` on their
-#: own word, ``failed`` only when the runner names a lane error, which is not the crash text).
-_UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open"})
+#: own word, ``died`` when it ended with no result, ``failed`` only when the runner names a lane error, which is not the crash text).
+_UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open", "died"})
 _LANE_ERROR_TEXT = "ended status=lane-error"
-_NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
+_NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 4
+_DIGEST_SHAPE = 5
+
+
+class ModelOpenClaim(BaseModel):
+    """A remote lane's newest CLAIM with no TERMINAL after it: where its run is, so the host can be asked about it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    at: datetime
+    host: str
+    run: str
+    ticket: str
 
 
 class ModelLaneRows(NamedTuple):
@@ -229,6 +254,8 @@ class ModelLaneRows(NamedTuple):
     no_host: Mapping[str, str] = {}
     #: For a lane whose newest STATUS row ended exit=75 on a status other than ``no-host``: that row's stamp and status.
     host_state: Mapping[str, tuple[datetime, str]] = {}
+    #: The remote lanes whose newest CLAIM no TERMINAL has closed, with the host and run each names.
+    open_claims: tuple[ModelOpenClaim, ...] = ()
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -295,9 +322,15 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
         "marker": marker,
         "shape": _DIGEST_SHAPE,
         "claims": [
-            [str(r["row_lane"]), _stamp_of(r), marker in str(r["raw_row"])]
+            [
+                str(r["row_lane"]),
+                _stamp_of(r),
+                marker in str(r["raw_row"]),
+                [cells.get(key, "") for key in ("host", "run", "ticket")],
+            ]
             for r in rows
             if r["row_type"] == "CLAIM"
+            for cells in [_cells(r)]
         ],
         "terminals": [
             [
@@ -429,7 +462,7 @@ def lane_rows(
     claims = [
         {"row_lane": lane, "row_timestamp": stamp, "raw_row": marker if remote else ""}
         for start in starts
-        for lane, stamp, remote in digests[start]["claims"]
+        for lane, stamp, remote, _ in digests[start]["claims"]
     ]
     terminals = [
         {"row_lane": lane, "row_timestamp": stamp, "why": why, "note": note}
@@ -464,6 +497,15 @@ def lane_rows(
         )
     }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
+    newest_claim = {
+        lane: (at, host, run, ticket)
+        for at, lane, host, run, ticket in sorted(
+            (_row_time({"row_timestamp": stamp}), lane, *place)
+            for start in starts
+            for lane, stamp, remote, place in digests[start]["claims"]
+            if remote
+        )
+    }
     remote = {
         str(row["row_lane"])
         for row in claims
@@ -481,6 +523,11 @@ def lane_rows(
         },
         no_host=no_host,
         host_state=host_state,
+        open_claims=tuple(
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
+            for lane, (at, host, run, ticket) in newest_claim.items()
+            if run and not terminal_at.get(lane, at) > at
+        ),
     )
 
 

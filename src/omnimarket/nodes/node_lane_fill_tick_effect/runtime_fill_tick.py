@@ -61,9 +61,16 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     runner_placer,
     store_secrets,
 )
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
+    HostTableError,
+    load_host_table,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_settlement import (
+    HandlerLaneSettlement,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
@@ -72,12 +79,20 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick imp
     ModelLaneFillTickResult,
     ModelPassBudget,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
+    ModelLaneHost,
+    ModelLaneHosts,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
     ProtocolLaneLauncher,
     ProtocolLanePlanner,
     ProtocolLaneRowsReader,
+    ProtocolLaneSettler,
     ProtocolPlacerFactory,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
+    lane_settler,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
     RunnerPlacementError,
@@ -250,6 +265,22 @@ def lane_launcher(
     return launch
 
 
+def lane_hosts(env: Mapping[str, str]) -> ModelLaneHosts:
+    """The hosts of the lab host table that can hold a lane; a row out of placement, or this host's own, is not asked."""
+    try:
+        table = load_host_table(env)
+    except HostTableError as exc:
+        raise LaneQueueInputError(f"lane-runs: {exc}") from exc
+    return ModelLaneHosts(
+        hosts=tuple(
+            ModelLaneHost(name=row.name, targets=(row.target, *row.fallback_targets))
+            for row in table.hosts
+            if row.available and not row.local
+        ),
+        roots=tuple(table.registry_root_candidates or ()),
+    )
+
+
 def pass_started(stamp: Path | None, now: datetime) -> datetime:
     """When the job started: the epoch seconds the prepare step wrote to ``stamp``; with no stamp named, now.
 
@@ -269,6 +300,7 @@ def main(
     store: ProtocolFloorStateStore | None = None,
     environ: Mapping[str, str] | None = None,
     read_lanes: ProtocolLaneRowsReader | None = None,
+    settle_lanes: ProtocolLaneSettler | None = None,
     make_placer: ProtocolPlacerFactory | None = None,
     now: Callable[[], datetime] | None = None,
 ) -> int:
@@ -382,6 +414,18 @@ def main(
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
             read_lanes=read_lanes or lane_reader(config, queue, env),
+            settle_lanes=settle_lanes
+            or lane_settler(
+                config,
+                load_packaged_contract_section(
+                    "node_lane_fill_tick_effect", "lane_runs"
+                ),
+                env,
+                clock,
+                read_hosts=lambda: lane_hosts(env),
+                handler=HandlerLaneSettlement(),
+                dry_run=args.dry_run,
+            ),
             make_placer=make_placer
             or placer_factory(
                 config,

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     LaneQueueError,
@@ -30,6 +31,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolLaneLauncher,
     ProtocolLanePlanner,
     ProtocolLaneRowsReader,
+    ProtocolLaneSettler,
     ProtocolPlacerFactory,
     ProtocolSettingsReader,
 )
@@ -48,6 +50,7 @@ class HandlerLaneFillTick:
         *,
         read_settings: ProtocolSettingsReader,
         read_lanes: ProtocolLaneRowsReader,
+        settle_lanes: ProtocolLaneSettler,
         make_placer: ProtocolPlacerFactory,
         plan: ProtocolLanePlanner,
         launch: ProtocolLaneLauncher,
@@ -60,6 +63,7 @@ class HandlerLaneFillTick:
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
+        self._settle_lanes = settle_lanes
         self._make_placer = make_placer
         self._plan = plan
         self._launch = launch
@@ -113,11 +117,18 @@ class HandlerLaneFillTick:
             lanes = self._read_lanes(
                 until - timedelta(seconds=self._lookback_seconds), until
             )
+            # The hosts' processes are the count: a CLAIM says a lane was sent, never that it still runs (OMN-26673).
+            settled = self._settle_lanes(lanes)
         except LaneQueueInputError as exc:
             return refused(
                 EnumLaneFillRefusal.LANES_UNREADABLE, str(exc), ceiling=ceiling
             )
-        running = len(lanes.running)
+        running = len(settled.running)
+        reading: dict[str, Any] = {
+            "live": settled.live,
+            "unread_hosts": settled.unread,
+            "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
+        }
         room = max(0, min(request.min_lanes, ceiling) - running)
 
         try:
@@ -140,6 +151,7 @@ class HandlerLaneFillTick:
                 placed=0,
                 pending=0,
                 dry_run=True,
+                **reading,
             )
 
         late = ""
@@ -175,6 +187,7 @@ class HandlerLaneFillTick:
             queue_empty=running + launched.placed < request.min_lanes
             and plan.pending == 0,
             shortfall=late or launched.shortfall,
+            **reading,
         )
 
 
