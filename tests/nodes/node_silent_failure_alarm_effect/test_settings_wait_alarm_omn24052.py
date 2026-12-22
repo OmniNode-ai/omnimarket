@@ -185,6 +185,20 @@ def test_the_group_is_the_one_the_writers_own_contract_names() -> None:
     )
 
 
+def test_the_group_is_the_one_of_the_event_topic_with_a_command_also_subscribed() -> (
+    None
+):
+    """OMN-26635 subscribed the store's write command beside its event topic, and the one-topic unpack raised ValueError."""
+    contract = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_projection_overlay_store")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    subscribed = contract["event_bus"]["subscribe_topics"]
+    assert len(subscribed) > 1
+    assert writer_group(environment="local", instance="runtime-main")[1] in subscribed
+
+
 def test_the_host_unit_declares_the_writer_it_watches_and_where_the_lane_is_found() -> (
     None
 ):
