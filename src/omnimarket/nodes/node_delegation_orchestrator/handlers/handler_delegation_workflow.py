@@ -2478,6 +2478,9 @@ def _unconstructible_terminal(
     return ModelDelegationFailed(
         correlation_id=inputs.correlation_id,
         task_type=inputs.task_type,
+        # OMN-22221: attribution is not optional evidence. The projection writer
+        # refuses a terminal with no tenant (OMN-20651).
+        tenant_id=inputs.tenant_id,
         model_used=inputs.model_used,
         endpoint_url=inputs.endpoint_url,
         content=inputs.content,
