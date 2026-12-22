@@ -118,3 +118,7 @@ probed_topics:
 externally_consumed_topics:
   - onex.evt.omnimarket.data-flow-sweep-completed.v1
   - onex.evt.omnimarket.data-flow-sweep-result.v1
+
+# OMN-27589: durations the node's code reads; the code holds no default.
+timeouts:
+  database_query_timeout_seconds: 15  # Bounds each psql read of the database.

@@ -21,6 +21,10 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.lab_database_psql import (
+    lab_database_psql_argv,
+    lab_database_psql_env,
+)
 from omnimarket.nodes.contract_topics import contract_section
 
 _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
@@ -195,11 +199,11 @@ class NodePlatformReadiness:
         return [
             self._check_plugin_version(now),
             self._check_docker_image_age(now, ssh_target),
-            self._check_migration_watermark(now, ssh_target),
+            self._check_migration_watermark(now),
             self._check_kafka_topic_coverage(now, ssh_target),
             self._check_pre_commit_installation(now),
-            self._check_quality_score_coverage(now, ssh_target),
-            self._check_baselines_freshness(now, ssh_target),
+            self._check_quality_score_coverage(now),
+            self._check_baselines_freshness(now),
         ]
 
     def _check_plugin_version(self, now: datetime) -> ModelDimensionInput:
@@ -265,18 +269,19 @@ class NodePlatformReadiness:
             details=details,
         )
 
-    def _check_migration_watermark(
-        self, now: datetime, ssh_target: str
-    ) -> ModelDimensionInput:
+    def _check_migration_watermark(self, now: datetime) -> ModelDimensionInput:
         """Check that DB migration watermark is >= 062."""
         try:
             result = subprocess.run(
-                [
-                    "ssh",
-                    ssh_target,
-                    "docker exec omnibase-infra-postgres psql -U postgres -d omnibase_infra -t -c "
-                    '"SELECT migration_id FROM schema_migrations ORDER BY applied_at DESC LIMIT 1;"',
-                ],
+                lab_database_psql_argv(
+                    "omnibase_infra",
+                    [
+                        "-t",
+                        "-c",
+                        "SELECT migration_id FROM schema_migrations ORDER BY applied_at DESC LIMIT 1;",
+                    ],
+                ),
+                env=lab_database_psql_env(),
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -391,18 +396,19 @@ class NodePlatformReadiness:
             details=details,
         )
 
-    def _check_quality_score_coverage(
-        self, now: datetime, ssh_target: str
-    ) -> ModelDimensionInput:
+    def _check_quality_score_coverage(self, now: datetime) -> ModelDimensionInput:
         """Check routing_outcomes table has non-null quality scores."""
         try:
             result = subprocess.run(
-                [
-                    "ssh",
-                    ssh_target,
-                    "docker exec omnibase-infra-postgres psql -U postgres -d omnibase_infra -t -c "
-                    '"SELECT COUNT(*) FROM routing_outcomes WHERE quality_score IS NOT NULL;"',
-                ],
+                lab_database_psql_argv(
+                    "omnibase_infra",
+                    [
+                        "-t",
+                        "-c",
+                        "SELECT COUNT(*) FROM routing_outcomes WHERE quality_score IS NOT NULL;",
+                    ],
+                ),
+                env=lab_database_psql_env(),
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -426,18 +432,19 @@ class NodePlatformReadiness:
             details=details,
         )
 
-    def _check_baselines_freshness(
-        self, now: datetime, ssh_target: str
-    ) -> ModelDimensionInput:
+    def _check_baselines_freshness(self, now: datetime) -> ModelDimensionInput:
         """Check baselines tables have recent data."""
         try:
             result = subprocess.run(
-                [
-                    "ssh",
-                    ssh_target,
-                    "docker exec omnibase-infra-postgres psql -U postgres -d omnibase_infra -t -c "
-                    "\"SELECT COUNT(*) FROM baselines_comparisons WHERE created_at > NOW() - INTERVAL '7 days';\"",
-                ],
+                lab_database_psql_argv(
+                    "omnibase_infra",
+                    [
+                        "-t",
+                        "-c",
+                        "SELECT COUNT(*) FROM baselines_comparisons WHERE created_at > NOW() - INTERVAL '7 days';",
+                    ],
+                ),
+                env=lab_database_psql_env(),
                 capture_output=True,
                 text=True,
                 timeout=15,

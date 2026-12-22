@@ -94,3 +94,7 @@ runtime_dispatch:
 externally_consumed_topics:
   - onex.evt.omnimarket.environment-health-scan-completed.v1
   - onex.evt.omnimarket.environment-health-scan-finding.v1
+
+# OMN-27589: durations the node's code reads; the code holds no default.
+timeouts:
+  database_query_timeout_seconds: 15  # Bounds each psql read of the database.
