@@ -21,7 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.adapter_detached_worker import (
-    AdapterDetachedWorker,
+    DetachedWorkerStarter,
 )
 from omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.handler_worker_lease import (
     PRODUCER_PROTOCOL,
@@ -246,7 +246,7 @@ def test_spawn_node_is_the_landing_workflow_step_with_its_own_command_topic() ->
 
 def test_spawn_starts_a_real_detached_process_under_a_lease(tmp_path: Path) -> None:
     script = "import os, pathlib; pathlib.Path('sid').write_text(str(os.getsid(0)))"
-    worker = AdapterDetachedWorker(tmp_path, [sys.executable, "-c", script])
+    worker = DetachedWorkerStarter(tmp_path, [sys.executable, "-c", script])
     result = _handler(worker, worker).handle(_request(16466, "spawned", "pid=0"))
     pid = int(result.row.detail.removeprefix("pid="))
     assert result.row.outcome == "spawned"
@@ -266,7 +266,7 @@ def test_spawn_starts_a_real_detached_process_under_a_lease(tmp_path: Path) -> N
 def test_spawn_of_a_missing_worker_command_keeps_the_lease_and_fails(
     tmp_path: Path,
 ) -> None:
-    worker = AdapterDetachedWorker(tmp_path, [str(tmp_path / "absent")])
+    worker = DetachedWorkerStarter(tmp_path, [str(tmp_path / "absent")])
     result = _handler(worker, worker).handle(_request(16466, "spawned", "pid=0"))
     assert result.row.outcome == "spawn-failed"
     lease = json.loads(

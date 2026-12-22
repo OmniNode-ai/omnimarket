@@ -205,7 +205,9 @@ def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_step
     None
 ):
     """OMN-27680: the lease effect is a step with the command topic its own contract declares."""
-    steps = {s["id"]: s for s in _workflow()["steps"]}  # type: ignore[attr-defined]
+    rows = _workflow()["steps"]
+    assert isinstance(rows, list)
+    steps = {s["id"]: s for s in rows}
     step = steps["worker_spawn"]
     assert step["node"] == "node_pr_landing_worker_lease_effect"
     assert (

@@ -21,7 +21,7 @@ from omnimarket.nodes.node_pr_landing_worker_lease_effect.models.model_worker_le
 )
 
 
-class AdapterDetachedWorker:
+class DetachedWorkerStarter:
     """Implements ProtocolWorkerLeaseStore and ProtocolDetachedStarter on the host it runs on."""
 
     def __init__(self, lease_root: Path, worker_argv: Sequence[str]) -> None:
