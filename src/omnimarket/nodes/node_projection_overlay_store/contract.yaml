@@ -47,6 +47,11 @@ descriptor:
 event_bus:
   subscribe_topics:
     - onex.evt.omnimarket.overlay-store-loaded.v1
+    # OMN-26635: the store answers a set, so it consumes a command topic. The runtime attaches such a contract at
+    # boot, on every lane and before it reports Ready. With event topics only, it was started by the first record
+    # after a roll, behind every other deferred start, and on the dev lane a set waited about 11 minutes while the
+    # command gave up after 150 s. Nothing publishes here yet; a write sent here is applied like a loaded one.
+    - onex.cmd.omnimarket.overlay-store-write-requested.v1
   publish_topics:
     # onex-topic-allow: a projection snapshot topic has the projection's own name form.
     - onex.snapshot.projection.overlay-store.v1
@@ -70,6 +75,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-setting-set.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: DESCRIBE}
 
 # The two topics a set's write is answered on, by the name the runner reads them under.
 write_topics:
