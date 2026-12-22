@@ -173,8 +173,9 @@ class ModelLaneQueueBounds(BaseModel):
     claim_grace_seconds: int = Field(ge=1)
     claim_lookback_seconds: int = Field(ge=1)
     max_restarts: int = Field(ge=0)
-    #: Starts the launching host's own state refused (exit 75) in a row before the line is refused with the last status.
+    #: Starts the lab's own hosts refused (exit 75) in a row before the line is sent once a ``host_state_delay_seconds``, not once a pass.
     max_host_state_ends: int = Field(default=6, ge=1)
+    host_state_delay_seconds: int = Field(default=1800, ge=1)
 
 
 class ModelLaneQueueSettings(BaseModel):
@@ -493,7 +494,8 @@ def plan_tick(
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
     maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
-    row; a never-started line with one newer than its send is reopened without spending a send, up to ``bounds.max_host_state_ends`` times. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
+    row (``no-host`` among them); a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
+    not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
     verdict a refused placement gets.
     """
@@ -552,7 +554,7 @@ def plan_tick(
             or (
                 not crash_age < lookback
                 if crash_age is not None
-                else not grace < age < lookback
+                else not (grace < age or refused_by_host is not None) or age >= lookback
             )
             or lane in claimed
             or (lane in crashed and crash_age is None)
@@ -578,10 +580,16 @@ def plan_tick(
             refused_by_host is not None
             and int(row.get("host_state_ends", 0)) + 1 >= bounds.max_host_state_ends
         ):
-            reason = f"{reason} after {bounds.max_host_state_ends} host-state ends"
-            if queue.lease(lane, placer) and queue.refuse(lane, placer, reason):
-                _told(on_refused, queue, lane, reason)
-            gave_up.append(lane)
+            ends = int(row.get("host_state_ends", 0)) + 1
+            if queue.lease(lane, placer):
+                queue.release(
+                    lane,
+                    placer,
+                    f"{reason} after {ends} host-state ends",
+                    delay_seconds=bounds.host_state_delay_seconds,
+                    counted=False,
+                )
+            never_started.append(lane)
         elif refused_by_host is not None or (
             int(row.get("restarts", 0)) < bounds.max_restarts
         ):

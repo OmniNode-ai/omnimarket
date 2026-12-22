@@ -227,7 +227,7 @@ _NEVER_RAN_TEXT = "engine_rc=None"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 8
+_DIGEST_SHAPE = 9
 
 
 class ModelLaneRows(NamedTuple):
@@ -245,7 +245,7 @@ class ModelLaneRows(NamedTuple):
     notes: Mapping[str, Mapping[str, str]] = {}
     #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
     no_host: Mapping[str, str] = {}
-    #: For a lane whose newest STATUS row ended exit=75 on a status other than ``no-host``: that row's stamp and status.
+    #: For a lane whose newest STATUS row ended exit=75 (``no-host`` or a start check a host failed): that row's stamp and status.
     host_state: Mapping[str, tuple[datetime, str]] = {}
     #: For a lane its runner refused on the host before any CLAIM: the newest refusal's stamp, exit code and words.
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
@@ -361,7 +361,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             if r["row_type"] == "STATUS"
             for cells in [_cells(r)]
             for status in [cells.get("status", "")]
-            if cells.get("exit") == "75" and status and status != "no-host"
+            if cells.get("exit") == "75" and status
         ],
         "runner_refused": [
             [

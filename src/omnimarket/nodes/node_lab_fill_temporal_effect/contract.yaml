@@ -104,7 +104,9 @@ lane_queue:
     # Placements at 3 parallel took 90 to 128 s with no growth across a wave and no host refused one (0 of 102 exit 75).
     # 2026-12-16 02:00Z to 03:00Z (OMN-24927): at 6 parallel a wave took 72 to 128 s, the plan step ended 150 to 192 s into the run and the
     # cutoff is 320 s, so one wave started and a run placed 5 to 12 of the 14 to 25 lines it leased. 12 workers start ten lines or more.
-    max_parallel: 12
+    # 2026-12-22 12:30Z: still one wave a pass, and 3 of its 12 lines were refused by the brief rules, so 9 lanes started where 19 were owed. The
+    # runner no longer queues its host choice behind one lock (12 s each), so 20 start in one wave (OMN-28116).
+    max_parallel: 20
     max_attempts: 4
     # A run that placed under this share of min(room, pending) names its cause in the launch answer and on stderr.
     shortfall_percent: 25
@@ -112,6 +114,11 @@ lane_queue:
     claim_grace_seconds: 900
     claim_lookback_seconds: 10800
     max_restarts: 1
+    # A start the lab's hosts refused (exit 75: no host, or a host's own start check) never spends one of the line's sends, and no count of them
+    # ends the line: from this many in a row it is sent once a delay instead of once a pass (OMN-28116; on 2026-12-22 one host's stale PR watcher
+    # refused 11 lines of one pass, and six such passes would have refused every one of them for good).
+    max_host_state_ends: 6
+    host_state_delay_seconds: 1800
   # The lanes of the lookback, read over the bus: a line whose lane claimed is never sent, and the remote lanes with no TERMINAL
   # count against the operator's ceiling. No host reading is taken here: the runner admits or refuses each lane itself, on its own
   # live reading, so no second-hand reading can be stale or disagree with it.
