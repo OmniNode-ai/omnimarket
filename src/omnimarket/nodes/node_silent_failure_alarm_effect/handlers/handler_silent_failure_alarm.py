@@ -120,6 +120,7 @@ from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
+from .settings_wait import SETTINGS_WAIT, WriterWait, decide_settings_wait
 
 LANE = "silent-failure-alarm"
 # The detached assemble-check-dispatch child the tick starts for each episode (OMN-23280).
@@ -145,7 +146,7 @@ RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
-LAB_WIDE = frozenset({QUIET, RESULTS})
+LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -236,9 +237,11 @@ class HandlerSilentFailureAlarm:
         unavailable_hosts: Callable[[], tuple[frozenset[str], str]] | None = None,
         ledger: ProtocolAlarmLedger | None = None,
         policy_source: PostPolicySource | None = None,
+        writer_wait: WriterWait | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
+        self._writer_wait = writer_wait
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
@@ -424,6 +427,17 @@ class HandlerSilentFailureAlarm:
             tuple(r.label for r in readings) if readable and not unconfigured else None,
         )
 
+        settings = decide_settings_wait(
+            now,
+            options.settings_wait,
+            self._writer_wait,
+            options.alarm_class_tickets.get(SETTINGS_WAIT),
+        )
+        if settings.problem:
+            warnings.append(
+                f"silent_failure_alarm: the settings store's queue could not be read: {settings.problem}"
+            )
+
         alarms: list[str] = []
         rows: list[str] = []
         friction = "not-needed"
@@ -435,6 +449,7 @@ class HandlerSilentFailureAlarm:
             CONTROLLER_MERGES: merges_alarm.state,
             DRAINER: drainer_state,
             CLOSER: closer.state,
+            SETTINGS_WAIT: settings.state,
         }
         raising = (
             (
@@ -480,6 +495,13 @@ class HandlerSilentFailureAlarm:
                 closer.alert_text,
                 "closer_staleness",
             ),
+            (
+                SETTINGS_WAIT,
+                settings.alarm,
+                settings.friction_cells,
+                settings.alert_text,
+                "settings_store_wait",
+            ),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -492,6 +514,7 @@ class HandlerSilentFailureAlarm:
             CONTROLLER_MERGES: merges_alarm.state == "MERGING",
             DRAINER: drainer_state == "LIVE",
             CLOSER: closer.state == "LIVE",
+            SETTINGS_WAIT: settings.state == "ANSWERING",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -584,6 +607,7 @@ class HandlerSilentFailureAlarm:
                 CONTROLLER_MERGES: merges_alarm.state,
                 DRAINER: "DEAD",
                 CLOSER: "STALE",
+                SETTINGS_WAIT: settings.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -868,6 +892,7 @@ class HandlerSilentFailureAlarm:
             f"merges_1h={'unread' if merges is None else merges} placed_1h={placed} "
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
+            f"settings_wait={verdicts[SETTINGS_WAIT]} "
             f"trend_age={_minutes(now, trend_at)} "
             f"job_exit={job_state} failing={','.join(jobs.failing) or 'none'} "
             f"episodes_opened={len(jobs.opened)} pushed={len(jobs.push)} "
@@ -1412,7 +1437,15 @@ class HandlerSilentFailureAlarm:
                 family = (
                     kind
                     if kind
-                    in (LIVENESS, QUIET, RESULTS, CONTROLLER_MERGES, DRAINER, CLOSER)
+                    in (
+                        LIVENESS,
+                        QUIET,
+                        RESULTS,
+                        CONTROLLER_MERGES,
+                        DRAINER,
+                        CLOSER,
+                        SETTINGS_WAIT,
+                    )
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)
