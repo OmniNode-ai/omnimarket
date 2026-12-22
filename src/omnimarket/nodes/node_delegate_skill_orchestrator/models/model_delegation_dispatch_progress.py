@@ -17,6 +17,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
 
 DispatchStage = Literal[
     "dispatch",
+    # Inside the dispatch port, before it named a stage of its own. A port that
+    # records none, like the one the deployed lane injects, stays here (OMN-21365).
+    "port_wait",
     "subscribe",
     "publish",
     "terminal_wait",

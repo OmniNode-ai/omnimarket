@@ -4776,6 +4776,7 @@
   "tests/unit/nodes/node_delegate_skill_orchestrator/test_budget_cancel_before_inference_omn21365.py": 2.11,
   "tests/unit/nodes/node_delegate_skill_orchestrator/test_budget_cancel_cause_is_timeout.py": 0.83,
   "tests/unit/nodes/node_delegate_skill_orchestrator/test_budget_cancel_keeps_evidence.py": 12.78,
+  "tests/unit/nodes/node_delegate_skill_orchestrator/test_budget_cancel_names_port_wait_omn21365.py": 4.5,
   "tests/unit/nodes/node_delegate_skill_orchestrator/test_bus_path_provider_identity_omn17013.py": 11.25,
   "tests/unit/nodes/node_delegate_skill_orchestrator/test_byok_escalation_omn20607.py": 22.17,
   "tests/unit/nodes/node_delegate_skill_orchestrator/test_claim_store_contract_schema_omn19661.py": 0.38,
