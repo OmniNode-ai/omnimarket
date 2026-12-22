@@ -135,12 +135,6 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_github_repo_gateway_effect -q -p no:randomly --no-cov -k partial_rollup"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
-    ac_bindings:
-      - label: "AC5"
-        criterion_hash: "0e4274ac83f08b598ba64619cb868fd95bfa93f79715a8d9a6bb743854b67905"
-        proposed_by: "lane=q-5wpartialrollup-2145c"
-        accepted_by: "landing-L68590"
-        accepted_at: "2026-12-22T09:42:37Z"
     supersedes_ac_binding:
       - item: "dod-omn20912-ac5-operation-table-gate"
         label: "AC5"
