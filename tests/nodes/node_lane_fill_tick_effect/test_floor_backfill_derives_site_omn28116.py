@@ -175,3 +175,26 @@ def test_a_test_only_commit_is_not_a_merged_change(tmp_path: Path, home: Path) -
         _plain(9009, "src/omnimarket/handlers/named_thing.py"),
     )
     assert "ticket-state-ack" not in _brief(lab, 9009)
+
+
+def test_the_sources_are_tried_in_the_criterion_order(
+    tmp_path: Path, home: Path
+) -> None:
+    for ticket in ("OMN-9010", "OMN-9011"):
+        _commit(
+            home / "omnimarket",
+            f"fix({ticket}): a change",
+            {f"src/omnimarket/handlers/cited_{ticket[-4:]}.py": "x = 1\n"},
+        )
+    later = "node_sample_effect and only_one_of_these.py"
+    lab = _run(
+        tmp_path,
+        home,
+        _plain(9010, f"src/omnimarket/handlers/named_thing.py {later}"),
+        _plain(9011, later),
+        _plain(9012, "only_one_of_these.py and node_sample_effect"),
+    )
+    assert _site("src/omnimarket/handlers/named_thing.py") in _brief(lab, 9010)
+    assert _site("src/omnimarket/handlers/cited_9011.py") in _brief(lab, 9011)
+    node = "src/omnimarket/nodes/node_sample_effect/contract.yaml"
+    assert _site(node) in _brief(lab, 9012)

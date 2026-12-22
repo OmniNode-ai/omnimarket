@@ -114,13 +114,15 @@ dod_evidence:
     description: >-
       The backfill derives a site from real git clones by named path, citing commit, node package and unique file name,
       skips a shrink-only path where another resolves, quotes only criteria with a falsifier and acknowledges a merged
-      change. Seven of the eight tests fail at the merge base; the needs-site one already held there.
+      change. Eight of the nine tests fail at the merge base; the needs-site one already held there.
     source: "manual"
     binds_ac: ["AC8"]
     ac_bindings:
       - label: "AC8"
         criterion_hash: "61cc0361f348f4d392de1335130c1984eca0b0020b9352cb2a991385c1578e2e"
         proposed_by: "lane=q-labfloor-sitederive-1615c"
+        accepted_by: "landing-L68894"
+        accepted_at: "2026-12-22T19:52:47Z"
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
