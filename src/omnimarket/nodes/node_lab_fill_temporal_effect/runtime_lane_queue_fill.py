@@ -216,13 +216,15 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
 _CRASH_TEXT = "ended status=crashed"
 _FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked"})
 #: Outcomes that leave a fix unmerged: the lane ended, and its line is sent again (``partial`` and ``needs-pr-open`` on their
-#: own word, ``died`` when it ended with no result, ``failed`` only when the runner names a lane error, which is not the crash text).
+#: own word, ``died`` when it ended with no result, ``failed`` only when the runner names a lane error, which is not the crash text, or an engine that never ran).
 _UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open", "died"})
 _LANE_ERROR_TEXT = "ended status=lane-error"
+#: The runner's text for a lane whose engine never ran: the host failed it before it could start (OMN-26673).
+_NEVER_RAN_TEXT = "engine_rc=None"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 6
+_DIGEST_SHAPE = 7
 
 
 class ModelOpenClaim(BaseModel):
@@ -610,7 +612,7 @@ def _end_why(row: Mapping[str, Any]) -> str:
         return "crashed"
     if outcome in _UNFINISHED_OUTCOMES:
         return f"ended-{outcome}"
-    if outcome == "failed" and _LANE_ERROR_TEXT in raw:
+    if outcome == "failed" and (_LANE_ERROR_TEXT in raw or _NEVER_RAN_TEXT in raw):
         return "ended-failed"
     return ""
 

@@ -143,3 +143,14 @@ def test_a_no_host_or_host_state_end_is_not_a_refusal_of_the_line(
     ):
         assert _lanes(tmp_path, at, cells).runner_refused == {}
     assert json.dumps(sorted(_lanes(tmp_path, at, MINT).runner_refused)) == '["q-a"]'
+
+
+def test_a_lane_the_host_failed_before_its_engine_ran_is_sent_again_and_a_failed_run_is_not() -> (
+    None
+):
+    """2026-12-22T02:41Z three lanes ended ``failed`` on a host whose settings read timed out; their lines were lost."""
+    row = "2026-12-22T02:41:25Z | TERMINAL | lane=q-a | friction=none | outcome=failed | remote lane on lab-a ended "
+    never_ran = {"raw_row": f"{row}status=write-guard-refresh-failed engine_rc=None"}
+    ran = {"raw_row": f"{row}status=failed engine_rc=1"}
+    assert fill._end_why(never_ran) == "ended-failed"
+    assert fill._end_why(ran) == ""
