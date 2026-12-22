@@ -14,7 +14,6 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -117,7 +116,7 @@ def test_strict_recorded_window_holds_every_named_tick_and_outcome() -> None:
 @pytest.mark.parametrize("tick", sorted(RECORDED))
 def test_strict_slot_rows_equal_the_recorded_controller_rows(tick: str) -> None:
     recorded = RECORDED[tick]
-    result = HandlerPrLandingStrictSlot(MagicMock()).handle(_request(recorded))
+    result = HandlerPrLandingStrictSlot().handle(_request(recorded))
     got = [tuple(getattr(r, c) for c in CELLS) for r in result.rows]
     assert got == [_recorded_cells(r) for r in recorded]
     assert sorted(result.slot_record) == sorted(

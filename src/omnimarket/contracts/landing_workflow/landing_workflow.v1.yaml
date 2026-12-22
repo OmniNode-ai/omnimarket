@@ -68,7 +68,7 @@ steps:
     node: node_pr_landing_strict_slot_effect
     command_topic: onex.cmd.omnimarket.pr-landing-strict-slot-requested.v1
     replaces: the landing controller script's strict-base slot (update_branch deferral, strict branch, release of deferred updates and the strict-slot record the next tick reads)
-    role: the rows of the tick's branch updates, the loose-base deferral, the release of deferred updates and the strict-slot record, kept in the store
+    role: the rows of the tick's branch updates, the loose-base deferral, the release of deferred updates and the strict-slot record, which the tick_state step keeps
   - id: class_plan
     node: node_pr_landing_class_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-class-plan-requested.v1

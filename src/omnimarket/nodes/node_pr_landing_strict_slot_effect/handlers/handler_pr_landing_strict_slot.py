@@ -13,7 +13,7 @@ controller took its turns:
 * the decision records with each deferred update's head released, so the next tick picks it again;
 * the strict-slot record the next tick reads, and the green heads a strict base has left behind.
 
-No clock beyond the request's, no I/O, no model: the record is written to the store by the caller.
+No clock beyond the request's, no I/O, no model: the record rides the result, and the workflow's tick-state step keeps it.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 from datetime import UTC
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import Final
 
 from omnimarket.nodes.node_pr_landing_strict_slot_effect.models.model_strict_slot import (
     ModelSlotDecisionRecord,
@@ -33,9 +33,6 @@ from omnimarket.nodes.node_pr_landing_strict_slot_effect.models.model_strict_slo
     ModelStrictSlotRequest,
     ModelStrictSlotResult,
 )
-
-if TYPE_CHECKING:
-    from omnibase_core.container import ModelONEXContainer
 
 STAMP_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
 FRESH_KEEP: Final[int] = 5
@@ -303,30 +300,15 @@ def plan_strict_slot(request: ModelStrictSlotRequest) -> ModelStrictSlotResult:
     )
 
 
-class ProtocolStrictSlotStore(Protocol):
-    """Where the strict-slot record lives between ticks: the settings store or the database, never a file on one host."""
-
-    def write_slot_record(self, record: Mapping[str, ModelSlotEntry]) -> None: ...
-
-
 class HandlerPrLandingStrictSlot:
-    """The strict-base update slot: a changed record goes to the store the container provides, and the result carries it."""
-
-    def __init__(self, container: ModelONEXContainer) -> None:
-        self._container = container
+    """The strict-base update slot. The record rides the result; the tick-state step keeps it."""
 
     def handle(self, request: ModelStrictSlotRequest) -> ModelStrictSlotResult:
-        result = plan_strict_slot(request)
-        if result.slot_record:
-            key: type = ProtocolStrictSlotStore
-            store: ProtocolStrictSlotStore = self._container.get_service(key)
-            store.write_slot_record(result.slot_record)
-        return result
+        return plan_strict_slot(request)
 
 
 __all__: list[str] = [
     "HandlerPrLandingStrictSlot",
-    "ProtocolStrictSlotStore",
     "loose_updates",
     "plan_strict_slot",
     "read_strict_behind",

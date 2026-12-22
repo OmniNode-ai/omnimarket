@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -64,7 +63,7 @@ def _request(**over: Any) -> ModelStrictSlotRequest:
 
 
 def _handle(**over: Any) -> ModelStrictSlotResult:
-    return HandlerPrLandingStrictSlot(MagicMock()).handle(_request(**over))
+    return HandlerPrLandingStrictSlot().handle(_request(**over))
 
 
 def _cells(result: ModelStrictSlotResult) -> list[tuple[str, str, str]]:
@@ -259,18 +258,3 @@ def test_strict_behind_names_the_blocked_green_head_a_strict_base_has_left_behin
 
 def test_strict_slot_handler_is_a_pure_function_of_its_request() -> None:
     assert _handle() == _handle()
-
-
-def test_strict_slot_record_is_written_to_the_store_the_container_provides() -> None:
-    container = MagicMock()
-    result = HandlerPrLandingStrictSlot(container).handle(_request())
-    store = container.get_service.return_value
-    store.write_slot_record.assert_called_once_with(result.slot_record)
-
-
-def test_strict_slot_with_no_record_resolves_no_store() -> None:
-    container = MagicMock()
-    HandlerPrLandingStrictSlot(container).handle(
-        _request(results={0: {"outcome": "skipped", "detail": "current"}})
-    )
-    container.get_service.assert_not_called()
