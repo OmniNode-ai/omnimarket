@@ -187,6 +187,7 @@ async def test_cognee_backend_with_the_lab_model_down_fails_before_touching_the_
             },
             "embedding_dimensions": 8,
             "ingest_data_per_batch": 2,
+            "lab_max_in_flight": 2,
             "storage_root": tmp_path,
         }
     )
