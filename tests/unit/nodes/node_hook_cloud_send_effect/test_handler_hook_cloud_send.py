@@ -9,6 +9,7 @@ import json
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -368,7 +369,9 @@ def test_a_tick_past_its_hard_deadline_starts_no_cycle(
     assert spool.depth() == 2
 
 
-def test_a_token_that_cannot_be_read_says_why_without_a_value(tmp_path: Path) -> None:
+def test_a_token_that_cannot_be_read_says_why_without_a_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
         IngestTokenUnavailableError,
     )
@@ -381,7 +384,7 @@ def test_a_token_that_cannot_be_read_says_why_without_a_value(tmp_path: Path) ->
             "aws secretsmanager exited 255 for some/secret"
         )
 
-    token.token = lapsed  # type: ignore[method-assign]
+    monkeypatch.setattr(token, "token", lapsed)
     outcome = handler.drain_once(_direct())
     assert outcome.state is EnumHookCloudSendState.RETRY
     assert outcome.detail == "no token: aws secretsmanager exited 255 for some/secret"
@@ -446,9 +449,10 @@ def test_concurrent_posts_split_the_oldest_records_into_disjoint_batches(
     assert outcome.state is EnumHookCloudSendState.SENT
     assert outcome.sent == 15
     assert spool.depth() == 8
-    assert sorted(len(b["records"]) for b in transport.bodies) == [5, 5, 5]  # type: ignore[arg-type]
+    batches = [cast("list[dict[str, str]]", b["records"]) for b in transport.bodies]
+    assert sorted(len(records) for records in batches) == [5, 5, 5]
     assert sorted(outcome.sent_keys) == sorted(ids[:15])
-    posted = [r["envelope_id"] for b in transport.bodies for r in b["records"]]  # type: ignore[attr-defined]
+    posted = [r["envelope_id"] for records in batches for r in records]
     assert len(set(posted)) == 15
 
 
@@ -460,7 +464,7 @@ def test_one_refused_post_among_concurrent_ones_keeps_only_its_records(
 
     def reply(document: dict[str, object]) -> ModelIngestReply:
         calls[0] += 1
-        if len(document["records"]) and calls[0] == 2:  # type: ignore[arg-type]
+        if calls[0] == 2:
             return ModelIngestReply(status=503, body={})
         return ModelIngestReply(status=202, body={})
 
