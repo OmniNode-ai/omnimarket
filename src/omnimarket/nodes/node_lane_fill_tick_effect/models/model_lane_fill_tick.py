@@ -58,6 +58,8 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Lines leased for each lane of room, since a refused line places nothing.
+    lease_factor: int = Field(ge=1)
 
     @model_validator(mode="after")
     def _a_placement_fits(self) -> ModelPassBudget:
