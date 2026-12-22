@@ -81,6 +81,14 @@ externally_produced_topics:
     producer: "the host disk orchestrator of the next ticket"
 runtime_dispatch:
   external_trigger: "The onex-disk-watermark systemd timer on each pool host runs the node every 300 s, with its first reading at install."
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-disk-watermark timer on each pool host runs the node every 300 s; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one scheduled reading file read back on that host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   purity: effectful

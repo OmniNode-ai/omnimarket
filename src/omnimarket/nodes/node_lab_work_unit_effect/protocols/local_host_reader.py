@@ -52,6 +52,10 @@ CPU_TEMP_TOOL_PREFIX = "cpu-temp-c:"
 #: a volume is past its high-water mark, which sits above the admission floor, so pool placement refuses new units there
 #: before the floor does. A host below the page mark advertises none. It rides ``tools`` for the same reason the lane guard does.
 DISK_WATERMARK_PAGE_TOOL = "disk-watermark:page"
+#: One pseudo-tool ``disk-watermark-volume:<text>`` per volume past its page mark, beside the one above (OMN-28162): the text names
+#: the mount, its free space, the space needed and the setting that holds the mark, so a refusal says all four. An older host
+#: advertises none, and its refusal then says only that a volume is past its mark.
+DISK_WATERMARK_VOLUME_TOOL_PREFIX = "disk-watermark-volume:"
 #: A pseudo-tool ``run-root-writable:true|false`` carrying whether this host's lab-run runs directory accepts a new run (OMN-23384).
 #: A read-only directory fails every lane's prepare step on the host (exit 70) while the host reads idle, so placement skips a host
 #: reading ``false``. A host whose directory does not exist yet advertises none (unread, never ``false``). It rides ``tools`` for the same
@@ -144,6 +148,19 @@ def default_run_root() -> Path:
 def disk_watermark_paged(tools: Iterable[str]) -> bool:
     """Whether an advertisement carries the ``disk-watermark:page`` pseudo-tool."""
     return DISK_WATERMARK_PAGE_TOOL in tools
+
+
+def disk_watermark_reason(tools: Iterable[str]) -> str:
+    """The refusal of a host that advertises ``disk-watermark:page``: each volume past its mark, or the bare fact from an older host."""
+    volumes = [
+        tool[len(DISK_WATERMARK_VOLUME_TOOL_PREFIX) :]
+        for tool in tools
+        if tool.startswith(DISK_WATERMARK_VOLUME_TOOL_PREFIX)
+    ]
+    return "disk watermark: " + (
+        "; ".join(volumes)
+        or "a volume is past its page mark, so this host takes no new unit before the admission floor"
+    )
 
 
 def draining_until_from_tools(tools: Iterable[str]) -> datetime | None:
@@ -481,6 +498,7 @@ __all__ = [
     "CLONE_WRITABLE_TOOL_PREFIX",
     "CPU_TEMP_TOOL_PREFIX",
     "DISK_WATERMARK_PAGE_TOOL",
+    "DISK_WATERMARK_VOLUME_TOOL_PREFIX",
     "GH_LOGIN_TOOL",
     "LANE_GUARD_TOOL_PREFIX",
     "RUN_ROOT_WRITABLE_TOOL_PREFIX",
@@ -493,6 +511,7 @@ __all__ = [
     "default_registry_root",
     "default_run_root",
     "disk_watermark_paged",
+    "disk_watermark_reason",
     "draining_until_from_tools",
     "installed_lane_guards",
     "linux_cpu_temp_c",
