@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeCiRedShadowReportEffect (OMN-26913)
+#
+#   project: ModelCiRedShadowRecord        -> ModelCiRedShadowProjected (one row per record key)
+#   report:  ModelCiRedShadowReportRequest -> ModelCiRedShadowReport
+#
+# The store path and the case link template are the node's record in the injected settings store
+# (shape: overlay.example.yaml); no record is a typed refusal. The node reads no controller state: the day's
+# attempts and decisions arrive in the request.
+name: "node_ci_red_shadow_report_effect"
+contract_name: "node_ci_red_shadow_report_effect"
+node_name: "node_ci_red_shadow_report_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  Keeps the red-check shadow records in its own projection, one row per record key, and renders the daily
+  comparison of the model's answers with the controller's decisions and resolved outcomes. The model never acts.
+input_model:
+  name: "ModelCiRedShadowReportRequest"
+  module: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report"
+  description: "The report date and the day's eligible attempts with the controller's labels so far."
+output_model:
+  name: "ModelCiRedShadowReport"
+  module: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report"
+  description: "Counts, changed cases, rows, the rendered report and the status line."
+handler:
+  module: "omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_report"
+  class: "HandlerCiRedShadowReport"
+  input_model: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report.ModelCiRedShadowReportRequest"
+  output_model: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report.ModelCiRedShadowReport"
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - handler:
+        name: "HandlerCiRedShadowReport"
+        module: "omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_report"
+      event_model:
+        name: "ModelCiRedShadowReportRequest"
+        module: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report"
+    - handler:
+        name: "HandlerCiRedShadowProjection"
+        module: "omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_projection"
+      event_model:
+        name: "ModelCiRedShadowRecord"
+        module: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_record"
+published_events:
+  - event_type: "CiRedShadowReport"
+    topic: onex.evt.omnimarket.ci-red-shadow-report-rendered.v1
+    description: "The rendered daily comparison report."
+  - event_type: "CiRedShadowProjected"
+    topic: onex.evt.omnimarket.ci-red-shadow-projected.v1
+    description: "One shadow record upserted, or refused as not newer than the stored row."
+terminal_event: "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.ci-red-shadow-report-requested.v1"
+event_bus:
+  subscribe_topics:
+    - "onex.cmd.omnimarket.ci-red-shadow-report-requested.v1"
+    - "onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
+    - "onex.evt.omnimarket.ci-red-shadow-projected.v1"
+externally_consumed_topics:
+  - "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
+  - "onex.evt.omnimarket.ci-red-shadow-projected.v1"
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-shadow-report-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-shadow-report-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-report-rendered.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-report-rendered.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-projected.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-projected.v1, operation: DESCRIBE}
+runtime_profiles: [effects]
+descriptor:
+  runtime_profiles: [effects]
+  node_archetype: effect
+  purity: impure
+  side_effects: [filesystem-read, filesystem-write]
+  idempotent: true
+  timeout_ms: 30000
+metadata:
+  transport_type: kafka
+  description: "Red-check shadow projection and daily comparison report."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-22"
+  tags: ["effect", "ci-red", "shadow", "report"]
+  related_tickets: ["OMN-26913"]
