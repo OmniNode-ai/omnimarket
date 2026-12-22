@@ -209,7 +209,7 @@ _LANE_ERROR_TEXT = "ended status=lane-error"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 4
+_DIGEST_SHAPE = 6
 
 
 class ModelLaneRows(NamedTuple):
@@ -229,6 +229,8 @@ class ModelLaneRows(NamedTuple):
     no_host: Mapping[str, str] = {}
     #: For a lane whose newest STATUS row ended exit=75 on a status other than ``no-host``: that row's stamp and status.
     host_state: Mapping[str, tuple[datetime, str]] = {}
+    #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
+    claimed_tickets: frozenset[str] = frozenset()
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -298,6 +300,14 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             [str(r["row_lane"]), _stamp_of(r), marker in str(r["raw_row"])]
             for r in rows
             if r["row_type"] == "CLAIM"
+        ],
+        "claim_tickets": [
+            [str(r["row_lane"]), _stamp_of(r), named]
+            for r in rows
+            if r["row_type"] == "CLAIM"
+            for cells in [_cells(r)]
+            for named in [cells.get("ticket") or cells.get("tickets", "")]
+            if named
         ],
         "terminals": [
             [
@@ -464,6 +474,14 @@ def lane_rows(
         )
     }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
+    claimed_tickets = frozenset(
+        ticket.strip()
+        for start in starts
+        for lane, stamp, named in digests[start]["claim_tickets"]
+        if lane not in terminal_at
+        or terminal_at[lane] < _row_time({"row_timestamp": stamp})
+        for ticket in named.split(",")
+    )
     remote = {
         str(row["row_lane"])
         for row in claims
@@ -481,6 +499,7 @@ def lane_rows(
         },
         no_host=no_host,
         host_state=host_state,
+        claimed_tickets=claimed_tickets,
     )
 
 
