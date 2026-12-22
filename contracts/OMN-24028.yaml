@@ -67,7 +67,7 @@ requirements:
   statement: A set never waits behind loads and is applied once and in order, and a load nobody has a use for is dropped.
   acceptance:
   - id: AC15
-    statement: 'AC15: a set queued behind loads is answered while the first of them is delivered, sets keep their order and each is applied once, a set does not pass a load of its own overlay, and a load that is older than the held record or repeats it within the declared period is dropped -- falsifier: uv run --frozen pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py -q -n 0 --no-cov -p no:cacheprovider fails when a set waits for the loads before it or a repeat is published'
+    statement: 'AC15: a set queued behind loads is answered while the first of them is delivered, sets keep their order and each is applied once, a set does not pass a load of its own overlay, a load that is older than the held record or repeats it within the declared period is dropped, and a set that lost its revision to another is built again on what the store then holds -- falsifier: uv run --frozen pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q -n 0 --no-cov -p no:cacheprovider fails when a set waits for the loads before it, a repeat is published or a conflict ends the set'
 evidence_requirements:
 - kind: tests
   description: The projection key tests and the overlay store golden and error chain tests pass at the pushed head.
@@ -93,7 +93,7 @@ dod_evidence:
   - AC15
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_sets_pass_loads_omn24028.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24028-ac1
   description: 'AC1: the golden test passes at the head; replacing the key with None in the handler turned test_keyed_publish_survives_compaction red (1 failed, 4 passed).'
