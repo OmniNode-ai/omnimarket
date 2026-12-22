@@ -97,6 +97,7 @@ async def test_a_delegation_request_and_answer_store_no_text_in_real_postgres() 
                     "correlation_id": cid,
                     "prompt": f"Summarise {_SECRET}",
                     "task_type": "document",
+                    "context_pack": f"Context for {_SECRET}",
                     "task_description": f"Summarise {_SECRET}",
                     "emitted_at": "2026-12-22T15:41:02Z",
                 },

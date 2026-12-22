@@ -16,6 +16,10 @@ Failure modes, written before the change:
   P3 text nested inside an attempt record or a list reaches the stored payload.
   P4 the summary line carries prompt text (task_description, prompt).
   P5 the scrub drops the operational facts the feed exists for (ids, topic, type, model, status, timings).
+  P6 (review of omnimarket#8512) a text field outside the first list is stored: the packed context, the
+     acceptance criteria, failure reasons, rule details, a repair prompt, validated output, the response contract.
+  P7 a field named for prompt, answer or failure text that no list names yet is stored.
+  P8 the name rule drops a count or a flag (prompt_tokens, has_prompt), which carry no text.
 """
 
 from __future__ import annotations
@@ -91,7 +95,7 @@ def test_a_delegation_request_prompt_is_not_stored() -> None:
         ),
         (
             "onex.evt.omnibase-infra.delegation-failed.v1",
-            {"error_message": _SECRET_ANSWER, "failure_reason": "gate"},
+            {"error_message": _SECRET_ANSWER, "status": "failed"},
         ),
     ],
 )
@@ -154,3 +158,100 @@ def test_a_platform_event_without_text_is_stored_unchanged() -> None:
     event = _stored(raw, "onex.evt.platform.node-state-change.v1")
     assert json.loads(event.payload) == raw
     assert event.summary == "node became active"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("topic", "raw"),
+    [
+        (
+            "onex.cmd.omnibase-infra.delegation-request.v1",
+            {
+                "context_pack": _SECRET_ASK,
+                "acceptance_criteria": [_SECRET_ASK],
+                "task_type": "document",
+            },
+        ),
+        (
+            "onex.evt.omnibase-infra.delegation-failed.v1",
+            {
+                "failure_reason": _SECRET_ANSWER,
+                "terminal_failure_reason": _SECRET_ANSWER,
+                "contract_failure_reasons": [_SECRET_ANSWER],
+                "escalation_history": [
+                    {"failure_reasons": [_SECRET_ANSWER], "rung": 1}
+                ],
+                "status": "failed",
+            },
+        ),
+        (
+            "onex.evt.omnimarket.quality-gate-result.v1",
+            {
+                "rule_evaluations": [
+                    {"rule": "length", "passed": False, "detail": _SECRET_ANSWER}
+                ],
+                "failure_reasons": [_SECRET_ANSWER],
+                "passed": False,
+            },
+        ),
+        (
+            "onex.evt.omnimarket.delegate-skill-completed.v1",
+            {
+                "repair_prompt": _SECRET_ASK,
+                "validated_output": {"answer_text": _SECRET_ANSWER},
+                "abort_reason": _SECRET_ANSWER,
+                "response_contract": _SECRET_ASK,
+                "response_format": {"description": _SECRET_ASK},
+                "response_contract_instruction": _SECRET_ASK,
+                "status": "completed",
+            },
+        ),
+    ],
+)
+def test_the_review_missed_text_fields_are_not_stored(
+    topic: str, raw: dict[str, Any]
+) -> None:
+    """P6, P5: each named field is gone at any depth; the operational facts beside it stay."""
+    event = _stored({"correlation_id": str(uuid4()), **raw}, topic)
+    assert "ACME-PRIVATE-4471" not in _anywhere(event)
+    stored = json.loads(event.payload)
+    for key in ("task_type", "status", "passed"):
+        if key in raw:
+            assert stored[key] == raw[key], key
+    if "escalation_history" in raw:
+        assert stored["escalation_history"] == [{"rung": 1}]
+    if "rule_evaluations" in raw:
+        assert stored["rule_evaluations"] == [{"rule": "length", "passed": False}]
+
+
+@pytest.mark.unit
+def test_a_text_field_no_list_names_yet_is_not_stored() -> None:
+    """P7: the name rule catches prompt, answer and failure text under new names."""
+    event = _stored(
+        {
+            "correlation_id": str(uuid4()),
+            "judge_prompt": _SECRET_ASK,
+            "summary_text": _SECRET_ANSWER,
+            "draft_content": _SECRET_ANSWER,
+            "gate_failure_reason": _SECRET_ANSWER,
+            "fix_instruction": _SECRET_ASK,
+            "status": "completed",
+        },
+        "onex.evt.omnimarket.delegate-skill-completed.v1",
+    )
+    assert "ACME-PRIVATE-4471" not in _anywhere(event)
+    assert json.loads(event.payload)["status"] == "completed"
+
+
+@pytest.mark.unit
+def test_counts_and_flags_under_text_like_names_are_kept() -> None:
+    """P8: a number or a flag is never text, so the name rule keeps it."""
+    raw = {
+        "correlation_id": str(uuid4()),
+        "prompt_tokens": 412,
+        "completion_tokens": 88,
+        "has_prompt": True,
+        "prompt_chars": 1200.0,
+    }
+    event = _stored(raw, "onex.evt.omnibase-infra.inference-response.v1")
+    assert json.loads(event.payload) == raw

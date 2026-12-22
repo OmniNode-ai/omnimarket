@@ -23,6 +23,7 @@ Target table schema:
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -83,7 +84,10 @@ def _resolve_event_id(raw: dict[str, Any]) -> str:
 
 # OMN-27474 AC41: fields that carry what was asked, what was answered, or model text quoting the answer. The table is
 # platform-wide with no tenant column, so none of them is ever stored, at any depth. The set is the egress scrub's
-# never-retained set (omnibase_infra OMN-19439, MD-42) plus the system prompt, chat messages and the task text.
+# never-retained set (omnibase_infra OMN-19439, MD-42) plus the system prompt, chat messages and the task text, and
+# (review of omnimarket#8512) every other field on the subscribed delegation topics that carries the user's words or
+# model text: the packed context, acceptance criteria, failure reasons, rule details, repair prompt, validated output
+# and the response contract.
 _NEVER_STORED_TEXT_FIELDS = frozenset(
     {
         "prompt_text",
@@ -106,8 +110,39 @@ _NEVER_STORED_TEXT_FIELDS = frozenset(
         "quality_gates_failed",
         "failed_acceptance_criteria",
         "secret_ref",
+        "context_pack",
+        "acceptance_criteria",
+        "failure_reason",
+        "failure_reasons",
+        "terminal_failure_reason",
+        "contract_failure_reasons",
+        "abort_reason",
+        "detail",
+        "repair_prompt",
+        "validated_output",
+        "response_contract",
+        "response_contract_instruction",
+        "response_format",
+        "output",
+        "text",
+        "instructions",
     }
 )
+
+# A field no list names yet is still dropped when its name says it holds prompt, answer or failure text. A number or
+# a flag under such a name (prompt_tokens, has_prompt) is a count, never text, and is kept.
+_TEXT_FIELD_NAME = re.compile(
+    r"prompt|_text$|_content$|_output$|failure_reason|_instructions?$|criteria",
+    re.IGNORECASE,
+)
+
+
+def _is_text_field(key: str, value: Any) -> bool:
+    if key in _NEVER_STORED_TEXT_FIELDS:
+        return True
+    if value is None or isinstance(value, (bool, int, float)):
+        return False
+    return bool(_TEXT_FIELD_NAME.search(key))
 
 
 def _without_text(value: Any) -> Any:
@@ -116,7 +151,7 @@ def _without_text(value: Any) -> Any:
         return {
             key: _without_text(item)
             for key, item in value.items()
-            if key not in _NEVER_STORED_TEXT_FIELDS
+            if not _is_text_field(str(key), item)
         }
     if isinstance(value, (list, tuple)):
         return [_without_text(item) for item in value]
