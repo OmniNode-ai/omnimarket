@@ -959,6 +959,13 @@ settable_settings:
     document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28107: the door's exact topic allowlist. ``topics`` is the whole list of topic / topic_max_message_bytes rows, validated
+  # against the whole door overlay, so a tenant-prefixed, repeated or over-long topic is refused with nothing written.
+  - overlay_id: node_gateway_batch_ingest_effect
+    loader_asserted: false
+    key: topics
+    path: topics
+    document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
   # OMN-27834: the dev deploy reading's whole overlay (node_dev_deploy_reading_effect: ledger route, thresholds, merge repos, the dev
   # namespace and deployment its deploy source reads, probe, schedule units). The reading takes the overlay from the store first; no key of
   # it was declared, so the namespace setting could not be written and the store could not hold the record. The value is the whole document,
