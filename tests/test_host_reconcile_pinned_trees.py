@@ -699,3 +699,32 @@ def test_branch_install_returns_after_merge_pinned_tree_unit_is_declared() -> No
     unit = units[schedule["pinned_trees_unit"]]
 
     assert (unit["platform"], unit["module"]) == ("systemd", _TICK)
+
+
+@pytest.mark.parametrize(
+    ("unit_file", "action"),
+    [(False, "not-installed"), (True, "rerendered")],
+    ids=["removed", "installed"],
+)
+def test_branch_install_returns_after_merge_never_brings_back_a_removed_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unit_file: bool, action: str
+) -> None:
+    """An install record outlives a removed unit: with no scheduler file, nothing is re-rendered."""
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=True)
+    record = root / ".onex_state/lane-pr-open/lane-pr-open.installed.json"
+    record.write_text(
+        json.dumps({**json.loads(record.read_text()), "label": "onex-lane-pr-open"})
+    )
+    home = tmp_path / "unit-home"
+    monkeypatch.setenv("HOME", str(home))
+    if unit_file:
+        (home / ".config/systemd/user").mkdir(parents=True)
+        (home / ".config/systemd/user/onex-lane-pr-open.service").write_text("")
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root)
+
+    assert code == 0
+    assert [row["action"] for row in receipt["pinned_trees"]] == [action]
+    assert calls == (["lane-pr-open"] if unit_file else [])

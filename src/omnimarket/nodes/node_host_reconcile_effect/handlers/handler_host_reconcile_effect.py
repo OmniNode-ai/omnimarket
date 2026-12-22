@@ -1384,7 +1384,7 @@ class _ReconcilePass:
                 ["git", "-C", str(canonical), *args], input_text=input_text
             )
 
-        for tree in pinned_trees(self.root):
+        for tree in pinned_trees(self.root, self.env.get("HOME")):
             revision, behind, dirty = "", None, False
             facts = None
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
