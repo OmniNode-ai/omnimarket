@@ -20,9 +20,10 @@ description: >-
   loader command (the node opens no ledger file), an entry whose name names no lane, a lane with no TERMINAL in the loader's window or with a
   CLAIM newer than its TERMINAL is kept, and an unreadable ledger removes nothing of the class. A lane the loader's window does not hold (an old lane) is judged by its own receipt files, read from the
   receipt evidence the class declares: every receipt final means finished, a receipt not final and untouched for dead_after_days means the lane died, and anything the receipts cannot say is kept and counted as unknown in the class totals. A lane_results class may
-  declare `archive: true`: the entry is then compressed into the archive tree of node_retention_cleanup's file_retention policy (its archive_root_env and synced marker, the same verified-copy code), read back and compared, and removed only after that; with no archive tree it removes nothing. A terminal guard must declare its receipt evidence (a lane the ledger window does not hold is otherwise kept forever); an entry that the archive cannot hold whole (a symlink or a .git inside) is kept as not_archivable and counted as unknown in the class totals. A lane_results class whose root is a folder that node_retention_cleanup's policy archives (an `action: archive` entry there, enabled or disabled: the operator's archive consent) must declare `archive: true`: a host row that would delete such a folder is refused before anything is read. The one exception is a class that declares `plain_delete_consent` (the operator consent row that names the run folders of ended lanes removable; lane_results only, never with archive, keep_days at least 1): it deletes a run folder no live process holds that is older than keep_days, and still keeps a held or newer one. COLD STORE: a host row may declare `cold_store`, per-source path globs whose files nothing has changed for min_age_days (30 for hook, ledger, receipt and transcript sources) move to an archive_target, an external volume path: each file is copied, read back and compared by sha256 on the target, one manifest line (source path, size, sha256, archived_at) is appended, and only then is the source deleted, so a failed verify deletes nothing. An unset archive_target, or one that is not an existing folder, is a dry run that reports per source the count and bytes it would move. RUNNER WORK: a CI runner container's mounted work and cache folders
+  declare `archive: true`: the entry is then compressed into the archive tree of node_retention_cleanup's file_retention policy (its archive_root_env and synced marker, the same verified-copy code), read back and compared, and removed only after that; with no archive tree it removes nothing. A terminal guard must declare its receipt evidence (a lane the ledger window does not hold is otherwise kept forever); an entry that the archive cannot hold whole (a symlink or a .git inside) is kept as not_archivable and counted as unknown in the class totals. A lane_results class whose root is a folder that node_retention_cleanup's policy archives (an `action: archive` entry there, enabled or disabled: the operator's archive consent) must declare `archive: true`: a host row that would delete such a folder is refused before anything is read. The one exception is a class that declares `plain_delete_consent` (the operator consent row that names the run folders of ended lanes removable; lane_results only, never with archive, keep_days at least 1): it deletes a run folder no live process holds that is older than keep_days, and still keeps a held or newer one. Such a class may also declare `evidence_globs` (globs relative to the run folder, with `evidence_max_bytes`, 5 MB by default): before the folder is removed the matching regular files are copied under the archive root (`<host>/<class>/<entry>.evidence`), each read back by checksum, a secret-named file, a symlink and a file that would pass the byte bound are never copied, a failed copy keeps the folder and an absent archive root keeps every folder (OMN-27964). COLD STORE: a host row may declare `cold_store`, per-source path globs whose files nothing has changed for min_age_days (30 for hook, ledger, receipt and transcript sources) move to an archive_target, an external volume path: each file is copied, read back and compared by sha256 on the target, one manifest line (source path, size, sha256, archived_at) is appended, and only then is the source deleted, so a failed verify deletes nothing. An unset archive_target, or one that is not an existing folder, is a dry run that reports per source the count and bytes it would move. RUNNER WORK: a CI runner container's mounted work and cache folders
   are evicted, largest declared entry first, down to keep_gib, only while `docker top` shows no Runner.Worker in the runner's
-  container (re-read before every removal; an unreadable state refuses the runner) and only through `docker exec` in that
+  container (re-read before every removal; an unreadable state refuses the runner), or, for a runner that is running a job, in the gap after it (the folders are measured while the job runs, and in the gap
+  one rename moves the excess into a folder no job reads, which is then removed) and only through `docker exec` in that
   container as the runner's own user. UV CACHE: `uv cache prune` once the cache holds min_gib, and, when a cap is declared, evict whole entries (unpacked wheels, git dependency checkouts) of the declared buckets oldest-first until the cache is at or under cap_gib, keeping entries that are hardlinked into a virtual environment, changed within keep_days, held by a live process, or not a plain folder. A cache may instead declare a free_disk rule: the node never measures it; it reads the free space of the cache's filesystem once and, only when that is below min_free_gib, evicts whole entries of the declared buckets untouched for keep_days, oldest first, until their bytes bring the free space to target_free_gib (the same keep guards apply).
   PRE-COMMIT STORE: a hook repository folder of the pre-commit cache is removed when nothing under it changed inside
   keep_days and no live process names it, together with its row in the store's index under the store's lock. A dry run reads everything and removes
@@ -94,6 +95,8 @@ overlay:
 # this node remove from anywhere else; a runner mount's container root must sit under one of the allowed container roots.
 retention_bounds:
   min_keep_days: 1
+  # An ended lane's run folder goes within the hour of its TERMINAL (the ledger loader needs that long to show it); the age classes keep min_keep_days.
+  min_terminal_keep_days: 0.04
   root_leaf_names:
     lane_scratch: [scratch]
     lane_results: [harness-delegate, runs, remote-lanes, reports, delegation-receipts]
@@ -122,6 +125,25 @@ retention_bounds:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}
     git-v1/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
+    # uv's sdists buckets (`<bucket>/<kind>/<hash>`, kind one of editable, git, path): a source build uv redoes when it is missing; no hard link
+    # into a virtual environment guards an entry, so the changed-within-keep_days and live-process guards are the only ones.
+    sdists-v9: {depth: 2, keep_linked: false}
+    sdists-v10: {depth: 2, keep_linked: false}
+    sdists-v11: {depth: 2, keep_linked: false}
+  # OMN-28172: at 95 percent use a runner is idle only for the seconds between two jobs, so a pass that skipped busy runners cleaned none
+  # (12 of 12 and 16 of 16 skipped on 2026-12-22, each over its limit). The pass measures a busy runner's folders, then watches for the end
+  # of its job for up to runner_gap_wait_seconds (most jobs of these pools end inside 15 minutes) and moves the excess aside by rename.
+  runner_gap_wait_seconds: 900
+  # On a full pool the next job starts within a second of the last, so a job at most runner_job_setup_seconds old counts as the gap too:
+  # over 156 jobs of one pool read that day no job reached a step of its own in under 3 seconds (the runner's set-up and the before-job
+  # hook come first, and neither reads these folders). One look at 12 runners took 1.05 seconds.
+  runner_gap_poll_seconds: 0.25
+  runner_job_setup_seconds: 1
+  # An entry is sized only until it passes the folder's limit, and for at most this long. The whole walk of one 25 GiB cache took over 26
+  # minutes on a disk that was 90 percent busy. The sizes a pass reports for a busy runner are therefore the least it freed.
+  runner_entry_measure_seconds: 60
+  # Removing a 25 GiB uv cache on a busy disk took over six minutes, past the docker timeout of the row; what is left is removed by the next pass.
+  runner_aside_remove_seconds: 900
   # The one sanctioned reader of the rolling work ledger (the bus-fed rows loader; it counts any file fallback itself). A terminal guard
   # runs this module and no other, and opens no ledger file: 720 hours is the loader's own window cap.
   terminal_loader: {module: omnimarket.nodes.node_ledger_rows_loader_effect, max_window_hours: 720}

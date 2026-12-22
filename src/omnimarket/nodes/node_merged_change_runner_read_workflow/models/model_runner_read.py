@@ -19,7 +19,10 @@ from omnimarket.models.integration_reading import (
     EnumIntegrationState,
     ModelIntegrationReadingBatch,
 )
-from omnimarket.models.model_merged_change_reading import ModelMcrReading
+from omnimarket.models.model_merged_change_reading import (
+    ModelMcrPublished,
+    ModelMcrReading,
+)
 
 
 class _Frozen(BaseModel):
@@ -55,6 +58,7 @@ class ModelRunnerReadSteps(_Frozen):
 
     lines: tuple[str, ...] = Field(min_length=1)
     read_line: tuple[str, ...] = Field(min_length=1)
+    run_record: tuple[str, ...] = ()
     publish: tuple[str, ...] = Field(min_length=1)
 
 
@@ -104,6 +108,8 @@ class ModelRunnerReadPublishInput(_Frozen):
     outcomes: tuple[ModelRunnerLineOutcome, ...]
     publish: bool = True
     windowed: bool = False
+    # The open lower bound of the merge window; None for a full read of every declared line.
+    window_from: datetime | None = None
     merge_facts: dict[str, ModelMergeFacts] = Field(default_factory=dict)
 
 
@@ -114,6 +120,62 @@ class ModelMergeFacts(_Frozen):
     merged_at: datetime | None = None
 
 
+class ModelChangedPaths(_Frozen):
+    """One merge in the registry clone: its number, its commit and the paths it changed."""
+
+    repo: str = Field(min_length=1)
+    number: int = Field(gt=0)
+    merge_sha: str = ""
+    paths: tuple[str, ...] = ()
+    title: str = ""
+    merged_at: datetime | None = None
+
+    @property
+    def key(self) -> str:
+        return f"{self.repo}#{self.number}"
+
+
+class ModelDerivedLine(_Frozen):
+    """A line read from the merge's changed paths: ``source`` is overlay, derived or no_node_in_change.
+
+    ``kind`` is schedule, topic, route or library for a derived line. ``verdict`` NOT_RUNNING with ``gap_class``
+    needs_reader (missing step needs_trigger) marks a dormant node nothing sends a first request to.
+    """
+
+    repo: str = Field(min_length=1)
+    number: int = Field(gt=0)
+    merge_sha: str = ""
+    source: str = Field(min_length=1)
+    kind: str = ""
+    nodes: tuple[str, ...] = ()
+    verdict: str = ""
+    gap_class: str = ""
+    missing_step: str = ""
+    title: str = ""
+    merged_at: datetime | None = None
+
+    @property
+    def key(self) -> str:
+        return f"{self.repo}#{self.number}"
+
+
+class ModelDerivedRunEvidence(_Frozen):
+    """The run record of a derived line's node as the dev runtime exposes it.
+
+    ``published`` is the runtime log's last output event per topic (the record the prove-running node prints as
+    last_run_at and last_result); ``result_topics`` are the topics the node's contract publishes on. ``None`` for
+    ``build_holds_merge`` or ``published_unread`` means the runtime could not be read.
+    """
+
+    build_holds_merge: bool | None = None
+    result_topics: tuple[str, ...] = ()
+    # The subset of ``result_topics`` that other nodes publish on too: an event there counts only when its ``source``
+    # names one of the line's own nodes.
+    shared_topics: tuple[str, ...] = ()
+    published: tuple[ModelMcrPublished, ...] = ()
+    published_unread: bool = False
+
+
 class ModelRunnerSelectedLine(_Frozen):
     """The resolved merge of a declared runner, or the reason its window could not be read."""
 
@@ -122,6 +184,11 @@ class ModelRunnerSelectedLine(_Frozen):
     merge_sha: str = ""
     merge: ModelMergeFacts = Field(default_factory=ModelMergeFacts)
     unread_cause: str = ""
+    derived: ModelDerivedLine | None = None
+    # The run record read for a derived line of a node that is not dormant; None when it has none to read.
+    derived_evidence: ModelDerivedRunEvidence | None = None
+    # The outcome a derived line reads without the reader: set by the selection step, carried through the workflow.
+    derived_outcome: ModelRunnerLineOutcome | None = None
 
     @property
     def key(self) -> str:
@@ -177,6 +244,9 @@ class ModelRunnerIntegrationResult(_Frozen):
 
 
 __all__ = [
+    "ModelChangedPaths",
+    "ModelDerivedLine",
+    "ModelDerivedRunEvidence",
     "ModelMergeFacts",
     "ModelRunnerDeclaredLine",
     "ModelRunnerDeclaredLines",

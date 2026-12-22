@@ -1,0 +1,371 @@
+{
+  "method": "per nightly full-suite shard job: job wall seconds minus its 'Run pytest' step seconds, read with onex scm run-view; the value is the median",
+  "shard_setup_seconds": {
+    "state": "read",
+    "value": 48,
+    "unit": "seconds",
+    "source_run_ids": [
+      50954894998,
+      50715040482,
+      50570861061
+    ],
+    "sample_size": 59,
+    "reason": null
+  },
+  "jobs": [
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328127,
+      "job_seconds": 1911,
+      "pytest_step_seconds": 1865
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328139,
+      "job_seconds": 2718,
+      "pytest_step_seconds": 2677
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328172,
+      "job_seconds": 1392,
+      "pytest_step_seconds": 1351
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328198,
+      "job_seconds": 2099,
+      "pytest_step_seconds": 2055
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328059,
+      "job_seconds": 1784,
+      "pytest_step_seconds": 1735
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328072,
+      "job_seconds": 1868,
+      "pytest_step_seconds": 1821
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328073,
+      "job_seconds": 1769,
+      "pytest_step_seconds": 1726
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328075,
+      "job_seconds": 1719,
+      "pytest_step_seconds": 1676
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328083,
+      "job_seconds": 1500,
+      "pytest_step_seconds": 1459
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328107,
+      "job_seconds": 2155,
+      "pytest_step_seconds": 2103
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328116,
+      "job_seconds": 1671,
+      "pytest_step_seconds": 1630
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328125,
+      "job_seconds": 2154,
+      "pytest_step_seconds": 2112
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328176,
+      "job_seconds": 2268,
+      "pytest_step_seconds": 2227
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328187,
+      "job_seconds": 2342,
+      "pytest_step_seconds": 2298
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328191,
+      "job_seconds": 2083,
+      "pytest_step_seconds": 2039
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328192,
+      "job_seconds": 2106,
+      "pytest_step_seconds": 2064
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328205,
+      "job_seconds": 1496,
+      "pytest_step_seconds": 1456
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328208,
+      "job_seconds": 2195,
+      "pytest_step_seconds": 2154
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328274,
+      "job_seconds": 2109,
+      "pytest_step_seconds": 2068
+    },
+    {
+      "run_id": 50954894998,
+      "job_id": 157303328320,
+      "job_seconds": 1348,
+      "pytest_step_seconds": 1304
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376111,
+      "job_seconds": 1577,
+      "pytest_step_seconds": 1533
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376119,
+      "job_seconds": 2118,
+      "pytest_step_seconds": 2060
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376294,
+      "job_seconds": 2718,
+      "pytest_step_seconds": 2668
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376059,
+      "job_seconds": 2315,
+      "pytest_step_seconds": 2266
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376070,
+      "job_seconds": 1761,
+      "pytest_step_seconds": 1702
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376077,
+      "job_seconds": 1750,
+      "pytest_step_seconds": 1701
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376110,
+      "job_seconds": 1822,
+      "pytest_step_seconds": 1770
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376124,
+      "job_seconds": 1566,
+      "pytest_step_seconds": 1520
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376140,
+      "job_seconds": 1641,
+      "pytest_step_seconds": 1591
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376144,
+      "job_seconds": 1682,
+      "pytest_step_seconds": 1629
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376145,
+      "job_seconds": 1798,
+      "pytest_step_seconds": 1747
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376146,
+      "job_seconds": 1827,
+      "pytest_step_seconds": 1774
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376185,
+      "job_seconds": 1840,
+      "pytest_step_seconds": 1790
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376228,
+      "job_seconds": 2140,
+      "pytest_step_seconds": 2091
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376245,
+      "job_seconds": 2159,
+      "pytest_step_seconds": 2109
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376247,
+      "job_seconds": 2149,
+      "pytest_step_seconds": 2090
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376256,
+      "job_seconds": 2266,
+      "pytest_step_seconds": 2217
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376264,
+      "job_seconds": 1757,
+      "pytest_step_seconds": 1698
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376301,
+      "job_seconds": 1717,
+      "pytest_step_seconds": 1669
+    },
+    {
+      "run_id": 50715040482,
+      "job_id": 156494376337,
+      "job_seconds": 2265,
+      "pytest_step_seconds": 2213
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366804,
+      "job_seconds": 2717,
+      "pytest_step_seconds": 2671
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366818,
+      "job_seconds": 2718,
+      "pytest_step_seconds": 2675
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366821,
+      "job_seconds": 1171,
+      "pytest_step_seconds": 1128
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366888,
+      "job_seconds": 2149,
+      "pytest_step_seconds": 2097
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366901,
+      "job_seconds": 2721,
+      "pytest_step_seconds": 2669
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366921,
+      "job_seconds": 2721,
+      "pytest_step_seconds": 2666
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366774,
+      "job_seconds": 2122,
+      "pytest_step_seconds": 2069
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366787,
+      "job_seconds": 1083,
+      "pytest_step_seconds": 1033
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366789,
+      "job_seconds": 1630,
+      "pytest_step_seconds": 1589
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366793,
+      "job_seconds": 2314,
+      "pytest_step_seconds": 2262
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366813,
+      "job_seconds": 1216,
+      "pytest_step_seconds": 1168
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366816,
+      "job_seconds": 969,
+      "pytest_step_seconds": 922
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366825,
+      "job_seconds": 873,
+      "pytest_step_seconds": 825
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366832,
+      "job_seconds": 1972,
+      "pytest_step_seconds": 1924
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366834,
+      "job_seconds": 1748,
+      "pytest_step_seconds": 1703
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366835,
+      "job_seconds": 1694,
+      "pytest_step_seconds": 1646
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366870,
+      "job_seconds": 2117,
+      "pytest_step_seconds": 2065
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366873,
+      "job_seconds": 1963,
+      "pytest_step_seconds": 1912
+    },
+    {
+      "run_id": 50570861061,
+      "job_id": 156042366906,
+      "job_seconds": 1099,
+      "pytest_step_seconds": 1056
+    }
+  ]
+}

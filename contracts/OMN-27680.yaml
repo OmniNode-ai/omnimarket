@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27680"
 title: "The landing pass starts a detached landing worker on a pool host under a lease and sends a companion's rebuild request"
-summary: "Adds node_pr_landing_worker_lease_effect (spawn half) as the worker_spawn step of the landing workflow and flips the dispatch_worker and companion_rebuild inventory rows to ported. AC4 (the lab shadow tick beside the controller) is not claimed here."
+summary: "Adds node_pr_landing_worker_lease_effect (spawn half) as the worker_spawn step of the landing workflow and flips the dispatch_worker and companion_rebuild inventory rows to ported. A detached-process adapter for the starter port is included and wired by nothing; no companion producer adapter is included. AC4 (the lab shadow tick beside the controller) is not claimed here."
 delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false

@@ -46,6 +46,12 @@ def _rows() -> list[dict[str, object]]:
     return rows
 
 
+def _row_nodes(row: dict[str, object]) -> list[object]:
+    nodes = row["nodes"]
+    assert isinstance(nodes, list)
+    return nodes
+
+
 def _recorded_kinds(row: dict[str, object]) -> list[str]:
     kinds = row.get("recorded_kinds") or [row["kind"]]
     assert isinstance(kinds, list)
@@ -94,7 +100,7 @@ def test_landing_act_inventory_nodes_exist() -> None:
     missing = [
         f"{row['kind']}: {node}"
         for row in _rows()
-        for node in row["nodes"]  # type: ignore[attr-defined]
+        for node in _row_nodes(row)
         if not (NODES / str(node)).is_dir()
     ]
     assert missing == []
@@ -119,3 +125,66 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+QUEUE_ROWS = {
+    "queue_jump": "node_pr_landing_queue_plan_compute",
+    "red_base_dequeue": "node_pr_landing_queue_plan_compute",
+    "green_requeue": "node_landing_green_requeue_compute",
+}
+
+
+def test_landing_act_inventory_queue_rows_are_ported_with_their_node() -> None:
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind, node in QUEUE_ROWS.items():
+        assert rows[kind]["status"] == "ported", kind
+        assert node in rows[kind]["nodes"], kind
+        assert (NODES / node).is_dir(), node
+
+
+GHOPS_KINDS = (
+    "close_superseded",
+    "cancelled_rerun",
+    "retarget",
+    "stale_rerun",
+    "stale_copy_rerun",
+    "companion_close",
+    "escalation_author_notified",
+)
+
+
+def test_the_post_decision_github_writes_read_ported_with_the_effect_node() -> None:
+    """OMN-27675: each covered row is ported and names the GitHub landing effect that performs it."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in GHOPS_KINDS:
+        assert rows[kind]["status"] == "ported", kind
+        assert "node_pr_landing_github_effect" in _row_nodes(rows[kind]), kind
+
+
+def test_the_escalation_rows_are_ported_with_the_escalation_plan_node() -> None:
+    """Falsifier (OMN-27686 AC3): a covered escalation row that is not ported with its node."""
+    ported = {str(r["kind"]): r["nodes"] for r in _rows() if r["status"] == "ported"}
+    for kind in (
+        "escalation_decide",
+        "escalation_triage",
+        "escalation_conflict",
+        "escalation_superseded",
+        "cause_refused",
+    ):
+        assert ported.get(kind) == ["node_pr_landing_escalation_plan_compute"], kind
+
+
+def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
+    """Falsifier (OMN-27691 AC3): the tick_state row that is not ported with its node."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    assert rows["tick_state"]["status"] == "ported"
+    assert "node_pr_landing_bus_tick_effect" in _row_nodes(rows["tick_state"])
+    assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
+
+
+def test_the_worker_start_and_rebuild_rows_are_ported_with_the_lease_node() -> None:
+    """OMN-27680 AC3: each covered row reads ported and names the node that performs it."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in ("dispatch_worker", "companion_rebuild"):
+        assert rows[kind]["status"] == "ported", kind
+        assert "node_pr_landing_worker_lease_effect" in _row_nodes(rows[kind]), kind

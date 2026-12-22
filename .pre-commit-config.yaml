@@ -26,6 +26,15 @@ repos:
     hooks:
       # OMN-26638: no store address, port, database, key prefix or implementation kind is written into the settings-store
       # surface of source or contracts; the wiring gives every value. The CI gate is tests/settings_store/test_no_reader_backend_choice.py.
+      # OMN-27589: the lab rollout decision refuses a namespace on an older build and admits one on the current build.
+      # The CI gate is the lab-rollout-samples job in .github/workflows/ci.yml.
+      - id: lab-rollout-samples
+        name: Lab rollout known-bad and known-good samples (OMN-27589)
+        entry: uv run --frozen pytest tests/ci/test_lab_rollout_samples.py -q --no-cov -p no:randomly
+        language: system
+        files: ^(src/omnimarket/(handlers/lab_rollout_decision\.py|models/lab_rollout/.*|nodes/node_lab_rollout_.*)|tests/ci/test_lab_rollout_samples\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: settings-store-address-check
         name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
         entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
@@ -120,6 +129,16 @@ repos:
       - id: commit-hygiene-message
         stages: [commit-msg]
         require_serial: true
+  # OMN-27602: the handler dependency injection check, at the newest omnibase_core tag that carries
+  # the call-site rule for a handler or bus a module builds for itself. A second block, so the pin of
+  # the validators below does not move. The baseline holds today's findings per file and only shrinks.
+  # SYNC with ci.yml step 'Handler DI gate (OMN-27602)': keep that tag equal to this rev.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261215093528-3d3e0889e3e6
+    hooks:
+      - id: handler-di-gate
+        require_serial: true
+        args: [--baseline, .onex_ratchets/handler_di_baseline.txt]
   # OMN-21940: five validators this repository used to run from its own script
   # copies. The rule code is omnibase_core's, at this rev; only the inputs stay here.
   # The rev is the first dev-merge tag whose check-release-identity runtime installs
@@ -134,7 +153,7 @@ repos:
       # G-NODE point 2 that this config did not run, scoped by directory glob to the stopped-line fill
       # plan's nodes so each is judged by them from its first commit, with no baseline entry. Wired here:
       # the handler-shape ratchet and binding conformance. Not yet wired, because the remote lane start
-      # nodes fail them today: handler-di-gate, check-no-io-outside-effects and the contracts-and-DI
+      # nodes fail them today: check-no-io-outside-effects and the contracts-and-DI
       # validator (validator_contracts_and_di, which core publishes no hook for).
       - id: canonical-handler-shape-ratchet
         files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+|node_agent_performance_review_[^/]+)/.*\.py$
@@ -182,7 +201,7 @@ repos:
   # The CI gate reads this pin and selects release context for a release ref or PR.
   # pass_filenames hands the hook staged paths. The args replace the defaults, so --root stays.
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261128144606-8aae578540c3
+    rev: dev-20261213081718-8dc4baccc994
     hooks:
       - id: check-release-identity
         args: [--root, ., --context, branch]
@@ -206,6 +225,23 @@ repos:
     hooks:
       - id: check-public-runner-placement
         args: [--repo, omnimarket, --visibility, public]
+        require_serial: true
+  # OMN-26651, OMN-28038: the hard-coded model and parameter guard (check-hardcoded-model-config-compute)
+  # over the staged lines, ratcheted against config/hardcoded_model_config_baseline.yaml, which only
+  # shrinks. The rev is the omnibase_core commit the repository's lock names, whose judged families are
+  # M, E, E-LAN, T and N (model ids, inference endpoints, lab-subnet and private addresses, tier aliases,
+  # engine names) and the operational-literal families O, G, F, P, S, H and B (a timeout, retry or chunk
+  # number, a first-party URL, a filesystem location, a repository list, a ruling stamp bound as a value,
+  # a lab host list, a budget or cap constant). Rulings 2026-12-21T12:03:22Z: a limit, timeout, interval,
+  # threshold, URL, host, port or model name lives only as a contract default; code reads it and holds no
+  # default of its own. Every finding of those families that the repository held when it adopted them sits
+  # in the baseline, and a move into a contract default removes its entry. CI twin: job
+  # hardcoded-model-config in .github/workflows/ci.yml, whose core_ref is the commit this tag names; keep
+  # them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261221092308-c0b38edbe005
+    hooks:
+      - id: check-hardcoded-model-config-compute
         require_serial: true
   # Stub implementation detection + receipt-honesty gate + transport-mock lint
   # sourced from omnibase_core. Rev bumped to OMN-13026 (transport-mock-lint).
@@ -797,6 +833,15 @@ repos:
       # drift from the tree. The refusal prints the exact command that times and records the file.
       # The CI twin is the "Added test files are in the durations record" step of the lint job;
       # test_committed_record_leaves_fewer_than_fifty_test_files_unrecorded stays as the backstop.
+      # OMN-27470: CI twin is the 'No-account sign-in flag falsifiers' step of lint-group-2.
+      - id: account-optional-flag
+        name: No-account sign-in flag falsifiers (OMN-27470)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_omn27470.py tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py tests/ci/test_account_optional_wiring_omn27470.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/node_onex_sign_in_effect/.*|tests/nodes/node_onex_sign_in_effect/test_account_optional_flag.*|tests/ci/test_account_optional_wiring_omn27470\.py|\.github/workflows/ci\.yml|\.pre-commit-config\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: test-duration-record-check
         name: Added test files are in the durations record (OMN-23560)
         language: system
@@ -1029,6 +1074,22 @@ repos:
             |scripts/ci/check_corpus_criteria_vocabulary\.py
             |src/omnimarket/models/delegation/wire/model_delegation_request\.py
             |src/omnimarket/nodes/node_delegation_quality_gate_reducer/handlers/handler_quality_gate\.py
+          )$
+        stages: [pre-commit]
+
+      # OMN-22949: a public repository's scheduled job must run on a hosted label,
+      # because the lab runner groups take no public repository and a run that
+      # names them never starts. CI runs the same test in the required pytest job.
+      - id: scheduled-public-self-hosted
+        name: Scheduled workflows of this public repository run on hosted runners
+        language: system
+        entry: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k scheduled_public_self_hosted
+        pass_filenames: false
+        files: >-
+          (?x)^(
+            \.github/workflows/.*\.ya?ml
+            |src/omnimarket/nodes/node_workflow_routing_scan_compute/.*
+            |tests/nodes/node_workflow_routing_scan_compute/.*
           )$
         stages: [pre-commit]
 
@@ -1561,6 +1622,27 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-27099: the hard-issue route check and its known-bad / known-good samples. SYNC with the
+      # ci.yml lint-group-6 step "Hard-issue route check".
+      - id: hard-issue-route-check
+        name: Hard-issue route check (OMN-27099)
+        language: system
+        entry: uv run --frozen python -m omnimarket.handlers.routing.hard_issue_route_check && uv run --frozen pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0 -p no:randomly
+        files: ^(src/omnimarket/handlers/routing/hard_issue_route_check\.py|src/omnimarket/models/delegation/model_claude_api_overlay\.py|tests/unit/delegation/test_hard_issue_route_omn27099\.py|tests/ci/test_hard_issue_route_wired_omn27099\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-26999: the daily report check's known-bad and known-good samples, so the check that refuses a report
+      # carrying the beta board count as readiness is installed and acting. SYNC with the ci.yml lint-group-6 step
+      # "Daily report check".
+      - id: daily-report-check
+        name: Daily report check (OMN-26999)
+        language: system
+        entry: uv run pytest tests/nodes/node_daily_report_check_compute/test_daily_report_check.py tests/nodes/node_daily_report_check_compute/test_registration.py tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_daily_report_check_compute/(handlers/handler_daily_report_check\.py|models/.*)|tests/nodes/node_daily_report_check_compute/.*\.(py|md)|tests/ci/test_daily_report_check_wired_omn26999\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-12856: Fail if any omnimarket source reads GH_PAT/GH_TOKEN/GITHUB_TOKEN
       # via os.environ/os.getenv. The canonical path after OMN-12856 is
       # contract_secret_ref + resolve_api_key. SYNC with ci.yml step
@@ -1655,6 +1737,20 @@ repos:
         language: system
         entry: uv run python scripts/validation/validate_contract_overlay_boundary.py
         files: ^src/omnimarket/nodes/[^/]+/contract\.yaml$
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+
+      # OMN-28118: a touched node's contract says where the lab can see it run (a consumer topic, no topic and no profile,
+      # or a lab_proof_surface block naming how it runs outside the runtime and what proves it). A node that declares a
+      # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
+      # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
+      # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      - id: contract-lab-surface
+        name: Contract lab surface (OMN-28118)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
+        files: ^src/omnimarket/nodes/[^/]+/
         pass_filenames: true
         require_serial: true
         stages: [pre-commit]
@@ -2296,7 +2392,17 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}" --overlays-pair-branch "${OVERLAYS_PAIR_BRANCH:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
+      # OMN-26490: the CI job "Node Trigger Declaration Check" (contract-validation.yml) runs only after the push, so a lane first learned of
+      # a node that nothing runs from a red armed PR. This runs the same command before the push, against the same base.
+      - id: node-trigger-declaration-pre-push
+        name: A changed node that nothing runs declares what does (OMN-26490)
+        language: system
+        entry: uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev
         always_run: true
         pass_filenames: false
         stages: [pre-push]
@@ -2684,7 +2790,7 @@ repos:
       # OMN-26925: the check reads src/**/*.py and nothing else, so no other change can move its verdict.
       - id: normalization-symmetry
         name: normalization-symmetry
-        entry: uv run python -m omnibase_core.nodes.node_normalization_symmetry_check_compute.runtime_normalization_symmetry_check
+        entry: uv run python -m omnimarket.handlers.scoped_normalization_symmetry
         language: system
         files: ^src/.*\.py$
         pass_filenames: false

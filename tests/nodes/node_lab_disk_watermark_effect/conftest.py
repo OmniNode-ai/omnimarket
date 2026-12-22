@@ -26,3 +26,11 @@ def _healthy_inodes(monkeypatch: pytest.MonkeyPatch) -> None:
         "inode_usage",
         lambda _path: InodeUsage(1_000_000, 500_000),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_dead_cleanup_units(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that does not inject ``cleanup_units`` must not read the real systemd of the host that runs it (OMN-26097)."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark, "check_cleanup_units", lambda **_k: ()
+    )

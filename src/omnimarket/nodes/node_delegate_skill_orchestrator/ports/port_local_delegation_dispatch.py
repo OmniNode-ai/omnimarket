@@ -57,7 +57,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypedDict, cast
+from typing import Any, ClassVar, Literal, Protocol, TypedDict, cast
 from uuid import UUID
 
 import yaml
@@ -101,6 +101,7 @@ from omnimarket.delegation.reasoning_preamble import (
     segment_reasoning_preamble,
 )
 from omnimarket.delegation.response_contract_conformance import (
+    ResponseAmbiguityError,
     locate_schema_conforming_json,
     schema_violation_reasons,
 )
@@ -129,6 +130,7 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
+from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.events.provider_quota import ModelProviderQuotaObserved
@@ -158,6 +160,10 @@ from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.local_snapshot_publisher import (
     LocalEvidenceNoRepublishPublisher as _LocalEvidenceNoRepublishPublisher,
 )
+from omnimarket.handlers.routing import routing_tiers_path as rtp
+from omnimarket.handlers.routing.byok_model_discovery import (
+    model_not_chosen_message,
+)
 from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
     byok_backend_max_retries,
@@ -186,6 +192,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.input_token_bound import clamp_max_tokens
 from omnimarket.handlers.routing.local_byok_route import (
     LocalModelRecheck,
+    has_no_chosen_model,
     is_registered_named_connection_route,
     local_model_tests_recorded,
     model_budget_backend,
@@ -260,6 +267,12 @@ from omnimarket.models.delegation.delegation_ticket_id import (
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
 )
+
+# Import the canonical effect via its public package surface (not its internal
+# models package) so this composition stays on the node boundary (OMN-13160).
+from omnimarket.models.delegation.model_delegation_routing_overlay import (
+    ModelDelegationRoutingOverlay,
+)
 from omnimarket.models.delegation.model_earlier_model_attempt import (
     ModelEarlierModelAttempt,
 )
@@ -267,6 +280,9 @@ from omnimarket.models.delegation.model_escalation_transitions import (
     EnumEscalationCause,
     EnumMoveKind,
     EnumTransitionKind,
+)
+from omnimarket.models.delegation.model_handback_request import (
+    load_handback_request,
 )
 from omnimarket.models.delegation.model_paid_rung_decision import (
     ModelPaidRungRequest,
@@ -327,6 +343,10 @@ from omnimarket.models.model_delegation_split_recombine import (
     EnumDelegationSizeBand,
     ModelDelegationSplitUnit,
 )
+from omnimarket.models.model_harness_backend_call import (
+    ModelHarnessBackendCallRequest,
+    ModelHarnessBackendCallResult,
+)
 from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
@@ -347,6 +367,11 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_d
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
     resolve_local_delegation_evidence_db,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
+    declares_harness,
+    harness_call_request,
+    terminal_from_result,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_routing_answer_judge import (
     routing_answer_judge,
@@ -405,6 +430,10 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     is_quality_accepted,
     resolve_required_bar_authority,
     with_executed_check_verdict,
+    zero_refused_score_at_bar,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+    ECHO_ONLY_GATE_FAILURE_REASON,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     delta as evaluate_quality_gate,
@@ -435,9 +464,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 from omnimarket.nodes.node_delegation_shrink_retry_compute.handlers.handler_shrink_retry_policy import (
     next_best_configuration,
 )
-
-# Import the canonical effect via its public package surface (not its internal
-# models package) so this composition stays on the node boundary (OMN-13160).
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     HandlerLlmDelegationCall,
     ModelLlmDelegationCallObservation,
@@ -446,6 +472,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     current_call_observer,
     current_local_model_entry,
     slot_receipt_fields,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
+    HandlerHarnessDelegation,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -483,6 +512,14 @@ from omnimarket.routing.roi_overlay import (
     ModelRoutingRoiOverlay,
     resolve_roi_overlay,
 )
+
+
+class _HarnessHandler(Protocol):
+    """The harness handler the in-process port hands a ``kind: harness`` pin to (OMN-27099)."""
+
+    async def handle(
+        self, request: ModelHarnessBackendCallRequest
+    ) -> ModelHarnessBackendCallResult: ...
 
 
 class _ByokRoutingKwargs(TypedDict, total=False):
@@ -610,6 +647,20 @@ def _with_executed_check_verdict(
     return with_executed_check_verdict(
         gate_result, authority, declared_deterministic=declared_deterministic
     )
+
+
+def _with_refused_score_zeroed(
+    task_type: str,
+    gate_result: ModelQualityGateResult,
+    *,
+    accepted: bool,
+) -> ModelQualityGateResult:
+    """Keep a refused score below the bar, as the bus path does (OMN-19016)."""
+    try:
+        authority = resolve_required_bar_authority(task_type=task_type)
+    except RequiredBarAuthorityError:
+        return gate_result
+    return zero_refused_score_at_bar(gate_result, authority, accepted=accepted)
 
 
 def _acceptance_by_executed_tests(task_type: str) -> bool:
@@ -975,6 +1026,30 @@ def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
         + ("ok" if c["ok"] else f"refused: {c['error']}")
         for c in result.file_tool_calls
     )
+
+
+def file_tool_attempt_fields(result: ModelLlmDelegationCallResult) -> dict[str, Any]:
+    """OMN-26043: the POSTs a rung sent and each read-only file tool call it made.
+
+    ``inference_posts`` is the number of chat-completion POSTs the call sent, so
+    a reader of the receipt can account for a second POST that is a tool round
+    and tell it from a call nothing recorded. A result that sent none adds no
+    key: absent is "not measured", never a zero to compare against.
+    """
+    if not result.inference_posts:
+        return {}
+    return {
+        "inference_posts": result.inference_posts,
+        "file_tool_calls": [
+            {
+                "name": str(call.get("name", "")),
+                "path": (call.get("arguments") or {}).get("path"),
+                "ok": bool(call.get("ok")),
+                "error": call.get("error"),
+            }
+            for call in result.file_tool_calls
+        ],
+    }
 
 
 def _is_local_ladder_rung(backend_id: str) -> bool:
@@ -1878,7 +1953,13 @@ class LocalDelegationDispatchPort:
         capability_cell_reader: ProtocolCapabilityCellReader | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         input_token_meter: ProtocolInputTokenMeter | None = None,
+        harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        harness_handler: _HarnessHandler | None = None,
     ) -> None:
+        # OMN-27099: a pin the routing overlay declares ``kind: harness`` runs through the harness handler in this
+        # process (an in-memory bus has no harness consumer); both are injected by tests, else read per call.
+        self._harness_overlay = harness_overlay
+        self._harness_handler = harness_handler
         # OMN-26640: counts a request's input in the served model's own tokens, so a backend the code budget
         # overlay names in ``output_budgets`` is sent the window less that count less the declared margin.
         self._input_token_meter: ProtocolInputTokenMeter = (
@@ -2047,6 +2128,43 @@ class LocalDelegationDispatchPort:
             return self._injected_clock()
         return _ladder_clock()
 
+    async def _harness_pin(
+        self,
+        *,
+        prompt: str,
+        task_type: str,
+        correlation_id: UUID,
+        execution_timeout_seconds: int,
+        tenant_id: str | None,
+        backend_id: str,
+        attribution: Mapping[str, str] | None,
+    ) -> dict[str, object] | None:
+        """The terminal of a ``kind: harness`` pin run in this process, or ``None`` for any other pin (OMN-27099).
+
+        Measured 2026-12-16T02:45Z: the pin went down the generic path and was refused for a missing endpoint_url,
+        since an in-memory bus has no harness handler consuming the harness command. The harness handler runs here.
+        """
+        overlay = (
+            self._harness_overlay
+            if self._harness_overlay is not None
+            else rtp.load_delegation_routing_overlay()
+        )
+        if not declares_harness(overlay, backend_id):
+            return None
+        handler = self._harness_handler or HandlerHarnessDelegation()
+        result = await handler.handle(
+            harness_call_request(
+                prompt=prompt,
+                task_type=task_type,
+                correlation_id=correlation_id,
+                execution_timeout_seconds=execution_timeout_seconds,
+                tenant_id=tenant_id,
+                backend_id=backend_id,
+                attribution=attribution,
+            )
+        )
+        return terminal_from_result(result)
+
     async def dispatch(
         self,
         *,
@@ -2091,6 +2209,18 @@ class LocalDelegationDispatchPort:
         faults name answers its transport fault, so the order the run walks is
         the one production resolves.
         """
+        if probe_ladder is None and backend_id is not None:
+            pinned_harness = await self._harness_pin(
+                prompt=prompt,
+                task_type=task_type,
+                correlation_id=correlation_id,
+                execution_timeout_seconds=execution_timeout_seconds,
+                tenant_id=tenant_id,
+                backend_id=backend_id,
+                attribution=attribution,
+            )
+            if pinned_harness is not None:
+                return pinned_harness
         if probe_ladder is None:
             return await self._dispatch_rungs_naming_skips(
                 prompt=prompt,
@@ -2545,7 +2675,62 @@ class LocalDelegationDispatchPort:
                     backend,
                 )
 
+        # OMN-21365: the ladder never sends a request to a rung with no chosen
+        # model. A pin, a probe ladder and a caller's --model decide the rung.
+        unchosen_skips: list[dict[str, object]] = []
+
+        def not_chosen_reason(
+            candidate: ModelResolvedDelegationBackend,
+        ) -> str | None:
+            if (
+                pinned_backend_id is not None
+                or probe_walk is not None
+                or candidate.backend_id == chosen_route_id
+                or not has_no_chosen_model(candidate)
+            ):
+                return None
+            row = resolve_byok_backend_by_id(candidate.backend_id)
+            assert row is not None  # has_no_chosen_model matched a catalogue row
+            return model_not_chosen_message(row.provider)
+
+        def name_unchosen(
+            candidate: ModelResolvedDelegationBackend, reason: str
+        ) -> None:
+            unchosen_skips.append(
+                {
+                    "tier": _routing_tier_name(candidate),
+                    "backend_id": candidate.backend_id,
+                    "model_id": candidate.model_id,
+                    "rule": "model_not_chosen",
+                    "reason": reason,
+                }
+            )
+            record = _RUNG_SKIPS.get()
+            if record is not None:
+                record.append(unchosen_skips[-1])
+
         def resolve_next_backend(
+            **kwargs: Any,
+        ) -> ModelResolvedDelegationBackend | None:
+            tiers_out = set(kwargs.get("excluded_tiers", frozenset()))
+            refs_out = set(kwargs.get("excluded_backend_refs", frozenset()))
+            for _ in range(_MAX_UNSELECTED_SKIPS):
+                found = _resolve_next_selected(
+                    **{
+                        **kwargs,
+                        "excluded_tiers": frozenset(tiers_out),
+                        "excluded_backend_refs": frozenset(refs_out),
+                    }
+                )
+                reason = None if found is None else not_chosen_reason(found)
+                if found is None or reason is None:
+                    return found
+                name_unchosen(found, reason)
+                tiers_out.add(_routing_tier_name(found))
+                refs_out.add(found.backend_id)
+            return None
+
+        def _resolve_next_selected(
             **kwargs: Any,
         ) -> ModelResolvedDelegationBackend | None:
             if not selected_ids:
@@ -2565,6 +2750,21 @@ class LocalDelegationDispatchPort:
             return None
 
         def resolve_sibling_backend(
+            **kwargs: Any,
+        ) -> ModelResolvedDelegationBackend | None:
+            refs_out = set(kwargs.get("excluded_backend_refs", frozenset()))
+            for _ in range(_MAX_UNSELECTED_SKIPS):
+                found = _resolve_sibling_selected(
+                    **{**kwargs, "excluded_backend_refs": frozenset(refs_out)}
+                )
+                reason = None if found is None else not_chosen_reason(found)
+                if found is None or reason is None:
+                    return found
+                name_unchosen(found, reason)
+                refs_out.add(found.backend_id)
+            return None
+
+        def _resolve_sibling_selected(
             **kwargs: Any,
         ) -> ModelResolvedDelegationBackend | None:
             if not selected_ids:
@@ -2926,6 +3126,10 @@ class LocalDelegationDispatchPort:
                 "provenance": None,
             }
 
+        # OMN-26044: once a reply held nothing but the request's own rules
+        # repeated, every later attempt is sent without them, so the retry or
+        # the next rung answers the prompt instead of the rules.
+        state_acceptance_directives = True
         while True:
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
             if swapped_configuration is not None and swapped_key == (
@@ -2972,6 +3176,10 @@ class LocalDelegationDispatchPort:
                 else "provider_quota"
             )
             route_skip_reason = scope_reason
+            if route_skip_reason is None:
+                route_skip_reason = not_chosen_reason(backend)
+                if route_skip_reason is not None:
+                    skip_rule = "model_not_chosen"
             # OMN-23511: a probe rung that declares its credential absent is
             # never attempted -- no provider call, the same skip production
             # takes for a rung whose credential has no value (OMN-23170).
@@ -3017,13 +3225,63 @@ class LocalDelegationDispatchPort:
                     or (pinned_backend_id is None and not no_escalation)
                 )
                 next_route = (
-                    next_available(backend, quota_skip=skip_rule == "provider_quota")
+                    next_available(
+                        backend,
+                        quota_skip=skip_rule in ("provider_quota", "model_not_chosen"),
+                    )
                     if may_skip
                     else None
                 )
                 if next_route is not None:
                     backend = _with_model_choice(next_route)
                     continue
+                if skip_rule == "model_not_chosen" and not attempts:
+                    # Nothing could be called: the run ends naming the missing
+                    # choice, with no attempt recorded and no request sent.
+                    self._project_refusal(
+                        correlation_id=correlation_id,
+                        task_type=task_type,
+                        endpoint_ref=backend.endpoint_ref,
+                        model_id=backend.model_id,
+                        prompt=prompt,
+                        source_session_id=source_session_id,
+                        tenant_id=resolved_tenant_id,
+                        failure_message=route_skip_reason,
+                        attribution=attribution,
+                        trace_id=trace_id,
+                        queue_wait_ms=queue_wait_ms,
+                        started_monotonic=dispatch_started,
+                        returned_reason=EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE,
+                    )
+                    run_steps.terminal(
+                        succeeded=False,
+                        backend_id=backend.backend_id,
+                        model_id=backend.model_id,
+                    )
+                    return {
+                        "status": "failed",
+                        "content": "",
+                        "delegated_to": backend.endpoint_ref,
+                        "model_name": backend.model_id,
+                        "quality_gate_passed": False,
+                        "quality_score": 0.0,
+                        "quality_gates_failed": [route_skip_reason],
+                        "error_message": route_skip_reason,
+                        "delegation_latency_ms": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                        "correlation_id": str(correlation_id),
+                        "escalation_count": 0,
+                        "cost_usd": 0.0,
+                        "attempts": attempts,
+                        "attempts_count": 0,
+                        "terminal_failure_reason": (
+                            EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
+                        ),
+                        "skipped_rungs": list(skipped_rungs),
+                        "provenance": None,
+                    }
                 route_refused = (
                     model_scope_refusal(scope_rule, route_skips)
                     if scope_rule is not None and skip_rule == scope_rule
@@ -3379,7 +3637,14 @@ class LocalDelegationDispatchPort:
                 run_steps=run_steps,
                 # OMN-21077: every rung's answer is tested, not only the first.
                 named_tests=named_tests,
+                state_acceptance_directives=state_acceptance_directives,
             )
+            if (
+                attempt_outcome.gate_result is not None
+                and ECHO_ONLY_GATE_FAILURE_REASON
+                in attempt_outcome.gate_result.failure_reasons
+            ):
+                state_acceptance_directives = False
             _settle_in_flight_attempt(progress, attempt_outcome)
             backend = attempt_outcome.recorded_backend(backend)
             last_attempt_seconds = self._clock() - attempt_started
@@ -3974,6 +4239,9 @@ class LocalDelegationDispatchPort:
             quality_passed = self._is_quality_accepted(
                 task_type, gate_result, declared_deterministic=declared_deterministic
             )
+            gate_result = _with_refused_score_zeroed(
+                task_type, gate_result, accepted=quality_passed
+            )
             bar_decides = not _acceptance_by_executed_tests(task_type)
             # OMN-16932: the accept/climb verdict, typed, on the bus-less path
             # too — so `onex delegate` and the bus terminal describe a
@@ -4001,13 +4269,27 @@ class LocalDelegationDispatchPort:
             # OMN-22212: a refused secret or exfiltration request is terminal.
             # The refusal is the right answer and no other rung improves it, so
             # the ladder stops here and the request never leaves this rung.
+            handback_reason = (
+                None
+                if quality_passed
+                else load_handback_request().refused_reason(
+                    prompt, gate_result.failure_reasons
+                )
+            )
             secret_request_refused = (
                 not quality_passed
                 and load_secret_request_refusal().refuses(
                     prompt, gate_result.failure_reasons
                 )
-            )
-            if secret_request_refused:
+            ) or handback_reason is not None
+            if handback_reason is not None:
+                acceptance_decision = EnumDelegationAcceptanceDecision.TERMINATE
+                acceptance_detail = (
+                    f"{acceptance_detail} handback_reason={handback_reason.value} "
+                    "(a declined prompt that needs files, a tool or the web is "
+                    "handed back once and is not sent to another rung)"
+                )
+            elif secret_request_refused:
                 acceptance_decision = EnumDelegationAcceptanceDecision.TERMINATE
                 acceptance_detail = (
                     f"{acceptance_detail} secret_request_refusal=true (a refused "
@@ -4127,6 +4409,8 @@ class LocalDelegationDispatchPort:
                     ),
                     "size_band": attempt_size_band,
                     "http_status": result.http_status,
+                    # OMN-26043: the POSTs this rung sent and its file tool calls.
+                    **file_tool_attempt_fields(result),
                     "failure_class": (
                         None
                         if quality_passed
@@ -4614,7 +4898,9 @@ class LocalDelegationDispatchPort:
                 escalation_count=escalation_count,
                 max_escalations=max_escalations,
             )
-            if ladder_stopped_by_veto and secret_request_refused:
+            if ladder_stopped_by_veto and handback_reason is not None:
+                ladder_stop_reasons.append(handback_reason.value)
+            elif ladder_stopped_by_veto and secret_request_refused:
                 ladder_stop_reasons.append(
                     load_secret_request_refusal().terminal_failure_reason
                 )
@@ -5415,8 +5701,13 @@ class LocalDelegationDispatchPort:
         named_tests: ModelNamedTestSpec | None = None,
         attempt_budget_seconds: float | None = None,
         deadline_at: float | None = None,
+        state_acceptance_directives: bool = True,
     ) -> _AttemptOutcome:
         """Run one resolve->effect->gate attempt for ``backend``.
+
+        OMN-26044: ``state_acceptance_directives=False`` sends the user turn
+        without the acceptance-rules block, after a reply that held only an
+        echo of it. The gate still grades the same rules.
 
         OMN-21214: ``deadline_at`` is the point on ``self._clock`` by which this
         rung's attempts must end. The call's timeout is cut so that, with the
@@ -5621,14 +5912,18 @@ class LocalDelegationDispatchPort:
                         quality_contract_mode=quality_contract_mode,
                     )
                 )
-                if effective_response_contract is None
+                if effective_response_contract is None and state_acceptance_directives
                 else None
             ),
+            # OMN-26044: a prompt that states no task is not led by the marker
+            # sentence; its bare reply is accepted without one.
             text_shape_instruction=(
                 render_extraction_marker_instruction(
                     deliverable_contract.render_start_marker
                 )
                 if deliverable_contract.render_start_marker is not None
+                and resolve_requested_shape_for_prompt(prompt)
+                is not EnumRequestedResponseShape.CONVERSATIONAL
                 and deliverable_contract.output_shape
                 in {
                     EnumDelegationOutputShape.MARKDOWN,
@@ -6052,9 +6347,17 @@ class LocalDelegationDispatchPort:
         from omnimarket.delegation.deliverable_extraction import (
             gate_result_with_output_refusal,
         )
+        from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+            gate_result_for_echo_only_reply,
+        )
 
         gate_result = gate_result_with_output_refusal(
             gate_result, output_refusal, raw_content=raw_content
+        )
+        # OMN-26044: a reply that held only our own rules repeated is refused as
+        # an echo (retry without the rules, or climb), never as an empty answer.
+        gate_result = gate_result_for_echo_only_reply(
+            gate_result, extraction.deliverable, extraction.echoed_directive_chars
         )
         # OMN-20489: the contract verdict is necessary, not sufficient. A text
         # answer also needs an independent judge's accept, a code answer its
@@ -6107,9 +6410,14 @@ class LocalDelegationDispatchPort:
         # contract is returned untouched, so a reader diagnosing a failure sees
         # what the model actually said.
         if effective_response_contract is not None and result.content:
-            located = locate_schema_conforming_json(
-                result.content, effective_response_contract
-            )
+            try:
+                located = locate_schema_conforming_json(
+                    result.content, effective_response_contract
+                )
+            except ResponseAmbiguityError:
+                # Refused in the first parse by the gate; the caller sees the
+                # untouched text, never a re-scanned child (OMN-27778).
+                located = None
             if located is not None and not schema_violation_reasons(
                 located[0], effective_response_contract
             ):

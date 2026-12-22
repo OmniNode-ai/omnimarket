@@ -159,6 +159,14 @@ class ModelPoolSnapshotOverlay(BaseModel):
             "The bus read command refuses an answer past its byte bound, so this is also the bound of one read."
         ),
     )
+    claim_liveness_max_age_seconds: int = Field(
+        default=2700,
+        gt=0,
+        description=(
+            "Open-claims read only: an open CLAIM counts as a running lane only while its lane wrote a ledger row this recently "
+            "(default 2700, 45 minutes); a lane that died leaves its CLAIM open and must not hold room."
+        ),
+    )
     record_suffix: str = Field(
         min_length=1,
         description="The suffix of the record file beside the snapshot file.",

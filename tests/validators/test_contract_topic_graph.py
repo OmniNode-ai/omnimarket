@@ -498,7 +498,7 @@ def test_bare_ingress_shape_without_a_signal_is_still_flagged_disconnected(
     Same structural shape as the gmail poller (subscribe_topics == (), has
     publish_topics, feeds a real downstream consumer) but with NEITHER
     positive signal -- no catalog.yaml entry, no explicit annotation. This is
-    exactly the shape of node_baseline_capture / node_pattern_lifecycle_effect:
+    exactly the shape of node_baseline_probe_capture / node_pattern_lifecycle_effect:
     dead scaffolding with no invocation path, not a legitimate ingress root.
     Bare shape must NOT be treated as sufficient proof on its own.
     """

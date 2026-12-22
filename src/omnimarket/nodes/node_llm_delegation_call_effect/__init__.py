@@ -33,6 +33,7 @@ _EXPORTS: dict[str, str] = {
     "HandlerHarnessEvalProcess": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process",
     "HandlerLabJobDelegation": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation",
     "HandlerLlmDelegationCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
+    "HandlerTenantInferenceIntent": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent",
     "ModelClaudeCredentialProbeReceipt": "omnimarket.models.delegation.model_claude_credential_probe",
     "ModelClaudeCredentialProbeRequest": "omnimarket.models.delegation.model_claude_credential_probe",
     "ModelCodexHarnessPolicy": "omnimarket.nodes.node_llm_delegation_call_effect.models.model_codex_harness_attempt",
@@ -43,6 +44,7 @@ _EXPORTS: dict[str, str] = {
     "ModelLlmDelegationCallResult": "omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result",
     "NodeLlmDelegationCallEffect": "omnimarket.nodes.node_llm_delegation_call_effect.node",
     "cloud_start_script": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_cloud_session_start",
+    "forget_endpoint_health": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "current_call_observer": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "current_local_model_entry": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "post_chat_completion": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport",
@@ -98,6 +100,9 @@ if TYPE_CHECKING:
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process import (
         HandlerHarnessEvalProcess as HandlerHarnessEvalProcess,
     )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
+        HandlerTenantInferenceIntent as HandlerTenantInferenceIntent,
+    )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation import (
         HandlerLabJobDelegation as HandlerLabJobDelegation,
     )
@@ -109,6 +114,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
         current_local_model_entry as current_local_model_entry,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
+        forget_endpoint_health as forget_endpoint_health,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
         post_chat_completion as post_chat_completion,
@@ -164,6 +172,7 @@ __all__ = [
     "HandlerHarnessEvalProcess",
     "HandlerLabJobDelegation",
     "HandlerLlmDelegationCall",
+    "HandlerTenantInferenceIntent",
     "ModelClaudeCredentialProbeReceipt",
     "ModelClaudeCredentialProbeRequest",
     "ModelCodexHarnessPolicy",
@@ -176,6 +185,7 @@ __all__ = [
     "cloud_start_script",
     "current_call_observer",
     "current_local_model_entry",
+    "forget_endpoint_health",
     "post_chat_completion",
     "slot_receipt_fields",
 ]

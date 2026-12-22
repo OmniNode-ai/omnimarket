@@ -1,0 +1,129 @@
+schema_version: 1.0.0
+ticket_id: OMN-28005
+title: RSD arm assignment with a one-in-five control and a per-arm outcomes report
+summary: node_rsd_arm_outcomes_compute reports, per RSD arm and for the 14-day baseline of the current process, the hand-offs, reds, time to merge, lane-hours, spend, reopens, blocked outcomes and the pre-registered primary outcome with n. The lane brief that assigns the arm is in the internal plugin under the same ticket. node_rsd_arm_facts_compute produces the merge facts and the reopen facts that report reads, from the PR watcher state, the ledger hand-off rows and a ticket's recorded state changes.
+delivers:
+- AC10
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- public_api
+requirements:
+- id: req-omn28005-arm-outcomes
+  statement: A pure compute node groups tickets by the arm= cell of their CLAIMs and reports the outcomes of each arm and of the baseline, with n and unread for a source nobody read.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: node_rsd_arm_outcomes_compute reports per arm the first hand-off accepted and refused, reds after hand-off, first CLAIM to merge hours, lane-hours, tokens and cost from delegation receipts, reopens within 7 days, blocked outcomes with their missing items and the pre-registered primary outcome with n -- falsifier: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q'
+  - id: AC6
+    statement: 'AC6: the same node reports a 14-day baseline of tickets claimed before 2026-12-20T23:26Z, counts an arm that has no data as unread and never as zero, and states no verdict below the pre-registered minimum n -- falsifier: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q'
+- id: req-omn28005-arm-facts
+  statement: A pure compute node reads recorded watcher, ledger and ticket-history facts and writes the pull request source and the reopen source in the shapes the outcomes node reads, classifying each merged pull request green, red or unknown with its evidence, and never writing an unestablished fact as green or as zero.
+- id: req-omn28005-job-scope
+  statement: A job's scope is set when the job is made, from its queue line's proves labels.
+  acceptance:
+  - id: AC10
+    statement: "AC10: queue-load records a line's proves: labels as the job's delivers list, a change of that list after the lane's CLAIM is refused and the lane ends outcome=needs-split, and one read lists the ticket's open labels each with the job that holds it or owner NONE -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_job_scope.py -q, failing at the merge base"
+evidence_requirements:
+- kind: tests
+  description: The node's focused test file.
+  command: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov --refuse-skips
+- kind: tests
+  description: The node's focused test file, built from a recorded excerpt of the PR watcher state and the ledger's hand-off rows.
+  command: uv run pytest tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py -q --no-cov --refuse-skips
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28005-ac5-per-arm
+  description: The pytest cases group a fixture ledger by arm and print the hand-off, lane-hour, merge, reds, spend, reopen, blocked and primary-outcome figures with n. Fail at the merge base, which has no node_rsd_arm_outcomes_compute package.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_first_handoff_accepted_refused_and_none_are_counted_per_arm tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_lane_hours_run_from_the_claim_to_the_terminal_that_closes_it tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_blocked_outcomes_name_their_missing_item tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_merges_reds_median_time_and_spend_come_from_their_sources tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_primary_outcome_counts_clean_tickets_per_lane_hour_with_n -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-ac6-baseline-unread
+  description: The pytest cases report the baseline with the days its rows cover, print unread for a source nobody read, and state no verdict below the minimum n per arm. Fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_baseline_states_how_many_of_its_days_the_rows_cover tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_an_unread_source_prints_unread_and_is_never_zero tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_no_verdict_is_stated_below_the_minimum_mature_tickets_per_arm -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-baseline-reader
+  description: The pytest cases read a recorded watcher state in which merged and closed pull requests also sit in the open-pull-request records, count the baseline's merged tickets without them as open, and leave the rollout's own tickets out of both arms. Fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_a_watcher_state_lists_only_its_open_records_as_open_pull_requests tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_baseline_counts_a_ticket_merged_when_its_other_records_are_merged_or_closed tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_rollout_tickets_and_their_children_are_in_neither_arm_nor_the_baseline -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-deploy-import
+  description: 'Hosted deploy check, runnable on the hosted runner with no lab route, broker or database. The node package imports from the installed omnimarket and resolves its onex.nodes entry point; at the merge base the entry point is absent. Hosted deploy probe: gh api reads pyproject.toml at the checked-out commit and finds the node_rsd_arm_outcomes_compute entry point; at the merge base the read finds nothing and the check exits nonzero.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from importlib.metadata import entry_points; eps={e.name: e for e in entry_points(group=''onex.nodes'')}; eps[''node_rsd_arm_outcomes_compute''].load(); print(''entry point loads'')"'
+    cwd: ${OMNI_HOME}/omnimarket
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/pyproject.toml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "node_rsd_arm_outcomes_compute = " > /dev/null'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-arm-facts-recorded
+  description: The pytest cases classify the recorded merges by the protected-path rule, call a red required context at merge red, leave a branch that lets an administrator bypass unknown, count reds after the first hand-off, and derive a reopen from a recorded state change. Fail at the merge base, which has no node_rsd_arm_facts_compute package.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py::test_every_recorded_merge_naming_a_ticket_is_classified_with_its_evidence tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py::test_a_merge_with_a_required_context_red_on_its_head_is_red tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py::test_a_branch_that_lets_administrators_bypass_is_unknown_unless_the_runs_show_green tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py::test_reds_after_the_first_hand_off_are_counted_and_a_missing_read_is_unread tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py::test_a_ticket_moved_out_of_completed_after_its_merge_is_reopened_at_the_first_such_move -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-arm-facts-deploy-import
+  description: 'Hosted deploy check, runnable on the hosted runner with no lab route, broker or database. The node package imports from the installed omnimarket and resolves its onex.nodes entry point; at the merge base the entry point is absent. Hosted deploy probe: gh api reads pyproject.toml at the checked-out commit and finds the node_rsd_arm_facts_compute entry point; at the merge base the read finds nothing and the check exits nonzero.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from importlib.metadata import entry_points; eps={e.name: e for e in entry_points(group=''onex.nodes'')}; eps[''node_rsd_arm_facts_compute''].load(); print(''entry point loads'')"'
+    cwd: ${OMNI_HOME}/omnimarket
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/pyproject.toml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "node_rsd_arm_facts_compute = " > /dev/null'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-integration-proof
+  description: On a lab host, at the pushed sha, the node's test file runs through the lab work unit. It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28005 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q --no-cov -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28005-facts --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_facts_compute/test_rsd_arm_facts.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28005-install-recorded
+  description: The pytest case reads the contract's own installed_at and the recorded CLAIM row of the first labelled lab start, and shows the rsd arm counts tickets first claimed from that instant on. Fails at the merge base, where installed_at is null.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_install_is_the_recorded_claim_of_the_first_labelled_lab_start_and_the_rsd_arm_counts_tickets_first_claimed_after_it -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-ac10-job-scope
+  description: The pytest cases store a line's proves labels as its delivers list, refuse a changed list after the CLAIM, read each open label with its holder, and name the split of a mixed line. Written red first; they fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_job_scope.py -q --no-cov -p no:randomly
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-job-scope-deploy-probe
+  description: 'Deploy probe, runnable on the hosted runner with no lab route: the pushed head carries the queue-scope verb, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -qF '"queue-scope"' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py
+    cwd: ${OMNI_HOME}/omnimarket

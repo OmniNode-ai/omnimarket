@@ -14,7 +14,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from omnimarket.models.lab_fill.model_lab_fill_closer import ModelLabFillBuiltReport
+from omnimarket.models.lab_fill.model_lab_fill_closer import (
+    ModelLabFillBuiltReport,
+    ModelLabFillTerminalRow,
+)
 from omnimarket.models.ticket_query.model_ticket_facts import ModelTicketFactsOutput
 from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendReceipt,
@@ -98,6 +101,14 @@ class ProtocolLabFillOwnerReader(Protocol):
         """Ticket -> the live lanes the work-state projection attributes to it, or None when none is published."""
         ...
 
+    def ended_lanes(self, ticket: str) -> Sequence[str]:
+        """The lanes that wrote a TERMINAL for the ticket (OMN-27768); unread raises LabFillPortError."""
+        ...
+
+    def ticket_state(self, ticket: str) -> str:
+        """The ticket's Linear workflow state type (OMN-27768); unread raises LabFillPortError."""
+        ...
+
 
 class ProtocolLabFillTicketFacts(Protocol):
     """A ticket's workflow state type and assignee id, read through node_ticket_query."""
@@ -126,6 +137,18 @@ class ProtocolLabFillMergedWork(Protocol):
 
     def built_reports(self, ticket: str) -> Sequence[ModelLabFillBuiltReport]:
         """The ticket's already-built TERMINALs in the ledger (OMN-23376)."""
+        ...
+
+    def terminal_rows(self, ticket: str) -> Sequence[ModelLabFillTerminalRow]:
+        """Every TERMINAL row the ledger holds for the ticket (OMN-27371)."""
+        ...
+
+    def repo_hook_ids(self, repo: str) -> Sequence[str]:
+        """The hook ids the repo's .pre-commit-config.yaml declares at its default branch tip (OMN-27371); unread raises LabFillPortError."""
+        ...
+
+    def merged_at(self, prs: Sequence[str], state_path: str) -> Mapping[str, str]:
+        """The merge time (ISO, UTC) of each named pull request (repo#number) the watcher state holds; one it does not hold is absent (OMN-27371)."""
         ...
 
 

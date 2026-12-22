@@ -169,7 +169,7 @@ def test_guard_replay_14_days_a_terminal_naming_its_lanes_friction_row_is_not_a_
     friction = "2026-11-20T10:30:00Z | FRICTION | lane=lane-f | ticket=OMN-990002 | cost=~1 lane-hours | lab down"
     terminal = (
         "2026-11-20T11:00:00Z | TERMINAL | lane=lane-f | ticket=OMN-990002 | outcome=blocked | "
-        "friction=the lab was down | delegated=0 delegation_reason=(blocked)"
+        "friction=the lab was down | delegated=0 delegation_reason=not-attempted:blocked"
     )
     filler = "2026-12-05T09:00:00Z | STATUS | lane=alpha | ticket=OMN-1 | progress"
     rows = (friction, terminal, filler)

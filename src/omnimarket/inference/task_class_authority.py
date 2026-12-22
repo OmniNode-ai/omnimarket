@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 from omnimarket.enums.enum_deployment_fact_kind import EnumDeploymentFactKind
+from omnimarket.handlers.file_revision_cache import read_once_per_revision
 from omnimarket.inference.request_instruction import (
     instruction_text,
     is_negated,
@@ -1267,13 +1268,9 @@ class ModelTaskClassAuthority(BaseModel):
         return eligible, vetoed
 
 
-def load_task_class_authority(
-    config_path: str | Path | None = None,
-) -> ModelTaskClassAuthority:
+@read_once_per_revision(_DEFAULT_AUTHORITY_PATH, "task-class authority")
+def load_task_class_authority(path: Path) -> ModelTaskClassAuthority:
     """Load the Market authority and fail closed on missing/unknown exposure."""
-    path = Path(config_path) if config_path is not None else _DEFAULT_AUTHORITY_PATH
-    if not path.is_file():
-        raise FileNotFoundError(f"task-class authority not found at {path}")
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"task-class authority root must be a mapping: {path}")

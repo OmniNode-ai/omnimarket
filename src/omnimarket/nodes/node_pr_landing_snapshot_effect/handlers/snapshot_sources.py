@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,8 +75,28 @@ class LandingFactsFileSource:
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self._held: tuple[tuple[int, int, int, int], ModelLandingFacts] | None = None
+
+    @property
+    def path(self) -> Path:
+        return self._path
 
     def _load(self) -> ModelLandingFacts:
+        """The facts of the file's current state, read and validated once per state (OMN-20413).
+
+        One pass asks for the tick, the tick's facts and the controller carry, and the cutover overlay points
+        all three at one file holding every open pull request's facts. The held copy answers while the file's
+        inode, size and both stamps are unchanged; a rewrite changes at least one, so a new tick is read again.
+        """
+        try:
+            st = self._path.stat()
+        except OSError as exc:
+            raise SnapshotSourceError(
+                f"{self._path} unreadable: {type(exc).__name__}"
+            ) from None
+        key = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if self._held is not None and self._held[0] == key:
+            return self._held[1]
         try:
             raw = self._path.read_text(encoding="utf-8")
         except OSError as exc:
@@ -83,7 +104,9 @@ class LandingFactsFileSource:
                 f"{self._path} unreadable: {type(exc).__name__}"
             ) from None
         try:
-            return ModelLandingFacts.model_validate_json(raw)
+            facts = ModelLandingFacts.model_validate_json(raw)
+            self._held = (key, facts)
+            return facts
         except ValidationError as exc:
             raise SnapshotSourceError(
                 f"{self._path} is not landing facts: {exc.error_count()} errors, "
@@ -250,16 +273,30 @@ class LandingCarryStateDirSource:
         max_age_seconds: int,
         tail_bytes: int,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        facts_source: LandingFactsFileSource | None = None,
+        tick_open_wait_seconds: int = 0,
+        tick_open_poll_seconds: int = 1,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._tick_open_wait = tick_open_wait_seconds
+        self._tick_open_poll = tick_open_poll_seconds
+        self._sleep = sleep
+        self._monotonic = monotonic
         self._tail_bytes = tail_bytes
-        self._facts = LandingFactsFileSource(facts_path)
+        self._facts = (
+            facts_source
+            if facts_source is not None
+            else LandingFactsFileSource(facts_path)
+        )
         self._ticks = ticks_path
         self._decisions = decisions_path
         self._sidecar = sidecar_path
         self._max_age = max_age_seconds
         self._now = now
 
-    def read_carry(self) -> ModelLandingControllerCarry:
+    def _read_finished(self) -> tuple[ModelLandingFacts, dict[str, Any]]:
+        """The facts and the tick-log row that finishes their tick, or ``ControllerTickOpenError``."""
         facts = self._facts.read_current()
         ticks, _ = _jsonl_tail_rows(self._ticks, self._tail_bytes, missing_ok=False)
         if not ticks:
@@ -271,6 +308,33 @@ class LandingCarryStateDirSource:
             raise ControllerTickOpenError(
                 f"controller facts are tick {facts.tick}, its last finished tick is {last.get('tick')}"
             )
+        return facts, last
+
+    def _read_finished_waiting(self) -> tuple[ModelLandingFacts, dict[str, Any]]:
+        """``_read_finished``, waiting out a controller tick that is open (OMN-28101).
+
+        The controller writes its facts file when a tick starts and appends the tick-log row when it finishes, and
+        the cutover pass runs on its own clock, so a pass can land between the two. That window is a race, not a
+        fault: the pass reads again every poll interval until the row that finishes the open tick appears or the
+        overlay's wait bound is spent, and then ends ``controller_tick_open`` as before. A newer tick (the facts
+        file rewritten while waiting) ends the wait at once, because the pass's facts were read for the older tick.
+        """
+        deadline = self._monotonic() + self._tick_open_wait
+        open_tick: int | None = None
+        while True:
+            try:
+                return self._read_finished()
+            except ControllerTickOpenError as exc:
+                seen = self._facts.read_current().tick
+                if open_tick is not None and seen != open_tick:
+                    raise
+                open_tick = seen
+                if self._monotonic() + self._tick_open_poll > deadline:
+                    raise exc from None
+                self._sleep(self._tick_open_poll)
+
+    def read_carry(self) -> ModelLandingControllerCarry:
+        facts, last = self._read_finished_waiting()
         try:
             at = datetime.strptime(str(last.get("ts")), _STAMP).replace(tzinfo=UTC)
         except ValueError:
@@ -484,8 +548,12 @@ def build_controller_source(
     overlay: ModelSnapshotOverlay,
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    facts_source: LandingFactsFileSource | None = None,
 ) -> LandingCarryStateDirSource | None:
-    """The controller's state source when the overlay names it (the cutover instance), else None (OMN-23665)."""
+    """The controller's state source when the overlay names it (the cutover instance), else None (OMN-23665).
+
+    A ``facts_source`` on the same file is shared, so the pass reads that file once (OMN-20413).
+    """
     if not (
         overlay.controller_facts_path
         and overlay.controller_ticks_path
@@ -495,14 +563,20 @@ def build_controller_source(
         and overlay.controller_tail_bytes
     ):
         return None
+    facts_path = resolve_path(overlay.controller_facts_path)
     return LandingCarryStateDirSource(
-        resolve_path(overlay.controller_facts_path),
+        facts_path,
         resolve_path(overlay.controller_ticks_path),
         resolve_path(overlay.controller_decisions_path),
         sidecar_path=resolve_path(overlay.controller_sidecar_path),
         max_age_seconds=overlay.controller_max_age_seconds,
         tail_bytes=overlay.controller_tail_bytes,
         now=now,
+        facts_source=facts_source
+        if facts_source is not None and facts_source.path == facts_path
+        else None,
+        tick_open_wait_seconds=overlay.controller_tick_open_wait_seconds or 0,
+        tick_open_poll_seconds=overlay.controller_tick_open_poll_seconds or 1,
     )
 
 

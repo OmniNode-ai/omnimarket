@@ -176,7 +176,14 @@ def test_the_runner_refuses_a_brief_the_check_never_stamped() -> None:
         def __init__(self, inner: InMemoryBriefPreparer) -> None:
             self._inner = inner
 
-        def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+        def prepare(
+            self,
+            *,
+            lane: str,
+            name: str,
+            text: str,
+            budget_seconds: float | None = None,
+        ) -> ModelBriefPrepared:
             self._inner.briefs[name] = text
             digest = hashlib.sha256(text.encode()).hexdigest()
             return ModelBriefPrepared(

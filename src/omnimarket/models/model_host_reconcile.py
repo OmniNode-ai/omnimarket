@@ -207,6 +207,23 @@ class ModelHostReconcileDecisions(BaseModel):
     verdict_lines: tuple[str, ...]
 
 
+class ModelPinnedTreeRow(BaseModel):
+    """One installed registry unit that runs a tree other than the canonical clone."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    unit: str
+    revision: str
+    # Commits the tree's revision is behind the dev branch; None when unreadable.
+    behind_dev: int | None
+    # rerendered, stale (check mode), held, dirty, unexpired, unreadable or rerender-failed.
+    action: str
+    checkout: str = ""
+    # Whether the tree's own change is already in the dev branch; None when unreadable.
+    merged: bool | None = None
+    # Subjects of the dev branch commits the tree lacks, newest first (the first 20).
+    lacks: tuple[str, ...] = ()
+
+
 class ModelHostReconcileRunResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     exit_code: Literal[0, 2, 3, 4, 5, 6]
@@ -215,3 +232,4 @@ class ModelHostReconcileRunResult(BaseModel):
     surfaces: tuple[ModelSurfaceDecision, ...] = ()
     diagnostics: tuple[str, ...] = ()
     floor_stamped: bool = False
+    pinned_trees: tuple[ModelPinnedTreeRow, ...] = ()

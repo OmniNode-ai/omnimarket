@@ -26,7 +26,28 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import yaml
+from pydantic import ValidationError
+
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    OverlayStoreChoice,
+    load_structured_overlay,
+)
 from omnimarket.handlers.scm.scm_gh_read_runner import gh_runner
+from omnimarket.handlers.standup_p0 import (
+    OVERLAY_ID,
+    invalid_problem,
+    p0_of_document,
+    render_p0_lines,
+    unconfigured,
+    with_states,
+)
+from omnimarket.models.overlay_documents.model_standup_milestone_overlay import (
+    ModelStandupMilestoneOverlay,
+)
 from omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone import (
     ModelLedgerReading,
     ModelStandupMilestoneRequest,
@@ -162,6 +183,14 @@ def validate_setting(setting: dict[str, Any]) -> str:
     return "" if checks else "the overlay names no checks"
 
 
+def _is_yaml(text: str) -> bool:
+    try:
+        yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    return True
+
+
 def load_milestone_setting(
     explicit: Path | None, env: dict[str, str]
 ) -> tuple[dict[str, Any] | None, str, str]:
@@ -182,7 +211,16 @@ def load_milestone_setting(
         )
         return None, "", f"no {MILESTONE_OVERLAY} overlay found; tried {tried}"
     try:
-        setting = parse_overlay(found.read_text(encoding="utf-8"))
+        text = found.read_text(encoding="utf-8")
+        try:
+            setting = parse_overlay(text)
+        except OverlayError as error:
+            # `onex settings set` rewrites an overlay's local file with a YAML dump (indented block style), which the strict
+            # reader refuses by name; a file that is valid YAML still loads. A file that is neither reports the strict error.
+            loaded = yaml.safe_load(text) if _is_yaml(text) else None
+            if not isinstance(loaded, dict):
+                raise error from None
+            setting = loaded
     except (OSError, UnicodeError, OverlayError) as error:
         return None, str(found), f"{found} is unreadable: {error}"
     problem = validate_setting(setting)
@@ -317,14 +355,11 @@ def _check_http(check: Item, fetch: Fetch, read_at: str) -> Item:
 
 
 def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) -> Item:
-    query = f"status=completed&per_page=5&branch={check.get('branch') or 'dev'}"
-    if check.get("event"):
-        query += f"&event={check['event']}"
+    base_query = f"status=completed&per_page=5&branch={check.get('branch') or 'dev'}"
+    event = check.get("event")
+    path = f"repos/{check['repo']}/actions/workflows/{check['workflow']}/runs"
     code, out, error = runner(
-        [
-            "api",
-            f"repos/{check['repo']}/actions/workflows/{check['workflow']}/runs?{query}",
-        ]
+        ["api", f"{path}?{base_query}" + (f"&event={event}" if event else "")]
     )
     if code and "404" in error:
         return _result(
@@ -346,6 +381,28 @@ def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) ->
         return _result(
             check, "error", "workflow runs unreadable: not the expected JSON", read_at
         )
+    hand_run = False
+    if not runs and event:
+        # The declared event lists nothing: a hand run (workflow_dispatch) is
+        # invisible to the filter, so read the branch's newest run without it.
+        code, out, error = runner(["api", f"{path}?{base_query}"])
+        if code:
+            return _result(
+                check,
+                "error",
+                f"workflow runs unread: {error.splitlines()[0] if error else code}",
+                read_at,
+            )
+        try:
+            runs = json.loads(out)["workflow_runs"]
+        except (ValueError, KeyError, TypeError):
+            return _result(
+                check,
+                "error",
+                "workflow runs unreadable: not the expected JSON",
+                read_at,
+            )
+        hand_run = True
     if not runs:
         return _result(
             check,
@@ -365,6 +422,27 @@ def _check_workflow(check: Item, runner: Runner, now: datetime, read_at: str) ->
             check,
             "error",
             f"newest run at {stamp} is older than {check.get('max_age_hours') or 12} hours",
+            read_at,
+            run_at=stamp,
+        )
+    if hand_run:
+        # Only a failure is a reading; a hand run that passed is not the
+        # declared event's run, so it never makes the step work.
+        ran = f"{run.get('event') or 'unknown'} run at {stamp}"
+        if run.get("conclusion") == "success":
+            return _result(
+                check,
+                "not_built",
+                f"workflow {check['workflow']} has no completed {event} run on the branch"
+                f" (newest run is a {ran} and passed)",
+                read_at,
+                run_at=stamp,
+            )
+        plain = check.get("plain_fail") or "the check did not pass"
+        return _result(
+            check,
+            "fails",
+            f"{plain} (no {event} run yet; newest run is a {ran}: {run.get('conclusion')})",
             read_at,
             run_at=stamp,
         )
@@ -624,9 +702,11 @@ def classify_blockers(readings: list[dict[str, Any]], errors: list[str]) -> list
     return out
 
 
-def render_lines(current: Item, work: Item, blockers: list[Item]) -> list[str]:
-    """The lines of the lead of every report: the milestone, each step of its path, the work linked to it, the blockers."""
-    lines: list[str] = []
+def render_lines(
+    current: Item, work: Item, blockers: list[Item], p0: Item | None = None
+) -> list[str]:
+    """The lines of the lead of every report: the P0 list, the milestone, each step of its path, the work linked to it, the blockers."""
+    lines: list[str] = render_p0_lines(p0) if p0 is not None else []
     say = lines.append
     if not current.get("configured"):
         say(f"current milestone: SETTING MISSING, {current['problem']}")
@@ -673,6 +753,34 @@ def render_lines(current: Item, work: Item, blockers: list[Item]) -> list[str]:
     return lines
 
 
+def read_p0(
+    setting: dict[str, Any] | None,
+    env: dict[str, str],
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+) -> Item:
+    """The P0 list: from ``setting`` (an overlay file already parsed) when given, else the settings store, then the overlay file.
+
+    Items carry no live state yet; ``with_states`` adds it from the milestone's checks (OMN-27788).
+    """
+    if setting is not None:
+        try:
+            document = ModelStandupMilestoneOverlay.model_validate(setting)
+        except ValidationError as error:
+            return unconfigured(invalid_problem(error))
+        return {**p0_of_document(document), "source": "the overlay file given"}
+    try:
+        document = load_structured_overlay(
+            OVERLAY_ID, ModelStandupMilestoneOverlay, env, store=store
+        )
+    except (NodeOverlayNotFoundError, NodeOverlayError) as error:
+        return unconfigured(str(error))
+    return {
+        **p0_of_document(document),
+        "source": "the settings store, else the overlay file",
+    }
+
+
 class HandlerStandupMilestone:
     """The node's one operation: read the milestone setting, its checks, its linked work and its blockers."""
 
@@ -698,6 +806,20 @@ class HandlerStandupMilestone:
             list(request.ledger_reader), f"milestone={setting['milestone_key']}"
         )
         return ModelLedgerReading(code=code, out=out, error=error)
+
+    def _read_check(
+        self,
+        check: Item,
+        request: ModelStandupMilestoneRequest,
+        now: datetime,
+        read_at: str,
+    ) -> Item:
+        """One check's reading, by its kind: a read-only GET, a workflow's newest run, or a board probe."""
+        if check["kind"] == "http":
+            return _check_http(check, self._fetch, read_at)
+        if check["kind"] == "workflow_run":
+            return _check_workflow(check, self._runner, now, read_at)
+        return _check_board(check, request.board_probes, read_at)
 
     def handle(
         self, request: ModelStandupMilestoneRequest
@@ -729,23 +851,23 @@ class HandlerStandupMilestone:
                 "merged_total": request.merged_total,
                 "linked_tickets": {},
             }
+            p0 = unconfigured(
+                f"the milestone setting is missing, so no check can read the P0 items: {problem}"
+            )
+            errors.insert(1, f"P0 LIST UNREAD: {p0['problem']}")
             return ModelStandupMilestoneResult(
+                p0=p0,
                 current_milestone=current,
                 milestone_work=work,
                 blockers=blockers,
                 errors=errors,
-                lines=render_lines(current, work, blockers),
+                lines=render_lines(current, work, blockers, p0),
             )
         steps = []
         for step in setting["steps"]:
             results = []
             for check in step.get("checks") or []:
-                if check["kind"] == "http":
-                    result = _check_http(check, self._fetch, read_at)
-                elif check["kind"] == "workflow_run":
-                    result = _check_workflow(check, self._runner, now, read_at)
-                else:
-                    result = _check_board(check, request.board_probes, read_at)
+                result = self._read_check(check, request, now, read_at)
                 if result["state"] == "error":
                     errors.append(
                         f"milestone step {step['id']}: {check['id']}: {result['reason']}"
@@ -786,10 +908,35 @@ class HandlerStandupMilestone:
             "read_at": read_at,
         }
         work = link_work(setting, request, self._linear, env, errors)
+        p0_read = read_p0(
+            setting if request.overlay or env.get(MILESTONE_OVERLAY_ENV) else None,
+            env,
+        )
+        step_check_ids = {c["id"] for s in steps for c in s["checks"]}
+        p0_results = []
+        for check in p0_read.get("checks") or []:
+            result = self._read_check(check, request, now, read_at)
+            if check["id"] in step_check_ids:
+                result = _result(
+                    check,
+                    "error",
+                    f"the id {check['id']} is also a check of a milestone step",
+                    read_at,
+                )
+            if result["state"] == "error":
+                errors.append(f"P0 check {check['id']}: {result['reason']}")
+            p0_results.append(result)
+        p0 = with_states(p0_read, steps, p0_results)
+        if not p0["configured"]:
+            errors.append(f"P0 LIST UNREAD: {p0['problem']}")
+        for item in p0["items"]:
+            if item["state"] == "error":
+                errors.append(f"P0 item {item['id']}: {item['reason']}")
         return ModelStandupMilestoneResult(
+            p0=p0,
             current_milestone=current,
             milestone_work=work,
             blockers=blockers,
             errors=errors,
-            lines=render_lines(current, work, blockers),
+            lines=render_lines(current, work, blockers, p0),
         )

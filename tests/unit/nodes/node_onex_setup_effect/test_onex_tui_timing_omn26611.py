@@ -24,13 +24,14 @@ from typing import Any, cast
 
 import click
 import pytest
+from textual.screen import Screen
 from textual.widgets import DataTable
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_feedback import SlowJob
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     HandlerOnexCommand,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_action_feedback_omn26620 import (
     _app as _feedback_app,
@@ -51,39 +52,55 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_local_servers import 
     _rows,
 )
 
-# The event loop under a loaded test runner can be late by this much on its own;
-# it is an allowance for the harness, not for the TUI.
-_SCHEDULING = 0.15
 # The slow-job rule of 2026-12-05 (tui_design.yaml feedback.slow_seconds).
 _RULE_SECONDS = 0.4
 
 
-async def _chip_after_press(monkeypatch: pytest.MonkeyPatch) -> float:
-    """Seconds from pressing a slow action to the busy chip on the hint line."""
+async def _chip_delay_after_press(
+    monkeypatch: pytest.MonkeyPatch, *, blocked: float = 0.0
+) -> float:
+    """The delay the busy chip asks its timer for when a slow action is pressed,
+    read once the chip is on the hint line. The chip is drawn by a timer, so the
+    rule is kept when the timer is asked for no more than the rule's seconds; how
+    late a starved event loop then fires it is the runner's, not the TUI's."""
+    asked: list[float] = []
+    started = False
+    real = Screen.set_timer
+
+    def spy(self: Screen[Any], delay: float, callback: Any = None, **kw: Any) -> Any:
+        if started and getattr(callback, "__func__", None) is SlowJob._start:
+            asked.append(delay)
+        return real(self, delay, callback, **kw)
+
+    monkeypatch.setattr(Screen, "set_timer", spy)
     the_app = _feedback_app(fail=False)
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "model")
         assert not the_app.screen.query("#job-chip")
         cast(sup.Backend, the_app._runner).delay = 5.0
-        loop = asyncio.get_running_loop()
-        pressed = loop.time()
+        started = True
+        if blocked:  # a starved runner: the loop is held for a while after the press
+            asyncio.get_running_loop().call_later(0.05, time.sleep, blocked)
         await pilot.press("t")
-        while not _chip_in_place(the_app):
-            assert loop.time() - pressed < 6.0, "no busy chip while the action ran"
-            await pilot.pause(0.02)
-        return loop.time() - pressed
+        # A hang guard only: no assertion depends on how long this takes.
+        assert await sup.until(pilot, lambda: _chip_in_place(the_app), 30.0), (
+            "no busy chip while the action ran"
+        )
+    assert asked, "the slow action asked for no chip timer"
+    return asked[0]
 
 
+@pytest.mark.parametrize("blocked", [0.0, 1.0], ids=["idle", "starved"])
 async def test_a_slow_action_shows_the_busy_chip_by_the_threshold(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, blocked: float
 ) -> None:
-    """AC2: shown by 0.4 s plus one frame, never later. The limit is the rule's
-    own number, not the configured one, so raising slow_seconds fails here."""
-    most = _RULE_SECONDS + tui_design().spinner.frame_seconds
-    shown = await _chip_after_press(monkeypatch)
-    assert shown <= most + _SCHEDULING, (
-        f"busy chip after {shown:.2f}s, rule is {most:.2f}s"
+    """AC2: the chip's timer is asked for no more than 0.4 s, and the chip shows.
+    The limit is the rule's own number, not the configured one, so raising
+    slow_seconds fails here; no seconds of the runner are measured."""
+    asked = await _chip_delay_after_press(monkeypatch, blocked=blocked)
+    assert asked <= _RULE_SECONDS, (
+        f"busy chip timer asked for {asked}s, rule is {_RULE_SECONDS}s"
     )
 
 
@@ -375,8 +392,12 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
     """M2: a listed read that hangs (a network call with a timeout) runs on a
     daemon thread, so ending the loop does not wait for it. On the loop's
     default executor (asyncio.to_thread) the loop's close joins the thread and
-    this takes the full 3 seconds. Once timed, the test waits for its own
+    the quit returns only when the read does. The read is held on an event, not
+    on a sleep, so the order of events decides. The test waits for its own
     thread, so the hung read's stdout routing never reaches the next test."""
+
+    started = threading.Event()
+    release = threading.Event()
 
     @click.group()
     def root() -> None:
@@ -389,23 +410,30 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
     @models.command("list")
     @click.option("--json", "as_json", is_flag=True)
     def listing(as_json: bool) -> None:
-        time.sleep(3)
+        started.set()
+        release.wait()
 
     runner = HandlerOnexCommand(root=root)
 
     async def quit_while_it_hangs() -> None:
         read = asyncio.create_task(runner.capture(("models", "list", "--json")))
-        await asyncio.sleep(0.2)
+        while not started.is_set():  # the read is running, on its thread
+            await asyncio.sleep(0.01)
         read.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await read
 
-    begun = time.monotonic()
+    guard = threading.Timer(30.0, release.set)  # a hang guard, not a bound
+    guard.start()
     try:
         asyncio.run(quit_while_it_hangs())
-        took = time.monotonic() - begun
-        assert took < 2.0, f"the quit waited {took:.2f}s for a hung in-TUI read"
+        # By order of events: the loop ended while the read was still held. If
+        # the loop's close had joined the read's thread, only the guard could
+        # have released it first.
+        assert not release.is_set(), "the quit waited for a hung in-TUI read"
     finally:
+        guard.cancel()
+        release.set()
         for thread in threading.enumerate():
             if thread.name == "onex-in-tui":
                 thread.join(timeout=10)

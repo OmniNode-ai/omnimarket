@@ -51,6 +51,7 @@ from tests.test_omn21970_daily_and_cursor_real_postgres import postgres as postg
 pytestmark = pytest.mark.integration
 
 _WEEKLY = "onex.snapshot.projection.delegation.quality-weekly.v1"
+_LOCAL_ONLY_KEYS = frozenset({"ended_with_claude", "ended_with_claude_rate"})
 _QUALITY_MIGRATION = "0070_delegation_quality_weekly_view.sql"
 _TENANT = UUID("0af28cd0-0654-42e0-a050-358ee8240940")
 _OTHER = UUID("11111111-2222-4333-8444-555555555555")
@@ -176,7 +177,12 @@ def test_q1_postgres_serves_the_local_stores_cells_for_the_recorded_rows(
     # so one rate reads 0.833333333333333 on SQLite and
     # 0.8333333333333334 on Postgres.
     for got, want in zip(served, expected, strict=True):
-        assert set(got) == set(want)
+        # OMN-26690: the local store's v2 view also serves the two ended-with-
+        # Claude keys; the Postgres view (0070, vendored from omnibase_infra)
+        # does not yet. Those two are the only keys allowed to be missing
+        # here; any other key on either side still fails.
+        assert set(got) <= set(want)
+        assert set(want) - set(got) <= _LOCAL_ONLY_KEYS
         for key in got:
             if key in ("first_try_pass_rate", "moved_down_chain_rate"):
                 if got[key] is None or want[key] is None:

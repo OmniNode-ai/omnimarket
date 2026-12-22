@@ -1,0 +1,13 @@
+{
+  "description": "A runtime tick as the runtime's scheduler publishes it on onex.intent.platform.runtime-tick.v1, with the envelope tenant stamp the runtime injects. The stamp is the house tenant slug, which is no uuid. Ids are scrubbed; the shape is the ModelRuntimeTick fields plus the injected stamp.",
+  "payload": {
+    "now": "2026-11-09T12:05:00+00:00",
+    "tick_id": "00000000-0000-0000-0000-0000000000b1",
+    "sequence_number": 42,
+    "scheduled_at": "2026-11-09T12:05:00+00:00",
+    "correlation_id": "00000000-0000-0000-0000-0000000000b2",
+    "scheduler_id": "runtime-instance-001",
+    "tick_interval_ms": 1000,
+    "_tenant_id": "omninode"
+  }
+}

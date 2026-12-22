@@ -9,10 +9,10 @@ from pydantic import ValidationError
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
-from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayError,
-    load_structured_overlay,
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.claude_code_binding import (
     EnumClientMaxMode,
     EnumClientVerdictAction,
@@ -67,7 +67,7 @@ class HandlerReceiptVerdict:
         self._overlay: ModelReceiptVerdictOverlay | None = None
         self._overlay_error = ""
         try:
-            self._overlay = load_structured_overlay(
+            self._overlay = load_store_setting(
                 "node_delegation_receipt_verdict_compute",
                 ModelReceiptVerdictOverlay,
                 explicit=overlay,

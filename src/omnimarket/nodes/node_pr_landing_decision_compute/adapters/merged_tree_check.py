@@ -65,6 +65,39 @@ def collect_merged_tree_fact(
     )
 
 
+def select_changed_tests(files: tuple[str, ...]) -> tuple[str, ...]:
+    """The test files among the changed files; a source change maps to no test of its own here."""
+    return tuple(
+        f for f in files if f.startswith("tests/") and Path(f).name.startswith("test_")
+    )
+
+
+#: Reads the merged-tree fact of one PR key (``owner/repo#n``) at one head; None when it cannot be read.
+MergedTreeReader = Callable[[str, str], ModelLandingMergedTreeFact | None]
+
+
+def build_clone_merged_tree_reader(
+    clone_root: Path,
+    select_tests: Callable[[tuple[str, ...]], tuple[str, ...]] = select_changed_tests,
+) -> MergedTreeReader:
+    """The landing snapshot's merged-tree read, local to the clones under ``clone_root`` (OMN-27385).
+
+    One PR costs five local git calls and no network read: the clone's base branch (``origin/HEAD``), the base head,
+    the merge-base and the two name-only diffs. A missing clone, an unknown head or a git failure reads None, which the
+    decision holds as ``merged_tree_unread``.
+    """
+
+    def read(pr: str, head_sha: str) -> ModelLandingMergedTreeFact | None:
+        repo = clone_root / pr.partition("#")[0].rpartition("/")[2]
+        try:
+            base_ref = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+            return collect_merged_tree_fact(repo, base_ref, head_sha, select_tests)
+        except (subprocess.CalledProcessError, OSError):
+            return None
+
+    return read
+
+
 def run_merged_tree_check(
     repo: Path,
     base_head: str,
@@ -111,4 +144,11 @@ def run_merged_tree_check(
     )
 
 
-__all__ = ["TestRunner", "collect_merged_tree_fact", "run_merged_tree_check"]
+__all__ = [
+    "MergedTreeReader",
+    "TestRunner",
+    "build_clone_merged_tree_reader",
+    "collect_merged_tree_fact",
+    "run_merged_tree_check",
+    "select_changed_tests",
+]

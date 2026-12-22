@@ -7,36 +7,78 @@ line break) and model (empty for sonnet). The lines live in the fill's shared st
 reads the same queue and no file on one machine holds it.
 
 The plan step reopens a placed line whose lane never wrote its CLAIM, closes a line whose lane already claimed (another
-fill sent it), and leases at most ``room`` lines, one per ticket. The launch step marks each line started, places it and
-settles it. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
+fill sent it), retires a line whose pull request is merged (done) or closed (refused with its reason), and leases at most
+``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket.
+The launch step marks each line started, places it and settles it, and keeps starting lines until the run's own deadline: a
+slot freed by a refused line takes the next leased line, and a line the deadline reaches first goes back uncounted. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
 of its name claimed.
+
+A line whose brief has ``priority: P0`` on a line of its own is leased and started before every line without it, and
+both answers name each such line the pass left unplaced, with why.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
-from threading import Event
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from threading import Condition, Event
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    END_MARK,
     STATE_DONE,
     STATE_LEASED,
+    STATE_REFUSED,
     HandlerFloorFillWorkQueue,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    MERGED_REASON_PREFIX,
+    GonePrReader,
+    ModelGonePr,
+    first_gone,
+    named_prs,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    ModelPlacementVerdict,
     judge,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    READ_AT_FIX,
+    KeptOut,
+    OpenChanges,
+    delivers_line,
+    intake_problems,
+    read_at,
+)
+
+
+class StoppedBy(StrEnum):
+    """Why a launch run stopped placing lines."""
+
+    DONE = "done"
+    DEADLINE = "deadline"
+    NO_SLOT = "host"
+
 
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
 RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
+RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
+RUN_FULL = "not tried: the run placed as many lines as it had room for"
+STOPPED_BY_DONE = StoppedBy.DONE
+STOPPED_BY_DEADLINE = StoppedBy.DEADLINE
+STOPPED_BY_HOST = StoppedBy.NO_SLOT
+#: The scheduled start a schedule puts at the end of its run's workflow id, ``<schedule>-<UTC stamp>``.
+_RUN_START = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z$")
 _PR_NAMED = re.compile(r"(?<![\w./-])([A-Za-z][\w.-]*#\d+)\b")
 _PR_DECLARED = re.compile(r"(?:cites|continues|supersedes)-pr=([\w.-]+#\d+)")
 
@@ -71,6 +113,15 @@ class ModelLaneQueueLine(BaseModel):
         )
 
 
+class ModelLaneQueueUnplaced(BaseModel):
+    """A P0 line the pass left unplaced, and why."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    reason: str
+
+
 class ModelLaneQueuePlan(BaseModel):
     """The plan step's answer: the lanes this run leased, and what it read on the way."""
 
@@ -78,13 +129,22 @@ class ModelLaneQueuePlan(BaseModel):
 
     placer: str
     take: tuple[str, ...] = ()
+    #: The ceiling on running lanes less those running: what this run may place. Never capped by a per-run count.
     room: int = Field(ge=0)
+    #: How many lines this run holds a lease on (``len(take)``), so a reader sees leased against room and pending.
+    leased: int = Field(ge=0)
     pending: int = Field(ge=0)
     already_claimed: tuple[str, ...] = ()
     never_started: tuple[str, ...] = ()
     gave_up: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
     malformed: tuple[str, ...] = ()
+    #: Lines closed as done because the pull request they continue merged, and refused because it closed.
+    pr_merged: tuple[str, ...] = ()
+    pr_closed: tuple[str, ...] = ()
+    #: The leased lines marked P0, and the P0 lines this plan did not lease.
+    p0_taken: tuple[str, ...] = ()
+    p0_unplaced: tuple[ModelLaneQueueUnplaced, ...] = ()
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -102,7 +162,19 @@ class ModelLaneQueueLaunch(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     placed: int = Field(ge=0)
+    #: The plan's room, leased and pending, carried so the run's answer reads on its own.
+    room: int = Field(ge=0)
+    leased: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    #: Lines a placement was started for (a line the run stopped before is not attempted).
+    attempted: int = Field(ge=0)
+    #: ``done`` (every leased line was tried), ``deadline`` (too little time left to start another) or ``host``.
+    stopped_by: str
+    #: Empty, or the named shortfall when placed is far below what room and pending allowed.
+    shortfall: str = ""
     placements: tuple[ModelLaneQueuePlacement, ...] = ()
+    #: Every P0 line that waited on this run and was not placed, with its refusal.
+    p0_unplaced: tuple[ModelLaneQueueUnplaced, ...] = ()
 
 
 class ModelLaneQueueBounds(BaseModel):
@@ -110,15 +182,19 @@ class ModelLaneQueueBounds(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    max_per_tick: int = Field(ge=1)
     max_parallel: int = Field(ge=1)
     max_attempts: int = Field(ge=1)
+    #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
+    shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
     settle_seconds: int = Field(ge=1)
     #: A placed line with no CLAIM after this long never started; older than ``claim_lookback_seconds`` it is not judged.
     claim_grace_seconds: int = Field(ge=1)
     claim_lookback_seconds: int = Field(ge=1)
     max_restarts: int = Field(ge=0)
+    #: Starts the lab's own hosts refused (exit 75) in a row before the line is sent once a ``host_state_delay_seconds``, not once a pass.
+    max_host_state_ends: int = Field(default=6, ge=1)
+    host_state_delay_seconds: int = Field(default=1800, ge=1)
 
 
 class ModelLaneQueueSettings(BaseModel):
@@ -150,7 +226,36 @@ class ModelLaneQueueSettings(BaseModel):
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
 
-def parse_line(text: str) -> ModelLaneQueueLine:
+#: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
+RefusedHook = Callable[[str, str, str], None]
+REASON_CHARS = 300
+NO_TICKET = "-"
+
+
+def ended_status_row(lane: str, ticket: str, outcome: str, at: datetime) -> str:
+    """The ledger STATUS row of a line whose lane ended unfinished a second time: the queue sends it no more."""
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"{stamp} | STATUS | lane={lane} | state=queue-ended | ticket={ticket or NO_TICKET}"
+        f" | outcome={outcome}"
+    )
+
+
+def refusal_status_row(lane: str, ticket: str, reason: str, at: datetime) -> str:
+    """The ledger STATUS row of a line that ended refused: a refusal otherwise lives only in the queue's own row."""
+    said = " ".join(reason.replace(" | ", " ").split())[:REASON_CHARS]
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"{stamp} | STATUS | lane={lane} | state=queue-refused | ticket={ticket or NO_TICKET}"
+        f" | reason={said}"
+    )
+
+
+def parse_line(
+    text: str,
+    kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
+) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
         raise LaneQueueError(
@@ -160,27 +265,109 @@ def parse_line(text: str) -> ModelLaneQueueLine:
     values["model"] = values.get("model") or DEFAULT_MODEL
     values["brief"] = values["brief"].replace("\\n", "\n")
     try:
-        return ModelLaneQueueLine(**values)
+        line = ModelLaneQueueLine(**values)
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
+    if problems := intake_problems(
+        line.ticket,
+        line.pr,
+        line.brief,
+        model=line.model,
+        kept_out=kept_out,
+        repo=line.repo,
+        open_changes=open_changes,
+    ):
+        raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
+    return line
 
 
-def read_lines(text: str) -> dict[str, str]:
-    """The queue file's lines by lane name; a line that is not a lane, or a name used for two lines, refuses the load."""
+class ModelLineRefusal(BaseModel):
+    """A file line the queue refused at load: its lane and ticket as far as its cells name them, and why."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    ticket: str
+    reason: str
+
+
+def _cells_named(raw: str) -> tuple[str, str]:
+    cells = raw.split("\t")
+    lane = cells[0].strip() or NO_TICKET
+    ticket = cells[1].strip() if len(cells) > 1 else ""
+    return lane, ticket or NO_TICKET
+
+
+def split_lines(
+    text: str,
+    kept_out: KeptOut | None = None,
+    *,
+    require_read_at: bool = False,
+    open_changes: OpenChanges | None = None,
+) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
+    """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
+    will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
     out: dict[str, str] = {}
+    refused: list[ModelLineRefusal] = []
     for raw in text.splitlines():
         if not raw.strip() or raw.startswith("#"):
             continue
-        line = parse_line(raw)
+        lane, ticket = _cells_named(raw)
+        try:
+            line = parse_line(raw, kept_out, open_changes)
+        except LaneQueueError as exc:
+            refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
+            continue
+        if require_read_at and read_at(line.brief) is None:
+            refused.append(
+                ModelLineRefusal(
+                    lane=lane,
+                    ticket=ticket,
+                    reason=f"{line.lane} has no Read at line; fix: {READ_AT_FIX}",
+                )
+            )
+            continue
         if out.get(line.lane, raw) != raw:
-            raise LaneQueueError(f"two different lines are named {line.lane}")
+            refused.append(
+                ModelLineRefusal(
+                    lane=lane,
+                    ticket=ticket,
+                    reason=f"two different lines are named {line.lane}",
+                )
+            )
         out[line.lane] = raw
+    return out, tuple(refused)
+
+
+def read_lines(text: str, kept_out: KeptOut | None = None) -> dict[str, str]:
+    """The queue file's lines by lane name; any refused line (see ``split_lines``) refuses the whole read, each named."""
+    out, refused = split_lines(text, kept_out)
+    if refused:
+        raise LaneQueueError("\n".join(r.reason for r in refused))
     return out
 
 
-def task_text(line: ModelLaneQueueLine) -> str:
-    """The brief, with the line's own pull request continued and every other one it names cited."""
+def queue_age(brief: str, placed: datetime) -> str | None:
+    """The launch text's age line: when the brief's state was read, when the lane is placed, and the minutes between."""
+    stamp = read_at(brief)
+    if stamp is None:
+        return None
+    read = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    placed = placed.astimezone(UTC).replace(microsecond=0)
+    minutes = int((placed - read).total_seconds() // 60)
+    return (
+        f"queue-age: read {stamp}, placed {placed.strftime('%Y-%m-%dT%H:%M:%SZ')}, {minutes} minutes; "
+        "state claims are as of the read, re-measure each before acting"
+    )
+
+
+def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
+    """The brief, with the line's own pull request continued and every other one it names cited.
+
+    With ``placed`` it ends with the age of the brief's ``Read at`` time."""
     text = line.brief
+    if added := delivers_line(line.brief):
+        text += f"\n{added}"
     declared = set(_PR_DECLARED.findall(text))
     if line.pr != NO_PR and line.pr not in declared:
         text += f"\ncontinues-pr={line.pr}"
@@ -189,7 +376,8 @@ def task_text(line: ModelLaneQueueLine) -> str:
         if named not in declared:
             text += f"\ncites-pr={named}"
             declared.add(named)
-    return text + "\n"
+    age = None if placed is None else queue_age(line.brief, placed)
+    return text + "\n" + (age + "\n" if age else "")
 
 
 def _age(row: dict[str, Any], key: str, now: datetime) -> timedelta | None:
@@ -204,6 +392,126 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     return parse_line(document)
 
 
+def _is_analysis_line(queue: HandlerFloorFillWorkQueue, lane: str) -> bool:
+    """A line that no longer parses is not an analysis line: the intake refusal below handles it."""
+    try:
+        return bool(_ANALYSIS_KIND.search(_line_of(queue, lane).brief))
+    except LaneQueueError:
+        return False
+
+
+def retire_gone_pr(
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    placer: str,
+    reader: GonePrReader,
+    *,
+    dry_run: bool = False,
+) -> ModelGonePr | None:
+    """Close a waiting line whose pull request is merged and refuse one whose request is closed: the runner starts a
+    continued request only from its head branch, which a merged or closed request has deleted (exit 70, 18 of 102
+    leased lines on 2026-12-15). None when the line stays: no request named is gone, the line is not a lane, or another
+    holder has it. With ``dry_run`` the answer is given and nothing is written."""
+    try:
+        line = _line_of(queue, lane)
+    except LaneQueueError:
+        return None
+    gone = first_gone(named_prs(line.pr, line.brief), reader)
+    if gone is None:
+        return None
+    if dry_run:
+        return gone
+    if not queue.lease(lane, placer):
+        return None
+    if gone.state == MERGED:
+        return gone if queue.complete(lane, placer, gone.reason) else None
+    return gone if queue.refuse(lane, placer, gone.reason) else None
+
+
+def _told(
+    on_refused: RefusedHook | None,
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    reason: str,
+) -> None:
+    """Tell the hook of a line that ended refused; its ticket is read from the stored document's second cell."""
+    if on_refused is None:
+        return
+    ticket = _cells_named(queue.document(lane) or "")[1]
+    on_refused(lane, ticket, reason)
+
+
+def _settle_unplaced(
+    queue: HandlerFloorFillWorkQueue,
+    placer: str,
+    line: ModelLaneQueueLine,
+    verdict: ModelPlacementVerdict,
+    on_refused: RefusedHook | None,
+) -> None:
+    """Refuse a held line with the runner's words, or put it back with the repair and the wait its refusal names."""
+    if verdict.action == "refuse":
+        if queue.refuse(line.lane, placer, verdict.reason) and on_refused:
+            on_refused(line.lane, line.ticket, verdict.reason)
+        return
+    if (verdict.brief, verdict.pr) != (line.brief, line.pr):
+        repaired = {"brief": verdict.brief, "pr": verdict.pr}
+        queue.put_document(line.lane, line.model_copy(update=repaired).raw)
+    queue.release(
+        line.lane,
+        placer,
+        verdict.reason,
+        delay_seconds=verdict.delay_seconds,
+        counted=verdict.counted,
+    )
+
+
+_ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
+_PR_CELL = re.compile(r"^[\w.-]+#\d+$")
+
+
+def _carry_end(
+    queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]
+) -> None:
+    """Re-send brief: the line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
+
+    The pull request the row names becomes the line's continued one. An earlier paragraph is replaced, not stacked.
+    """
+    line = _line_of(queue, lane)
+    paragraph = "; ".join(f"{key}: {value}" for key, value in note.items())
+    base = line.brief.partition("\n\n" + END_MARK)[0]
+    brief = (
+        f"{base}\n\n{END_MARK}: {paragraph}\n"
+        "Continue, do not redo: read the pull request head and its open refusal first, then continue that pull request."
+    )
+    named = note.get("pr", "")
+    pr = named if _PR_CELL.match(named) else line.pr
+    queue.put_document(lane, line.model_copy(update={"brief": brief, "pr": pr}).raw)
+
+
+def _not_taken(
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    *,
+    unsettled: Collection[str],
+    full: bool,
+    room: int,
+    now: datetime,
+) -> str:
+    """Why a plan did not lease a P0 line, read from the line's row as the plan left it."""
+    row = queue.row(lane) or {}
+    said = str(row.get("reason", ""))
+    if row.get("state") == STATE_REFUSED:
+        return said
+    if lane in unsettled:
+        return "not taken: a send of it was started and has not settled"
+    until = row.get("expires_at") or row.get("not_before")
+    if until and datetime.fromisoformat(str(until)) > now:
+        return said or f"not taken: another run holds its lease until {until}"
+    if full:
+        return f"not taken: no room left (room {room})"
+    return "not taken: another line of this run holds its ticket, or took its lease"
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -212,38 +520,160 @@ def plan_tick(
     claimed: Collection[str],
     now: datetime,
     bounds: ModelLaneQueueBounds,
+    crashed: Mapping[str, datetime] | None = None,
+    gone_pr: GonePrReader | None = None,
+    on_refused: RefusedHook | None = None,
+    why: Mapping[str, str] | None = None,
+    notes: Mapping[str, Mapping[str, str]] | None = None,
+    on_queue_ended: Callable[[str, str, str], None] | None = None,
+    no_host: Mapping[str, str] | None = None,
+    host_state: Mapping[str, tuple[datetime, str]] | None = None,
+    runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
 ) -> ModelLaneQueuePlan:
-    """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback."""
+    """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
+
+    ``crashed`` maps a lane whose newest TERMINAL ended it unfinished (a crash, or an outcome of partial, needs-pr-open or a
+    lane error), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
+    never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
+    and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
+    second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
+    ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
+    maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
+    row (``no-host`` among them); a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
+    not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
+    ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
+    verdict a refused placement gets.
+    """
+    crashed = crashed or {}
+    why = why or {}
+    notes = notes or {}
+    claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
     grace = timedelta(seconds=bounds.claim_grace_seconds)
     lookback = timedelta(seconds=bounds.claim_lookback_seconds)
-    room = min(room, bounds.max_per_tick)
     never_started: list[str] = []
     gave_up: list[str] = []
-    for lane, row in queue.rows().items():
+    # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
+    rows = queue.rows()
+    changed: list[str] = []
+    for lane, (at, code, said) in (runner_refused or {}).items():
+        row = rows.get(lane) or {}
         age = _age(row, "placed_at", now)
+        if row.get("state") != STATE_DONE or age is None or at <= now - age:
+            continue
+        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+            continue
+        line = _line_of(queue, lane)
+        verdict = judge(
+            line.brief,
+            line.pr,
+            code,
+            said,
+            attempts=int(row.get("attempts", 0)),
+            max_attempts=bounds.max_attempts,
+        )
+        _settle_unplaced(queue, placer, line, verdict, on_refused)
+        rows[lane] = queue.row(lane) or {}
+        if verdict.action == "refuse":
+            gave_up.append(lane)
+    for lane, row in list(rows.items()):
+        age = _age(row, "placed_at", now)
+        # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
+        placed = None if age is None else now - age
+        crash_age = (
+            now - crashed[lane]
+            if lane in crashed and placed is not None and crashed[lane] > placed
+            else None
+        )
+        reason = why.get(lane, "crashed") if crash_age is not None else "never-started"
+        refused_by_host = (
+            (host_state or {}).get(lane) if crash_age is None and placed else None
+        )
+        if refused_by_host is not None and refused_by_host[0] > (placed or now):
+            reason = f"host-state: {refused_by_host[1]}"
+        else:
+            refused_by_host = None
         if (
             row.get("state") != STATE_DONE
             or age is None
-            or not grace < age < lookback
+            or (
+                not crash_age < lookback
+                if crash_age is not None
+                else not (grace < age or refused_by_host is not None) or age >= lookback
+            )
             or lane in claimed
-            or not queue.reopen(lane, "never-started")
+            or (lane in crashed and crash_age is None)
+            or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
+            or not queue.reopen(lane, reason, counted=refused_by_host is None)
         ):
             continue
-        if int(row.get("restarts", 0)) < bounds.max_restarts:
+        changed.append(lane)
+        if (
+            reason.startswith("ended-")
+            and _is_analysis_line(queue, lane)
+            and queue.lease(lane, placer)
+        ):
+            queue.complete(lane, placer, f"analysis-{reason}")
+            if on_queue_ended is not None:
+                on_queue_ended(
+                    lane,
+                    _cells_named(queue.document(lane) or "")[1],
+                    reason.removeprefix("ended-"),
+                )
+            continue
+        if (
+            refused_by_host is not None
+            and int(row.get("host_state_ends", 0)) + 1 >= bounds.max_host_state_ends
+        ):
+            ends = int(row.get("host_state_ends", 0)) + 1
+            if queue.lease(lane, placer):
+                queue.release(
+                    lane,
+                    placer,
+                    f"{reason} after {ends} host-state ends",
+                    delay_seconds=bounds.host_state_delay_seconds,
+                    counted=False,
+                )
+            never_started.append(lane)
+        elif refused_by_host is not None or (
+            int(row.get("restarts", 0)) < bounds.max_restarts
+        ):
+            if crash_age is not None and reason != "crashed":
+                # A line stored before today's intake rules stays reopened and the lease loop below refuses it.
+                with contextlib.suppress(LaneQueueError):
+                    _carry_end(queue, lane, notes.get(lane, {}))
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
-            queue.refuse(lane, placer, f"never-started after {sends} sends")
+            reason = f"{reason} after {sends} sends"
+            if reason.startswith("never-started") and (no_host or {}).get(lane):
+                reason = f"{reason}: {(no_host or {})[lane]}"
+            if queue.refuse(lane, placer, reason):
+                if on_queue_ended is not None and why.get(lane, "").startswith(
+                    "ended-"
+                ):
+                    on_queue_ended(
+                        lane,
+                        _cells_named(queue.document(lane) or "")[1],
+                        why[lane].removeprefix("ended-"),
+                    )
+                else:
+                    _told(on_refused, queue, lane, reason)
             gave_up.append(lane)
 
-    take = list(queue.held_by(placer))
+    for lane in changed:
+        rows[lane] = queue.row(lane) or {}
+    take = list(queue.held_by(placer, rows))
     tickets = {_line_of(queue, lane).ticket for lane in take}
     already, unsettled, malformed = [], [], []
-    for lane in queue.pending():
+    pr_merged: list[str] = []
+    pr_closed: list[str] = []
+    waiting = queue.pending(rows)
+    marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
+    for lane in waiting:
         if lane in take:
             continue
-        row = queue.row(lane) or {}
+        row = rows.get(lane) or {}
         if lane in claimed:
             if queue.lease(lane, placer) and queue.complete(lane, placer):
                 already.append(lane)
@@ -252,12 +682,22 @@ def plan_tick(
         if started is not None and started < settle:
             unsettled.append(lane)
             continue
+        if gone_pr is not None and (
+            gone := retire_gone_pr(queue, lane, placer, gone_pr)
+        ):
+            if gone.state == MERGED:
+                pr_merged.append(lane)
+            else:
+                pr_closed.append(lane)
+                _told(on_refused, queue, lane, gone.reason)
+            continue
         if len(take) >= room:
             continue
         try:
             line = _line_of(queue, lane)
         except LaneQueueError as exc:
             if queue.lease(lane, placer) and queue.refuse(lane, placer, str(exc)):
+                _told(on_refused, queue, lane, str(exc))
                 malformed.append(lane)
             continue
         if line.ticket in tickets or not queue.lease(lane, placer):
@@ -266,17 +706,120 @@ def plan_tick(
             queue.clear_started(lane, placer)
         take.append(lane)
         tickets.add(line.ticket)
+    # A resumed lease of an ordinary line never starts ahead of a P0 one.
+    take.sort(key=lambda lane: lane not in marked)
+    # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
+    finished = {*take, *already, *pr_merged}
+    p0_unplaced = tuple(
+        ModelLaneQueueUnplaced(
+            lane=lane,
+            reason=_not_taken(
+                queue,
+                lane,
+                unsettled=unsettled,
+                full=len(take) >= room,
+                room=room,
+                now=now,
+            ),
+        )
+        for lane in marked
+        if lane not in finished
+    )
     return ModelLaneQueuePlan(
         placer=placer,
         take=tuple(take),
         room=room,
-        pending=len(queue.pending()),
+        leased=len(take),
+        pending=len(
+            [
+                lane
+                for lane in waiting
+                if lane not in already
+                and lane not in malformed
+                and lane not in pr_merged
+                and lane not in pr_closed
+            ]
+        ),
         already_claimed=tuple(already),
         never_started=tuple(never_started),
         gave_up=tuple(gave_up),
         unsettled=tuple(unsettled),
         malformed=tuple(malformed),
+        pr_merged=tuple(pr_merged),
+        pr_closed=tuple(pr_closed),
+        p0_taken=tuple(lane for lane in take if lane in marked),
+        p0_unplaced=p0_unplaced,
     )
+
+
+def run_start(placer: str) -> datetime | None:
+    """The scheduled start a run's id ends with (``...-2026-12-15T21:10:00Z``); None for a run with no stamp (a direct run)."""
+    match = _RUN_START.search(placer)
+    if match is None:
+        return None
+    return datetime.fromisoformat(match.group(1)).replace(tzinfo=UTC)
+
+
+def start_until(
+    placer: str,
+    *,
+    now: datetime,
+    execution_seconds: int,
+    activity_seconds: int,
+    place_seconds: int,
+) -> datetime:
+    """The last moment a placement may start: a placement that starts then still ends inside the run.
+
+    The run ends ``execution_seconds`` after its scheduled start and this step's own activity ``activity_seconds`` after it
+    began (a run with no stamped start has only the second). A placement takes at most ``place_seconds``.
+    """
+    end = now + timedelta(seconds=activity_seconds)
+    scheduled = run_start(placer)
+    if scheduled is not None:
+        end = min(end, scheduled + timedelta(seconds=execution_seconds))
+    return end - timedelta(seconds=place_seconds)
+
+
+def placement_shortfall(
+    *, placed: int, room: int, pending: int, percent: int, stopped_by: str
+) -> str:
+    """Empty when the run placed enough, else the reading that names it: placed against what room and pending allowed.
+
+    A run is far below when it placed under ``percent`` of ``min(room, pending)``: the lines the ceiling had room for and the
+    queue had waiting. 2026-12-15 the fill placed 3.2 of 31 and no reading said so.
+    """
+    possible = min(room, pending)
+    if possible == 0 or placed * 100 >= percent * possible:
+        return ""
+    return (
+        f"placed {placed} of {possible} possible (room {room}, pending {pending}), "
+        f"under {percent} percent; stopped by {stopped_by}"
+    )
+
+
+class _Room:
+    """The lines a run may still place. A refused line gives its slot to the next one, and a line waits only while a slot
+    may come back from one being placed."""
+
+    def __init__(self, slots: int) -> None:
+        self._free = slots
+        self._placing = 0
+        self._changed = Condition()
+
+    def take(self) -> bool:
+        with self._changed:
+            self._changed.wait_for(lambda: self._free > 0 or self._placing == 0)
+            if self._free == 0:
+                return False
+            self._free -= 1
+            self._placing += 1
+            return True
+
+    def settle(self, *, placed: bool) -> None:
+        with self._changed:
+            self._placing -= 1
+            self._free += 0 if placed else 1
+            self._changed.notify_all()
 
 
 def launch_tick(
@@ -284,12 +827,37 @@ def launch_tick(
     queue: HandlerFloorFillWorkQueue,
     place: Placer,
     bounds: ModelLaneQueueBounds,
+    *,
+    start_by: datetime,
+    now: Callable[[], datetime],
+    on_refused: RefusedHook | None = None,
+    fill: int | None = None,
 ) -> ModelLaneQueueLaunch:
-    """Place every leased line once and settle it. Once a placement finds no host, or that this host cannot place, the
-    lines not yet started go back."""
+    """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
+    uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
+    room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    a placement finds no host, or that this host cannot place, the lines not yet started go back."""
     stopped = Event()
+    out_of_time = Event()
+    started: list[str] = []
+    room = _Room(plan.leased if fill is None else fill)
 
     def one(lane: str) -> ModelLaneQueuePlacement:
+        if not room.take():
+            queue.release(lane, plan.placer, RUN_FULL, counted=False)
+            return ModelLaneQueuePlacement(
+                lane=lane, outcome="release", reason=RUN_FULL
+            )
+        held = False
+        try:
+            settled = tried(lane)
+            # A placement that gave no answer may have started its lane, so its slot stays taken.
+            held = settled.outcome in ("placed", "unsettled")
+            return settled
+        finally:
+            room.settle(placed=held)
+
+    def tried(lane: str) -> ModelLaneQueuePlacement:
         def said(
             outcome: str, reason: str = "", code: int | None = None
         ) -> ModelLaneQueuePlacement:
@@ -306,9 +874,14 @@ def launch_tick(
         if stopped.is_set():
             queue.release(lane, plan.placer, RUN_STOPPED, counted=False)
             return said("release", RUN_STOPPED)
+        if out_of_time.is_set() or now() > start_by:
+            out_of_time.set()
+            queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
+            return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
+        started.append(lane)
         answer = place(line)
         if answer is None:
             return said("unsettled", "the placement gave no answer in its time")
@@ -323,32 +896,43 @@ def launch_tick(
         )
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
-        elif verdict.action == "refuse":
-            queue.refuse(lane, plan.placer, verdict.reason)
         else:
             if verdict.stops_run:
                 stopped.set()
-            if (verdict.brief, verdict.pr) != (line.brief, line.pr):
-                queue.put_document(
-                    lane,
-                    line.model_copy(
-                        update={"brief": verdict.brief, "pr": verdict.pr}
-                    ).raw,
-                )
-            queue.release(
-                lane,
-                plan.placer,
-                verdict.reason,
-                delay_seconds=verdict.delay_seconds,
-                counted=verdict.counted,
-            )
+            _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
         return said(verdict.action, verdict.reason, code)
 
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
+    placed = sum(1 for p in placements if p.outcome == "placed")
+    stopped_by = (
+        STOPPED_BY_HOST
+        if stopped.is_set()
+        else STOPPED_BY_DEADLINE
+        if out_of_time.is_set()
+        else STOPPED_BY_DONE
+    )
     return ModelLaneQueueLaunch(
-        placed=sum(1 for p in placements if p.outcome == "placed"),
+        placed=placed,
+        room=plan.room if fill is None else fill,
+        leased=plan.leased,
+        pending=plan.pending,
+        attempted=len(started),
+        stopped_by=stopped_by,
+        shortfall=placement_shortfall(
+            placed=placed,
+            room=plan.room if fill is None else fill,
+            pending=plan.pending,
+            percent=bounds.shortfall_percent,
+            stopped_by=stopped_by,
+        ),
         placements=placements,
+        p0_unplaced=plan.p0_unplaced
+        + tuple(
+            ModelLaneQueueUnplaced(lane=p.lane, reason=p.reason or p.outcome)
+            for p in placements
+            if p.lane in plan.p0_taken and p.outcome != "placed"
+        ),
     )
 
 

@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28116"
+title: "A fill-tick pass leases only what it can still start before the job's deadline"
+summary: >-
+  The CronJob counts activeDeadlineSeconds from the job's start; the pass counted 540 s from its own, about 115 s later,
+  and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
+  stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
+  submit-command criteria are the manifest change's, not this one's.
+delivers: ["AC7"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28116-ac3"
+    statement: "queued lines each reach a running worker because a pass ends before its deadline"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: integrated: at least three queued coding lines each reach a running worker on a lab host after the change is applied on the lab from the branch -- falsifier: the ledger CLAIM of each line's lane and a live process or Job on the lab host, read after one cron pass"
+  - id: "req-omn28116-ac4"
+    statement: "a fill pass leases past a refused or held line until its room is full or the queue is empty"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a lab fill pass leases past a refused or held line until its placements equal the room or the queue is empty, so a pass with 50 lines waiting does not place one to three -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k refused_line_frees_its_place fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac5"
+    statement: "every node contract parses with no mapping key given twice"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: every node contract on omnimarket dev parses with no mapping key given twice, so the runtime image build that admits nodes through the duplicate-refusing loader does not fail on one -- falsifier: uv run pytest tests/ci/test_node_contracts_unique_keys_omn28116.py fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac7"
+    statement: "a start the lab's hosts refused never uses up its line"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: a start the lab's hosts refused (exit 75, no-host among them) puts the line back on the next pass, never spends one of its sends and never ends it -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py in omnimarket fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28116-pass-budget"
+    description: >-
+      A pass past its last start time leases nothing, a pass with time for one wave leases one wave and an unreadable start
+      stamp refuses before any lease. Red at the merge base, where the option does not exist. It is what AC3 needs; AC3
+      itself is read on the lab, and the pull request body carries the reading.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's test file runs through the lab work unit. The Lab line in the pull request
+      body carries the reading of the placements.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-refused-line-refill"
+    description: >-
+      A refused line gives its slot to the next leased line in the same pass, and a pass that leases past its room never
+      places past it. Both tests fail with the refill change reverted. It is what AC3 needs; AC3 itself is read on the lab.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k 'gives_its_slot or never_places_past'"
+        cwd: "."
+  - id: "dod-omn28116-ac4-refused-line-frees-its-place"
+    description: >-
+      With one lane of room and five refused lines ahead of a sendable one, the pass places the sixth. Red with the
+      lease factor at 2, and at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k refused_line_frees_its_place"
+        cwd: "."
+  - id: "dod-omn28116-ac5-unique-contract-keys"
+    description: >-
+      Every node contract is read through core's duplicate-refusing loader, the one the runtime image build uses. Red at the
+      merge base, where node_lane_fill_tick_effect names lane_runs twice.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_node_contracts_unique_keys_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac7-host-refusal-keeps-the-line"
+    description: >-
+      A line refused by a host is reopened on the next pass, fourteen host refusals in a row leave it queued, and the
+      no-host row a host runner writes is read as the host's. All three fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_host_state_end_not_counted.py -q --no-cov -p no:randomly"
+        cwd: "."

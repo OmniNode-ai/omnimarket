@@ -35,9 +35,6 @@ from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.handler_pr_dupl
     parse_diff,
     read_request,
 )
-from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.ledger_claims_read import (
-    load_ledger_read_config,
-)
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.ports.protocol_open_pr_facts_source import (
     OpenPrFactsUnreadableError,
 )
@@ -347,22 +344,16 @@ def test_a_live_claim_with_the_same_cause_cell_is_refused_with_its_lane_named(
 def test_the_guard_reads_the_claims_from_the_named_reader_over_its_window(
     world: World, ledger_rows: FakeLedgerRows
 ) -> None:
-    """Two reads, by the guard's own reader name: every row of the heartbeat hour, then the rows that open or close a CLAIM over the window for the lanes that hour names (OMN-26433)."""
+    """One read, by the guard's own reader name: the open-claims point query over the window, and no rows read (OMN-26387)."""
     world.lane_branch("src/metrics.py", 15)
     ledger_rows.lines = [_row(5, "CLAIM", LANE, "mine")]
 
     invoke(world.check_args())
 
-    declared = load_ledger_read_config()
-    assert ledger_rows.calls == [
-        (snapshot_module.LEDGER_READER, declared.heartbeat_window_hours, ()),
-        (
-            snapshot_module.LEDGER_READER,
-            snapshot_module.LEDGER_WINDOW_HOURS,
-            declared.claim_kinds,
-        ),
+    assert ledger_rows.point_calls == [
+        (snapshot_module.LEDGER_READER, snapshot_module.LEDGER_WINDOW_HOURS)
     ]
-    assert ledger_rows.lanes_asked == [(), (LANE,)]
+    assert ledger_rows.calls == [], "a rows read waits in the shared window queue"
     assert snapshot_module.LEDGER_WINDOW_HOURS == 168
 
 

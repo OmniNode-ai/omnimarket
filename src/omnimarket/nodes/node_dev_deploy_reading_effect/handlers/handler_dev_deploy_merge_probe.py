@@ -28,9 +28,9 @@ from omnimarket.nodes.node_dev_deploy_reading_compute.handlers.handler_dev_deplo
     HandlerDevDeployReading,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts import (
-    DeployAgentSource,
     Fetch,
     GitLineageSource,
+    OnexDevDeploySource,
     Runner,
     RuntimeProbeSource,
     http_get,
@@ -133,10 +133,12 @@ class HandlerDevDeployMergeProbe:
                 **base, failure=f"clone unreadable: {type(exc).__name__}"
             )
         now = self._clock().astimezone(UTC)
-        agent = DeployAgentSource(
-            overlay.deploy_agent, overlay.probe, self._environ, self._fetch, self._run
+        agent = OnexDevDeploySource(
+            overlay.deploy_agent, overlay.merges, self._environ, self._run
         )
-        deploy = agent.source(repo.provenance_section, repo.source_repo)
+        deploy = agent.source(
+            repo.provenance_section, repo.source_repo, repo.clone_path_env
+        )
         lineage: tuple[ModelLineageFact, ...] = ()
         probes: tuple[ModelRuntimeProbeFact, ...] = ()
         probes_error: str | None
@@ -153,7 +155,7 @@ class HandlerDevDeployMergeProbe:
             )
             probes, probes_error = RuntimeProbeSource(
                 overlay.probe, self._environ, self._fetch, self._run
-            ).read(now, deploy.facts.running_sha)
+            ).read_serving(now, deploy.facts.running_sha)
         thresholds = overlay.thresholds
         try:
             reading = HandlerDevDeployReading().handle(

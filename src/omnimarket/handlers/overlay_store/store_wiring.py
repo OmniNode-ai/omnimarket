@@ -9,10 +9,10 @@ default kind, address, port or prefix here: every value arrives in ``bootstrap``
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
-from typing import Any
-
-from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from functools import cache
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     ProtocolStoreBackend,
@@ -20,7 +20,16 @@ from omnimarket.handlers.overlay_store.store_backend_registry import (
     load_registered_backends,
 )
 
+if TYPE_CHECKING:
+    # Annotation only here; ``wire_overlay_store`` imports it where it registers the store (OMN-27756).
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
 KIND_INPUT = "ONEX_SETTINGS_STORE_KIND"
+# The only inputs a log line may carry: they name a store. An address, port or login never joins this list.
+_KEY_PREFIX_INPUT = "ONEX_SETTINGS_STORE_KEY_PREFIX"
+_DATABASE_INPUT = "ONEX_SETTINGS_STORE_DATABASE"
+
+logger = logging.getLogger(__name__)
 
 SecretFetcher = Callable[[tuple[str, ...]], Mapping[str, str]]
 
@@ -53,7 +62,23 @@ def build_overlay_store(
             if not secrets.get(name):
                 raise StoreWiringRefusedError(f"Infisical returned no value for {name}")
         secrets = {name: secrets[name] for name in spec.secrets}
-    return backend.build(inputs, secrets)
+    store = backend.build(inputs, secrets)
+    _log_store_once(_store_line(kind, inputs))
+    return store
+
+
+def _store_line(kind: str, inputs: Mapping[str, str]) -> str:
+    """The store's kind and name: its key prefix, else its database, else the kind alone."""
+    prefix = inputs.get(_KEY_PREFIX_INPUT)
+    database = inputs.get(_DATABASE_INPUT)
+    line = f"settings store: kind={kind} name={prefix or database or kind}"
+    return f"{line} database={database}" if prefix and database else line
+
+
+@cache
+def _log_store_once(line: str) -> None:
+    """One line per store per process: some callers build the store again on each resolution."""
+    logger.info("%s", line)
 
 
 async def wire_overlay_store(
@@ -64,11 +89,13 @@ async def wire_overlay_store(
     fetch_secrets: SecretFetcher | None = None,
 ) -> ProtocolOverlayStore:
     """Build the store and register it in the container under the protocol, for ``get_service``."""
+    from omnibase_spi.protocols import storage as spi_storage
+
     store = build_overlay_store(
         bootstrap, backends=backends, fetch_secrets=fetch_secrets
     )
     await container.service_registry.register_instance(
-        interface=ProtocolOverlayStore,
+        interface=spi_storage.ProtocolOverlayStore,
         instance=store,
     )
     return store

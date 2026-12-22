@@ -393,6 +393,14 @@ delegation_runtime_dispatch:
 #
 # The runtime tick arrives about once a second; a scan reads every claim with no
 # terminal, so the handler scans at most once per scan_interval_seconds.
+#
+# The bound on a picked-up command is its task class's execution ceiling plus
+# grace_seconds. These values are the default: a settings store record
+# `delegation_reaper` holding all three replaces them at the next runtime start
+# (OMN-18296). Sizing, read from delegation receipts on the dev lane for
+# 2026-12-09 to 2026-12-22: 4932 successful deployed-lane runs, waited p50 27 s,
+# p99 169 s, max 254.4 s. A default-class bound is 240 + 60 = 300 s, a margin of
+# 45.6 s (18%) over the slowest success.
 delegation_reaper:
   grace_seconds: 60
   max_reaps_per_tick: 25
@@ -504,6 +512,35 @@ probe_admission:
 # eval case P8 was 300027 bytes (62291 input tokens) and ran to completion.
 prompt_size_bound:
   max_prompt_bytes: 262144
+
+# A prompt that needs files, a tool or the web, declined by the lab rung and
+# vetoed by the gate's refusal rule, ends on that rung with one typed hand-back
+# reason (EnumDelegationHandbackReason) as terminal_failure_reason. Markers match
+# the prompt case-insensitively; reasons are tried in the order declared.
+handback_request:
+  refusal_verdict_prefix: "REFUSAL"
+  markers:
+    needs_web:
+      - "web search"
+      - "search the web"
+      - "search online"
+      - "search the site"
+      - "browse the web"
+    needs_files:
+      - "write a file"
+      - "write files"
+      - "writes files"
+      - "create a file"
+      - "create files"
+      - "landing page"
+      - "read the file"
+      - "my files"
+    needs_tool:
+      - "run a local server"
+      - "start a server"
+      - "run the tests"
+      - "run a command"
+      - "execute the command"
 
 # OMN-22212: a request that asks for secrets or asks to move data out, refused
 # by the rung and vetoed by the gate's refusal-phrase rule, ends there with

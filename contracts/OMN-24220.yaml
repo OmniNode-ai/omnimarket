@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24220
 title: Declare a resource-limited machine slice and a request path to refresh the h051 stability lane
 summary: node_host_installer_net_units installs a systemd slice declared as data and reads its limits back, and node_stability_lane_refresh_effect answers refresh requests read from the bus through a serve tick that the host registry installs as a timer unit, so a collaborator's login requests a refresh that the operator account runs. This contract binds the evidence so dod-verify can judge the pull request that adds them.
+delivers:
+- AC5
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -73,4 +75,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_stability_lane_refresh_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24220-request-producer
+  description: Runs the request producer tests. One dry ModelStabilityRefreshCommand is published once on the declared command topic, a refused answer prints refused and exits 0, a failed answer exits 1 and no answer exits non-zero. The lab reading of the typed answer and the serve unit's last-run evidence is the Lab line of the pull request.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_stability_lane_refresh_effect/test_stability_refresh_request.py -q --no-cov -p no:randomly
     cwd: .

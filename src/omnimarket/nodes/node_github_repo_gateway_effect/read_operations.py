@@ -50,8 +50,8 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpResponse,
 )
 from omnimarket.models.github_landing.model_transport_error import (
-    GitHubNotFoundError,
     GitHubTransportError,
+    refusal_error,
 )
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_ARTIFACT_MAX_BYTES,
@@ -216,7 +216,7 @@ def read_open_prs_list(
     transport: GitHubReadTransportProtocol, repo: str
 ) -> ModelOpenPrsResult:
     """List open PRs for a repo (repo-scoped canary read)."""
-    raw = transport.fetch_open_prs(repo)
+    raw = transport.fetch_open_pr_summaries(repo)
     prs = [
         ModelOpenPrSummary(
             number=pr["number"],
@@ -293,10 +293,11 @@ def _checked(
 ) -> dict[str, object]:
     """The response body of a 2xx answer; any other status raises."""
     if not 200 <= response.status < 300:
-        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
-        raise error(
+        raise refusal_error(
+            response.status,
+            response.headers,
             f"GitHub {request.method} {request.path} answered HTTP "
-            f"{response.status}: {response.message()}"
+            f"{response.status}: {response.message()}",
         )
     return response.body or {}
 
@@ -499,10 +500,11 @@ def _check_log(
     log_request: ModelGithubHttpRequest, response: ModelGithubBytesResponse
 ) -> None:
     if not 200 <= response.status < 300:
-        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
-        raise error(
+        raise refusal_error(
+            response.status,
+            response.headers,
             f"GitHub GET {log_request.path} answered HTTP {response.status}: "
-            f"{response.content.decode('utf-8', errors='replace')}"
+            f"{response.content.decode('utf-8', errors='replace')}",
         )
 
 

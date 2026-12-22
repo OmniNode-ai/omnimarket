@@ -19,6 +19,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    ModelDevImageReadings,
+)
 
 
 class ManifestUnreadableError(Exception):
@@ -148,6 +151,40 @@ class ProtocolUnitStateSource(Protocol):
         ...
 
 
+class DevImageSourceUnreadableError(Exception):
+    """One of the dev image reads (workloads, registry, merge) failed or came back empty; ``source`` names which."""
+
+    def __init__(self, source: str, detail: str) -> None:
+        super().__init__(f"{source}: {detail}")
+        self.source = source
+        self.detail = detail
+
+
+class HygieneSourceUnreadableError(Exception):
+    """A host's hygiene evidence could not be read; ``host`` names the host, ``detail`` the cause."""
+
+    def __init__(self, host: str, detail: str) -> None:
+        super().__init__(f"{host}: {detail}")
+        self.host = host
+        self.detail = detail
+
+
+class ProtocolHygieneLastRunSource(Protocol):
+    def read(self, host: str) -> tuple[bool, int, int]:
+        """Read one host's evidence file mtime and the host clock; returns (missing, mtime, host_now).
+
+        When *missing* is True the evidence file does not exist and mtime is 0.
+        Raises HygieneSourceUnreadableError when the host cannot be reached.
+        """
+        ...
+
+
+class ProtocolDevImageSource(Protocol):
+    def read(self) -> ModelDevImageReadings:
+        """The running workloads, the registry tags and the newest merge time; raises DevImageSourceUnreadableError."""
+        ...
+
+
 class CanaryRunsUnreadableError(Exception):
     """The canary workflow's runs could not be read: the gateway did not answer or answered something untyped."""
 
@@ -199,6 +236,16 @@ class ProtocolContainerRestartReader(Protocol):
 
     def crash_line(self, container: str, timeout: float) -> str:
         """The last crash line in the container's logs (a fault, abort or assert), or an empty string when none is found."""
+        ...
+
+
+class JobsUnreadableError(Exception):
+    """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
+
+
+class ProtocolJobReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> str:
+        """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
         ...
 
 
@@ -276,10 +323,13 @@ __all__ = [
     "CanaryRunsUnreadableError",
     "CensusUnreadableError",
     "ContainerUnreadableError",
+    "DevImageSourceUnreadableError",
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
     "GroupUnreadableError",
     "HeartbeatUnreadableError",
+    "HygieneSourceUnreadableError",
+    "JobsUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
@@ -293,12 +343,15 @@ __all__ = [
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
     "ProtocolDeliveredShaSource",
+    "ProtocolDevImageSource",
     "ProtocolDigestStore",
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHygieneLastRunSource",
+    "ProtocolJobReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",

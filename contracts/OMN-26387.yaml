@@ -7,7 +7,7 @@ summary: >-
   The ledger rows reader adapter read only the first word of the ledger append command, which only the remote-lane
   runner exports, so the duplicate guard of pr-create refused from every other shell. It now resolves the reader
   override, then that first word, then the registry root's dispatch venv interpreter, as the sibling readers do.
-delivers: ["AC1"]
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,8 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: with only the registry root set, the ledger rows reader adapter runs the reader under the dispatch venv interpreter -- falsifier: uv run pytest tests/unit/handlers/test_adapter_work_ledger_rows_reader.py -q fails at the merge base"
+      - id: "AC2"
+        statement: "AC2: a test shows pr-create's duplicate guard reads its claims through the reader node and never the ledger file -- falsifier: uv run pytest of that test in the repository that owns the guard fails when the guard reads the file or the reader answers not-moved"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -55,4 +57,17 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26387 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_adapter_work_ledger_rows_reader.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26387-claims-point-read"
+    description: >-
+      The duplicate guard reads its claims with one open-claims point read of the ledger reader and makes no rows read, so a
+      backed-up window-read queue cannot time it out. A recorded ledger window and its OPEN-CLAIM rendering give the same live
+      claims and the same adopt or clear verdict, a failed read is asked once more and then refuses unchecked (exit 3 of the
+      check), and the OPEN-CLAIM line carries the opening CLAIM's cause cell at its tail. It binds no acceptance criterion of the
+      ticket; red at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard_open_claims.py tests/unit/handlers/scm/test_scm_duplicate_guard_reader_hosts.py tests/unit/nodes/node_work_ledger_query_effect/test_point_query_state.py -q --no-cov -p no:randomly"
         cwd: "."

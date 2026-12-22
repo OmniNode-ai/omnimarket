@@ -15,7 +15,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Never
 
@@ -36,16 +36,17 @@ EXIT_REFUSED = 2
 EXIT_INDETERMINATE = 3
 
 # The unit takes no arguments, so this is its pass: the ended lanes' run folders (the lane_results classes on a
-# declared lane run root), the pre-commit store, then the uv cache. The cheapest class with the largest gain runs
+# declared lane run root), the runner work, tmp and cache mounts, the pre-commit store, then the uv cache. The cheapest class with the largest gain runs
 # first, and each class has its own time budget, so one slow class cannot starve the ones after it. The uv cache
 # gets the most: on h105's full APFS volume its size walk alone took 593 s, then a prune and a second size walk follow,
 # and the cap scans after them. The budgets
 # add up to less than the unit's 3600 s limit. Naming a class with --class runs that class alone, whole.
-_DEFAULT_CLASSES = ("lane_results", "pre_commit_store", "uv_cache")
+_DEFAULT_CLASSES = ("lane_results", "runner_work", "pre_commit_store", "uv_cache")
 _CLASS_BUDGET_SECONDS = {
     "lane_results": 500.0,
+    "runner_work": 600.0,
     "pre_commit_store": 300.0,
-    "uv_cache": 2700.0,
+    "uv_cache": 2100.0,
 }
 
 _CLASS_CHOICES = (
@@ -78,6 +79,19 @@ def _parser() -> argparse.ArgumentParser:
         choices=_CLASS_CHOICES,
         help="restrict which classes run",
     )
+    parser.add_argument(
+        "--age-class",
+        dest="age_classes",
+        action="append",
+        default=None,
+        help="restrict the age classes that run to those of this name",
+    )
+    parser.add_argument(
+        "--budget-seconds",
+        type=float,
+        default=None,
+        help="the most one named class may spend (default: the class's own budget, or none when --class names it)",
+    )
     return parser
 
 
@@ -104,12 +118,21 @@ def _log_would_remove(class_name: str, path: str, size: int, action: str) -> Non
     )
 
 
+def _merge_counts(counts: Iterable[Mapping[str, int]]) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for one in counts:
+        for reason, count in one.items():
+            merged[reason] = merged.get(reason, 0) + count
+    return dict(sorted(merged.items()))
+
+
 def run_once(
     *,
     host_name: str,
     dry_run: bool,
     classes: tuple[str, ...],
     lane_run_roots_only: bool = False,
+    age_class_names: tuple[str, ...] = (),
     handler: HandlerHostRetention | None = None,
     budgets: Mapping[str, float] | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -133,6 +156,7 @@ def run_once(
                 dry_run=dry_run,
                 classes=(class_name,),
                 lane_run_roots_only=lane_run_roots_only,
+                age_class_names=age_class_names,
                 class_budget_seconds=budgets.get(class_name, 0.0),
             )
         )
@@ -165,6 +189,9 @@ def run_once(
                 }
                 if class_name == "cold_store"
                 else {},
+                "kept_by_reason": _merge_counts(
+                    totals.kept_by_reason for totals in result.totals
+                ),
                 "seconds": round(clock() - started, 3),
                 "errors": class_errors,
             }
@@ -212,8 +239,15 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
             dry_run=args.dry_run,
             classes=classes,
             lane_run_roots_only=lane_run_roots_only,
+            age_class_names=tuple(args.age_classes or ()),
             handler=handler,
-            budgets=_CLASS_BUDGET_SECONDS if not args.classes else None,
+            budgets=(
+                dict.fromkeys(classes, args.budget_seconds)
+                if args.budget_seconds is not None
+                else _CLASS_BUDGET_SECONDS
+                if not args.classes
+                else None
+            ),
         )
     except (
         NodeOverlayError,

@@ -83,13 +83,16 @@ from omnimarket.handlers.routing.routing_tiers_path import (
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_INSTALL_TENANT_ID,
+    MODEL_CHOSEN_BY_CATALOGUE,
     local_byok_key_test_failed,
     local_model_tests_path,
+    local_table_credential_ref,
     registered_local_byok_providers,
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
     resolve_local_byok_credential_plan,
     resolve_local_byok_credential_ref,
+    resolve_local_byok_model_chooser,
 )
 from omnimarket.inference.provider_quota_state import (
     ModelProviderQuotaSnapshot,
@@ -204,22 +207,23 @@ def local_install_ref(secret_ref: str | None) -> bool:
     )
 
 
-def _local_row_is_a_source(local_ref: str) -> bool:
-    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
+def _note_ignored_local_row(provider: str, *, db_path: Path | None) -> None:
+    """Log a host-local ``cred_localinstall_`` row a store machine ignores (OMN-21148).
 
-    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
-    customer laptop that database is the machine's store, so the row routes. On a machine whose
-    overlay names a store, every key lives in that store and is read by reference: the row is a
-    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
-    store reference, which the store answers or refuses by name.
+    On a customer laptop the machine's database is its store. On a machine whose overlay names a
+    store, every key lives in that store and is read by reference (the adapter lists the store,
+    never the table): a host-local row is a copy, so it is ignored, named in the log (never a
+    value), and the rung keeps its own store reference, which the store answers or refuses by name.
     """
-    if not local_install_ref(local_ref) or not machine_store_declared():
-        return True
+    if not machine_store_declared():
+        return
+    local = local_table_credential_ref(provider, db_path=db_path)
+    if not local_install_ref(local):
+        return
     logger.warning(
         "LocalByokRoute: this machine reads keys from its declared secret store; "
         "a host-local credential row is not a source and is ignored (OMN-21148)"
     )
-    return False
 
 
 def _keep_eval_arm_model(
@@ -320,7 +324,8 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None or not _local_row_is_a_source(customer_ref):
+    if customer_ref is None:
+        _note_ignored_local_row(slug, db_path=db_path)
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(
@@ -467,6 +472,7 @@ def substitute_any_registered_byok_route(
     if house_provider_slug(backend.secret_ref) is None:
         return backend
     registered = set(registered_local_byok_providers(db_path=db_path))
+    unchosen: ModelResolvedDelegationBackend | None = None
     for provider in customer_provider_catalogue():
         if provider not in registered:
             continue
@@ -477,9 +483,14 @@ def substitute_any_registered_byok_route(
         route = _registered_byok_route(
             byok, replaced=backend, tier=backend.tier, db_path=db_path
         )
-        if route is not None:
+        if route is None:
+            continue
+        if not has_no_chosen_model(route, db_path=db_path):
             return route
-    return backend
+        unchosen = unchosen or route
+    # OMN-21365: with no chosen model anywhere the route is still named, so the
+    # dispatch can tell the customer to choose one instead of sending it.
+    return unchosen or backend
 
 
 #: The backend a local model server declared by ``onex models add local`` gets
@@ -794,6 +805,24 @@ def _declared_local_model_routes(
     return tuple(routes)
 
 
+def has_no_chosen_model(
+    route: ModelResolvedDelegationBackend, *, db_path: Path | None = None
+) -> bool:
+    """True when ``route`` is a customer key route with no model the customer chose.
+
+    OMN-21365. On a provider where the customer chooses, a route carrying the
+    unresolved marker, or a model the catalogue picked, is refused by the effect
+    with ``BYOK_MODEL_NOT_CHOSEN``. No ladder sends a request to it.
+    """
+    row = resolve_byok_backend_by_id(route.backend_id)
+    if row is None or not row.customer_chooses_model:
+        return False
+    return route.model_id == BYOK_MODEL_UNRESOLVED or (
+        resolve_local_byok_model_chooser(route.secret_ref, db_path=db_path)
+        == MODEL_CHOSEN_BY_CATALOGUE
+    )
+
+
 def registered_byok_tier_name() -> str | None:
     """The customer-key tier named by this deployment's overlay, if declared."""
     policy = load_delegation_routing_overlay().registered_byok_tier
@@ -827,6 +856,7 @@ def registered_byok_routes(
         )
         if (
             route is not None
+            and not has_no_chosen_model(route, db_path=db_path)
             and quota_block_for_backend(
                 quota_state,
                 endpoint_url=route.endpoint_ref,
@@ -925,6 +955,7 @@ def next_registered_byok_route(
         )
         if (
             route is not None
+            and not has_no_chosen_model(route, db_path=db_path)
             and quota_block_for_backend(
                 quota_state,
                 endpoint_url=route.endpoint_ref,
@@ -958,6 +989,7 @@ __all__: list[str] = [
     "ByokKeyNotRegisteredError",
     "ByokPinNotPermittedError",
     "LocalModelRecheck",
+    "has_no_chosen_model",
     "house_provider_slug",
     "is_local_url_backend",
     "local_model_test_failed",

@@ -7,7 +7,7 @@
     {
       "pr": 5375,
       "sha": "0b0c45e11276ab22ac5d8c90a83d50783d73e2c6",
-      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "93dc70d596b9952b4c7cb15c2e5ce27cc995b3d88a0c4dfe007ac0f4bf41dcae"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "557a8d5fb593719a917c82c65f4bf84441752e872dd706a0226979dc1e3966e0"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "e42dbba15698416b00036368470776f0b99ac62451e5918212191be01c541527"}},
+      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "fc82e152f50f0b44f3b06fbadfd2802007b26beb787448d4d8bc295be3000996"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "0e3835eb0f9ad192fc1c968420f31a327554888e1db4495466b0eccf4dcf23cc"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "acc41ab936f9b702069ad7eb0f1577893c1386a5efbc55b0f4ff0ac3668c2f55"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999001},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999100},
@@ -18,6 +18,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:54Z", "started_at": "2026-11-08T02:21:54Z", "id": 128601451925},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:52Z", "started_at": "2026-11-08T02:21:52Z", "id": 128601455552},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:52Z", "started_at": "2026-11-08T02:21:52Z", "id": 128601455553},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:52Z", "started_at": "2026-11-08T02:21:52Z", "id": 128601455560},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:31Z", "started_at": "2026-11-08T02:21:31Z", "id": 128601451885},
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T02:21:22Z", "started_at": "2026-11-08T02:21:22Z", "id": 128601455496},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:03Z", "started_at": "2026-11-08T02:22:03Z", "id": 128601455627},
@@ -176,7 +177,7 @@
     {
       "pr": 5382,
       "sha": "808536f285661b93bf3604681e0a282d550aa160",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "2f9688c2420cdab71ce2ee02b8e25f6a8b48f30e7f03222b50270a92c5f1f92d"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "e1ff7871231c8fd9cc101abe7e407c2ca7b865ef6e380cd6c68091800f00f690"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3a8edd3950f76833882df2341c2c6199ccb9a9feef53d5328a29f9aee3f37f16"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "954ea7d71b69907086bafe2a67bca50465ed04203c85c9d6c31741007f5af8a7"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "abde1d471bd555dfc4b6a0326e48ea583b033bf1ab6aa5a844d812127e04914a"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "a4c2b21dd3c2cf3556cfff15286cbc9e3e3c00deed27f1439d4be0067f32c822"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999002},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999101},
@@ -186,6 +187,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:26Z", "started_at": "2026-11-08T04:52:26Z", "id": 128632427857},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:25Z", "started_at": "2026-11-08T04:53:25Z", "id": 128632596005},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:25Z", "started_at": "2026-11-08T04:53:25Z", "id": 128632596006},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:25Z", "started_at": "2026-11-08T04:53:25Z", "id": 128632596013},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:59Z", "started_at": "2026-11-08T04:51:59Z", "id": 128632428090},
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:52:43Z", "started_at": "2026-11-08T04:52:43Z", "id": 128632595858},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:33Z", "started_at": "2026-11-08T04:53:33Z", "id": 128632595915},
@@ -290,7 +292,7 @@
     {
       "pr": 5383,
       "sha": "f0ff9238311b32bdc791e7b50cc4ae601507f927",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ab4dea96b2ac21eefa83f7bca9a479d233bdb4bf09898378e8e8b2c715f1476f"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "5c0efbdfecc5d6cee0b0a1ecfe7473da507cf9f116624111c6de95f3c33413b2"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "38fc0b7270f485d47c589127d688a003db2976fbfdcc59ba5f8e9b1b2778d128"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "95248b5d8d1cee35e0296c2434210c9ed220866c6d1c04526dd928ee1460de56"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "6339563c70c5950ae10f7b6965efa242d074889edde4e0da1ed1e02dbb4ea90f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "83281cad4bd44516a177ae1acc5148997932e608f6fa27769526054237ca0538"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999003},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999102},
@@ -301,6 +303,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:18Z", "started_at": "2026-11-08T04:46:18Z", "id": 128631227380},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:27Z", "started_at": "2026-11-08T04:46:27Z", "id": 128631229281},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:27Z", "started_at": "2026-11-08T04:46:27Z", "id": 128631229282},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:27Z", "started_at": "2026-11-08T04:46:27Z", "id": 128631229289},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:54Z", "started_at": "2026-11-08T04:45:54Z", "id": 128631227008},
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:45:47Z", "started_at": "2026-11-08T04:45:47Z", "id": 128631229140},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:35Z", "started_at": "2026-11-08T04:46:35Z", "id": 128631229192},
@@ -434,7 +437,7 @@
     {
       "pr": 5384,
       "sha": "6a0dde94e04bedeeec651f9a2f152b51e58f2cb7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "29afb917a2f50b4ad6926fdd1152a89bc5fbe7be90348f846d559680048ef08c"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a12769cd65ded9cd50c8f3ba75cc91672ca4da881dab8481ce3178887e91d3f0"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "b9603238b91a04c292ff943995863e0812ca8df99932ad942761d1b2619f038f"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ee86a72e757254590df70bf518b69db4f618baafd46f2e11b06b537e88f9e26d"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "802805663c003a12d85f70b918423d6dc259718049ef15f95bccecfab3f82ff0"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "1e166d7db3e798e8add196539c1d7b1dc3c0fc7c3b8ec2c9909897ec195de2a3"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999004},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999103},
@@ -443,6 +446,7 @@
         {"name": "Architectural Compliance Lint", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632692280},
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:34Z", "started_at": "2026-11-08T04:53:34Z", "id": 128632667593},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632692281},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632692288},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:14Z", "started_at": "2026-11-08T04:53:14Z", "id": 128632667080},
         {"name": "Canonical Inference Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:05Z", "started_at": "2026-11-08T04:53:05Z", "id": 128632666931},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:06Z", "started_at": "2026-11-08T04:53:06Z", "id": 128632667327},
@@ -524,7 +528,7 @@
     {
       "pr": 5385,
       "sha": "bb637ecedd986e136442d0112323b1bce505432a",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "f64a4cd9e1de2162be788f31b0202b0ebcb1e415b6901d0c358463295d6aaf3b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "d44ffab430f0d0734dd892347ef1d45a0b68de2c614bc5c72f8b5704774801c1"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "fd118ac94c9091c4fd37414507b1e05659c1fc208a2bc94ffc77d84d6cdd7701"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "45ad3807b6f84af2555b6fa47f96cfad83779caf38e25f12e3f278cb6ec8ad89"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ceda6d82e9762dc09f443896e8f4b7029a5844b8852697042947d574ca3f648d"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "31c1ff6a73084c6127112256b1340c2359f30b4e5e48f026a70e6ff85c7d0fce"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999005},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999104},
@@ -535,6 +539,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:55Z", "started_at": "2026-11-08T04:47:55Z", "id": 128631539507},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:46Z", "started_at": "2026-11-08T04:48:46Z", "id": 128631702630},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:46Z", "started_at": "2026-11-08T04:48:46Z", "id": 128631702631},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:46Z", "started_at": "2026-11-08T04:48:46Z", "id": 128631702638},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:28Z", "started_at": "2026-11-08T04:47:28Z", "id": 128631539779},
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:48:09Z", "started_at": "2026-11-08T04:48:09Z", "id": 128631702622},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:57Z", "started_at": "2026-11-08T04:48:57Z", "id": 128631702665},
@@ -687,7 +692,7 @@
     {
       "pr": 5386,
       "sha": "afcf58c713b910e950c14d4669b80d46011eeace",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "e359973eb0da90cecf27466f575b66b976c38a4aa16ec6e574041ed5c032e91a"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "ea78b49df61700cce84e3daf58d7c9109c3d79d6b0a9f1a2ee3e40760eb3b60b"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "25be7292c994ceaf3d1ddc636d7c86038059e40c3858b37b79f0b1800c028c2e"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "02b96902e9245d2410b8a1d46dfb8e15c996a2b5723c9818076c9909e1a139ec"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "9e8f2080cff8a0e89b516b9f80221f1f190791d7ddbe0967e1dc20902cda70aa"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "141c8557fc9dea897a90e21ea36e8f8e4b0d2aa668c37b7f621da309b0999669"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999006},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999105},
@@ -698,6 +703,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:05Z", "started_at": "2026-11-08T03:47:05Z", "id": 128619272020},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:09Z", "started_at": "2026-11-08T03:47:09Z", "id": 128619274149},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:09Z", "started_at": "2026-11-08T03:47:09Z", "id": 128619274150},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:09Z", "started_at": "2026-11-08T03:47:09Z", "id": 128619274157},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:35Z", "started_at": "2026-11-08T03:46:35Z", "id": 128619272444},
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T03:46:37Z", "started_at": "2026-11-08T03:46:37Z", "id": 128619274097},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:19Z", "started_at": "2026-11-08T03:47:19Z", "id": 128619274157},
@@ -855,7 +861,7 @@
     {
       "pr": 5387,
       "sha": "3089a0191b93e6e73129090a539051d3f1893382",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "b931e5e994f3e7587f2e27633d203063b3db645c07e75009e206f5a018885da2"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "c72407894cb799671f68d3a46a018a10434e13f7f65709d63d74ef4ca190b67c"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "e389f26684dcd0cc13732a6810e7556c32964916014eb554a8c5fe2ece77ada5"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "a645a3ca55e4c58bb6f4f90385cdae1b4c868b6060edcd0bf6c7fd44bc9e8878"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "1bb67264a1433bffc1672b1f816e837dcb1768e153a710c57550074b7f78a490"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "5a44ecda424c5418b86b86d1244f2c088c7763489ca1e0a2860a265ba0a46c37"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999007},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999106},
@@ -866,6 +872,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:19Z", "started_at": "2026-11-08T03:54:19Z", "id": 128620698580},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:23Z", "started_at": "2026-11-08T03:54:23Z", "id": 128620700932},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:23Z", "started_at": "2026-11-08T03:54:23Z", "id": 128620700933},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:23Z", "started_at": "2026-11-08T03:54:23Z", "id": 128620700940},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:52Z", "started_at": "2026-11-08T03:53:52Z", "id": 128620698858},
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:14:16Z", "started_at": "2026-11-08T04:14:16Z", "id": 128620700997},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:25Z", "started_at": "2026-11-08T03:54:25Z", "id": 128620700939},
@@ -1024,7 +1031,7 @@
     {
       "pr": 5388,
       "sha": "96516f0fb24f479eb24e1e72da4913afdc0b7c3d",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "efce768cfd24c9758dd425dd30b9c8667c217bd7fc64bc575545753a31867e91"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "2c045fc4a2ce195accb584f7d912de51925676f97d49a77f502b95f5e2b61992"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "ef1dcf05f05dcdeede6d87aa6df19c3efbf226176b5f583c6d5e7d9b4e1cfccb"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "4d9d3cb41cb3bab3f7d51b8de013d6599e8579981138f7cabf2eec769fcfcc95"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "33daa93001382f545d348151c137b885c775dd9de1f2d5dbad773274aff89867"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "8fb116b8d5f7e84315fbc252ed2a10f01e627de1d7ac1e946e6abb6b68b9a9dd"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999008},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999107},
@@ -1035,6 +1042,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:12:07Z", "started_at": "2026-11-08T04:12:07Z", "id": 128624301251},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:12:19Z", "started_at": "2026-11-08T04:12:19Z", "id": 128624303759},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:12:19Z", "started_at": "2026-11-08T04:12:19Z", "id": 128624303760},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:12:19Z", "started_at": "2026-11-08T04:12:19Z", "id": 128624303767},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:39Z", "started_at": "2026-11-08T04:11:39Z", "id": 128624301429},
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:11:38Z", "started_at": "2026-11-08T04:11:38Z", "id": 128624303710},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:12:28Z", "started_at": "2026-11-08T04:12:28Z", "id": 128624303383},
@@ -1173,7 +1181,7 @@
     {
       "pr": 5389,
       "sha": "331d81e5857a04e9cc89d3c497649bf0847070b7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "300332490266031d31a2546ba6c8f0be6fff74a2039c1376130ac80537ae9664"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "b1a3aae8b8617d8918ae94c09df4c7affbd75f4b4b620e43c2f6db9ff148ef3e"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "4c63e01e494d84df91a47cd8efee038a00f15c8b4c4046e13433ce275f377dfe"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "1745b574ce6caba942b6552889318cdeed338969b264a019846ba537f6f27d11"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "877e4ba26f5282bc77916f3564ab1bbd3446fe1eaac9c9b0cbc6bb06672bd4dc"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "bb5e88ac1d592474b4340cca31bfba6091954d6c04297c378f2de8dea408eb20"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999009},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999108},
@@ -1183,6 +1191,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804174},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804782},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804783},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804790},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:56Z", "started_at": "2026-11-08T04:53:56Z", "id": 128632802808},
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804800},
         {"name": "Canonical File Shape (OMN-20304)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804928},
@@ -1286,7 +1295,7 @@
     {
       "pr": 5390,
       "sha": "bee0521217f19edf949d2199c84d76cd21689d90",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "1256fa56b614fa16b87dc37a310a027b8fa8e419f303b066a6cbcba99b91cc51"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "29a140de70c9813884ee41d70e1b73cb6859f83751c7dc76fa3fe29999ac8432"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "3f0606a5732634c18b4b6aef00a133d3e50eb09129aa26c02bdaa0956621cfa9"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "ef28312e76abf24c8453525a2522bff705ef998c5f83d7d255a6bceeb3cdaa19"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "ba6e63f50eba62c4397ba17b5f1c66e638b1af88f416a4edb0fac039b3c1ba46"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "b5a04b2a909cc3e8e52407831496a63852f0530e8278a01d64ddbf75fd3c2e39"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999010},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999109},
@@ -1297,6 +1306,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:50Z", "started_at": "2026-11-08T04:23:50Z", "id": 128626261142},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:24:08Z", "started_at": "2026-11-08T04:24:08Z", "id": 128626262300},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:24:08Z", "started_at": "2026-11-08T04:24:08Z", "id": 128626262301},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:24:08Z", "started_at": "2026-11-08T04:24:08Z", "id": 128626262308},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:11Z", "started_at": "2026-11-08T04:23:11Z", "id": 128626260555},
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:34:32Z", "started_at": "2026-11-08T04:34:32Z", "id": 128626262434},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:24:19Z", "started_at": "2026-11-08T04:24:19Z", "id": 128626262154},
@@ -1451,7 +1461,7 @@
     {
       "pr": 5391,
       "sha": "7101e23cf733189b1ff5e1d20a85192a3cff366e",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "7e5793fb487ea061b1275dbc92e732b0769fe5346f1bf247203f646d55961022"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "dafa1fa702ba08126da771ef703272b7a7970d7d62ad726ba99dc41fd779ae03"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "bffe96de0fb2da287bc38cd774242c158e8919e04c95218c6d35b4f7ee0081e1"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "b979b4ecdc2c5b44d1446e1d428ad2ae56d4bd47b1533da9fe598efe7429c87f"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "571f7415541ab0f3e5fd40c0bd4195f4a912ceea04708f5afbb30c6f81358abf"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "e36a0f223200530fc38c2ac02c3d52419bbfaecfd18dbfd2189dc4e41b3d497d"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999011},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999110},
@@ -1462,6 +1472,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:27Z", "started_at": "2026-11-08T04:40:27Z", "id": 128630055126},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:28Z", "started_at": "2026-11-08T04:40:28Z", "id": 128630057226},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:28Z", "started_at": "2026-11-08T04:40:28Z", "id": 128630057227},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:28Z", "started_at": "2026-11-08T04:40:28Z", "id": 128630057234},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:57Z", "started_at": "2026-11-08T04:39:57Z", "id": 128630055590},
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:40:50Z", "started_at": "2026-11-08T04:40:50Z", "id": 128630057153},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:40:33Z", "started_at": "2026-11-08T04:40:33Z", "id": 128630057235},
@@ -1599,7 +1610,7 @@
     {
       "pr": 5392,
       "sha": "36ef6b9dd813cfdfd272f87ad177c8dee69e3ae3",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "093bda74e0a1776c099b5ff65c6891ddbc58b6ee7e63834344c0290d95297155"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "1c47a6ad87768409a3fb841c6aa88b9eb63c52dada120872926e69539e82b5ee"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "c62d846f25c15fe7d51847f125c6b66bac5ea76c754d3a12dcd5ea2af7bf7ee1"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "5e32d28b4e1edd253ee1091f7b56795c2c5651c20edcfc4da37c5cba58de5a5f"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "08939d6c6e88ed6e28f82e9bdc456a5119e4b80d1755b378906c3043bb4a1d79"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "8f58c83df0525c1b968fde145392fb724d3e2b19697d65fb990aa6748a0a67e1"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999012},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999111},
@@ -1610,6 +1621,7 @@
         {"name": "BYOK Catalogue No House Entry", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:03Z", "started_at": "2026-11-08T04:45:03Z", "id": 128630984519},
         {"name": "BYOK Customer Chooses Model (OMN-20844)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:30Z", "started_at": "2026-11-08T04:45:30Z", "id": 128630986302},
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:30Z", "started_at": "2026-11-08T04:45:30Z", "id": 128630986303},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:30Z", "started_at": "2026-11-08T04:45:30Z", "id": 128630986310},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:50Z", "started_at": "2026-11-08T04:44:50Z", "id": 128630984622},
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:46:30Z", "started_at": "2026-11-08T04:46:30Z", "id": 128630986116},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:39Z", "started_at": "2026-11-08T04:45:39Z", "id": 128630986210},

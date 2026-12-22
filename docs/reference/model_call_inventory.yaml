@@ -18,9 +18,9 @@ customer_paths:
 - metering
 baseline: .onex_ratchets/direct_model_call_baseline.yaml
 counts:
-  files: 49
+  files: 50
   real_direct_call: 9
-  declared_route: 24
+  declared_route: 25
   mention: 16
 rows:
 - path: src/omnimarket/cli/cli_ab_compare_suite.py
@@ -252,6 +252,10 @@ rows:
   class: mention
   kind: test_stub
   note: A loopback stub server yields a chat-route URL for the probe's own check; it calls no model.
+- path: src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/adapter_local_delegation_machine.py
+  class: declared_route
+  sends_via: src/omnimarket/nodes/node_llm_delegation_call_effect
+  note: Writes the customer overlay that points the local backends at the served model with the chat route; the delegation it runs goes through onex delegate.
 - path: src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/clean_dashboard_driver.py
   class: declared_route
   sends_via: src/omnimarket/nodes/node_llm_delegation_call_effect

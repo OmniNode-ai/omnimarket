@@ -338,3 +338,45 @@ def test_claude_api_slots_a_store_miss_never_falls_back_to_the_environment(
     monkeypatch.setenv("ONEX_HOME", str(tmp_path))
     with pytest.raises(SecretResolutionError):
         resolve_api_key_with_source_loop_safe(_REFS[0], env_var_fallback=None)
+
+
+# --- a slot may leave its workspace undeclared (OMN-27099) ---------------------------
+# An Anthropic API key belongs to one workspace, and the Messages API serves it with no
+# workspace header. A slot that declares no workspace id resolves and sends no header;
+# a slot that declares one still sends it.
+
+
+def test_claude_api_slots_a_slot_without_a_workspace_resolves_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = _document()
+    for backend in document["claude_api"]["backends"]:
+        del backend["keys"][0]["workspace_id"]
+    path = tmp_path / "routing_overlay.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setenv(_KEY, str(path))
+    pinned = _select_backend_by_id(_backends(tmp_path), "claude-api-sonnet")
+    assert pinned is not None
+    assert tuple(pinned["credential_refs"]) == _REFS
+    assert pinned["credential_workspace_ids"] == {
+        "llm.anthropic.api_key_2": "wrkspc_two"
+    }
+
+
+def test_claude_api_slots_a_slot_without_a_workspace_sends_no_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _install(monkeypatch, {"llm.anthropic.api_key_1": "synthetic-value-one"})
+    result = effect.HandlerLlmDelegationCall()(
+        _request(credential_workspace_ids={"llm.anthropic.api_key_2": "wrkspc_two"})
+    )
+    assert result.success, result.error_message
+    assert result.credential_slot == 1
+    assert ["anthropic-workspace-id" in h for h in sent] == [False]
+
+
+def test_claude_api_slots_an_empty_workspace_id_is_refused() -> None:
+    document = _document()
+    document["claude_api"]["backends"][0]["keys"][0]["workspace_id"] = ""
+    with pytest.raises(ValidationError):
+        ModelDelegationRoutingOverlay.model_validate(document)

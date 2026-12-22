@@ -48,6 +48,9 @@ event_bus:
   - onex.evt.omnimarket.gpu-power-caps-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.gpu-power-caps-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_gpu_power_caps_effect.runtime_gpu_power_caps --host <host> --requested-by <lane>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -70,6 +73,10 @@ overlay_profiles:
   real: overlays/subprocess.example.yaml
   lab_work: overlays/lab_work.example.yaml
   lab_work_runtime: overlays/lab_work_runtime.example.yaml
+# Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): a bound the overlay does not name is this default; the overlay and the settings store override one key at a time.
+timeouts:
+  read_timeout_seconds: 30
+  set_timeout_seconds: 60
 metadata:
   transport_type: kafka
   ticket: OMN-24042

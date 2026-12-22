@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Request and result of the lab dev build decision (OMN-27641)."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+class EnumDevBuildAction(StrEnum):
+    """What one poll of the lab dev build does."""
+
+    BUILD = "build"
+    SKIP = "skip"
+    HOLD = "hold"
+
+
+class ModelDevBuild(BaseModel):
+    """A build the lab dev build made earlier, as its own image labels record it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tag: str = Field(min_length=1)
+    head: str
+    extras: str
+    base: str
+
+
+class ModelRegistryReading(BaseModel):
+    """What the registry says about the runtime repository: the infra base and our newest build."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    base_tag: str = Field(min_length=1)
+    newest_build: ModelDevBuild | None
+
+
+class ModelLabDevBuildDecisionRequest(BaseModel):
+    """The dev head, the pinned commits, the registry reading and the clock."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    head: str
+    extras: tuple[str, ...]
+    base_tag: str = Field(min_length=1)
+    newest_build: ModelDevBuild | None
+    api_tags: tuple[str, ...]
+    now: datetime
+
+    @field_validator("head")
+    @classmethod
+    def _head_is_a_commit(cls, value: str) -> str:
+        if not _COMMIT.match(value):
+            msg = "head must be a 40-hex commit id"
+            raise ValueError(msg)
+        return value
+
+
+class ModelLabDevBuildDecisionResult(BaseModel):
+    """Build, skip or hold, why, and the tag a build is pushed under."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    action: EnumDevBuildAction
+    reason: str
+    head: str
+    tag: str
+    base_tag: str
+    extras: tuple[str, ...]
+
+
+__all__: list[str] = [
+    "EnumDevBuildAction",
+    "ModelDevBuild",
+    "ModelLabDevBuildDecisionRequest",
+    "ModelLabDevBuildDecisionResult",
+    "ModelRegistryReading",
+]

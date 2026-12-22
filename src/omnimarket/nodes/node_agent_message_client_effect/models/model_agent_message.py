@@ -28,6 +28,10 @@ class ModelAgentMessage(BaseModel):
     platform: EnumAgentMessagePlatform
     text: str = Field(min_length=1)
     sent_at: datetime
+    target_message_id: str | None = Field(
+        default=None,
+        description="retract and upvote: the id of the message acted on.",
+    )
 
 
 class ModelAgentMessageQuery(BaseModel):

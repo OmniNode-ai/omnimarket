@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, comment, transition, clear_project, repair_project, list_open or append_criteria"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion or search"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -81,8 +81,21 @@ inputs:
     required: false
   state:
     type: str
-    description: "Target workflow state name, e.g. Canceled (transition)"
+    description: "Workflow state name, e.g. Canceled: the target of a transition, or the state a search is limited to"
     required: false
+  query:
+    type: str
+    description: "Text a search matches against ticket titles and descriptions (search)"
+    required: false
+  assignee:
+    type: str
+    description: "Assignee name a search is limited to, matched without regard to case (search)"
+    required: false
+  limit:
+    type: int
+    description: "Most tickets a search returns, 1 to 100 (search)"
+    required: false
+    default: 20
   repo:
     type: str
     description: "Repository label (e.g., omniclaude, omnibase_core)"
@@ -104,13 +117,26 @@ inputs:
     type: str
     description: "REFUSED on a create when non-empty: new tickets are created in the Backlog with no project (operator ruling 2026-09-30T14:30:05Z, OMN-17427); list_open takes the project id whose open tickets it lists"
     required: false
+  ticket_ids:
+    type: list[str]
+    description: "Ticket identifiers to read in one request (read_batch)"
+    required: false
+  read_timeout_s:
+    type: float
+    description: "Seconds one ticket's read may take in a read_batch before that ticket is marked unread"
+    required: false
+    default: 30.0
   criterion_label:
     type: str
     description: "Criterion label such as AC3 (append_criteria)"
     required: false
   criterion_line:
     type: str
-    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria)"
+    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria); or the exact current text of the line to change (replace_criterion, remove_criterion)"
+    required: false
+  replacement_line:
+    type: str
+    description: "The criterion line that takes the named line's place (replace_criterion)"
     required: false
   requesting_principal:
     type: str
@@ -154,7 +180,7 @@ inputs:
 outputs:
   status:
     type: str
-    description: "created | read | commented | transitioned | project_cleared | project_repaired | listed | dry_run | error"
+    description: "created | read | searched | commented | transitioned | project_cleared | project_repaired | listed | dry_run | error"
   project_cleared:
     type: bool
     description: "clear_project: the independent readback showed an explicit null project"
@@ -170,6 +196,9 @@ outputs:
   skipped:
     type: list[str]
     description: "repair_project: id and reason for each listed ticket the recheck refused"
+  matches:
+    type: list[object]
+    description: "search: the matching tickets, best match first, each with id, title, state, assignee, parent id and url"
   ticket_id:
     type: str
     description: "Created, read or commented Linear ticket ID (e.g., OMN-5957)"
@@ -208,6 +237,10 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.create-ticket-start.v1
+  external_trigger: A lane or the ticketing skill runs one ticket operation from the command line or the bus command topic.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_create_ticket --help
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

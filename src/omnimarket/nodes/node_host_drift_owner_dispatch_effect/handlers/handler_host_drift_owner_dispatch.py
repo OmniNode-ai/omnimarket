@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from omnimarket.models.model_alarm_owner_responder import (
     ModelAlarmOwnerRequest,
 )
+from omnimarket.models.model_stall_cause import ModelCauseDispatch
 from omnimarket.nodes.node_alarm_owner_responder_compute.handlers.handler_alarm_owner_responder import (
     HandlerAlarmOwnerResponder,
 )
@@ -51,6 +52,10 @@ _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 #: The dispatch record keeps, beside a cause's stamp, the blocker text its last reopen answered under ``<cause>#blocker``.
 BLOCKER_SUFFIX = "#blocker"
 PARKED_SUFFIX = "#parked"
+#: A reopen that started a lane stamps ``<cause>#reopened``; a second reopen inside the redispatch window is refused.
+REOPENED_SUFFIX = "#reopened"
+#: The park notice reason of a reopen refused inside the window.
+REOPEN_CAPPED_REASON = "blocker changed again inside the window"
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 _UUID = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
@@ -75,6 +80,29 @@ def blocker_names(text: str) -> tuple[str, ...]:
 def blocker_fingerprint(cause: str, text: str) -> str:
     """The cause key and the names its blocker text carries; prose, times and request ids do not move it (OMN-27384)."""
     return f"{cause}|{','.join(blocker_names(text))}"
+
+
+def _blocker_changed(cause: str, stored: str | None, text: str) -> bool:
+    """True when the stored ``#blocker`` value does not answer ``text``.
+
+    A value that already holds ``|`` is a fingerprint and is compared as written; a legacy prose value is fingerprinted
+    first. Fingerprinting a fingerprint again drops its lower-case backticked names (OMN-27384).
+    """
+    if stored is None:
+        return True
+    kept = stored if "|" in stored else blocker_fingerprint(cause, stored)
+    return kept != blocker_fingerprint(cause, text)
+
+
+def _inside_window(stamp: str | None, now: str, window: timedelta) -> bool:
+    if not stamp:
+        return False
+    try:
+        then = datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+        current = datetime.strptime(now, _STAMP).replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return current - then < window
 
 
 def names_missing_consent(text: str) -> bool:
@@ -181,7 +209,8 @@ class HandlerHostDriftOwnerDispatch:
 
     def handle(self, request: ModelDriftOwnerRequest) -> ModelDriftOwnerResult:
         overlay = self._overlay
-        now = self._clock().astimezone(UTC).strftime(_STAMP)
+        began = self._clock()
+        now = began.astimezone(UTC).strftime(_STAMP)
         state = self._items.read()
         read = state.items
         excluded_kinds = frozenset(overlay.excluded_kinds)
@@ -205,17 +234,28 @@ class HandlerHostDriftOwnerDispatch:
             for cause, text in live.stopped_blockers.items()
             if text and names_missing_consent(text)
         )
-        reopened = frozenset(
+        window = timedelta(hours=overlay.policy.redispatch_after_hours)
+        changed = frozenset(
             cause
             for cause, text in live.stopped_blockers.items()
             if text
             and cause not in parked
-            and (
-                f"{cause}{BLOCKER_SUFFIX}" not in recorded_all
-                or blocker_fingerprint(cause, recorded_all[f"{cause}{BLOCKER_SUFFIX}"])
-                != blocker_fingerprint(cause, text)
+            and _blocker_changed(
+                cause, recorded_all.get(f"{cause}{BLOCKER_SUFFIX}"), text
             )
         )
+        # A cause that reopened inside the window keeps its dispatch stamp: at most one reopen per window. The cap
+        # holds while the cause's stamp is still the one its reopen wrote (a stamp older than the reopen's is a record
+        # someone reset by hand).
+        capped = frozenset(
+            cause
+            for cause in changed
+            if _inside_window(
+                recorded_all.get(f"{cause}{REOPENED_SUFFIX}"), now, window
+            )
+            and recorded_all.get(cause, "") >= recorded_all[f"{cause}{REOPENED_SUFFIX}"]
+        )
+        reopened = changed - capped
         notices: list[ModelDriftParked] = []
         recorded_parked = dict(recorded_all)
         for cause in sorted(parked):
@@ -228,10 +268,19 @@ class HandlerHostDriftOwnerDispatch:
             if not request.dry_run:
                 self._notices.send(cause, names)
                 recorded_parked[f"{cause}{PARKED_SUFFIX}"] = fingerprint
+        for cause in sorted(capped):
+            marker = f"capped|{recorded_all[f'{cause}{REOPENED_SUFFIX}']}"
+            if recorded_all.get(f"{cause}{PARKED_SUFFIX}") == marker:
+                continue
+            names = blocker_names(live.stopped_blockers[cause])
+            notices.append(ModelDriftParked(cause_key=cause, names=names))
+            if not request.dry_run:
+                self._notices.send(cause, names, REOPEN_CAPPED_REASON)
+                recorded_parked[f"{cause}{PARKED_SUFFIX}"] = marker
         dispatched = {
             cause: stamp
             for cause, stamp in recorded_all.items()
-            if not cause.endswith((BLOCKER_SUFFIX, PARKED_SUFFIX))
+            if not cause.endswith((BLOCKER_SUFFIX, PARKED_SUFFIX, REOPENED_SUFFIX))
             and cause not in reopened
         }
         # A parked cause waits for the consent, never for a lane: it keeps (or is given) a stamp inside the window.
@@ -243,7 +292,9 @@ class HandlerHostDriftOwnerDispatch:
                 now=now,
                 policy=overlay.policy,
                 dispatched=dispatched,
-                covered_causes=live.covered_causes,
+                # A cause whose lane read timed out is held back, never dispatched blind: a second lane for a cause
+                # that may have one running is the worse miss (OMN-27916).
+                covered_causes=(*live.covered_causes, *live.unread_causes),
                 covered_lanes=live.covered_lanes,
             )
         )
@@ -251,14 +302,22 @@ class HandlerHostDriftOwnerDispatch:
         recorded = recorded_parked
         for dispatch in answer.dispatches:
             item = by_cause[dispatch.cause_key]
+            left = overlay.pass_budget_seconds - (self._clock() - began).total_seconds()
+            if left <= 0:
+                lanes.append(self._deferred(dispatch, request, ""))
+                continue
             prepared = self._briefs.prepare(
                 lane=dispatch.lane,
                 name=f"{dispatch.lane}-brief.md",
                 text=render_brief(
                     item, dispatch.cause_key, dispatch.lane, now, overlay.brief.sections
                 ),
+                budget_seconds=left,
             )
             argv = self._argv(prepared.path, dispatch.lane, dispatch.cause_key)
+            if prepared.deferred:
+                lanes.append(self._deferred(dispatch, request, prepared.path))
+                continue
             if not prepared.passed:
                 lanes.append(
                     ModelDriftLanePlaced(
@@ -293,6 +352,7 @@ class HandlerHostDriftOwnerDispatch:
             if outcome.started:
                 recorded[dispatch.cause_key] = now
                 if dispatch.cause_key in reopened:
+                    recorded[f"{dispatch.cause_key}{REOPENED_SUFFIX}"] = now
                     recorded[f"{dispatch.cause_key}{BLOCKER_SUFFIX}"] = (
                         blocker_fingerprint(
                             dispatch.cause_key,
@@ -312,6 +372,10 @@ class HandlerHostDriftOwnerDispatch:
                     detail=outcome.detail,
                 )
             )
+            if outcome.started and not request.dry_run:
+                # A started lane is recorded the moment it starts: a pass the unit ends later in this loop must not
+                # lose it, or the next pass dispatches the cause again (OMN-24239).
+                self._record.save(recorded)
         if not request.dry_run and (any(lane.started for lane in lanes) or notices):
             self._record.save(recorded)
         return ModelDriftOwnerResult(
@@ -322,6 +386,29 @@ class HandlerHostDriftOwnerDispatch:
             skipped=answer.skipped,
             refusals=answer.refusals,
             parked=tuple(notices),
+        )
+
+    def _deferred(
+        self,
+        dispatch: ModelCauseDispatch,
+        request: ModelDriftOwnerRequest,
+        brief_path: str,
+    ) -> ModelDriftLanePlaced:
+        """A lane the pass ran out of time for: not refused, not recorded, placed by the next pass."""
+        return ModelDriftLanePlaced(
+            cause_key=dispatch.cause_key,
+            lane=dispatch.lane,
+            argv=self._argv(brief_path, dispatch.lane, dispatch.cause_key),
+            brief_path=brief_path,
+            brief_checked=False,
+            brief_sha256="",
+            started=False,
+            dry_run=request.dry_run,
+            deferred=True,
+            detail=(
+                f"deferred: the pass budget of {self._overlay.pass_budget_seconds:g} s ended before this brief "
+                "was checked; the next pass places it"
+            ),
         )
 
     def _argv(self, brief_path: str, lane: str, cause_key: str) -> tuple[str, ...]:
@@ -349,6 +436,8 @@ class HandlerHostDriftOwnerDispatch:
 __all__ = [
     "BLOCKER_SUFFIX",
     "PARKED_SUFFIX",
+    "REOPENED_SUFFIX",
+    "REOPEN_CAPPED_REASON",
     "HandlerHostDriftOwnerDispatch",
     "blocker_fingerprint",
     "blocker_names",

@@ -114,13 +114,15 @@ def _run(args: argparse.Namespace) -> int:
         )
     )
     sys.stdout.write(reading.model_dump_json() + "\n")
+    # Every fault is reported: a full volume used to hide a dead cleanup unit behind it (OMN-28171).
+    code = 0
     if reading.paged:
         worst = max(reading.volumes, key=lambda v: v.used_percent)
         sys.stderr.write(
             f"PAGE {reading.host_name}: {worst.path} {worst.used_percent}% used, "
             f"page mark {worst.page_percent}%, {worst.free_bytes} bytes free\n"
         )
-        return EXIT_PAGE
+        code = EXIT_PAGE
     if reading.growth_paged:
         overlay = load_overlay(args.overlay)
         floor = host_row(overlay, args.host).admission_floor_gb
@@ -135,7 +137,7 @@ def _run(args: argparse.Namespace) -> int:
             f"{volume.free_gb_per_hour:.1f} GB an hour, {volume.hours_to_floor:.1f} "
             f"hours to the {floor:g} GB floor\n"
         )
-        return EXIT_PAGE
+        code = EXIT_PAGE
     if reading.inode_alarms:
         for alarm in reading.inode_alarms:
             sys.stderr.write(
@@ -143,14 +145,25 @@ def _run(args: argparse.Namespace) -> int:
                 f"below {alarm.threshold_percent:g}%, owner={alarm.owner}, "
                 f"rows written={alarm.written}{': ' + alarm.note if alarm.note else ''}\n"
             )
-        return EXIT_PAGE
+        code = EXIT_PAGE
+    if reading.dead_cleanup_units:
+        for dead in reading.dead_cleanup_units:
+            sys.stderr.write(
+                f"PAGE-CLEANUP-UNITS {reading.host_name}: {dead.unit} ({', '.join(dead.reasons)})\n"
+            )
+        code = EXIT_PAGE
+    for raised in reading.disk_alarms:
+        sys.stderr.write(
+            f"DISK-ALARM {raised.key}: row written={raised.written}{': ' + raised.note if raised.note else ''}; {raised.text}\n"
+        )
+        code = EXIT_PAGE
     if isinstance(reading.host_disk, ModelHostDiskReadFailed):
         failed = reading.host_disk
         sys.stderr.write(
             f"READING-FAILED {failed.host_name}: {failed.reason}: {failed.detail}\n"
         )
-        return EXIT_READING_FAILED
-    return 0
+        return code or EXIT_READING_FAILED
+    return code
 
 
 def _schedule(args: argparse.Namespace) -> int:

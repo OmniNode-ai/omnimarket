@@ -303,7 +303,32 @@ async def test_g7_a_signed_in_person_starts_at_the_prompt(disk: _Disk) -> None:
         assert app.focused.id == "prompt"
 
 
-@pytest.mark.parametrize("keys", [("down", "enter"), ("ctrl+c",)])
+async def test_g5_continue_without_signing_in_opens_onex_and_is_remembered(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-27629 (ruling 2026-12-15): local work needs no account. The choice opens
+    onex at once, runs no sign-in, and the next start does not ask again."""
+    onex = _Onex(disk)
+    app = _app(onex)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert isinstance(app.screen, SignInScreen)
+        await _choose(pilot, 1)
+        assert not isinstance(app.screen, SignInScreen)
+        assert app.return_code is None
+        assert not [c for c in onex.calls if c[:1] == ("login",)]
+    assert sign_in_cli.local_only_chosen()
+    assert not sign_in_cli.sign_in_required()
+    # The next start reads onex's own rule (the shared fixture forces it on).
+    monkeypatch.setattr(cli_tui, "sign_in_required", sign_in_cli.sign_in_required)
+    again = _app(_Onex(disk))
+    async with again.run_test() as pilot:
+        await pilot.pause(0.3)
+        assert not isinstance(again.screen, SignInScreen)
+
+
+# OMN-27629: Quit is the third choice, after Continue without signing in.
+@pytest.mark.parametrize("keys", [("down", "down", "enter"), ("ctrl+c",)])
 async def test_g5_exit_and_ctrl_c_leave(disk: _Disk, keys: tuple[str, ...]) -> None:
     app = _app(_Onex(disk))
     async with app.run_test() as pilot:
@@ -321,8 +346,8 @@ async def test_g6_every_choice_and_the_code_fit_80x24(disk: _Disk) -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause(0.3)
         box = app.screen.query_one("#gate-choices", OptionList)
-        assert box.option_count == 2
-        assert box.region.height >= 2
+        assert box.option_count == 3  # OMN-27629: Continue without signing in
+        assert box.region.height >= 3
         assert box.region.bottom < 24
         await _choose(pilot, 0)
         said = app.screen.query_one("#gate-said")
@@ -402,7 +427,11 @@ async def test_g15_the_pointer_is_on_the_choice_enter_takes(disk: _Disk) -> None
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
         # AC25 (D+) replaced the AC20 marker: the tinted row is the highlight.
-        assert _rows(app, "#gate-choices") == ["  Sign in", "  Quit"]
+        assert _rows(app, "#gate-choices") == [
+            "  Sign in",
+            "  Continue without signing in",
+            "  Quit",
+        ]
         assert app.screen.query_one("#gate-choices", OptionList).highlighted == 0
         await pilot.press("down")
         await pilot.pause(0.2)
@@ -450,7 +479,7 @@ async def test_g18_a_failure_gives_a_next_step_without_raw_output(disk: _Disk) -
         box = app.screen.query_one("#gate-choices")
         assert box.display
         assert box.region.bottom <= 24
-        assert box.region.height == 2
+        assert box.region.height == 3  # OMN-27629: three choices
 
 
 async def test_g19_a_sign_out_in_another_window_shows_the_sign_in(

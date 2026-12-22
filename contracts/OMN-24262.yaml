@@ -62,3 +62,17 @@ dod_evidence:
   - check_type: command
     check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane integ-omm-a-6798 -- uv run --frozen pytest tests/nodes/node_lane_result_sweep_scheduled_effect -q --no-cov
     cwd: .
+- id: dod-omn24262-host-sweep-unit
+  description: >-
+    The lane result sweep also runs from the host installer, as a second trigger beside the runtime tick. The tick entry, given a done
+    receipt with exit code 0 and a ledger holding an open CLAIM and no later TERMINAL, appends one TERMINAL with closed-by=lane-result-sweep
+    and a second run appends none; the window comes from the schedule overlay. The runtime-tick trigger is unchanged, so the scheduled node tests of AC1 still pass. The systemd and launchd units render from the contract with
+    the tick module. The tick module does not exist at the merge base, so the import fails there (the failing control).
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_result_sweep_scheduled_effect tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_tick.py tests/nodes/node_host_installer_registry_units/test_lane_result_sweep_unit.py tests/nodes/node_host_installer_registry_units/test_lane_result_sweep_launchd_unit.py -q --no-cov
+    cwd: .

@@ -33,7 +33,11 @@ from omnimarket.nodes.node_silent_failure_alarm_effect.models import (
     ModelSilentFailureAlarmOptions,
     ModelSilentFailureAlarmRequest,
 )
-from tests.helpers.fake_alarm_ledger import LEDGER_FIXTURE_NAME, FileBackedAlarmLedger
+from tests.helpers.fake_alarm_ledger import (
+    LEDGER_FIXTURE_NAME,
+    FileBackedAlarmLedger,
+    install_child_ledger,
+)
 from tests.nodes.node_silent_failure_alarm_compute.test_golden_chain_silent_failure_alarm_compute import (
     HOST_NOW,
     world,
@@ -52,7 +56,8 @@ REVISION = "c" * 40
 
 
 @pytest.fixture(autouse=True)
-def _host(monkeypatch: pytest.MonkeyPatch) -> None:
+def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    install_child_ledger(monkeypatch, tmp_path)
     monkeypatch.setattr(
         "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",
         lambda _path: True,
@@ -83,6 +88,7 @@ def _request(tmp_path: Path, **kw: Any) -> ModelRegistryUnitsRequest:
         "registry_root": str(tmp_path / "omni"),
         "workspace_config_root": str(tmp_path / "ws"),
         "runtime_ssh_host": "lab-user@runtime.example.test",
+        "hook_events_psql": "psql-under-test -d events",
         "appender_root": str(tmp_path / "appender"),
         "host_table_path": str(tmp_path / "hosts.yaml"),
         # The alarm reads the lab host table through the overlay roots, which the unit declares (OMN-23950).
@@ -177,6 +183,8 @@ def _alarm_rows(tmp_path: Path, command: tuple[str, ...] | None) -> tuple[str, .
         update={
             "launchctl": str(_launchctl(tmp_path)),
             "dispatch_command": command,
+            # A job with no map entry names no ticket and sends no lane (OMN-27751).
+            "job_tickets": {"ai.omninode.work-ledger-copy": "OMN-26609"},
             "brief_dir": tmp_path / "briefs",
             "lane_brief_root": _plugin(tmp_path / "plugin-root"),
             "dispatch_unconfigured_state_file": tmp_path / "unconfigured.json",

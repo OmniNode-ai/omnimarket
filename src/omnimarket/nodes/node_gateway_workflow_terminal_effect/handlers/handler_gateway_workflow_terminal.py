@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 from uuid import UUID
 
 import yaml
+from omnibase_core.models.delegation.wire import EnumDelegationTerminalFailureCause
 
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_delegation_terminal_envelope import (
     ModelDelegationTerminalEnvelope,
@@ -50,6 +51,13 @@ _FAILURE_GRAMMAR: Final = re.compile(
 _MALFORMED_COMMAND_CLASS: Final = "publisher_malformed"
 _MALFORMED_COMMAND_FAILURE_CLASS: Final = "PublisherMalformedError"
 _MALFORMED_COMMAND_DEFAULT_CODE: Final = "ONEX_CORE_345_ENVELOPE_VALIDATION_FAILED"
+# A terminal whose reason is prose still names its cause in the wire's closed vocabulary (a quality
+# gate refusal, a timeout). The customer reads that cause as a class and a code, never as neither.
+_TYPED_CAUSE_FAILURE_CLASS: Final = "DelegationTerminalFailure"
+_TYPED_CAUSE_CODE_PREFIX: Final = "ONEX_DELEGATION_"
+_TYPED_CAUSES: Final = frozenset(
+    cause.value for cause in EnumDelegationTerminalFailureCause
+)
 _ONEX_CODE: Final = re.compile(r"^ONEX_[A-Z0-9_]+$")
 _OPERATION_STATUS: Final[dict[str, Literal["completed", "failed"]]] = {
     "apply_delegation_completed": "completed",
@@ -70,8 +78,11 @@ WIRE_FIELDS: Final = frozenset(
         "content",
         "latency_ms",
         "total_tokens",
+        "prompt_tokens",
+        "completion_tokens",
         "failure_reason",
         "terminal_failure_reason",
+        "terminal_failure_cause",
         "rule_evaluations",
         "tenant_id",
     }
@@ -124,6 +135,13 @@ def _count(payload: dict[str, Any], key: str) -> int:
     ):
         raise _MalformedError(EnumGatewayTerminalDeadLetterReason.MALFORMED_PAYLOAD)
     return value
+
+
+def _optional_count(payload: dict[str, Any], key: str) -> int | None:
+    """A non-negative integer count when the payload carries the key, else None."""
+    if payload.get(key) is None:
+        return None
+    return _count(payload, key)
 
 
 def _refusal_topics(contract_path: Path | None = None) -> frozenset[str]:
@@ -274,6 +292,8 @@ class HandlerGatewayWorkflowTerminal:
             )
         total_tokens = _count(payload, "total_tokens")
         latency_ms = _count(payload, "latency_ms")
+        prompt_tokens = _optional_count(payload, "prompt_tokens")
+        completion_tokens = _optional_count(payload, "completion_tokens")
         route = _optional_text(payload, "route") or None
         provider = _optional_text(payload, "provider") or None
         if (route is None) != (provider is None):
@@ -289,6 +309,15 @@ class HandlerGatewayWorkflowTerminal:
             matched = _FAILURE_GRAMMAR.match(machine_reason)
             if matched is not None:
                 failure_class, failure_code = matched["cls"], matched["code"]
+        cause = payload.get("terminal_failure_cause")
+        if (
+            status == "failed"
+            and failure_class is None
+            and isinstance(cause, str)
+            and cause in _TYPED_CAUSES
+        ):
+            failure_class = _TYPED_CAUSE_FAILURE_CLASS
+            failure_code = f"{_TYPED_CAUSE_CODE_PREFIX}{cause.upper()}"
         evaluations = payload.get("rule_evaluations")
         if evaluations is not None and not isinstance(evaluations, list):
             self._count_event("terminal_rule_evaluations_dropped")
@@ -301,6 +330,8 @@ class HandlerGatewayWorkflowTerminal:
             status=status,
             model_used=model,
             total_tokens=total_tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             latency_ms=latency_ms,
             route=route,
             provider=provider,

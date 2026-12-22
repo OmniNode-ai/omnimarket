@@ -19,6 +19,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     clone_writable_from_tools,
     cpu_temp_from_tools,
     disk_watermark_paged,
+    disk_watermark_reason,
     draining_until_from_tools,
     run_root_writable_from_tools,
 )
@@ -157,6 +158,8 @@ class HandlerLabPoolPlace:
         fresh_seen = False
         tools_refused = False
         capacity_refused = False
+        gate_causes: dict[str, EnumRefusalReason] = {}
+        fresh_hosts: set[str] = set()
         for ad in newest_per_host(request.advertisements):
             age = (request.evaluated_at - ad.advertised_at).total_seconds()
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
@@ -170,6 +173,7 @@ class HandlerLabPoolPlace:
                 reason = "not the requested host"
             else:
                 fresh_seen = True
+                fresh_hosts.add(ad.host_name)
                 until = draining_until_from_tools(ad.tools)
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
@@ -185,10 +189,7 @@ class HandlerLabPoolPlace:
                 elif disk_watermark_paged(ad.tools) and not (
                     request.read_only and only_host == ad.host_name
                 ):
-                    reason = (
-                        "disk watermark: a volume is past its page mark, so this "
-                        "host takes no new unit before the admission floor"
-                    )
+                    reason = disk_watermark_reason(ad.tools)
                 elif run_root_writable_from_tools(ad.tools) is False:
                     reason = (
                         "run root: this host's lab-run runs directory is read-only, "
@@ -247,6 +248,12 @@ class HandlerLabPoolPlace:
                         )
                     elif ad.running_units >= ad.max_units:
                         reason = f"all {ad.max_units} unit slots busy"
+            if reason.startswith("disk watermark:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.DISK_WATERMARK
+            elif reason.startswith("run root:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.RUN_ROOT
+            elif reason.startswith("clone:"):
+                gate_causes[ad.host_name] = EnumRefusalReason.CLONE
             if not reason:
                 eligible.append(ad)
             verdicts.append(
@@ -288,6 +295,30 @@ class HandlerLabPoolPlace:
                 host_name=best.host_name,
                 verdicts=verdicts,
                 detail=detail,
+                replaced_from=replaced_from,
+            )
+        if fresh_hosts and fresh_hosts == set(gate_causes):
+            # OMN-27764: every fresh host is refused for disk, run root or clone: name that cause and each host's reason.
+            causes = set(gate_causes.values())
+            gate_refusal = next(
+                c
+                for c in (
+                    EnumRefusalReason.DISK_WATERMARK,
+                    EnumRefusalReason.RUN_ROOT,
+                    EnumRefusalReason.CLONE,
+                )
+                if c in causes
+            )
+            per_host = "; ".join(
+                f"{v.host_name}: {v.reason}"
+                for v in verdicts
+                if v.host_name in gate_causes
+            )
+            return ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED,
+                refusal=gate_refusal,
+                verdicts=verdicts,
+                detail="; ".join(p for p in (detail, per_host) if p),
                 replaced_from=replaced_from,
             )
         if not fresh_seen:

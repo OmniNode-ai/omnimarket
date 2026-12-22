@@ -52,3 +52,11 @@ dod_evidence:
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "write_tracker = self._get_tracker()" > /dev/null'
         cwd: "."
+  - id: "dod-omn27662-ticket-payload-exclude-unset"
+    description: "Binds AC4: the ticket CLI payload holds only the fields the caller set and validates against a pinned model that predates the criterion fields; the test uses only an in-memory bus and no Linear key."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env -u LINEAR_API_KEY uv run pytest tests/handlers/ticket/test_call_topics_exclude_unset.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."

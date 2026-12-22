@@ -75,6 +75,38 @@ effects_held:
 broker_listener:
   bootstrap_servers: example-host:9092
   timeout_seconds: 10
+# The dev image staleness condition (OMN-27647). Needed by the dev-image-stale verbs only. Read through host_command:
+# the dev namespace's runtime workloads (tag, image id, declared replicas), the registry's tags and the newest dev merge time.
+# Both bounds are required: there is no default. Hosts and addresses belong here, never in the code.
+onex_dev_image_stale:
+  host_command: [ssh, -o, BatchMode=yes, example-host]
+  namespace: example-dev
+  workload_selector: app.kubernetes.io/part-of=example-runtime
+  registry_tags_url: http://example-registry:5000/v2/example-runtime/tags/list
+  clone_path: /srv/example/omnimarket
+  branch: origin/dev
+  timeout_seconds: 20
+  tag_lag_bound_seconds: 3600
+  merge_lag_bound_seconds: 3600
+  persistence:
+    persist_runs: 1
+    streak_path: .onex_state/lab-alarm/dev-image-stale-streaks.json
+
+# The hygiene-last-run-stale condition. Needed by the hygiene-last-run-stale verbs only.
+# Reads the mtime of the disk hygiene evidence file on each host; if now - mtime > max_age_seconds the host breaches.
+hygiene_last_run_stale:
+  hosts:
+    - name: host-a
+      host_command: [ssh, -o, BatchMode=yes, host-a]
+    - name: host-b
+      host_command: [ssh, -o, BatchMode=yes, host-b]
+  evidence_file: .local/state/omni/lab-disk-hygiene/last-run.json
+  max_age_seconds: 28800
+  timeout_seconds: 20
+  persistence:
+    persist_runs: 1
+    streak_path: .onex_state/lab-alarm/hygiene-last-run-stale-streaks.json
+
 # The dev-tag heartbeat condition (OMN-24400). Needed by the dev-tag-heartbeat verbs only; the other verbs run without it.
 # The deploy agent re-reads every followed repository each minute and publishes a beat every 15 minutes, so the alarm script's
 # 30 minute bound (two publish periods) is held here as data. A repository alarms only after persist_runs consecutive
@@ -82,6 +114,20 @@ broker_listener:
 dev_tag_heartbeat:
   agent_url: http://example-host:8098
   endpoint_path: /dev-tag-heartbeat
+  # A lab Kubernetes lane has no deploy agent (OMN-23937): replace agent_url, endpoint_path and unit with the
+  # block below, name the source_repository under repositories, and max_age_seconds becomes how long a built tag
+  # may go untaken. The cluster API reader needs a mounted service account token allowed to list Deployments.
+  # lab_record:
+  #   registry_url: http://example-registry:5000
+  #   image_repository: example/runtime
+  #   source_repository: examplepkg
+  #   deployments: [example-runtime]
+  #   cluster_api:
+  #     url: https://kubernetes.default.svc
+  #     namespace: example-dev
+  #     token_path: /var/run/secrets/kubernetes.io/serviceaccount/token
+  #     ca_path: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+  #   # or, on a host: workloads_command: [kubectl, -n, example-dev, get, deployments, -o, json]
   repositories: [examplepkg]
   max_age_seconds: 1800
   timeout_seconds: 10
@@ -133,6 +179,14 @@ container_restarts:
   census_lane: dev
   docker_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, docker]
   timeout_seconds: 30
+# The failed-jobs condition (OMN-28033). Needed by the failed-jobs verbs only; the other verbs run without it.
+# A Job of a listed namespace whose Failed condition turned true inside window_seconds is an ALARM under <namespace>/<its CronJob>.
+# kubectl_command reaches kubectl where the lab cluster is (ssh to the lab server host).
+failed_jobs:
+  namespaces: [example-lab-namespace]
+  kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  window_seconds: 3600
+  timeout_seconds: 30
 # The lane census conditions (OMN-24425): lane-drift and container-unhealthy read one census snapshot. Needed by those verbs only.
 # The old script's 120 minute age bound and 15 second command bound are held here as data. Declaring snapshot_command replaces the file read:
 # snapshot_command: [example-census-snapshot]
@@ -169,6 +223,22 @@ condition_schedules:
     launchd_label: example.lab-alarm-dev-tag-heartbeat
     state_directory: .onex_state/lab-alarm
     interval_seconds: 600
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  dev-image-stale:
+    unit_name: example-lab-alarm-dev-image-stale
+    launchd_label: example.lab-alarm-dev-image-stale
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 300
     timeout_seconds: 120
     hosts:
       - name: example-mac
@@ -261,11 +331,44 @@ condition_schedules:
         scheduler: systemd-user
         venv: examplepkg/.venv
         environment: {}
+  # The failed-jobs condition's own schedule (OMN-28033).
+  failed-jobs:
+    unit_name: example-lab-alarm-failed-jobs
+    launchd_label: example.lab-alarm-failed-jobs
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
   lab-pass-receipt:
     unit_name: example-lab-alarm-lab-pass-receipt
     launchd_label: example.lab-alarm-lab-pass-receipt
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  hygiene-last-run-stale:
+    unit_name: example-lab-alarm-hygiene-last-run-stale
+    launchd_label: example.lab-alarm-hygiene-last-run-stale
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 300
     timeout_seconds: 120
     hosts:
       - name: example-mac

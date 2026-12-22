@@ -8,7 +8,8 @@ OMN-19529. Two checks that compare a response with the input it was derived
 from, the way OMN-18297's identifier grounding does for citations:
 
 * ``numbers_grounded`` (prose classes): every number the answer states, in
-  digits or spelled out, must occur in the grounding source. The delegation
+  digits or spelled out, must occur in the grounding source, or be the length of
+  a list the source gives of the thing counted (``counted_items``). The delegation
   capability matrix of 2026-09-25 recorded the gate accepting "Nine classes"
   over a table of eight and an added derived count, each at 1.0.
 * ``names_resolve`` (code classes): every name the answer's Python reads must be
@@ -38,6 +39,7 @@ from omnimarket.delegation.identifier_grounding import (
     answer_segment,
     resolve_identifier_grounding_policy,
 )
+from omnimarket.handlers.counted_items import is_accounted_for
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
@@ -279,16 +281,6 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
     return values
 
 
-def _is_marked_unverified(
-    content: str, *, end: int, policy: ModelNumericGroundingPolicy
-) -> bool:
-    window = content[end : end + policy.unverified_window]
-    return any(
-        _compiled(marker, re.IGNORECASE).search(window)
-        for marker in policy.unverified_markers
-    )
-
-
 def _claim_text(content: str, policy: ModelNumericGroundingPolicy) -> str:
     """The answer with its declared non-claim spans blanked, offsets kept."""
     for pattern in policy.excluded_answer_spans:
@@ -333,7 +325,7 @@ def evaluate_numeric_grounding(
         checked += 1
         if value in grounded or value in seen:
             return
-        if _is_marked_unverified(answer, end=end, policy=policy):
+        if is_accounted_for(value, grounding_source, answer, end, policy):
             return
         seen.add(value)
         ungrounded.append(ModelUngroundedNumber(value=value, as_written=as_written))

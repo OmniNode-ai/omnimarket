@@ -16,6 +16,7 @@ import pytest
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
+from omnimarket.handlers import node_overlay_reader
 from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV
 from omnimarket.handlers.routing.routing_tiers_path import (
     DELEGATION_ROUTING_OVERLAY_PATH_ENV_KEY,
@@ -166,6 +167,102 @@ def test_broken_pinned_file_still_names_the_key(
         load_delegation_routing_overlay()
     assert _KEY in str(exc.value)
     assert str(pinned) in str(exc.value)
+
+
+_ONE_SERVER = "http://198.51.100.10:8000/v1/chat/completions"
+_OTHER_SERVER = "http://198.51.100.20:8000/v1/chat/completions"
+
+
+def _with_local(document: dict[str, Any], endpoint_url: str) -> dict[str, Any]:
+    backend = {
+        "backend_id": "local-coder",
+        "provider": "local",
+        "tier": "local",
+        "endpoint_url": endpoint_url,
+        "model_name": "example-local-model",
+    }
+    return {**document, "local_endpoints": {"backends": [backend]}}
+
+
+class _Store:
+    """The declared settings store: one record, no record, or no answer."""
+
+    def __init__(self, document: dict[str, Any] | None, *, down: bool = False) -> None:
+        self._document = document
+        self._down = down
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        if self._down:
+            raise ConnectionError("the store did not answer")
+        assert overlay_id == ROUTING_OVERLAY_STORE_ID
+        return None if self._document is None else {"document": self._document}
+
+
+def _declare_store(
+    monkeypatch: pytest.MonkeyPatch, store: _Store | None, *, pinned: Path
+) -> None:
+    """A lab runtime: a mounted file with one server, and ``store`` as its declared settings store."""
+    pinned.write_text(
+        yaml.safe_dump(_with_local(_document("pinned_class"), _ONE_SERVER))
+    )
+    monkeypatch.setenv(_KEY, str(pinned))
+    monkeypatch.setattr(
+        node_overlay_reader, "_declared_store", lambda *_args, **_kwargs: store
+    )
+
+
+def _local_urls() -> list[str | None]:
+    section = load_delegation_routing_overlay().local_endpoints
+    return [] if section is None else [b.endpoint_url for b in section.backends]
+
+
+def test_a_declared_store_supplies_the_local_endpoints_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _with_local(_document("store_class"), _OTHER_SERVER)
+    _declare_store(monkeypatch, _Store(stored), pinned=tmp_path / "pinned.yaml")
+    assert _local_urls() == [_OTHER_SERVER]
+    overlay = load_delegation_routing_overlay()
+    # The store's harness tiers and chains belong to the house's own work; a gateway runtime must not gain them.
+    assert overlay.chain_for("store_class") is None
+    assert overlay.chain_for("pinned_class") is not None
+
+
+@pytest.mark.parametrize("stored", [None, _document("store_class")])
+def test_a_store_with_no_local_endpoints_leaves_the_mounted_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: dict[str, Any] | None
+) -> None:
+    _declare_store(monkeypatch, _Store(stored), pinned=tmp_path / "pinned.yaml")
+    assert _local_urls() == [_ONE_SERVER]
+
+
+def test_no_declared_store_leaves_the_mounted_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_store(monkeypatch, None, pinned=tmp_path / "pinned.yaml")
+    assert _local_urls() == [_ONE_SERVER]
+
+
+def test_a_declared_store_that_does_not_answer_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_store(
+        monkeypatch, _Store(None, down=True), pinned=tmp_path / "pinned.yaml"
+    )
+    with pytest.raises(ProtocolConfigurationError, match="settings store"):
+        load_delegation_routing_overlay()
+
+
+def test_a_mirrored_store_document_or_an_explicit_path_is_read_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    down = _Store(None, down=True)
+    _declare_store(monkeypatch, down, pinned=tmp_path / "pinned.yaml")
+    explicit = _pinned(tmp_path / "explicit.yaml", "explicit_class")
+    assert load_delegation_routing_overlay(explicit).chain_for("explicit_class")
+    _store_root(tmp_path / "store", "store_class")
+    monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path / "store"))
+    assert load_delegation_routing_overlay().chain_for("store_class") is not None
 
 
 def test_golden_chain_resolves_from_the_store_document(

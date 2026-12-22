@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_frozen_repo_change_verdict_compute
+version: 1.0.0
+description: Answer finish-or-port for a change aimed at a frozen repository. An open
+  pull request opened before the ruling time is FINISH; otherwise an added file, or
+  more added than deleted lines, is PORT to omnimarket as a node.
+pack: distributed_validation
+node_role: compute
+display_name: Frozen Repo Change Verdict Compute
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_frozen_repo_change_verdict_compute: omnimarket.nodes.node_frozen_repo_change_verdict_compute
+capabilities:
+  standalone: false
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- frozen-repositories

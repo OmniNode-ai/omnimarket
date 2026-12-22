@@ -15,6 +15,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    split_lines,
+)
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
@@ -237,7 +240,262 @@ def test_at_least_ten_valid_lines_from_a_full_input() -> None:
     assert len(result.lines) >= 10
     for line in result.lines:
         cells = line.tsv.split("\t")
-        assert len(cells) == 4
+        assert len(cells) == 7
         assert cells[0] == line.lane
-        assert cells[2] == line.ticket
+        assert cells[1] == line.ticket
         assert "\n" not in line.tsv
+
+
+def tracker_row(
+    row_id: str, label: str, tid: str, state: str = "Backlog", **kw: Any
+) -> dict[str, Any]:
+    return {
+        "row_id": row_id,
+        "label": label,
+        "ticket": ticket(
+            tid,
+            state,
+            repo="omnimarket",
+            fix_site="omnimarket@dev:src/omnimarket/x.py",
+            criteria=["AC1: x"],
+        ),
+        "next_step": f"next step of {row_id}",
+        **kw,
+    }
+
+
+def test_tracker_rows_stalled_or_dropped_become_lines() -> None:
+    result = run(
+        tracker_rows=[
+            tracker_row("R1", "STALLED", "OMN-1001"),
+            tracker_row("R2", "DROPPED", "OMN-1002", state="Todo"),
+            tracker_row("R3", "STALLED", "OMN-1001"),
+        ]
+    )
+    assert [line.lane for line in result.lines] == [
+        "q-tracker-omn-1001",
+        "q-tracker-omn-1002",
+    ]
+    assert all(line.source == "tracker" for line in result.lines)
+    assert "R1" in result.lines[0].text
+    assert "next step of R1" in result.lines[0].text
+    assert "R2" in result.lines[1].text
+    assert result.queue_empty_line is None
+    assert [(s.ticket, s.reason) for s in result.skipped] == [("OMN-1001", "duplicate")]
+
+
+def test_tracker_rows_open_pr_mac_only_and_live_claim_are_named_skipped() -> None:
+    result = run(
+        tracker_rows=[
+            tracker_row("R1", "STALLED", "OMN-2001", has_open_pr=True),
+            tracker_row("R2", "DROPPED", "OMN-2002", mac_only=True),
+            tracker_row("R3", "STALLED", "OMN-2003"),
+            tracker_row("R4", "ACTIVE", "OMN-2004"),
+        ],
+        live_claim_tickets=["OMN-2003"],
+    )
+    assert result.lines == []
+    assert {(s.ticket, s.reason) for s in result.skipped} == {
+        ("OMN-2001", "has-open-pr"),
+        ("OMN-2002", "mac-only"),
+        ("OMN-2003", "live-claim"),
+    }
+
+
+def test_queue_empty_not_printed_while_a_tracker_row_is_admitted() -> None:
+    admitted = run(tracker_rows=[tracker_row("R1", "STALLED", "OMN-3001")])
+    assert admitted.queue_empty_line is None
+    assert len(admitted.lines) == 1
+    none_admitted = run(
+        tracker_rows=[tracker_row("R1", "STALLED", "OMN-3001", has_open_pr=True)]
+    )
+    assert none_admitted.queue_empty_line == "QUEUE-EMPTY"
+
+
+def _row_on(row: dict[str, Any], **ticket_kw: Any) -> dict[str, Any]:
+    return {**row, "ticket": {**row["ticket"], **ticket_kw}}
+
+
+def test_prs_terminal_reading_line() -> None:
+    row = tracker_row("R1", "STALLED", "OMN-4001", prs_terminal=True)
+    result = run(tracker_rows=[row], read_at="2026-12-18T06:00:00Z")
+    assert len(result.lines) == 1
+    line = result.lines[0]
+    assert line.source == "tracker"
+    assert line.ticket == "OMN-4001"
+    assert "kind: analysis" in line.brief
+    assert any(b.startswith("proves:") for b in line.brief)
+    assert "Read at: 2026-12-18T06:00:00Z" in line.brief
+    assert not any(b.startswith("fix-site:") for b in line.brief)
+    text = " ".join(line.brief)
+    assert "next step of R1" in text
+    assert "TERMINAL" in text
+    # a row without prs_terminal keeps the code-change route
+    code = run(tracker_rows=[tracker_row("R2", "STALLED", "OMN-4002")]).lines[0]
+    assert any(b.startswith("fix-site:") for b in code.brief)
+    assert "kind: analysis" not in code.brief
+
+
+def test_prs_terminal_row_without_fix_site_is_still_admitted() -> None:
+    row = _row_on(
+        tracker_row("R1", "DROPPED", "OMN-4003", prs_terminal=True), fix_site=""
+    )
+    result = run(tracker_rows=[row])
+    assert [line.ticket for line in result.lines] == ["OMN-4003"]
+
+
+def test_prs_terminal_row_with_live_claim_prints_its_row_id() -> None:
+    row = tracker_row("R1", "STALLED", "OMN-4004", prs_terminal=True)
+    result = run(tracker_rows=[row], live_claim_tickets=["OMN-4004"])
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4004", "live-claim")
+    ]
+
+
+def test_umbrella_row_needs_child_ticket() -> None:
+    umbrella = _row_on(
+        tracker_row("R1", "STALLED", "OMN-4010", area="queue"), umbrella=True
+    )
+    child = tracker_row("R2", "STALLED", "OMN-4011", area="queue")
+    result = run(tracker_rows=[umbrella, umbrella, child])
+    assert [line.ticket for line in result.lines] == ["OMN-4011"]
+    assert result.printed_lines == ["NEEDS-CHILD-TICKET R1 queue"]
+
+
+def test_done_ticket_row_close_line() -> None:
+    rows = [
+        tracker_row("R1", "STALLED", "OMN-4020", "Done"),
+        tracker_row("R2", "DROPPED", "OMN-4021", "Canceled"),
+        tracker_row("R3", "STALLED", "OMN-4022", "Duplicate"),
+    ]
+    result = run(tracker_rows=rows)
+    assert result.lines == []
+    assert result.printed_lines == [
+        "CLOSE-ROW R1 OMN-4020 Done",
+        "CLOSE-ROW R2 OMN-4021 Canceled",
+        "CLOSE-ROW R3 OMN-4022 Duplicate",
+    ]
+
+
+def test_every_tracker_skip_prints_its_row_id() -> None:
+    result = run(
+        tracker_rows=[
+            tracker_row("R1", "STALLED", "OMN-4030", has_open_pr=True),
+            tracker_row("R2", "STALLED", "OMN-4031", mac_only=True),
+        ]
+    )
+    assert [(s.row_id, s.reason) for s in result.skipped] == [
+        ("R1", "has-open-pr"),
+        ("R2", "mac-only"),
+    ]
+
+
+def _bare(row_id: str, tid: str, **kw: Any) -> dict[str, Any]:
+    """A tracker row whose ticket fact is bare: the id only, no criteria."""
+    return {
+        "row_id": row_id,
+        "label": "STALLED",
+        "ticket": {"id": tid},
+        "next_step": f"next step of {row_id}",
+        **kw,
+    }
+
+
+def test_bare_fact_for_a_claimed_ticket_prints_live_claim_with_its_row_id() -> None:
+    result = run(
+        tracker_rows=[_bare("R1", "OMN-4040")], live_claim_tickets=["OMN-4040"]
+    )
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4040", "live-claim")
+    ]
+
+
+def test_bare_fact_for_a_queued_ticket_prints_already_queued_with_its_row_id() -> None:
+    result = run(tracker_rows=[_bare("R1", "OMN-4041")], queued_tickets=["OMN-4041"])
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4041", "already-queued")
+    ]
+
+
+def test_bare_fact_unclaimed_is_needs_proves_with_its_row_id() -> None:
+    result = run(tracker_rows=[_bare("R1", "OMN-4042")])
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4042", "needs-proves")
+    ]
+
+
+def test_reading_answered_done_closes_the_row() -> None:
+    row = tracker_row(
+        "R1", "STALLED", "OMN-4050", prs_terminal=True, reading_answer="done"
+    )
+    result = run(tracker_rows=[row])
+    assert result.lines == []
+    assert result.skipped == []
+    assert result.printed_lines == ["CLOSE-ROW R1 OMN-4050 read-answered"]
+
+
+def test_reading_answered_blocked_is_not_resent() -> None:
+    row = tracker_row(
+        "R1", "STALLED", "OMN-4051", prs_terminal=True, reading_answer="blocked"
+    )
+    result = run(tracker_rows=[row])
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4051", "read-blocked")
+    ]
+
+
+def test_reading_answered_blocked_with_a_merge_since_is_admitted_again() -> None:
+    row = tracker_row(
+        "R1",
+        "STALLED",
+        "OMN-4052",
+        prs_terminal=True,
+        reading_answer="blocked",
+        merged_since_answer=True,
+    )
+    result = run(tracker_rows=[row])
+    assert [line.ticket for line in result.lines] == ["OMN-4052"]
+    assert result.skipped == []
+
+
+def test_reading_answered_partial_and_absent_behave_as_before() -> None:
+    partial = tracker_row(
+        "R1", "STALLED", "OMN-4053", prs_terminal=True, reading_answer="partial"
+    )
+    plain = tracker_row("R2", "STALLED", "OMN-4054", prs_terminal=True)
+    result = run(tracker_rows=[partial, plain])
+    assert [line.ticket for line in result.lines] == ["OMN-4053", "OMN-4054"]
+    assert result.printed_lines == []
+
+
+def test_reading_answer_is_ignored_while_a_pull_request_is_not_terminal() -> None:
+    row = tracker_row("R1", "STALLED", "OMN-4055", reading_answer="done")
+    result = run(tracker_rows=[row])
+    assert [line.ticket for line in result.lines] == ["OMN-4055"]
+
+
+def test_a_sprint_ticket_with_a_site_and_a_criterion_gives_a_line_the_queue_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-28003 AC5: a sprint line with no fix-site and no criteria quote is refused by the queue's intake."""
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    declared = ticket(
+        "OMN-9001",
+        fix_site="omnimarket@dev:src/omnimarket/__init__.py",
+        repo="omnimarket",
+        criteria=["AC1: it works -- falsifier: f"],
+    )
+    result = HandlerQueueBackfill().handle(
+        ModelQueueBackfillRequest.model_validate(
+            {"sprint_tickets": [declared], "read_at": "2026-12-22T02:00:00Z"}
+        )
+    )
+    (line,) = result.lines
+    assert line.repo == "omnimarket"
+    accepted, refused = split_lines(line.tsv, require_read_at=True)
+    assert list(accepted) == [line.lane]
+    assert refused == ()

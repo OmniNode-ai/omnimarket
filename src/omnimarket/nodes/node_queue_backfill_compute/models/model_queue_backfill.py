@@ -14,9 +14,11 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillResult,
     ModelQueueLine,
     ModelReadinessRed,
+    ModelReadingAnswer,
     ModelRulingFact,
     ModelSkipped,
     ModelTicketFact,
+    ModelTrackerRow,
     ModelUnreadSource,
 )
 
@@ -26,8 +28,10 @@ __all__ = [
     "ModelQueueBackfillResult",
     "ModelQueueLine",
     "ModelReadinessRed",
+    "ModelReadingAnswer",
     "ModelRulingFact",
     "ModelSkipped",
     "ModelTicketFact",
+    "ModelTrackerRow",
     "ModelUnreadSource",
 ]

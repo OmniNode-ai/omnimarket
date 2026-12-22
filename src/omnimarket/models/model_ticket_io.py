@@ -17,6 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CRITERION_LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,15}$")
+CRITERION_LINE_RE = re.compile(
+    r"^\s*[-*] \[[ xX]\] (?P<label>[A-Za-z][A-Za-z0-9_-]{0,15}): \S[^\r\n]*\Z"
+)
 
 
 class EnumTicketOperation(StrEnum):
@@ -24,12 +27,16 @@ class EnumTicketOperation(StrEnum):
 
     CREATE = "create"
     READ = "read"
+    READ_BATCH = "read_batch"
     COMMENT = "comment"
     TRANSITION = "transition"
     CLEAR_PROJECT = "clear_project"
     REPAIR_PROJECT = "repair_project"
     LIST_OPEN = "list_open"
     APPEND_CRITERIA = "append_criteria"
+    SEARCH = "search"
+    REPLACE_CRITERION = "replace_criterion"
+    REMOVE_CRITERION = "remove_criterion"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -40,6 +47,62 @@ def _is_utc_day(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+MAX_READ_BATCH = 200
+MAX_SEARCH_LIMIT = 100
+DEFAULT_SEARCH_LIMIT = 20
+
+
+class ModelTicketBatchEntry(BaseModel):
+    """One ticket's answer inside a read_batch result (OMN-27938).
+
+    ``read`` is False when that ticket could not be read; the others are unaffected.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    read: bool
+    ticket_status: str = ""
+    assignee: str = ""
+    title: str = ""
+    ticket_url: str = ""
+    unread_reason: str = Field(
+        default="", description="Exception type name or timeout when read is False."
+    )
+    chain_read: bool = Field(
+        default=False,
+        description=(
+            "True when parent_id, project_id and project_name were read: an empty "
+            "parent_id then means the ticket has no parent. False means they are "
+            "unknown, never empty (OMN-28009)."
+        ),
+    )
+    chain_unread_reason: str = Field(
+        default="",
+        description="Exception type name when read is True and chain_read is False.",
+    )
+    parent_id: str = Field(
+        default="", description="The parent's identifier, empty when none."
+    )
+    project_id: str = Field(default="", description="Empty when in no project.")
+    project_name: str = Field(default="", description="Empty when in no project.")
+
+
+class ModelTicketSearchEntry(BaseModel):
+    """One ticket a search matched (OMN-27958)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    title: str = ""
+    ticket_status: str = ""
+    assignee: str = ""
+    parent_id: str = Field(
+        default="", description="The parent's identifier, empty when none."
+    )
+    ticket_url: str = ""
 
 
 class ModelCreateTicketRequest(BaseModel):
@@ -53,7 +116,7 @@ class ModelCreateTicketRequest(BaseModel):
 
     operation: EnumTicketOperation = Field(
         default=EnumTicketOperation.CREATE,
-        description="create (the default), read, comment, transition, list_open or append_criteria.",
+        description="create (the default), read, read_batch, comment, transition, list_open, append_criteria, replace_criterion, remove_criterion or search.",
     )
     title: str = Field(default="", description="Ticket title (create).")
     description: str = Field(
@@ -70,10 +133,40 @@ class ModelCreateTicketRequest(BaseModel):
     ticket_id: str | None = Field(
         default=None, description="Ticket identifier, e.g. OMN-1234 (read, comment)."
     )
+    ticket_ids: list[str] = Field(
+        default_factory=list,
+        description="Ticket identifiers to read in one request (read_batch).",
+    )
+    read_timeout_s: float = Field(
+        default=30.0,
+        gt=0,
+        le=120,
+        description=(
+            "read_batch: seconds one ticket's read may take; past it that ticket is "
+            "marked unread and the others are unaffected."
+        ),
+    )
     body: str = Field(default="", description="Comment body (comment).")
     state: str = Field(
         default="",
-        description="Target workflow state name, e.g. Canceled (transition).",
+        description=(
+            "Workflow state name, e.g. Canceled: the target of a transition, or the "
+            "state a search is limited to."
+        ),
+    )
+    query: str = Field(
+        default="",
+        description="Text a search matches against ticket titles and descriptions (search).",
+    )
+    assignee: str = Field(
+        default="",
+        description="Assignee name a search is limited to, matched without regard to case (search).",
+    )
+    limit: int = Field(
+        default=DEFAULT_SEARCH_LIMIT,
+        ge=1,
+        le=MAX_SEARCH_LIMIT,
+        description=f"Most tickets a search returns, 1 to {MAX_SEARCH_LIMIT} (search).",
     )
     repo: str | None = Field(default=None, description="Primary repo for scoping.")
     parent: str | None = Field(default=None, description="Parent ticket ID (OMN-XXXX).")
@@ -117,8 +210,13 @@ class ModelCreateTicketRequest(BaseModel):
         default="",
         description=(
             "One criterion line, appended exactly as given, e.g. "
-            "'- [ ] AC3: text -- falsifier: text' (append_criteria)."
+            "'- [ ] AC3: text -- falsifier: text' (append_criteria); or the exact "
+            "current text of the line to change (replace_criterion, remove_criterion)."
         ),
+    )
+    replacement_line: str = Field(
+        default="",
+        description="The criterion line that takes the named line's place (replace_criterion).",
     )
 
     requesting_principal: str = Field(
@@ -143,15 +241,32 @@ class ModelCreateTicketRequest(BaseModel):
                 raise ValueError("draft repository must be non-blank")
         elif self.draft_id is not None:
             raise ValueError("draft_id requires a draft")
-        if (self.criterion_label or self.criterion_line) and (
-            op is not EnumTicketOperation.APPEND_CRITERIA
+        edits_line = op in (
+            EnumTicketOperation.REPLACE_CRITERION,
+            EnumTicketOperation.REMOVE_CRITERION,
+        )
+        if self.criterion_label and op is not EnumTicketOperation.APPEND_CRITERIA:
+            raise ValueError(
+                "criterion_label is only valid with operation=append_criteria"
+            )
+        if self.criterion_line and not (
+            edits_line or op is EnumTicketOperation.APPEND_CRITERIA
         ):
             raise ValueError(
-                "criterion_label and criterion_line are only valid with "
-                "operation=append_criteria"
+                "criterion_line is only valid with operation=append_criteria, "
+                "replace_criterion or remove_criterion"
             )
-        if self.state.strip() and op is not EnumTicketOperation.TRANSITION:
-            raise ValueError("state is only valid with operation=transition")
+        if self.replacement_line and op is not EnumTicketOperation.REPLACE_CRITERION:
+            raise ValueError(
+                "replacement_line is only valid with operation=replace_criterion"
+            )
+        if self.state.strip() and op not in (
+            EnumTicketOperation.TRANSITION,
+            EnumTicketOperation.SEARCH,
+        ):
+            raise ValueError("state is only valid with operation=transition or search")
+        if (self.query or self.assignee) and op is not EnumTicketOperation.SEARCH:
+            raise ValueError("query and assignee are only valid with operation=search")
         if op is EnumTicketOperation.REPAIR_PROJECT:
             if not _is_utc_day(self.day):
                 raise ValueError(
@@ -164,6 +279,31 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError(
                 "day and from_project are only valid with operation=repair_project"
             )
+        if self.ticket_ids and op is not EnumTicketOperation.READ_BATCH:
+            raise ValueError("ticket_ids is only valid with operation=read_batch")
+        if op is EnumTicketOperation.READ_BATCH:
+            if not self.ticket_ids or len(self.ticket_ids) > MAX_READ_BATCH:
+                raise ValueError(
+                    f"operation=read_batch requires 1 to {MAX_READ_BATCH} ticket_ids"
+                )
+            bad = [t for t in self.ticket_ids if not _TICKET_ID_RE.match(t)]
+            if bad:
+                raise ValueError(
+                    f"operation=read_batch requires ticket_ids like OMN-1234, got {bad[0]!r}"
+                )
+            if self.ticket_id:
+                raise ValueError("read_batch takes ticket_ids, not ticket_id")
+            return self
+        if op is EnumTicketOperation.SEARCH:
+            if not self.query.strip():
+                raise ValueError("operation=search requires a non-blank query")
+            if self.parent and not _TICKET_ID_RE.match(self.parent):
+                raise ValueError(
+                    f"operation=search requires parent like OMN-1234, got {self.parent!r}"
+                )
+            if self.ticket_id:
+                raise ValueError("search takes query, not ticket_id")
+            return self
         if op is EnumTicketOperation.LIST_OPEN:
             if not self.project.strip():
                 raise ValueError("operation=list_open requires project (a project id)")
@@ -183,6 +323,18 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("operation=transition requires a non-empty state")
         if op is EnumTicketOperation.APPEND_CRITERIA:
             self._check_criterion()
+        if edits_line and not CRITERION_LINE_RE.match(self.criterion_line):
+            raise ValueError(
+                f"operation={op.value} requires criterion_line as the one criterion "
+                "line to change, e.g. '- [ ] AC3: text'"
+            )
+        if op is EnumTicketOperation.REPLACE_CRITERION and not CRITERION_LINE_RE.match(
+            self.replacement_line
+        ):
+            raise ValueError(
+                "operation=replace_criterion requires replacement_line as one "
+                "criterion line, e.g. '- [ ] AC3: text'"
+            )
         return self
 
     def _check_criterion(self) -> None:
@@ -225,6 +377,15 @@ class ModelCreateTicketResult(BaseModel):
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
     )
+    chain_read: bool = Field(
+        default=False,
+        description="read: True when parent_id and the project fields were read (OMN-28009).",
+    )
+    parent_id: str = Field(
+        default="", description="read: the parent's identifier, empty when none."
+    )
+    project_id: str = Field(default="", description="read: empty when in no project.")
+    project_name: str = Field(default="", description="read: empty when in no project.")
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
         default="", description="The ticket-creation guard that admitted a create."
@@ -276,7 +437,15 @@ class ModelCreateTicketResult(BaseModel):
             "list_open: the identifiers of the project's tickets that are not completed or canceled."
         ),
     )
+    batch: list[ModelTicketBatchEntry] = Field(
+        default_factory=list,
+        description="read_batch: one entry per requested ticket, in request order.",
+    )
     skipped: list[str] = Field(
         default_factory=list,
         description="repair_project: '<id>: <reason>' for each listed ticket the recheck refused.",
+    )
+    matches: list[ModelTicketSearchEntry] = Field(
+        default_factory=list,
+        description="search: the tickets that matched, best match first, at most the request's limit.",
     )

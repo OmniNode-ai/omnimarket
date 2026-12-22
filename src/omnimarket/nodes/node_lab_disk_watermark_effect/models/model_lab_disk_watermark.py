@@ -182,6 +182,32 @@ class ModelInodeAlarmDeclaration(_Frozen):
     ledger_append_timeout_seconds: int = Field(gt=0)
 
 
+class ModelDiskAlarmDeclaration(_Frozen):
+    """The disk alarm the contract declares (OMN-28171): its horizon, its owner and the ledger route it uses."""
+
+    #: The growth of a volume is read against a reading at least this old, so one busy hour is not a trend.
+    min_span_minutes: int = Field(gt=0)
+    #: A volume that reaches its page mark within these hours at that growth alarms before it is full.
+    horizon_hours: float = Field(gt=0)
+    #: A fault that clears and returns within these hours writes no second row.
+    quiet_hours: float = Field(gt=0)
+    owner: NonEmptyStr
+    lane: NonEmptyStr
+    ticket: NonEmptyStr
+    ledger_append_command_env: NonEmptyStr
+    ledger_append_timeout_seconds: int = Field(gt=0)
+
+
+class ModelDiskAlarm(_Frozen):
+    """One disk fault of this run and whether its ledger row was appended (OMN-28171)."""
+
+    key: NonEmptyStr
+    text: NonEmptyStr
+    row: NonEmptyStr
+    written: bool
+    note: str = ""
+
+
 class ModelInodeReading(_Frozen):
     """The inode use of one declared volume; ``free_percent`` is the free inodes over all inodes."""
 
@@ -214,6 +240,13 @@ class ModelClassScanSkip(_Frozen):
     skipped_entries: int = Field(ge=1)
 
 
+class ModelDeadCleanupUnit(_Frozen):
+    """A cleanup unit that is dead and every way it is (OMN-26097)."""
+
+    unit: NonEmptyStr
+    reasons: tuple[NonEmptyStr, ...] = Field(min_length=1)
+
+
 class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     """A reading with the growth of each volume against the admission floor (OMN-21663).
 
@@ -230,6 +263,11 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     inodes_unread: tuple[str, ...] = ()
     #: Entries a class scan listed and then found gone, per class (OMN-26097). Result only: the event keeps its shape.
     scan_skipped: tuple[ModelClassScanSkip, ...] = ()
+    #: Every cleanup unit that is dead (OMN-26097) and the status line that names them. Result only, like the growth.
+    dead_cleanup_units: tuple[ModelDeadCleanupUnit, ...] = ()
+    cleanup_units_status: str = ""
+    #: Every disk fault of the run and whether its ledger row was written (OMN-28171). Result only, like the growth.
+    disk_alarms: tuple[ModelDiskAlarm, ...] = ()
 
 
 class ModelLabDiskWatermarkScheduleResult(_Frozen):

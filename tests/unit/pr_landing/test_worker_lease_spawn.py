@@ -12,11 +12,16 @@ recorded 0 times; its rows are built from the producer's deliver.
 from __future__ import annotations
 
 import json
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.adapter_detached_worker import (
+    AdapterDetachedWorker,
+)
 from omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.handler_worker_lease import (
     HandlerWorkerLease,
 )
@@ -228,3 +233,38 @@ def test_spawn_node_is_the_landing_workflow_step_with_its_own_command_topic() ->
         root / "nodes" / "node_pr_landing_worker_lease_effect" / "contract.yaml"
     ).read_text(encoding="utf-8")
     assert "onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1" in contract
+
+
+def test_spawn_starts_a_real_detached_process_under_a_lease(tmp_path: Path) -> None:
+    script = "import os, pathlib; pathlib.Path('sid').write_text(str(os.getsid(0)))"
+    worker = AdapterDetachedWorker(tmp_path, [sys.executable, "-c", script])
+    result = HandlerWorkerLease(store=worker, starter=worker).handle(
+        _request(16466, "spawned", "pid=0")
+    )
+    pid = int(result.row.detail.removeprefix("pid="))
+    assert result.row.outcome == "spawned"
+    directory = tmp_path / "workers" / "016466"
+    # Popen may reap the child itself, so wait on what the worker writes, not on its pid.
+    deadline = time.monotonic() + 30
+    while not ((directory / "sid").is_file() and (directory / "sid").read_text()):
+        assert time.monotonic() < deadline, (directory / "worker.log").read_text()
+        time.sleep(0.05)
+    lease = json.loads((directory / "lease.json").read_text(encoding="utf-8"))
+    assert (lease["pid"], lease["pr"]) == (pid, "acme/widget#7")
+    assert lease["argv"][-2:] == ["--lease-dir", str(directory)]
+    assert json.loads((directory / "brief.json").read_text(encoding="utf-8"))["short"]
+    assert (directory / "sid").read_text() == str(pid), "the worker leads its session"
+
+
+def test_spawn_of_a_missing_worker_command_keeps_the_lease_and_fails(
+    tmp_path: Path,
+) -> None:
+    worker = AdapterDetachedWorker(tmp_path, [str(tmp_path / "absent")])
+    result = HandlerWorkerLease(store=worker, starter=worker).handle(
+        _request(16466, "spawned", "pid=0")
+    )
+    assert result.row.outcome == "spawn-failed"
+    lease = json.loads(
+        (tmp_path / "workers" / "016466" / "lease.json").read_text(encoding="utf-8")
+    )
+    assert lease["pid"] is None

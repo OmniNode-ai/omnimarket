@@ -49,10 +49,14 @@ class ProtocolDispatchRecord(Protocol):
 
 
 class ProtocolBriefPreparer(Protocol):
-    def prepare(self, *, lane: str, name: str, text: str) -> ModelBriefPrepared:
+    def prepare(
+        self, *, lane: str, name: str, text: str, budget_seconds: float | None = None
+    ) -> ModelBriefPrepared:
         """Complete the task text into a lane brief (the standing rules block, the ticket text and the 3a
         constraints), write it as ``name`` and run the lane-brief check on the written bytes. A check that
-        refused or could not run is a result with ``passed`` false and its reasons, never a silent pass."""
+        refused or could not run is a result with ``passed`` false and its reasons, never a silent pass.
+        ``budget_seconds`` is what the pass has left: no command runs past it, and a brief it cut short is a result
+        with ``deferred`` true (OMN-24239)."""
         ...
 
 
@@ -63,8 +67,11 @@ class ProtocolLaneRunner(Protocol):
 
 
 class ProtocolParkNotice(Protocol):
-    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
-        """Write one message to the orchestrator that the cause is parked on a missing OPERATOR-CONSENT, naming ``names``."""
+    def send(self, cause_key: str, names: tuple[str, ...], reason: str = "") -> None:
+        """Write one message to the orchestrator that the cause is parked, naming ``names``.
+
+        An empty ``reason`` is the missing OPERATOR-CONSENT text; a reopen refused inside the window passes its own.
+        """
         ...
 
 

@@ -14,8 +14,12 @@ from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel
 
-from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
-    ProtocolAlarmChannel,
+from omnimarket.models.lab_alarm_delivery import (
+    EnumDeliveryCondition,
+    EnumDeliveryStep,
+    ModelLabAlarm,
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
 )
 from omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.adapters.tailnet_status import (
     read_status,
@@ -23,6 +27,7 @@ from omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.adapters.tailnet_st
 from omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.models import (
     ModelKeyExpiryAlarm,
     ModelKeyExpiryCache,
+    ModelKeyExpiryReading,
     ModelKeyExpiryRequest,
     ModelKeyExpiryResult,
     ModelKeyExpiryTickRequest,
@@ -71,6 +76,12 @@ def _alarm_text(row: ModelKeyExpiryAlarm) -> str:
     )
 
 
+def _reading_text(row: ModelKeyExpiryReading) -> str:
+    if row.expired:
+        return "expired"
+    return row.expires_at.isoformat() if row.expires_at else "no-expiry"
+
+
 class HandlerKeyExpiryTick:
     """Run one tick from the unit, serializing writes across manual and scheduled runs."""
 
@@ -81,13 +92,13 @@ class HandlerKeyExpiryTick:
         aliases: Mapping[str, tuple[str, ...]],
         state_dir: Path,
         read_status_document: Callable[[], Mapping[str, object] | None],
-        channel: ProtocolAlarmChannel,
+        deliver: Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult],
     ) -> None:
         self._overlay = overlay
         self._aliases = aliases
         self._state_dir = state_dir
         self._read_status_document = read_status_document
-        self._channel = channel
+        self._deliver_alarm = deliver
 
     def handle(self, request: ModelKeyExpiryTickRequest) -> ModelKeyExpiryTickResult:
         if request.probe:
@@ -128,11 +139,8 @@ class HandlerKeyExpiryTick:
         readings.update(live or {})
         if live is not None and not request.probe:
             _write_json(cache_path, ModelKeyExpiryCache(readings=readings))
-        reported = {
-            host
-            for host, row in readings.items()
-            if row.expired or row.expires_at is not None
-        }
+        # A matched peer with no expiry is a reading (the tailnet reports expiry disabled); only a host no peer matches is unread.
+        reported = set(readings)
         source: Literal["live", "cache", "unavailable"] = "live"
         if live is None:
             source = "cache" if reported else "unavailable"
@@ -153,6 +161,9 @@ class HandlerKeyExpiryTick:
             ran_at=now,
             source=source,
             cached_hosts=tuple(sorted(cached & reported)),
+            readings={
+                host: _reading_text(row) for host, row in sorted(readings.items())
+            },
             unread_hosts=tuple(sorted(watched - reported)),
             due=len(verdict.alarms),
             raised=raised,
@@ -175,8 +186,34 @@ class HandlerKeyExpiryTick:
             new = False
         if row.message_ref is not None:
             return new, False
-        receipt = self._channel.send(category=_CONDITION, text=_alarm_text(row))
-        if not receipt.delivered:
+        result = self._deliver_alarm(
+            ModelLabAlarmDeliveryRequest(
+                correlation_id=str(episode),
+                condition=_CONDITION,
+                outcome=EnumDeliveryCondition.ALARM,
+                alarms=(
+                    ModelLabAlarm(
+                        condition=_CONDITION,
+                        subject=row.subject,
+                        detail=_alarm_text(row),
+                    ),
+                ),
+            )
+        )
+        pushed = next(
+            (
+                step
+                for step in result.deliveries
+                if step.key == f"{_CONDITION}:{row.subject}"
+                and step.channel
+                in (EnumDeliveryStep.DELIVERED, EnumDeliveryStep.SUPPRESSED)
+            ),
+            None,
+        )
+        if pushed is None:
             return new, None
-        _write_json(path, row.model_copy(update={"message_ref": receipt.message_ref}))
+        _write_json(
+            path,
+            row.model_copy(update={"message_ref": pushed.channel_ref or str(episode)}),
+        )
         return new, True

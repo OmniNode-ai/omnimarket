@@ -15,7 +15,9 @@ description: >
   node_lease_receipt_reducer's lease table. A companion_rebuild action delivers the producer request and records its
   acknowledgement through the store. Each action answers one row whose kind and outcome are the controller's own
   (spawned, spawn-failed, head-moved, claim-refused, deferred; delivered, failed). Lease and acknowledgement state
-  live in the store, never in a file on one host. Probe, kill and revoke are the node's other half and not here.
+  is reached only through the store port. handlers/adapter_detached_worker.py implements the store and starter ports
+  on one pool host (the controller's workers/<lease id>/ files and a process in its own session); nothing wires it by
+  default, so a bus dispatch answers spawn-failed until the runtime injects it. Probe, kill and revoke are not here.
 
 input_model:
   name: ModelWorkerLeaseRequest

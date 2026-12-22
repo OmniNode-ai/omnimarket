@@ -39,14 +39,26 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import 
 
 __all__ = [
     "BROWSER_REQUIRED",
+    "KEY_NOT_CLOUD",
     "api_key_sign_in_present",
     "key_from_environment",
     "key_from_stdin",
+    "key_needs_account_words",
     "sign_in_with_api_key",
+    "stored_api_key_tenant",
     "verify_with_gateway",
 ]
 
 BROWSER_REQUIRED = "This install requires a browser sign-in; an API key does not sign you in. Run onex login."
+
+#: OMN-27813: what an API key sign-in does and does not cover. Login, settings and the cloud refusals all say it.
+KEY_NOT_CLOUD = "An API key sign-in covers delegation with your key, but cloud mode needs an account sign-in."
+
+
+def key_needs_account_words(sign_in_command: str) -> str:
+    """The one sentence a key-only machine is told: what the key covers and the account sign-in still needed."""
+    return f"{KEY_NOT_CLOUD} To add it, run {sign_in_command}."
+
 
 #: Asks the gateway which tenant a key belongs to: (base_url, key) -> tenant slug.
 Verifier = Callable[[str, str], str]
@@ -81,6 +93,25 @@ def api_key_sign_in_present(onex_home: Path | None = None) -> bool:
     except Exception:
         return False
     return isinstance(stored, ModelGatewayApiKeyCredential)
+
+
+def stored_api_key_tenant(onex_home: Path | None = None) -> str | None:
+    """The tenant of the API key stored on this machine, or None (also None while a browser sign-in is required).
+
+    A stored key is a valid sign-in (OMN-26044), so ``onex login`` says so instead of asking for another.
+    Any trouble reading the stored credential is no key, never a crash.
+    """
+    if browser_login_required():
+        return None
+    try:
+        stored = StoreGatewayCredential(
+            onex_home=onex_home or Path.home() / ".onex"
+        ).load_read_credential()
+    except Exception:
+        return None
+    return (
+        stored.tenant_slug if isinstance(stored, ModelGatewayApiKeyCredential) else None
+    )
 
 
 def verify_with_gateway(base_url: str, api_key: str) -> str:

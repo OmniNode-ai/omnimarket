@@ -63,7 +63,7 @@ def _advertise(registry: Path) -> ModelHostCapacityAdvertisement:
     handler = HandlerHostCapacityAdvertiseEffect(
         reader=_Reader(),
         now=lambda: NOW,
-        watermark=lambda _host: None,
+        watermark=lambda _host: (),
         run_root=lambda: registry / "no-runs-dir",
         registry_root=lambda: registry,
     )

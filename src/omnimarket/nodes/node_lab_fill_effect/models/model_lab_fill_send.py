@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.handlers.rules_lab_fill_closer import CLOSER_EXEMPT_KINDS
 
-from .model_lab_fill_send_gate import DEFAULT_FACT_HOSTS
+from .model_lab_fill_send_gate import DEFAULT_FACT_HOSTS, DEFAULT_FROZEN_REPOS
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -40,6 +40,10 @@ class ModelLabFillSendRequest(BaseModel):
     fact_hosts: tuple[str, ...] = DEFAULT_FACT_HOSTS
     needs_hosts: tuple[str, ...] = ()
     host_reach: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
+    # OMN-27371: repo -> destination for repositories ruled no-new-work.
+    frozen_repos: Mapping[str, str] = Field(
+        default_factory=lambda: dict(DEFAULT_FROZEN_REPOS)
+    )
 
     @field_validator("render", mode="before")
     @classmethod

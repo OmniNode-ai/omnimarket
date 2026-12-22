@@ -256,6 +256,36 @@ class KafkaBusRecordReader:
                 consumer.seek(partition, begin if at is None else at)
             yield _KafkaReadSession(consumer, ends)
 
+    async def _seek_since(
+        self,
+        consumer: ProtocolOffsetConsumer,
+        partitions: list[TopicPartition],
+        since: datetime,
+    ) -> dict[TopicPartition, int]:
+        """Place every partition at its first record from ``since`` on; the ends the partitions had."""
+        consumer.assign(partitions)
+        end_at = await consumer.end_offsets(partitions)
+        ends = {partition: end_at[partition] for partition in partitions}
+        millis = int(since.timestamp() * 1000)
+        starts = await consumer.offsets_for_times(dict.fromkeys(partitions, millis))
+        for partition in partitions:
+            at = starts.get(partition)
+            consumer.seek(partition, ends[partition] if at is None else at.offset)
+        return ends
+
+    @asynccontextmanager
+    async def open_since(
+        self, topics: tuple[str, ...], since: datetime
+    ) -> AsyncIterator[_KafkaReadSession | _NoPartitionsSession]:
+        async with self._consumer() as consumer:
+            partitions = await self._partitions(consumer, topics)
+            if not partitions:
+                yield _NoPartitionsSession()
+                return
+            yield _KafkaReadSession(
+                consumer, await self._seek_since(consumer, partitions, since)
+            )
+
     async def read_since(
         self, topic: str, since: datetime
     ) -> tuple[ModelBusRecord, ...]:
@@ -263,14 +293,7 @@ class KafkaBusRecordReader:
             partitions = await self._partitions(consumer, (topic,))
             if not partitions:
                 return ()
-            consumer.assign(partitions)
-            end_at = await consumer.end_offsets(partitions)
-            ends = {partition: end_at[partition] for partition in partitions}
-            millis = int(since.timestamp() * 1000)
-            starts = await consumer.offsets_for_times(dict.fromkeys(partitions, millis))
-            for partition in partitions:
-                at = starts.get(partition)
-                consumer.seek(partition, ends[partition] if at is None else at.offset)
+            ends = await self._seek_since(consumer, partitions, since)
             return await _KafkaReadSession(consumer, ends).drain()
 
 

@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # Synthetic values. A deployment's real overlay lives in the overlays repository.
+lab_parity:
+  manifest_path: example/parity-manifest.yaml
 pr_label:
   allowed_labels:
     - example:label
@@ -14,6 +16,12 @@ repo_variables:
       format: json_compact
       select: items
       source: example/docs/example.yaml
+    # An inline entry holds its value in the record itself (no source file): set in the settings store.
+    - repository: example/owner-repo
+      name: EXAMPLE_INLINE_ITEMS_VAR
+      format: json_compact
+      value:
+        - example-label
   refuse_name_markers:
     - SECRET
     - TOKEN

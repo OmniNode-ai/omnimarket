@@ -1,0 +1,26 @@
+name: node_mac_step_surface_effect
+version: "0.1.0"
+description: "Mac-step surface: records a typed Mac step with a reason from a closed list and appends one MSG to the orchestrator per open step, once"
+omnibase_core_compat: ">=0.47.31,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_mac_step_surface_effect: "omnimarket.nodes.node_mac_step_surface_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external_write
+dependencies:
+  - node_mac_step_compute
+  - node_lab_fill_effect
+  - node_work_ledger_reader_effect
+  - "pydantic-settings>=2.0.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "mac-step", "ledger"]
+pack: "operator_tooling"
+display_name: "Mac Step Surface"
+node_role: "effect"
