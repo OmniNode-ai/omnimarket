@@ -347,11 +347,10 @@ class TestStructuredTerminalQualityEvidence:
         assert len(events) == 1
         terminal = events[0]
         assert isinstance(terminal, ModelDelegationFailed)
-        assert terminal.quality_score == pytest.approx(OBSERVED_SCORE)
+        # OMN-19016: a refused answer never reads at or above the bar.
+        assert terminal.quality_score == 0.0
         assert terminal.required_quality_bar == pytest.approx(OBSERVED_BAR)
-        assert (
-            terminal.score_vs_required_bar is EnumQualityScoreComparison.AT_OR_ABOVE_BAR
-        )
+        assert terminal.score_vs_required_bar is EnumQualityScoreComparison.BELOW_BAR
         assert terminal.failed_acceptance_criteria == (OBSERVED_CRITERION_FAILURE,)
         # Preserve the current human-readable compatibility surface.
         assert terminal.failure_reason.startswith("acceptance_criteria_failed:")
