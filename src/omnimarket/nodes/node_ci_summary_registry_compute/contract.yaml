@@ -52,6 +52,9 @@ descriptor:
   timeout_ms: 1000
 
 runtime_dispatch:
+  # Run by the CI Summary job's resolve step, not by the runtime (OMN-26490).
+  callers:
+    - path: .github/workflows/ci.yml
   command_topic: onex.cmd.omnimarket.ci-summary-registry-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.ci-summary-registry-resolved.v1
