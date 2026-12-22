@@ -1566,6 +1566,7 @@ node_runtime_closeout_orchestrator = "omnimarket.nodes.node_runtime_closeout_orc
 node_runtime_coverage_compute = "omnimarket.nodes.node_runtime_coverage_compute"
 node_runtime_coverage_effect = "omnimarket.nodes.node_runtime_coverage_effect"
 node_runtime_deploy_effect = "omnimarket.nodes.node_runtime_deploy_effect"
+node_runtime_resources_render_compute = "omnimarket.nodes.node_runtime_resources_render_compute"
 node_runtime_sweep = "omnimarket.nodes.node_runtime_sweep"
 node_savings_estimate_compute = "omnimarket.nodes.node_savings_estimate_compute"
 node_schedule_run_reducer = "omnimarket.nodes.node_schedule_run_reducer"

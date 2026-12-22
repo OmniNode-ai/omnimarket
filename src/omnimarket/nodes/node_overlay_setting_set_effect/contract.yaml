@@ -65,6 +65,35 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
+  # ``document``; after that one quantity of a container the record already holds is set on its own.
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.requests.cpu"
+    path: "{environment}/{node}/{container}/requests/cpu"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.requests.memory"
+    path: "{environment}/{node}/{container}/requests/memory"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.limits.cpu"
+    path: "{environment}/{node}/{container}/limits/cpu"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.limits.memory"
+    path: "{environment}/{node}/{container}/limits/memory"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
   # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
   # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
   # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
