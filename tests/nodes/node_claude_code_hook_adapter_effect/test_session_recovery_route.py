@@ -96,6 +96,10 @@ def _rendered_block() -> str:
     ).block
 
 
+class BrokerRefusedError(Exception):
+    """A bus error outside the OSError and RuntimeError families, as the live client raises."""
+
+
 class RecoveryClient:
     """Answers block-ready after ``delay_s``; like the bus client it stops at deadline_ms."""
 
@@ -244,6 +248,7 @@ def test_recovery_route_ignores_other_sources(
     [
         (RecoveryClient(delay_s=0.2), "timeout"),
         (RecoveryClient(raises=OSError), "never_started"),
+        (RecoveryClient(raises=BrokerRefusedError), "never_started"),
         (RecoveryClient(reply="failed"), "orchestrator_failed"),
         (RecoveryClient(reply="tampered"), "hash_mismatch"),
     ],

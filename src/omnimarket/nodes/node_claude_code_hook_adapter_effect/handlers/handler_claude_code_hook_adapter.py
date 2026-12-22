@@ -356,7 +356,9 @@ class HandlerClaudeCodeHookAdapter:
             )
         except TimeoutError:
             return recovery_failure_verdict(binding, EnumSessionRecoveryFailure.TIMEOUT)
-        except (OSError, RuntimeError):
+        except Exception:
+            # The client's bus errors are its own types (a refused topic raises an infra
+            # error): whatever it raised, the session is told to recover by hand.
             return recovery_failure_verdict(
                 binding, EnumSessionRecoveryFailure.NEVER_STARTED
             )
