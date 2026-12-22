@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 from pathlib import Path
 
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
@@ -41,6 +42,27 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
     ProtocolDelegationEventBus,
     RuntimeDelegationDispatchPort,
 )
+
+
+def _path_on_disk(folder: Path) -> Path:
+    """``folder`` by its path on the disk itself.
+
+    macOS shows the home folders at two paths, and only the system knows the
+    longer one, which goes through the volume that holds them.
+    """
+    if sys.platform != "darwin":
+        return folder
+    import fcntl  # Windows has none
+
+    with contextlib.suppress(OSError):
+        opened = os.open(folder, os.O_RDONLY)
+        try:
+            # F_GETPATH_NOFIRMLINK in macOS's fcntl.h; Python does not name it.
+            said = fcntl.fcntl(opened, 102, bytes(1024))
+        finally:
+            os.close(opened)
+        return Path(os.fsdecode(said.rstrip(b"\0")))
+    return folder
 
 
 def _holds(folder: Path, home: Path) -> bool:
@@ -76,7 +98,8 @@ def _file_tools_root() -> Path | None:
     # os.path.isdir, for Path.is_dir raises on a folder this user may not open.
     homes = [home.resolve() for home in named if os.path.isdir(home)]
     homes = [home for home in homes if home != Path("/")]
-    if not homes or any(_holds(here, home) for home in homes):
+    again = [_path_on_disk(home) for home in homes]
+    if not homes or any(_holds(here, home) for home in homes + again):
         return None
     return here
 

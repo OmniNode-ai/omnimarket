@@ -15,6 +15,7 @@ Failure modes:
   M9  HOME names a folder this user may not open, so the task stops on an error.
   M10 a folder holds the home folder but is not one of its parents, as the macOS
       data volume does.
+  M11 a folder above that volume holds the home folder by a longer way round.
 """
 
 from __future__ import annotations
@@ -306,6 +307,27 @@ def test_home_folder_reached_another_way_offers_no_file_tools(
     (volume / home.parent.name).symlink_to(home.parent)
     body, _ = _asked_from(monkeypatch, volume)
     assert "tools" not in body
+
+
+def test_home_folder_below_the_data_volume_offers_no_file_tools(
+    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
+) -> None:
+    """M11: a link to / stands in for the volume, which holds every path again,
+    and the home folder's path through it for the one macOS gives."""
+    volumes = tmp_path / "system" / "volumes"
+    volumes.mkdir(parents=True)
+    (volumes / "data").symlink_to("/")
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection"
+        "._path_on_disk",
+        lambda folder: volumes.joinpath("data", *folder.parts[1:]),
+        raising=False,
+    )
+    for folder in (volumes, volumes.parent):
+        body, _ = _asked_from(monkeypatch, folder)
+        assert "tools" not in body, folder
+    body, _ = _asked_from(monkeypatch, home / "project")
+    assert "tools" in body
 
 
 def test_home_folder_is_known_without_the_account_module(home: Path) -> None:
