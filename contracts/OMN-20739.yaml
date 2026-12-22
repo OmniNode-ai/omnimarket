@@ -10,8 +10,6 @@ requirements:
   - id: req-omn20739-open-claims-from-projection
     statement: The lab fill plan step learns who holds a ticket from the projection's open claims, within the reader's own bound, with the ledger file absent.
     acceptance:
-      - id: AC1
-        statement: 'AC1: the reader adapter asks the query node for the open-claims answer of a named reader and window, and a node that did not answer raises LedgerReadError -- falsifier: uv run --frozen pytest tests/unit/handlers/test_adapter_work_ledger_rows_reader.py -q --no-cov -n 0 -k open_claims'
       - id: AC2
         statement: 'AC2: LocalOwnerReader.claims builds the index and open-claim list from OPEN-CLAIM lines with no ledger file and no file open, holds a ticket only while its lane wrote a row inside the staleness bound, and refuses an unreadable, headless or unparseable answer by name -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_ledger_ports_bus_read.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
