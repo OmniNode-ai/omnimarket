@@ -88,7 +88,7 @@ def _row(**fields: object) -> ModelWatermarkHost:
         reading_file="$HOME/state/pool-a.json",
         admission_floor_gb=10,
         volumes=(ModelWatermarkVolume(path="/", warn_percent=80, page_percent=85),),
-        **fields,  # type: ignore[arg-type]
+        **fields,
     )
 
 
@@ -238,7 +238,7 @@ def _systemctl(timer: dict[str, str], result: str, invocation: str) -> object:
 )
 def test_a_stopped_timer_is_a_dead_unit(active: str, file: str, dead: bool) -> None:
     run = _systemctl({"ActiveState": active, "UnitFileState": file}, "success", "a")
-    found = check_cleanup_units(run=run)  # type: ignore[arg-type]
+    found = check_cleanup_units(run=run)
     assert found == (
         (("onex-retention-cleanup.service", ("timer-stopped",)),) if dead else ()
     )
@@ -252,7 +252,7 @@ def test_a_unit_that_fails_every_run_is_found_dead_by_the_scheduled_reading(
     found = ()
     for invocation in ("a", "b", "c"):
         found = check_cleanup_units(
-            run=_systemctl(timer, "exit-code", invocation),  # type: ignore[arg-type]
+            run=_systemctl(timer, "exit-code", invocation),
             history_path=history,
             record_history=True,
         )
@@ -365,7 +365,7 @@ def _reading(level: str, used: float) -> ModelLabDiskWatermarkGrowthReading:
     return ModelLabDiskWatermarkGrowthReading(
         host_name="pool-a",
         read_at="x",
-        level=level,  # type: ignore[arg-type]
+        level=level,
         paged=level == "page",
         reading_file="x",
         written=True,
@@ -377,7 +377,7 @@ def _reading(level: str, used: float) -> ModelLabDiskWatermarkGrowthReading:
                 used_percent=used,
                 warn_percent=80,
                 page_percent=85,
-                level=level,  # type: ignore[arg-type]
+                level=level,
             ),
         ),
     )
