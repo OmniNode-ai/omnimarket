@@ -17,6 +17,8 @@ capabilities:
   side_effect_class: write
 dependencies:
   - "omnibase_core>=0.39.0"
+  - "cryptography>=50.0.1,<51.0.0"
+  - "httpx>=0.27.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "mcp", "recovery"]

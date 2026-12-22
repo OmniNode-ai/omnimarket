@@ -80,4 +80,4 @@ broker_acl_grants:
 
 metadata:
   ticket: OMN-28176
-  transport_type: [kafka, http]
+  transport_type: http
