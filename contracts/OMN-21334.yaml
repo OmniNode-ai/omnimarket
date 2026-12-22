@@ -217,7 +217,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_discovery_on_dev_packages.py -q -n 0 --no-cov"
       - check_type: "command"
-        check_value: "uv run --frozen pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_discovery_on_dev_packages.py -q -n 0 --no-cov"
+        check_value: "env UV_FROZEN=true uv run pytest tests/nodes/node_context_compaction_orchestrator/test_compaction_discovery_on_dev_packages.py -q -n 0 --no-cov"
   - id: "dod-omn21334-integration-proof-dev-bus-built"
     description: >-
       AC1 live falsifier, run after the dev runtimes carry this change: a
