@@ -310,3 +310,27 @@ async def test_lab_parity_repository_without_a_manifest_costs_one_read() -> None
     assert not any(p.endswith("/files") for p in paths)
     assert sum(p.endswith(_MANIFEST_PATH) for p in paths) == 1
     assert github.published() == "Old."
+
+
+async def test_lab_parity_pr_edit_replayed_without_the_statements_keeps_them() -> None:
+    supplied = _Github(changed=_CHANGE)
+    await _write(supplied, EnumRepoWriteOperation.PR_CREATE, body="Summary.")
+    github = _Github(changed=_CHANGE, existing_body=supplied.published())
+    result = await _write(github, EnumRepoWriteOperation.PR_EDIT, body="Summary.")
+    assert isinstance(result, ModelRepoWriteCompleted), result
+    _assert_carries(github.published(), _RUNTIME, _STORAGE)
+    assert result.replayed is True
+    assert github.writes() == []
+
+
+@pytest.mark.parametrize("opened", ["```text\nlog", "<!-- template note"])
+async def test_lab_parity_statement_stays_visible_after_an_unclosed_block(
+    opened: str,
+) -> None:
+    github = _Github(changed=_CHANGE)
+    given = f"Summary.\n\n{opened}"
+    await _write(github, EnumRepoWriteOperation.PR_CREATE, body=given)
+    body = github.published()
+    assert body.endswith(given)
+    assert body.index(_RUNTIME) < body.index(opened)
+    assert body.index(_STORAGE) < body.index(opened)

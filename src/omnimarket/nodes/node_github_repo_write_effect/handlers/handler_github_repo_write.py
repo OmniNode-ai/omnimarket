@@ -1421,8 +1421,12 @@ async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
         base=base,
         head=head_sha,
     )
+    # The published body decides: a replayed edit that omits the supplied
+    # statements must not write them away.
     if body != current:
         fields["body"] = body
+    else:
+        fields.pop("body", None)
     changed = bool(fields)
     if fields:
         await run.send(edit_pull_request_request(c.repo, number, fields))

@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-22171"
 title: "Installers install a branch revision of overlays and registry tick units"
 summary: "Two nodes: node_overlay_tree_install_effect installs the overlay plugin tree from a branch or commit (built whole, checked equal, smoked, swapped by rename, rolled back on failure, revision recorded), and node_host_installer_registry_units renders and installs a registry_module_tick unit whose contract declares a project path override, so the unit runs a branch checkout and records the revision it runs."
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +21,8 @@ requirements:
         statement: "The two fix branches are installed through the new route on the host that runs the launchd job, and two consecutive unit publishes advance published_at of the served publish-status."
       - id: "AC5"
         statement: "No installed file is hand-edited and the installed unit records the revision it runs."
+      - id: "AC6"
+        statement: "A lane on a lab host installs a registry_module_tick unit from a pushed branch through one declared installer command, from a checkout that outlives the lane, and the installed unit records the branch revision."
 evidence_requirements:
   - kind: "tests"
     description: "Focused node tests for both new nodes."
@@ -44,6 +47,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units -q --no-cov"
+        cwd: "."
+  - id: "dod-omn22171-lane-branch-install"
+    description: "One installer request naming a pushed branch makes a standalone checkout that survives removal of the lane worktree, renders the unit on it and records the branch and revision; unpushed branches, a wrong revision and worktree project paths are refused."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest -q -k branch_install_from_lane tests/nodes/node_host_installer_registry_units --no-cov"
         cwd: "."
   - id: "dod-omn22171-node-shape"
     description: "Each new node directory carries a contract.yaml, and the contract names a handler and entrypoint that import."

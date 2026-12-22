@@ -148,8 +148,16 @@ def missing_statements(body: str, statements: list[str]) -> list[str]:
 
 
 def supply_statements(body: str, missing: list[str]) -> str:
-    """``body`` with the missing statements appended under one heading."""
-    return f"{body.rstrip()}\n\n{_HEADING}\n\n" + "\n\n".join(missing) + "\n"
+    """``body`` with the missing statements under one heading, visibly.
+
+    Appended, unless the body leaves a comment or code fence open, which would
+    hide them; then they go first.
+    """
+    section = f"{_HEADING}\n\n" + "\n\n".join(missing)
+    appended = f"{body.rstrip()}\n\n{section}\n"
+    if not missing_statements(appended, missing):
+        return appended
+    return f"{section}\n\n{body}"
 
 
 __all__: list[str] = [
