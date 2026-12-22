@@ -12,11 +12,12 @@ A pass that read the count ends with the floor step (``handler_floor_backfill``)
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    REASON_CHARS,
     LaneQueueError,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
@@ -47,6 +48,11 @@ SETTINGS_ABSENT_TEXT = "holds none"
 RUNNER_ABSENT_PREFIX = "runner:"
 
 
+def _left(lane: str, reason: str) -> str:
+    """One P0 line left unplaced, on one line of the pass's output."""
+    return f"{lane}: {' '.join(reason.split())[:REASON_CHARS]}"
+
+
 class HandlerLaneFillTick:
     """The whole pass. Every collaborator is a constructor parameter, so a test runs it with no host and no store."""
 
@@ -66,6 +72,7 @@ class HandlerLaneFillTick:
         wave_size: int,
         lease_factor: int,
         placement_seconds: int,
+        read_p0: Callable[[], Sequence[str]],
         keep_floor: ProtocolFloorKeeper,
     ) -> None:
         self._read_settings = read_settings
@@ -81,6 +88,7 @@ class HandlerLaneFillTick:
         self._wave_size = wave_size
         self._lease_factor = lease_factor
         self._placement_seconds = placement_seconds
+        self._read_p0 = read_p0
         self._keep_floor = keep_floor
 
     def _placeable(self) -> tuple[int, float]:
@@ -107,6 +115,10 @@ class HandlerLaneFillTick:
                 placed=0,
                 pending=0,
                 refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+                # A refused pass places nothing, so every waiting P0 line is left with the pass's own refusal.
+                p0_unplaced=tuple(
+                    _left(lane, f"{kind.value}: {detail}") for lane in self._read_p0()
+                ),
             )
 
         try:
@@ -197,6 +209,9 @@ class HandlerLaneFillTick:
             leased=plan.leased,
             placed=launched.placed,
             pending=plan.pending,
+            p0_unplaced=tuple(
+                _left(each.lane, each.reason) for each in launched.p0_unplaced
+            ),
             placed_lanes=tuple(
                 p.lane for p in launched.placements if p.outcome == "placed"
             ),
