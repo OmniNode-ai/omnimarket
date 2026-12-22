@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_host_drift_check_effect
 version: 1.0.0
-description: Compare a lab host's measured clones, venvs, prepush workroot and systemd units to its profile through an injected measurement port; fail on anything undeclared or missing.
+description: Compare a lab host's measured clones, venvs, prepush workroot and systemd units to its profile through an injected measurement port; fail on anything undeclared or missing; queue open drift items as lane queue lines.
 pack: distributed_validation
 node_role: effect
 display_name: Host Drift Check Effect
@@ -15,12 +15,13 @@ capabilities:
   full_runtime: false
   requires_network: true
   requires_repo: false
-  requires_secrets: false
+  requires_secrets: true
   requires_docker: false
-  side_effect_class: read_only
+  side_effect_class: external_write
 dependencies:
 - pydantic>=2.0.0
 - pyyaml>=6.0
+- omnibase-spi>=0.23.15,<0.24.0
 authors:
 - OmniNode Platform Team
 license: MIT
