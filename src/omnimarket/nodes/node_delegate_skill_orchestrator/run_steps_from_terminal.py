@@ -10,7 +10,7 @@ code: one run, one way of numbering it, whichever side publishes.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from omnimarket.nodes.node_delegate_skill_orchestrator.run_step_recorder import (
@@ -120,8 +120,14 @@ def record_bus_run(
     status: str,
     flat: Mapping[str, object] | None,
     started_at: datetime,
+    candidates: Sequence[str] = (),
 ) -> None:
-    """Take a deployed run's steps in the order the chain took them."""
+    """Take a deployed run's steps in the order the chain took them.
+
+    ``candidates`` are the models the run's route chose from, in the route's
+    order (OMN-27474 AC39); the terminal does not carry them, so the caller that
+    holds the route passes them. None given records none.
+    """
     recorder.request(task_type=task_type)
     if flat is None:
         recorder.terminal(succeeded=False, failure_cause=status)
@@ -146,6 +152,7 @@ def record_bus_run(
             backend_id=attempt_backend,
             model_id=attempt_model or "",
             tier=text_or_none(attempt.get("tier")) or tier,
+            candidates=candidates,
         )
         last = index == len(attempts) - 1
         latency = attempt.get("latency_ms")

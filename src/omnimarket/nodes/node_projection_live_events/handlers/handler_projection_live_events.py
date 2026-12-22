@@ -81,6 +81,48 @@ def _resolve_event_id(raw: dict[str, Any]) -> str:
     return str(uuid4())
 
 
+# OMN-27474 AC41: fields that carry what was asked, what was answered, or model text quoting the answer. The table is
+# platform-wide with no tenant column, so none of them is ever stored, at any depth. The set is the egress scrub's
+# never-retained set (omnibase_infra OMN-19439, MD-42) plus the system prompt, chat messages and the task text.
+_NEVER_STORED_TEXT_FIELDS = frozenset(
+    {
+        "prompt_text",
+        "prompt",
+        "system_prompt",
+        "user_prompt",
+        "messages",
+        "task_description",
+        "response",
+        "response_text",
+        "content",
+        "answer",
+        "completion",
+        "output_text",
+        "error_message",
+        "reasoning_preamble",
+        "acceptance_detail",
+        "response_contract_evidence",
+        "budget_evidence",
+        "quality_gates_failed",
+        "failed_acceptance_criteria",
+        "secret_ref",
+    }
+)
+
+
+def _without_text(value: Any) -> Any:
+    """``value`` with every never-stored text field removed, at any depth (OMN-27474 AC41)."""
+    if isinstance(value, dict):
+        return {
+            key: _without_text(item)
+            for key, item in value.items()
+            if key not in _NEVER_STORED_TEXT_FIELDS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_without_text(item) for item in value]
+    return value
+
+
 def _resolve_summary(raw: dict[str, Any], topic: str) -> str:
     """Return a human-readable summary line from the raw payload."""
     for key in (
@@ -89,7 +131,6 @@ def _resolve_summary(raw: dict[str, Any], topic: str) -> str:
         "description",
         "reason",
         "detail",
-        "task_description",
         "task_type",
         "status",
     ):
@@ -198,6 +239,8 @@ class ModelLiveEvent(BaseModel):
         so every consumer topic maps cleanly to the canonical model.
         """
         topic_type, topic_source = _classify_topic(topic)
+        # OMN-27474 AC41: the stored payload and summary never carry prompt or answer text.
+        stored = _without_text(raw)
         return cls(
             event_id=str(envelope_id)
             if envelope_id is not None
@@ -209,8 +252,8 @@ class ModelLiveEvent(BaseModel):
             timestamp=_resolve_timestamp(raw),
             source=_resolve_source(raw, topic_source),
             topic=topic,
-            summary=_resolve_summary(raw, topic),
-            payload=json.dumps(raw, default=str),
+            summary=_resolve_summary(stored, topic),
+            payload=json.dumps(stored, default=str),
             correlation_id=_resolve_correlation_id(raw),
         )
 
