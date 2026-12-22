@@ -23,11 +23,13 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn24955-ac4-no-alarm-file
-  description: No changed file of the pull request has alarm, routing or muting in its path.
+  description: The pull request body carries a Lab line, and no changed file of the pull request has alarm, routing or muting in its path.
   source: manual
   binds_ac:
   - AC4
   checks:
+  - check_type: command
+    check_value: "gh pr view 8546 --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq '^Lab: '"
   - check_type: command
     check_value: git diff --name-only origin/dev...HEAD > /tmp/omn24955-files.txt && test -s /tmp/omn24955-files.txt && ! grep -Eiq 'alarm|routing|mut(e|ing)' /tmp/omn24955-files.txt
     cwd: .
