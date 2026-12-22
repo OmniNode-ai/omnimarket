@@ -83,6 +83,16 @@ config:
     run_interval_seconds: 600
     grace_seconds: 120
     max_age_hours: 24
+    # CronJob pins older than max_age_hours in these namespaces raise one STATUS row naming each; the same set is named
+    # again after pin_alarm_repeat_seconds. LAB_ROLLOUT_PIN_NAMESPACES and LAB_ROLLOUT_MAX_AGE_HOURS override (OMN-28116).
+    pin_namespaces: [lab-mac-jobs, lab-landing, lab-checks, lab-factory]
+    pin_alarm_repeat_seconds: 3600
+  # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
+  # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
+  # must be able to patch before the image is passed (OMN-28116).
+  lab_factory_image:
+    repository_name: omninode-factory
+    apply_namespaces: [lab-checks, lab-mac-jobs]
   # What a failed command records of its output in a STATUS row (OMN-28135): the last max_lines lines that match
   # marker_pattern (FATAL and error lines), or the last max_lines non-empty lines when none match, joined by line_separator
   # into one line of at most max_chars characters (the end is kept, the cut is marked) with no pipe. The output passes through
@@ -133,6 +143,10 @@ settings_store:
   image_api: LAB_ROLLOUT_IMAGE_API
   image_infra_migrate: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
   image_cloud_migrate: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+  # Optional overrides of the config above (OMN-28116); unset keeps the contract's value.
+  image_factory: LAB_ROLLOUT_IMAGE_FACTORY
+  pin_namespaces: LAB_ROLLOUT_PIN_NAMESPACES
+  max_age_hours: LAB_ROLLOUT_MAX_AGE_HOURS
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
