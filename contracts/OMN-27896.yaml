@@ -124,6 +124,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27896-store-wiring-log-order"
+    description: >-
+      The wiring log test reads its line after an earlier test of the same process has wired the same store. The
+      earlier-wiring test is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py::test_an_earlier_test_wired_the_in_memory_store tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py::test_wiring_logs_one_line_naming_the_store -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
   - id: dod-omn27896-deploy-store-wiring-head-content
     description: >-
       Deploy-gate evidence: the store wiring gains one log line; no topic, migration or image is added. Reads the

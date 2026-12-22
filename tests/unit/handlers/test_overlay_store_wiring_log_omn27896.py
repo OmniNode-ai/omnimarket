@@ -66,6 +66,11 @@ def _capture_info(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
 
 
+def test_an_earlier_test_wired_the_in_memory_store() -> None:
+    """Stands for any earlier test of the same worker process that wired this store (the next one is that store)."""
+    _build(_bootstrap("store_in_memory"))
+
+
 @pytest.mark.parametrize(
     ("kind", "extra", "expected"),
     [
