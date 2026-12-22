@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: MIT
 """Pinned-tree reconciliation facts for HandlerHostReconcileEffect."""
 
+import importlib
 import json
+import os
+import socket
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.test_host_reconcile_effect import (
     RecordingEvaluator,
@@ -613,3 +617,85 @@ def test_pinned_tree_recorded_state_worker_tree_follows_merges(
     assert row.action == "rerendered"
     assert (row.behind_dev or 0) > 0
     assert rerender_calls == [unit]
+
+
+# --------------------------------------------------------------------------- #
+# The pinned-tree unit, for a host whose scheduled reconcile runs another command
+# --------------------------------------------------------------------------- #
+
+_TICK = "omnimarket.nodes.node_host_reconcile_effect.runtime_pinned_tree_tick"
+
+
+def _tick(root: Path, *extra: str) -> tuple[int, dict]:
+    module = importlib.import_module(_TICK)
+    state = root / "tick-state"
+    code = module.main(
+        ["--omni-home", str(root), "--state-dir", str(state), *extra],
+    )
+    receipt = state / "last-run.json"
+    return code, json.loads(receipt.read_text()) if receipt.is_file() else {}
+
+
+def test_branch_install_returns_after_merge_by_the_pinned_tree_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tick re-renders a merged branch install and runs no clone or venv pass."""
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=True)
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root)
+
+    assert code == 0
+    assert calls == ["lane-pr-open"]
+    assert [row["action"] for row in receipt["pinned_trees"]] == ["rerendered"]
+    assert not (root / ".onex-workspace-reconcile.json").exists()
+    assert not (root / ".onex-reconcile-host.lock").exists()
+
+
+def test_branch_install_returns_after_merge_tick_keeps_an_unmerged_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=False)
+    calls = _rerender_recorder(monkeypatch)
+
+    code, receipt = _tick(root)
+
+    assert (code, calls) == (0, [])
+    assert any(line.startswith("drift: ") for line in receipt["diagnostics"])
+
+
+def test_branch_install_returns_after_merge_tick_waits_for_a_live_reconcile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reconcile holding the host lock is left alone: the tick changes nothing and exits 0."""
+    root = setup_workspace(tmp_path, monkeypatch)
+    _branch_install(tmp_path, root, merge=True)
+    calls = _rerender_recorder(monkeypatch)
+    lock = root / ".onex-reconcile-host.lock"
+    lock.mkdir()
+    (lock / "holder").write_text(
+        f"pid={os.getpid()}\nhost={socket.gethostname()}\n"
+        "started_at=2026-01-01T00:00:00Z\n"
+    )
+
+    code, receipt = _tick(root)
+
+    assert (code, calls, receipt["pinned_trees"]) == (0, [], [])
+    assert (lock / "holder").is_file()
+
+
+def test_branch_install_returns_after_merge_pinned_tree_unit_is_declared() -> None:
+    """The reconcile contract names the unit, and the installer contract renders its module."""
+    repo = Path(__file__).resolve().parents[1] / "src/omnimarket/nodes"
+    schedule = yaml.safe_load(
+        (repo / "node_host_reconcile_effect/contract.yaml").read_text()
+    )["schedule"]
+    units = yaml.safe_load(
+        (repo / "node_host_installer_registry_units/contract.yaml").read_text()
+    )["units"]
+
+    unit = units[schedule["pinned_trees_unit"]]
+
+    assert (unit["platform"], unit["module"]) == ("systemd", _TICK)
