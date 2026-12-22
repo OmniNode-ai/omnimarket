@@ -293,6 +293,7 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     is_quality_accepted,
     resolve_required_bar_authority,
     with_executed_check_verdict,
+    zero_refused_score_at_bar,
 )
 from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
     run_steps_for_terminal,
@@ -4940,6 +4941,13 @@ class HandlerDelegationWorkflow:
             required_bar_authority,
             declared_deterministic=declared_deterministic,
         )
+        # OMN-19016: applied after ``score_below_required_bar`` is read, so the
+        # recorded reason still names the refusal and not the bar.
+        result = zero_refused_score_at_bar(
+            result, required_bar_authority, accepted=quality_accepted
+        )
+        workflow.gate_result = result
+        actual_score = result.quality_score
         # OMN-16932: the same booleans, as a typed decision + reason that is
         # recorded rather than inferred. Derived here so the ACCEPT and CLIMB
         # branches below cannot disagree about what was decided.
@@ -5958,7 +5966,12 @@ class HandlerDelegationWorkflow:
             prefix = "rubric_failed"
         elif pre_filter_rejected:
             prefix = "pre_filter_rejected"
-        elif score_below_bar and bar_decides:
+        elif (
+            score_below_bar
+            and bar_decides
+            # OMN-19016: a refusal scored 0.0 was not decided by the bar.
+            and (result.passed or result.quality_score > 0.0)
+        ):
             prefix = "score_below_required_bar"
         else:
             # Score cleared the bar; the gate rejected on an acceptance

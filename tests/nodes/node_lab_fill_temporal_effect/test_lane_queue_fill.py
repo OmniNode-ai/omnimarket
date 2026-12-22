@@ -1532,3 +1532,21 @@ def test_every_named_cell_is_supplied() -> None:
         assert cells, line
         brief, _pr = repaired("fix a", "-", line)
         assert any(f"\n{cell}=" in brief for cell in cells), line
+
+
+def test_lane_rows_names_the_tickets_of_claims_with_no_terminal_after_them(
+    tmp_path: Path,
+) -> None:
+    """OMN-28003 AC5: the floor step derives no line for a ticket a live CLAIM names."""
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    until = T0 + timedelta(hours=3)
+    at = until - timedelta(minutes=50)
+    rows = [
+        _ledger_row("CLAIM", "live", at, "ticket=OMN-1"),
+        _ledger_row("CLAIM", "two", at, "tickets=OMN-2,OMN-3"),
+        _ledger_row("CLAIM", "ended", at, "ticket=OMN-4"),
+        _ledger_row("TERMINAL", "ended", at + timedelta(minutes=5), "outcome=done"),
+    ]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.claimed_tickets == frozenset({"OMN-1", "OMN-2", "OMN-3"})

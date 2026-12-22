@@ -622,6 +622,7 @@ class ModelClassTotals(_Frozen):
     removed_count: int = 0
     freed_bytes: int = 0
     kept_count: int = 0
+    kept_by_reason: dict[str, int] = Field(default_factory=dict)
     unknown_count: int = 0
     archived_count: int = 0
 

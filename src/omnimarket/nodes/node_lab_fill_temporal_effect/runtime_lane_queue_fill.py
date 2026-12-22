@@ -227,7 +227,7 @@ _NEVER_RAN_TEXT = "engine_rc=None"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 7
+_DIGEST_SHAPE = 8
 
 
 class ModelLaneRows(NamedTuple):
@@ -251,6 +251,8 @@ class ModelLaneRows(NamedTuple):
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
     #: The remote lanes whose newest CLAIM no TERMINAL has closed, with the host and run each names.
     open_claims: tuple[ModelOpenClaim, ...] = ()
+    #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
+    claimed_tickets: frozenset[str] = frozenset()
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -326,6 +328,14 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for r in rows
             if r["row_type"] == "CLAIM"
             for cells in [_cells(r)]
+        ],
+        "claim_tickets": [
+            [str(r["row_lane"]), _stamp_of(r), named]
+            for r in rows
+            if r["row_type"] == "CLAIM"
+            for cells in [_cells(r)]
+            for named in [cells.get("ticket") or cells.get("tickets", "")]
+            if named
         ],
         "terminals": [
             [
@@ -530,6 +540,14 @@ def lane_rows(
             if remote
         )
     }
+    claimed_tickets = frozenset(
+        ticket.strip()
+        for start in starts
+        for lane, stamp, named in digests[start]["claim_tickets"]
+        if lane not in terminal_at
+        or terminal_at[lane] < _row_time({"row_timestamp": stamp})
+        for ticket in named.split(",")
+    )
     remote = {
         str(row["row_lane"])
         for row in claims
@@ -553,6 +571,7 @@ def lane_rows(
             for lane, (at, host, run, ticket) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
         ),
+        claimed_tickets=claimed_tickets,
     )
 
 
