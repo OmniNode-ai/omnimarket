@@ -9313,6 +9313,7 @@
         "node_branch_deploy_orchestrator",
         "node_build_delegation_checks",
         "node_claude_token_pool_effect",
+        "node_delegate_skill_orchestrator",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
         "node_delegation_completion_rate_effect",
@@ -13068,7 +13069,8 @@
         "node_projection_delegation"
       ],
       "authoritative_sources": [
-        "src/omnimarket/nodes/node_projection_delegation/migrations/0070_delegation_quality_weekly_view.sql"
+        "src/omnimarket/nodes/node_projection_delegation/migrations/0070_delegation_quality_weekly_view.sql",
+        "src/omnimarket/nodes/node_projection_delegation/migrations/0073_delegation_quality_weekly_view_length_guard.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",

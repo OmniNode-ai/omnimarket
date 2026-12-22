@@ -1382,6 +1382,43 @@ units:
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
     evidence_file: .local/state/omni/c32-auth-boundary-probe/last-run.json
     state_directory: .onex_state/c32-auth-boundary-probe
+  # The beta board's publish on a Linux lab host (node_beta_board_effect, OMN-26921). The board was published only as a step
+  # of the macOS factory floor tick, so both served copies stopped when that machine's jobs were switched off. One tick reads
+  # the readings, builds the board and writes it to every host the node's overlay lists (over ssh, so this host's ssh
+  # configuration must reach each of them without a prompt). Install it on one host only.
+  beta-board-publish:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-beta-board-publish
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 240
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_beta_board_effect
+    entry_file: src/omnimarket/nodes/node_beta_board_effect/runtime_beta_board.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      <<: *probe_tick_environment
+      # The check result topic is read over the lane the node's configuration declares, found from these.
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/beta-board-publish/last-run.json
+    state_directory: .onex_state/beta-board-publish
   # The C30 Claude Code plugin delegation probe (node_c30_claude_code_plugin_probe_effect, OMN-19966), once a day on a Linux lab
   # host: a systemd user service and timer. One run installs the published onex plugin into a scratch Claude Code profile, drives
   # /onex:delegate from it, finds the receipt, reads the run back from the served dashboard and publishes the run on the node's

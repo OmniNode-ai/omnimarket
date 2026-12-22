@@ -3501,9 +3501,6 @@ entries:
   - path: src/omnimarket/handlers/handler_host_profile.py
     family: F
     content_sha1: 62e982782704a7dd930b310c62f55ae285fb54c5
-  - path: src/omnimarket/handlers/handler_host_shell.py
-    family: O
-    content_sha1: 1e07e17c0743fe66d44294596e716c09d098a8ff
   - path: src/omnimarket/handlers/handler_lab_fill_live_tickets.py
     family: O
     content_sha1: cbc4c7435d781a4fa45b1b62b085885d357d6296
@@ -4859,12 +4856,6 @@ entries:
     content_sha1: a12f7998c0929ae555e02a8403d26cc100c6bc0e
   - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
     family: O
-    content_sha1: de1ec7cbd9c294e9b9b4ddced19b9f613a18f896
-  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
-    family: O
-    content_sha1: de1ec7cbd9c294e9b9b4ddced19b9f613a18f896
-  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
-    family: O
     content_sha1: e9253adb3315a67f7b88965c0eafa8c35aede1a6
   - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
     family: O
@@ -5451,9 +5442,6 @@ entries:
   - path: src/omnimarket/nodes/node_envelope_example_post_effect/handlers/http_app.py
     family: F
     content_sha1: 20e31ff72886d456a23eb85243f5ae78ce3a159d
-  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
-    family: O
-    content_sha1: f3ef6ddee4d9606b0925b26a525379adf36d3af6
   - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_containers.py
     family: O
     content_sha1: e9253adb3315a67f7b88965c0eafa8c35aede1a6
@@ -21762,12 +21750,6 @@ entries:
   - path: tests/unit/nodes/node_contractor_integration_note_effect/test_note_composer.py
     family: E-LAN
     content_sha1: 9337a3b2b36d3245c6024adf509644460a456542
-  - path: tests/unit/nodes/node_database_sweep/test_dsn_and_migration_buckets.py
-    family: E-LAN
-    content_sha1: 8371c01225b6a40f7e58ffc0ed2ae492d49186cd
-  - path: tests/unit/nodes/node_database_sweep/test_dsn_and_migration_buckets.py
-    family: E-LAN
-    content_sha1: e8f8f1066dcdb2524de7075e6630480cb38be086
   - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_broken_venv_no_silent_paid_escalation_omn14097.py
     family: M
     content_sha1: bffc6b68ff9186cb28daa3be93c526abfb9880e4

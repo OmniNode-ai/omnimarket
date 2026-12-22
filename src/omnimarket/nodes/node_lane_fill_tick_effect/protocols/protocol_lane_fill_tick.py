@@ -8,6 +8,13 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
+from omnimarket.models.lane_settlement import (
+    ModelLaneSettlement,
+)
+from omnimarket.models.queue_backfill import (
+    ModelQueueBackfillRequest,
+    ModelQueueBackfillResult,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueLaunch,
     ModelLaneQueueLine,
@@ -16,6 +23,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     ModelLaneRows,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
+    ModelFloorBackfillRequest,
+    ModelFloorBackfillResult,
+    ModelFloorPlan,
+    ModelFloorPlanRequest,
 )
 
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.
@@ -26,6 +39,13 @@ class ProtocolLaneRowsReader(Protocol):
     """Reads the lanes of the lookback from the ledger over the bus; raises ``LaneQueueInputError`` when it cannot."""
 
     def __call__(self, since: datetime, until: datetime, /) -> ModelLaneRows: ...
+
+
+class ProtocolLaneSettler(Protocol):
+    """Reads the lab hosts' live runs and writes the TERMINAL of each claimed run that ended without one; raises
+    ``LaneQueueInputError`` when no host answers."""
+
+    def __call__(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement: ...
 
 
 class ProtocolPlacerFactory(Protocol):
@@ -47,8 +67,30 @@ class ProtocolLanePlanner(Protocol):
 
 
 class ProtocolLaneLauncher(Protocol):
-    """Places the leased lines and settles each, until the pass's last start time."""
+    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time."""
 
     def __call__(
-        self, plan: ModelLaneQueuePlan, place: Placer, run_seconds: int, /
+        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, /
     ) -> ModelLaneQueueLaunch: ...
+
+
+class ProtocolFloorKeeper(Protocol):
+    """The floor step of a pass that read the count: derives lines and raises the alarm."""
+
+    def __call__(
+        self, request: ModelFloorBackfillRequest, /
+    ) -> ModelFloorBackfillResult: ...
+
+
+class ProtocolFloorDecision(Protocol):
+    """Decides what the floor step does from what was read."""
+
+    def handle(self, request: ModelFloorPlanRequest) -> ModelFloorPlan: ...
+
+
+class ProtocolQueueBackfill(Protocol):
+    """The queue backfill compute: ticket facts in, queue lines out."""
+
+    def handle(
+        self, request: ModelQueueBackfillRequest
+    ) -> ModelQueueBackfillResult: ...

@@ -30,9 +30,14 @@ class LedgerReadError(RuntimeError):
     """The read of the ledger of record failed; nothing was answered."""
 
 
+class LedgerReadTimeoutError(LedgerReadError):
+    """The read was not answered inside its time bound; the same read may be answered when asked again."""
+
+
 class ProtocolLedgerRowsReader(Protocol):
     def read_rows(
         self, *, since: datetime, cursor: str | None, page_size: int
     ) -> ModelLedgerRowsPage:
-        """One page of rows from ``since``, oldest first; raises LedgerReadError on any failure."""
+        """One page of rows from ``since``, oldest first; raises LedgerReadError on any failure,
+        LedgerReadTimeoutError when the read was not answered in time."""
         ...

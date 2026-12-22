@@ -25,6 +25,8 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.model_bus_record import ModelBusPosition
+
 OverlayId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 
 
@@ -171,6 +173,14 @@ class ModelOverlaySnapshotStamp(_Frozen):
     source_ref: str
     loaded_at: datetime
     written_at: datetime
+
+
+class ModelOverlayTopicCursor(_Frozen):
+    """Where a host's read of the snapshot topic ended, and the newest record of each overlay up to there."""
+
+    source: str
+    positions: tuple[ModelBusPosition, ...] = ()
+    records: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
 
 
 class EnumOverlayReadSource(StrEnum):
