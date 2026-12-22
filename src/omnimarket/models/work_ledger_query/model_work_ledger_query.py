@@ -348,11 +348,31 @@ class ModelWorkLedgerHoldCounts(BaseModel):
     legacy_no_id: int = 0
 
 
+class EnumWorkLedgerPromiseState(StrEnum):
+    """Where an open MSG that carries a due time or a condition stands (OMN-27483)."""
+
+    OVERDUE = "overdue"
+    PENDING = "pending"
+    CONDITIONAL = "conditional"
+
+
 class ModelWorkLedgerInboxEntry(BaseModel):
+    """One open inbox row. The promise fields are set for a MSG carrying ``due=``, ``after=`` or
+    ``until=``, and are left out of a dump when unset, so a plain entry keeps the shape a reader on an
+    older model accepts."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     row: ModelWorkLedgerRowRecord
     needs_action: bool
+    due: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    overdue: bool = Field(default=False, exclude_if=lambda value: value is False)
+    promise: EnumWorkLedgerPromiseState | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # The cell that makes the entry conditional (``after=...``, ``until=...``, or a ``due=`` that is no
+    # zoned time). It is listed, never evaluated here.
+    condition: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ModelWorkLedgerInbox(BaseModel):
@@ -456,6 +476,7 @@ __all__ = [
     "MAX_POINT_PAGE_SIZE",
     "POINT_QUERY_KINDS",
     "EnumWorkLedgerParityStatus",
+    "EnumWorkLedgerPromiseState",
     "EnumWorkLedgerQueryKind",
     "ModelWorkLedgerCompleteness",
     "ModelWorkLedgerFreshness",
