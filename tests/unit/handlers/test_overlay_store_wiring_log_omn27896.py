@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The store wiring logs one line naming the store it reads, and no address, login or secret (OMN-27896).
 
-The line is emitted once per process for each distinct store, so every test uses names no other test uses.
+The line is emitted once per process for each distinct store, so each test starts with that memory empty: any
+earlier test in the same worker process that wired the same store would otherwise leave this one no line to read.
 """
 
 from __future__ import annotations
@@ -17,7 +18,10 @@ from omnimarket.handlers.overlay_store.backend_valkey import BackendValkey
 from omnimarket.handlers.overlay_store.store_backend_registry import (
     StoreWiringRefusedError,
 )
-from omnimarket.handlers.overlay_store.store_wiring import build_overlay_store
+from omnimarket.handlers.overlay_store.store_wiring import (
+    _log_store_once,
+    build_overlay_store,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -58,6 +62,7 @@ def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _capture_info(caplog: pytest.LogCaptureFixture) -> None:
+    _log_store_once.cache_clear()
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
 
 
