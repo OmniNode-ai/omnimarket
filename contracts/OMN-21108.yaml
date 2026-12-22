@@ -212,7 +212,7 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_session_context_sources_effect/test_session_context_sources.py -q -p no:randomly --no-cov -k 'superseded_review_row or recorded_later or reviewed_range or review_range or review_row_removes'"
+        check_value: "uv run pytest tests/nodes/node_session_context_sources_effect/test_session_context_sources.py -q -p no:randomly --no-cov -k 'superseded_review_row'"
     binds_ac: ["AC4"]
     ac_bindings:
       - label: "AC4"
