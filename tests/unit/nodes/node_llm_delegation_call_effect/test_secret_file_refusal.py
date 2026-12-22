@@ -12,6 +12,9 @@ Failure modes:
   M7  macOS opens id_rsa for a name spelled with a letter that folds to an ASCII one
       (all eleven found on APFS, 2026-12-22).
   M8  the account lookup needs a module Windows does not have, so onex stops there.
+  M9  HOME names a folder this user may not open, so the task stops on an error.
+  M10 a folder holds the home folder but is not one of its parents, as the macOS
+      data volume does.
 """
 
 from __future__ import annotations
@@ -275,6 +278,33 @@ def test_home_folder_unknown_offers_no_file_tools(
     monkeypatch.setattr(pwd, "getpwuid", no_entry)
     monkeypatch.setenv("HOME", value and str(tmp_path / value))
     body, _ = _asked_from(monkeypatch, home / "project")
+    assert "tools" not in body
+
+
+def test_home_folder_that_cannot_be_opened_does_not_stop_the_task(
+    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
+) -> None:
+    """M9."""
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0)
+    monkeypatch.setenv("HOME", str(locked / "sam"))
+    try:
+        for folder, offered in ((home / "project", True), (home, False)):
+            body, answer = _asked_from(monkeypatch, folder)
+            assert ("tools" in body) is offered, folder
+            assert answer == "an answer"
+    finally:
+        locked.chmod(0o700)
+
+
+def test_home_folder_reached_another_way_offers_no_file_tools(
+    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
+) -> None:
+    """M10: a link stands in for the way macOS joins its two volumes."""
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    (volume / home.parent.name).symlink_to(home.parent)
+    body, _ = _asked_from(monkeypatch, volume)
     assert "tools" not in body
 
 

@@ -43,13 +43,26 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
 )
 
 
+def _holds(folder: Path, home: Path) -> bool:
+    """Whether ``home`` is ``folder``, or is reached from it by its own last names.
+
+    Comparing parents misses the macOS data volume, which holds the home folders but
+    is not one of their parents (OMN-28180)."""
+    names = home.parts[1:]
+    for start in range(len(names) + 1):
+        with contextlib.suppress(OSError):
+            if folder.joinpath(*names[start:]).samefile(home):
+                return True
+    return False
+
+
 def _file_tools_root() -> Path | None:
     """The folder the model may read, or None in the home folder or one above it.
 
     A terminal opens in the home folder, and a model must not be offered all of it
     (OMN-28180). Both ``~`` and the account's own home count, for ``HOME``
     can name another folder. ``samefile`` sees through links and letter case. With no
-    home that exists, nothing is offered; an empty ``HOME`` reads as ``/``, no home.
+    home that can be opened, nothing is offered; an empty ``HOME`` reads as ``/``.
     """
     here = Path.cwd()
     named: list[Path] = []
@@ -60,11 +73,10 @@ def _file_tools_root() -> Path | None:
         import pwd
 
         named.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
-    homes = [home.resolve() for home in named if home.is_dir()]
+    # os.path.isdir, for Path.is_dir raises on a folder this user may not open.
+    homes = [home.resolve() for home in named if os.path.isdir(home)]
     homes = [home for home in homes if home != Path("/")]
-    if not homes or any(
-        here.samefile(folder) for home in homes for folder in (home, *home.parents)
-    ):
+    if not homes or any(_holds(here, home) for home in homes):
         return None
     return here
 
