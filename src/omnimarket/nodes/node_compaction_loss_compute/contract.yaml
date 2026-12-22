@@ -61,6 +61,9 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.compaction-loss-requested.v1
+  on_demand:
+    command: uv run onex node node_compaction_loss_compute --input <request.json>
+    owner: OmniNode Platform Team
 
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.compaction-restore-requested.v1
