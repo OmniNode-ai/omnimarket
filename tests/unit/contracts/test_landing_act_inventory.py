@@ -201,3 +201,4 @@ def test_the_worker_start_and_rebuild_rows_are_ported_with_the_lease_node() -> N
     for kind in ("dispatch_worker", "companion_rebuild"):
         assert rows[kind]["status"] == "ported", kind
         assert "node_pr_landing_worker_lease_effect" in _row_nodes(rows[kind]), kind
+    assert (NODES / "node_pr_landing_worker_lease_effect").is_dir()
