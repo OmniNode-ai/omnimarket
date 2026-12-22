@@ -73,6 +73,9 @@ dod_evidence:
     binds_ac: ["AC1", "AC2", "AC3"]
     execution_scope: "hosted_and_local"
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_fill_priority.py -q --no-cov -p no:randomly"
+        cwd: "."
       - check_type: "command"
         check_value: "grep -q 'def ledger_holds' src/omnimarket/nodes/node_idle_slot_fill_effect/handlers/fill_priority.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_idle_slot_fill_effect/handlers/fill_priority.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'def ledger_holds'"
         cwd: "."
