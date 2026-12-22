@@ -112,6 +112,11 @@ lane_queue:
     claim_grace_seconds: 900
     claim_lookback_seconds: 10800
     max_restarts: 1
+    # A start the lab's hosts refused (exit 75: no host, or a host's own start check) never spends one of the line's sends, and no count of them
+    # ends the line: from this many in a row it is sent once a delay instead of once a pass (OMN-28116; on 2026-12-22 one host's stale PR watcher
+    # refused 11 lines of one pass, and six such passes would have refused every one of them for good).
+    max_host_state_ends: 6
+    host_state_delay_seconds: 1800
   # The lanes of the lookback, read over the bus: a line whose lane claimed is never sent, and the remote lanes with no TERMINAL
   # count against the operator's ceiling. No host reading is taken here: the runner admits or refuses each lane itself, on its own
   # live reading, so no second-hand reading can be stale or disagree with it.
