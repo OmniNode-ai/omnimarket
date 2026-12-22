@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-28003"
-title: "The lab job sender runs as a lab CronJob: its first packaged slice is node_lane_fill_tick_effect"
+title: "A lab fill pass under the floor derives queue lines and alarms when the count stays under it"
 summary: >-
   node_lane_fill_tick_effect is the module the lab fill-tick CronJob names. One pass reads the
   running lanes over the ledger bus read, takes the room under the floor and the ceiling, leases that many lines from the
   declared lane queue and places each through the settings' runner; each refusal is typed with its own exit code. The
   CronJob stays suspended, and the run on the lab cluster, the pod's runner and ssh access, and the guards of fill_tick.py
   beyond the queue's own are not delivered here.
-delivers: ["AC1", "AC2"]
+  The ticket's fifth criterion adds the pass's floor step: derived lines from the Linear snapshot when nothing is queued, and
+  one delivered alarm after two passes under the floor. The pod's snapshot directory argument, its alarm overlay and the
+  image are applied by an operator and are not delivered here.
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +27,11 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: absent placement settings, an unreadable ledger, a host without the runner, a floor above the ceiling and a missing directory each print FILL REFUSED with their kind and exit 69 or 78, and lease no line -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k 'refuse or absent or unreadable or without_the_runner or missing_directory or floor_above'"
+  - id: "req-omn28003-ac5"
+    statement: "a pass under the floor derives queue lines and a count that stays under it raises one alarm"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a lab fill pass that ends under the floor with nothing queued derives lines through the queue backfill, and a count still under the floor after two passes raises one delivered alarm -- falsifier: a tick test with an empty queue under the floor appends no line and raises no alarm, and passes at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -60,4 +68,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28003 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac5-floor-step"
+    description: >-
+      The tick runs through main with the queue's store, the ledger read, the runner and the alarm delivery faked: lines are
+      derived and accepted by the queue's intake, one alarm is raised after two passes under the floor and none repeats it.
+      Red at the merge base, where an empty queue under the floor appends no line and raises no alarm.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill.py -q --no-cov -p no:randomly"
         cwd: "."
