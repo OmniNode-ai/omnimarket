@@ -43,6 +43,9 @@ event_bus:
   - onex.evt.omnimarket.swarm-custody-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.swarm-custody-requested.v1
+  on_demand:
+    command: uv run onex node node_swarm_custody_compute --input <request.json>
+    owner: OmniNode Platform Team
 terminal_event: onex.evt.omnimarket.swarm-custody-completed.v1
 externally_consumed_topics:
 - onex.evt.omnimarket.swarm-custody-completed.v1
