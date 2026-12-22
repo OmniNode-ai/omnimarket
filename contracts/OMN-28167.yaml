@@ -9,7 +9,7 @@ summary: >-
   runtime now takes its local endpoints, and nothing else, from the store's delegation_routing record. The least busy
   pick existed and only the local dispatch path fed it the servers' queues; the deployed routing decision now does too.
   Delivers AC1 and AC2; AC3, the read on the running lab, stays unbound.
-delivers: ["AC1", "AC2"]
+delivers: ["AC1", "AC2", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +24,8 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: isolated: the deployed routing decision reads the waiting requests of the servers that share a rung and picks the one with the fewest, and reads nothing for a request with a pinned backend or a customer's own key -- falsifier: uv run pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py"
+      - id: "AC4"
+        statement: "AC4: isolated: between servers nobody waits on, the pick takes the one with the fewest requests running, so an idle server comes before one whose slots are all taken, and waiting still decides first -- falsifier: uv run pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py -k 'idle_server or waiting_still' fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -49,6 +51,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-idle-before-full"
+    description: >-
+      Two servers with nobody waiting, one full and one idle, in both orders; the same pick with equal or unread running
+      counts; and a waiting request that still outweighs nine running.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_load_aware_local_pick_omn26534.py -q --no-cov -p no:randomly -k 'idle_server or waiting_still'"
         cwd: "."
   - id: "dod-omn28167-integration-proof"
     description: >-

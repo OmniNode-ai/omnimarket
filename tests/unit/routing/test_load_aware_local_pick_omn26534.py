@@ -32,6 +32,7 @@ from omnimarket.handlers.routing.endpoint_load_reader import (
     LOAD_READ_TIMEOUT_SECONDS,
     endpoint_load_targets,
     metrics_url,
+    parse_running_count,
     parse_waiting_count,
     read_endpoint_load,
 )
@@ -413,6 +414,40 @@ def test_the_deployed_decision_reads_no_queue_when_there_is_nothing_to_pick(
     )
 
 
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_an_idle_server_comes_before_a_full_one_nobody_waits_on_yet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-28167. Read 2026-12-22T08:12:42Z: both slots taken, 0 waiting, and the request went there."""
+
+    def at(rung_running: int | None, peer_running: int | None) -> dict[str, int]:
+        snapshot = ModelEndpointLoadSnapshot(
+            as_of=_AS_OF,
+            loads=(
+                ModelEndpointLoad(backend_ref=_RUNG, waiting=0, running=rung_running),
+                ModelEndpointLoad(backend_ref=_PEER, waiting=0, running=peer_running),
+            ),
+        )
+        return dict(_decide_deployed(monkeypatch, snapshot)[0])
+
+    assert at(2, 0) == {_PEER: len(_KEYS)}
+    assert at(0, 2) == {_RUNG: len(_KEYS)}
+    # Positive control: with the same number running, or no reading of it, the declaration order decides as before.
+    assert at(2, 2) == {_RUNG: len(_KEYS)}
+    assert at(None, None) == {_RUNG: len(_KEYS)}
+
+
+def test_waiting_still_decides_before_running() -> None:
+    snapshot = ModelEndpointLoadSnapshot(
+        as_of=_AS_OF,
+        loads=(
+            ModelEndpointLoad(backend_ref=_RUNG, waiting=1, running=0),
+            ModelEndpointLoad(backend_ref=_PEER, waiting=0, running=9),
+        ),
+    )
+    assert pick_least_busy_index((_RUNG, _PEER), snapshot) == 1
+
+
 # --- the pure pick -------------------------------------------------------------
 
 
@@ -445,6 +480,12 @@ _LLAMACPP_BODY = (
 
 def test_a_vllm_scrape_reads_requests_waiting() -> None:
     assert parse_waiting_count(_VLLM_BODY) == 3
+
+
+def test_a_scrape_reads_the_requests_being_worked_on() -> None:
+    assert parse_running_count(_VLLM_BODY) == 4
+    assert parse_running_count(_LLAMACPP_BODY) == 1
+    assert parse_running_count("something_else 4\n") is None
 
 
 def test_a_vllm_scrape_sums_the_label_sets() -> None:
