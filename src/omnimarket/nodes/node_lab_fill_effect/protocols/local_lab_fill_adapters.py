@@ -23,8 +23,11 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 from pathlib import Path
 from types import ModuleType
+
+import yaml
 
 from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
@@ -767,6 +770,26 @@ def claim_facts_from_open_claims(
 _REGISTRY_LINE = re.compile(r"\s*(\S+#[0-9]+)\s*[|]\s*lane:\s*([^|]*[^|\s])")
 
 
+def _open_claims_read_timeout_seconds() -> float:
+    """``open_claims.read_timeout_seconds`` of this node's contract.yaml; a missing or non-positive bound is refused."""
+    text = (
+        resources.files("omnimarket.nodes.node_lab_fill_effect")
+        .joinpath("contract.yaml")
+        .read_text()
+    )
+    block = (yaml.safe_load(text) or {}).get("open_claims") or {}
+    value = block.get("read_timeout_seconds")
+    if not isinstance(value, int | float) or value <= 0:
+        raise LabFillPortError(
+            "node_lab_fill_effect contract.yaml has no positive open_claims.read_timeout_seconds"
+        )
+    return float(value)
+
+
+# Read once at import: building the claims port opens no file.
+LAB_FILL_CLAIMS_READ_TIMEOUT_S = _open_claims_read_timeout_seconds()
+
+
 class LocalOwnerReader:
     """The open claims (through the bus work ledger reader), the PR claim registry CLI and the watcher's state file."""
 
@@ -779,7 +802,7 @@ class LocalOwnerReader:
             claims
             if claims is not None
             else SubprocessLedgerRowsReader.from_process_environment(
-                timeout_seconds=60.0
+                timeout_seconds=LAB_FILL_CLAIMS_READ_TIMEOUT_S
             )
         )
         self._clock = clock

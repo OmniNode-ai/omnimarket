@@ -247,3 +247,10 @@ def test_an_empty_open_set_is_a_read_and_an_unreadable_answer_is_not() -> None:
 
 def test_the_default_claims_reader_is_the_subprocess_reader_of_the_bus_node() -> None:
     assert isinstance(LocalOwnerReader()._claims, SubprocessLedgerRowsReader)
+
+
+def test_open_claims_read_bound_comes_from_the_node_contract() -> None:
+    reader = LocalOwnerReader()
+
+    assert isinstance(reader._claims, SubprocessLedgerRowsReader)
+    assert reader._claims._timeout == 60.0
