@@ -66,6 +66,14 @@ handler_routing:
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect"
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The lab-work serve unit on each pool host runs the node and answers the bus itself; no runtime container consumes for it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one placement answer read back over the bus"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   purity: effectful

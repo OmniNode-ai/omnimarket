@@ -13,17 +13,24 @@ overlay, and prints the result model as one JSON object on stdout:
 ``focused-tests``      the focused-tests verdict with every not-run test named.
 ``retention``          the instant the proof's log may be removed.
 ``record-substitute``  write one substitute receipt (a node's own run on a lab host, bound to a head).
+``contract-surface``   read the contract of each node directory the given paths (or ``--changed-since REF``) touch and refuse a
+                       node whose contract leaves open where the lab can see it run (OMN-28118). Needs no deployment overlay;
+                       the pre-commit hook and the CI step run it.
 
-Exit codes: 0 answered; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
+Exit codes: 0 answered; 1 contract-surface refused a node; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
 """
 
 from __future__ import annotations
 
 import argparse
+import re
+import subprocess
 import sys
 from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
+import yaml
 from pydantic import BaseModel, ValidationError
 
 from omnimarket.handlers.adapter_lab_proof_receipt_store import (
@@ -32,6 +39,9 @@ from omnimarket.handlers.adapter_lab_proof_receipt_store import (
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
+)
+from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_contract_surface import (
+    HandlerContractSurface,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_focused_tests import (
     HandlerFocusedTests,
@@ -45,8 +55,15 @@ from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_pool_run imp
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_test_selection import (
     HandlerTestSelection,
 )
+from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_surface_kind import (
+    EnumSurfaceKind,
+)
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_changed_path_live import (
     ModelChangedPathLiveRequest,
+)
+from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    ModelContractSurfaceRequest,
+    ModelNodeContractDocument,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_focused_tests import (
     ModelFocusedTestsRequest,
@@ -113,7 +130,45 @@ def _record_substitute(
     return 0
 
 
+_NODE_PATH = re.compile(r"^src/omnimarket/nodes/(?P<node>[^/]+)/")
+
+
+def _changed_since(ref: str) -> list[str]:
+    done = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", f"{ref}...HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.split()
+
+
+def _contract_surface(args: argparse.Namespace) -> int:
+    """Refuse a touched node whose contract says nothing the lab can use (OMN-28118); no overlay is read."""
+    paths = list(args.paths)
+    if args.changed_since:
+        paths.extend(_changed_since(args.changed_since))
+    nodes = sorted({m.group("node") for p in paths if (m := _NODE_PATH.match(p))})
+    contracts = []
+    for node in nodes:
+        contract = Path("src/omnimarket/nodes") / node / "contract.yaml"
+        if contract.is_file():
+            contracts.append(
+                ModelNodeContractDocument(
+                    node=node, document=yaml.safe_load(contract.read_text()) or {}
+                )
+            )
+    handler = HandlerContractSurface()
+    result = handler.handle(ModelContractSurfaceRequest(contracts=tuple(contracts)))
+    for v in result.verdicts:
+        if v.kind is EnumSurfaceKind.UNDETERMINED:
+            sys.stderr.write(f"REFUSED {v.node}: {v.detail}\n")
+    return 0 if result.ok else 1
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.verb == "contract-surface":
+        return _contract_surface(args)
     overlay = load_overlay()
     if args.verb == "changed-path-live":
         return _changed_path_live(overlay)
@@ -151,6 +206,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "retention",
     ):
         sub.add_parser(verb)
+    surface = sub.add_parser("contract-surface")
+    surface.add_argument("paths", nargs="*")
+    surface.add_argument("--changed-since", default="")
     record = sub.add_parser("record-substitute")
     for flag in (
         "repo",

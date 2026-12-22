@@ -474,7 +474,7 @@ src/omnimarket/nodes/node_decompose_epic_orchestrator/handlers/handler_decompose
 src/omnimarket/nodes/node_deep_dive_report_effect/handlers/handler_deep_dive_report_effect.py 2
 src/omnimarket/nodes/node_delegate_fanout_effect/handlers/handler_delegate_fanout.py 2
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py 6
-src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_reaper.py 2
+src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_reaper.py 1
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_recovery.py 2
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_shrink_retry.py 9
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/probe_admission.py 1

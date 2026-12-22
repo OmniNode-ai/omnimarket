@@ -27,8 +27,8 @@
 #
 # THE PIN. The reusable is called at a full commit sha, and it checks its own
 # scripts and config out at github.job_workflow_sha, so the YAML and the code it
-# runs are one omnibase_infra commit (the same pinning runtime-rebuild-trigger.yml
-# uses, OMN-18387). The pin is a tag that carries the reusable's push and
+# runs are one omnibase_infra commit (the same pinning rule as
+# OMN-18387). The pin is a tag that carries the reusable's push and
 # schedule branch (omnibase_infra#6054). tests/ci/test_delegation_health_check_caller_omn19451.py
 # replays infra's own fixtures at this pin, so moving it re-proves the check.
 name: Delegation Health Check

@@ -39,6 +39,10 @@ event_bus:
   - onex.evt.omnimarket.host-drift-check-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-drift-check-requested.v1
+  # No schedule runs this check yet (read 2026-12-22): the lab hosts' drift unit runs an older observer of another repository.
+  on_demand:
+    command: python -m omnimarket.nodes.node_host_drift_check_effect.runtime_host_drift_check --host <host> --profiles <profiles.yaml>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

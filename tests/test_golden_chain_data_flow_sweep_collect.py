@@ -81,12 +81,12 @@ def _runtime_host(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.unit
 class TestLaneResolution:
     def test_dev_lane_resolves_to_remote_host(self) -> None:
-        """dev resolves to the configured runtime host + unprefixed container names."""
+        """dev resolves to the runtime host; its database is the declared one."""
         target = resolve_lane_target("dev")
         assert target.is_remote is True
         assert target.runtime_host == RUNTIME_HOST
         assert target.redpanda_container == "omnibase-infra-redpanda"
-        assert target.postgres_container == "omnibase-infra-postgres"
+        assert target.postgres_container == ""
 
     def test_runtime_host_env_var_overrides_default(
         self, monkeypatch: pytest.MonkeyPatch
@@ -303,7 +303,13 @@ class TestCollector:
                 return 0, "1"
             return 1, ""
 
-        with patch.object(collector, "_docker_exec", side_effect=fake_docker_exec):
+        def fake_psql(target: ModelLaneTarget, sql: str) -> tuple[int, str]:
+            return fake_docker_exec(target, "", [sql])
+
+        with (
+            patch.object(collector, "_docker_exec", side_effect=fake_docker_exec),
+            patch.object(collector, "_psql_on_lane", side_effect=fake_psql),
+        ):
             result = collector.collect_flow_metadata(_stub(), _local_target())
 
         assert result.producer_status == EnumProducerStatus.ACTIVE
