@@ -21,6 +21,7 @@ import pytest
 import yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 from pydantic import ValidationError
 
 from omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.handlers import (
@@ -33,6 +34,7 @@ from omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_u
     ModelUncertainDeliveryRecoveryResult,
 )
 from tests.mcp_uncertain_delivery_broken_echo_plugin import naive_echo_mismatch
+from tests.runtime_local_compat import RuntimeLocal
 
 pytestmark = pytest.mark.unit
 
@@ -41,6 +43,7 @@ _INVOCATION = "idm-synthetic-0001"
 _TOOL = "ticket.create"
 _KEY = "idem:synthetic:0001"
 _RESULT = {"content": [{"type": "text", "text": "created"}], "isError": False}
+_COMPLETED_TOPIC = "onex.evt.omnimarket.mcp-uncertain-delivery-recovery-completed.v1"
 
 _KEY_PAIR = Ed25519PrivateKey.generate()
 _PUBLIC_KEY_B64 = base64.b64encode(
@@ -192,6 +195,29 @@ def test_contract_declares_this_handler_and_its_models() -> None:
         assert getattr(
             importlib.import_module(declared["module"]), declared["name"]
         ) is (model)
+
+
+async def test_a_command_through_the_runtime_ends_on_the_completed_topic(
+    tmp_path: Path, boundary: OutboundBoundary
+) -> None:
+    command = tmp_path / "request.json"
+    command.write_text(_request(tmp_path / "caller").model_dump_json())
+    runtime = RuntimeLocal(
+        workflow_path=_CONTRACT,
+        input_path=command,
+        state_root=tmp_path / "runtime",
+        backend_overrides={"event_bus": "inmemory"},
+        timeout=10,
+    )
+
+    ended = await runtime.run_async()
+
+    assert yaml.safe_load(_CONTRACT.read_text())["terminal_event"] == _COMPLETED_TOPIC
+    assert ended is EnumWorkflowResult.COMPLETED
+    outcome = runtime.handler_result
+    assert isinstance(outcome, ModelUncertainDeliveryRecoveryResult)
+    assert outcome.state is EnumRecoveryState.RESOLVED
+    assert len(boundary.reads) == 1
 
 
 async def test_matching_completed_resolves_once(

@@ -6,6 +6,10 @@ The gateway signs its receipt and never looks the call up again, so the caller
 does. This handler keeps the signed receipt byte for byte, reads the dispatch
 status by invocation id, and records a matching answer as a separate
 observation. It holds no tool arguments and no send path.
+
+The status read is the node's only outbound call: a bounded GET over the HTTP
+transport the contract declares. No redirects are followed and no proxy setting
+is read from the environment.
 """
 
 from __future__ import annotations
@@ -20,9 +24,6 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import JsonValue
 
-from omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.adapters.status_reader import (
-    read_dispatch_status,
-)
 from omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.handlers.recovery_store import (
     RecoveryStore,
 )
@@ -38,6 +39,27 @@ from omnimarket.nodes.node_mcp_uncertain_delivery_recovery_effect.models.model_u
 logger = logging.getLogger(__name__)
 
 STATE_SUBDIRECTORY = "mcp-uncertain-delivery"
+
+
+async def read_dispatch_status(
+    url: str, *, timeout_seconds: float, max_response_bytes: int
+) -> tuple[int, bytes]:
+    """Return the status code and raw body of ``url``, refusing an oversized one."""
+    headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
+    async with (
+        httpx.AsyncClient(
+            follow_redirects=False, timeout=timeout_seconds, trust_env=False
+        ) as client,
+        client.stream("GET", url, headers=headers) as response,
+    ):
+        if response.headers.get("content-encoding", "identity") != "identity":
+            raise ValueError("status response is encoded")
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) > max_response_bytes:
+                raise ValueError("status response is over the byte cap")
+        return response.status_code, bytes(body)
 
 
 def signed_fields(receipt: str, public_key_b64: str) -> dict[str, object] | None:
