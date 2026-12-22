@@ -21,7 +21,9 @@ Failure modes these tests are written against:
 * F2 a second read within the held window evaluates the view again;
 * F3 a read past the held window waits for the refresh instead of answering;
 * F4 concurrent readers of a cold view each start their own evaluation;
-* F5 a failed refresh drops the held window or answers an error.
+* F5 a failed refresh drops the held window or answers an error;
+* F6 a view that declares a cursor (delegation.daily) is read by the base
+  class as a walk, so every page evaluates it again.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -44,6 +47,7 @@ from omnimarket.nodes.node_projection_query_api_effect.ports.derived_row_source 
 )
 from omnimarket.projection.discovery import parse_order_by_clauses
 from omnimarket.projection.models import ProjectionTableConfig
+from omnimarket.projection.read_page import read_projection_page
 from omnimarket.projection.table_reader import DEFAULT_DSN_ENV
 
 _TENANT = "820272f9-4aaf-5add-a2df-0af942852ab2"
@@ -114,15 +118,23 @@ class _Database:
         self.total = 1
         self.relkind = "v"
         self.reads: list[str] = []
+        self.newest: datetime | None = None
+        self.rows_served = 1
 
     def window(self) -> list[dict[str, Any]]:
         return [
             {
                 "tenant_id": _TENANT,
                 "total": self.total,
-                "latest_projection_updated_at": None,
+                "latest_projection_updated_at": self.newest,
             }
-        ]
+        ] * self.rows_served
+
+    def evaluate(self, sql: str) -> None:
+        """Charge the recorded cost once for each time ``sql`` names the view."""
+        evaluations = sql.count(f'"public"."{self.view}"')
+        self.evaluations += evaluations
+        self.clock.now += evaluations * _RECORDED_EVALUATION_SECONDS[self.view]
 
     @asynccontextmanager
     async def acquire(self) -> Any:
@@ -143,20 +155,21 @@ class _Connection:
     async def fetchval(self, sql: str, *params: Any) -> Any:
         if "relkind" in sql:
             return self._db.relkind
+        if f'"public"."{self._db.view}"' in sql:
+            self._db.evaluate(sql)
+            return self._db.newest
         return list(_COLUMNS)
 
     async def fetch(self, sql: str, *params: Any) -> list[dict[str, Any]]:
         if "unique" in sql.lower() or "indisunique" in sql:
             return []
-        evaluations = sql.count(f'"public"."{self._db.view}"')
         self._db.reads.append(sql)
         # Yield to the loop once, as a real query does, so that concurrent
         # readers interleave.
         await asyncio.sleep(0)
         if self._db.fail:
             raise OSError("database went away")
-        self._db.evaluations += evaluations
-        self._db.clock.now += evaluations * _RECORDED_EVALUATION_SECONDS[self._db.view]
+        self._db.evaluate(sql)
         return self._db.window()
 
 
@@ -410,3 +423,80 @@ async def test_a_walk_or_a_filter_is_read_by_the_base_source_not_held() -> None:
         )
 
     assert database.evaluations == 6, "two filtered reads, three evaluations each"
+
+
+_DAILY = "projection_delegation_daily"
+_NEWEST = datetime(2026, 12, 22, 17, 47, 18, tzinfo=UTC)
+
+
+def _cursor_cfg(view: str = _DAILY) -> ProjectionTableConfig:
+    """An exposure shaped like delegation.daily.v1: one row per tenant and a cursor."""
+    return _cfg(view).model_copy(
+        update={"cursor_column": "latest_projection_updated_at"}
+    )
+
+
+async def _page(source: DerivedReadRowSource, cfg: ProjectionTableConfig) -> Any:
+    """One HTTP page read of ``cfg``, as the API's routes make it."""
+    return await read_projection_page(
+        cfg.topic,
+        topic_map={cfg.topic: cfg},
+        source=source,
+        since=None,
+        limit=None,
+        order=None,
+        order_by=None,
+        correlation_id=None,
+        tenant=_TENANT,
+    )
+
+
+async def test_overview_latency_of_a_cursor_view_page_is_one_pass_then_held() -> None:
+    clock = _Clock()
+    database = _Database(clock, _DAILY)
+    database.newest = _NEWEST
+    source = _source(clock, database)
+    cfg = _cursor_cfg()
+
+    cold = await _page(source, cfg)
+    assert database.evaluations == 1
+    before = clock.now
+    held = await _page(source, cfg)
+
+    assert (cold.status_code, held.status_code) == (200, 200)
+    assert database.evaluations == 1
+    assert clock.now == before
+    assert held.body["rows"] == cold.body["rows"]
+    assert held.body["latest_event_at"] == _NEWEST.isoformat()
+
+
+async def test_overview_latency_of_a_cursor_view_walk_keeps_ascending_order() -> None:
+    clock = _Clock()
+    database = _Database(clock, _DAILY)
+    cfg = _cursor_cfg()
+
+    await _source(clock, database).rows(
+        cfg, order_spec=cfg.order_by_spec, tenant_id=_TENANT, selection="walk"
+    )
+
+    (sql,) = database.reads
+    assert "DISTINCT ON" in sql
+    assert 'ORDER BY "latest_projection_updated_at" ASC NULLS LAST LIMIT 4' in sql
+
+
+async def test_overview_latency_cursor_view_freshness_past_a_full_window_is_queried() -> (
+    None
+):
+    """A full walk window holds the oldest keys, so it cannot name the newest."""
+    clock = _Clock()
+    database = _Database(clock, _DAILY)
+    database.newest = _NEWEST
+    database.rows_served = 4
+    source = _source(clock, database)
+    cfg = _cursor_cfg()
+    await source.rows(
+        cfg, order_spec=cfg.order_by_spec, tenant_id=_TENANT, selection="walk"
+    )
+
+    assert await source.latest_event_at(cfg, tenant_id=_TENANT) == _NEWEST
+    assert database.evaluations == 2
