@@ -264,6 +264,83 @@ def test_ac3_a_mac_bound_brief_citing_a_scratch_path_is_not_refused(host: str) -
     assert row_verdict("OMN-1", "pkg", "-", brief, host=host, **_kw()) == ()
 
 
+READING_AC = "- [ ] AC1: the door refuses an unsited row -- falsifier: pytest -k door"
+READING = f"kind: analysis\nproves: AC1\nticket-criteria: OMN-1\n> {READING_AC}"
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "Context: Merged change not yet seen running.",
+        "Task: Read the change where it runs and record each reading.",
+        "Task: seen running needs a run line, row or log of the changed path.",
+        "Task: read whether AC1 is running on the lab.",
+        "Task: read whether the criterion is running; if nothing triggers it, name the trigger.",
+    ],
+)
+def test_reading_names_trigger_missing_is_refused(ask: str) -> None:
+    [refusal] = _verdict(f"{READING}\n{ask}", live_criteria={READING_AC})
+    assert refusal.startswith("READING-NO-TRIGGER OMN-1")
+    assert "name the command, event or schedule" in refusal
+    assert "`trigger: command|event|schedule <name>`" in refusal
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "trigger: command onex run-node node_x",
+        "trigger: event onex.cmd.pkg.thing-requested.v1",
+        "- trigger: schedule lab-dev-build cron",
+    ],
+)
+def test_reading_names_trigger_declared_is_accepted(trigger: str) -> None:
+    brief = f"{READING}\nContext: not yet seen running.\n{trigger}"
+    assert _verdict(brief, live_criteria={READING_AC}) == ()
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "trigger: command",
+        "trigger: command none",
+        "trigger: schedule TBD",
+        "> trigger: command onex run-node node_x",
+        "```\ntrigger: command onex run-node node_x\n```",
+        "Task: name the trigger to declare.",
+    ],
+)
+def test_reading_names_trigger_empty_or_quoted_is_refused(trigger: str) -> None:
+    brief = f"{READING}\nContext: not yet seen running.\n{trigger}"
+    result = _verdict(brief, live_criteria={READING_AC})
+    assert [r.split()[0] for r in result] == ["READING-NO-TRIGGER"]
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        # reads no running state
+        f"{READING}\nTask: classify the refusals of the last day.",
+        # names no criterion label: a multi-change reading unit
+        "kind: analysis\nIntegration reading unit; NOT SEEN with the blocker.",
+        "kind: analysis\nproves: each cited change reads RUN SEEN\nwhether it is seen running",
+        # the running words sit only in the ticket quote
+        f"{READING}\n> seen running on the lab",
+        # a code line is not a reading
+        f"kind: code\n{SITE}\n{QUOTE}\nnot yet seen running",
+    ],
+)
+def test_reading_names_trigger_other_lines_are_not_refused(brief: str) -> None:
+    result = _verdict(brief, live_criteria={READING_AC} | CRITERIA)
+    assert not _has(result, "READING-NO-TRIGGER")
+
+
+def test_reading_names_trigger_batch_load_refuses_the_stored_form() -> None:
+    brief = f"{READING}\nContext: not yet seen running.".replace("\n", "\\n")
+    rows = [["q-1", "OMN-1", "pkg", "-", "-", brief, "sonnet"]]
+    [(_, refusals)] = batch_verdicts(rows, **_kw(live_criteria={READING_AC}))
+    assert [r.split()[0] for r in refusals] == ["READING-NO-TRIGGER"]
+
+
 REPORT = "five-whys-fix-lines-door-refused-2026-12-17.md"
 CODE_NEW_PR = f"kind: code\nown-pr=new\n{SITE}\n{QUOTE_ONLY}\nproves: AC1"
 APPENDS_DECLARED = f"appends-criterion: AC2\n{APPEND}"
