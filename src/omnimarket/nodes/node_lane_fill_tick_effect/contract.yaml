@@ -129,6 +129,20 @@ floor_decision:
 timeouts:
   git_s: 120
 
+# OMN-28066: CPU and memory of the containers of the lab fill-tick CronJob, which names this node.
+# node_runtime_resources_render_compute writes these into the manifest; the settings store's runtime_resources record
+# overrides them per environment. Quantities are those the CronJob ran with; the fill-tick need is the measured
+# container peak of 451 MiB on a lab host (2026-12-21).
+runtime_resources:
+  containers:
+    prepare:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {cpu: 1000m, memory: 1Gi}
+    fill-tick:
+      requests: {cpu: 100m, memory: 1Gi}
+      limits: {cpu: 1000m, memory: 4Gi}
+      need: {memory: 451Mi}
+
 topics:
   lane_fill_tick_requested: onex.cmd.omnimarket.lane-fill-tick-requested.v1
   lane_fill_tick_completed: onex.evt.omnimarket.lane-fill-tick-completed.v1
