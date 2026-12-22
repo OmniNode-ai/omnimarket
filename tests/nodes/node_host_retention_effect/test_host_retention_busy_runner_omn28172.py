@@ -8,6 +8,7 @@ held a 25 GiB uv cache against a 4 GiB limit.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,37 @@ def test_runner_cache_limit_is_applied_in_the_gap_after_a_job(tmp_path: Path) ->
     assert small.exists()
     assert result.totals[0].freed_bytes > 0
     assert [Path(item.path).name for item in result.items] == ["big"]
+
+
+def test_runner_cache_limit_sets_every_runner_aside_before_it_removes_any(
+    tmp_path: Path,
+) -> None:
+    """A removal takes minutes, and inside the watch it hid the other runners' gaps."""
+    order: list[str] = []
+
+    class Recorder(FakeRunnerRemove):
+        def set_aside(self, container: str, *_: Any) -> None:
+            order.append(f"aside {container}")
+
+        def remove(self, container: str, *_: Any) -> None:
+            order.append(f"remove {container}")
+
+    runner_scene(tmp_path)
+    shutil.copytree(tmp_path / "runners" / "1", tmp_path / "runners" / "2")
+    fields = runner_fields(tmp_path, 0)
+    fields["runner_groups"][0]["ids"] = ["1", "2"]
+    run(
+        tmp_path,
+        fields,
+        ports=make_ports(runner_state=JobEndsAfter(2), runner_remove=Recorder()),
+    )
+
+    assert order == [
+        "aside ci-runner-1",
+        "aside ci-runner-2",
+        "remove ci-runner-1",
+        "remove ci-runner-2",
+    ]
 
 
 def test_runner_cache_limit_touches_nothing_while_the_job_runs(

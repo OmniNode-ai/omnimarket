@@ -694,15 +694,14 @@ def _propose_excess(container: str, excess: _RunnerExcess, out: _Pass) -> None:
         )
 
 
-def _evict_in_the_gap(
+def _set_aside_in_the_gap(
     container: str,
     user: str,
     excess: list[_RunnerExcess],
-    bounds: ModelRetentionBounds,
     ports: HostRetentionPorts,
     out: _Pass,
-) -> None:
-    """Set the excess of every folder aside first, while no job runs; the slow removals follow and hold no job up."""
+) -> list[_RunnerExcess]:
+    """Rename the excess of every folder out of the way while no job runs; what could be moved is returned for removal."""
     moved: list[_RunnerExcess] = []
     for one in excess:
         names = [name for name, _ in one.entries]
@@ -717,6 +716,18 @@ def _evict_in_the_gap(
             out.errors.append(f"{one.host_root}: {describe_error(exc)}")
             continue
         moved.append(one)
+    return moved
+
+
+def _remove_set_aside(
+    container: str,
+    user: str,
+    moved: list[_RunnerExcess],
+    bounds: ModelRetentionBounds,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> None:
+    """The slow part. No job reads what was set aside, so it runs whatever the runner does."""
     for one in moved:
         try:
             ports.runner_remove.remove(
@@ -737,18 +748,21 @@ def _wait_for_gaps(
     ports: HostRetentionPorts,
     out: _Pass,
 ) -> None:
-    """Look at each busy runner in turn and evict its excess the moment its job has ended."""
+    """Look at each busy runner in turn and set its excess aside the moment its job has ended; remove it after the wait.
+
+    A removal takes minutes. Done inside the loop it hid the gaps of the other runners: 3 of 11 were cleaned in 15 minutes.
+    """
+    moved: dict[str, list[_RunnerExcess]] = {}
     deadline = _monotonic() + bounds.runner_gap_wait_seconds
     while pending and _monotonic() < deadline and not out.spent():
         for container in list(pending):
             if ports.runner_state.between_jobs(
                 container, bounds.runner_job_setup_seconds
             ):
-                _evict_in_the_gap(
+                moved[container] = _set_aside_in_the_gap(
                     container,
                     group.container_user,
                     pending.pop(container),
-                    bounds,
                     ports,
                     out,
                 )
@@ -756,6 +770,8 @@ def _wait_for_gaps(
             _sleep(bounds.runner_gap_poll_seconds)
     for container in pending:
         out.keep(RUNNER_WORK, container, "runner_busy")
+    for container, excess in moved.items():
+        _remove_set_aside(container, group.container_user, excess, bounds, ports, out)
 
 
 def _runner_mount(
