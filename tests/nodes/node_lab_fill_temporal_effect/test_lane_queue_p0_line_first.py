@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.lane_settlement import ModelLaneSettlement
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
     lease_next,
@@ -211,6 +212,9 @@ class _Pass:
             names = frozenset(f"r{i}" for i in range(self._running))
             return ModelLaneRows(claimed=names, running=names)
 
+        def settle(rows: ModelLaneRows, /) -> ModelLaneSettlement:
+            return ModelLaneSettlement(live=len(rows.running), running=rows.running)
+
         def placer(settings: lane_queue.ModelLaneQueueSettings, /) -> lane_queue.Placer:
             return lambda line: (0, f"PLACED lane={line.lane}")
 
@@ -228,6 +232,7 @@ class _Pass:
             store=self.store,
             environ={},
             read_lanes=lanes,
+            settle_lanes=settle,
             make_placer=placer,
             now=lambda: T0,
         )
@@ -240,7 +245,8 @@ def test_the_pass_line_names_a_marked_line_it_left_unplaced(
     assert run.run() == 0
     out = capsys.readouterr().out
     assert "lanes=q-urgent" in out
-    assert "P0-UNPLACED q-urgent-2: not taken: no room left (room 1)" in out
+    # The pass leases past its room, so the second marked line is taken and given back once the room is placed.
+    assert f"P0-UNPLACED q-urgent-2: {lane_queue.RUN_FULL}" in out
 
 
 def test_a_refused_pass_names_the_marked_lines_it_left_unplaced(
