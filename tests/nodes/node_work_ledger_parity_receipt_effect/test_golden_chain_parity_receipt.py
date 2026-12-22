@@ -48,6 +48,7 @@ from omnimarket.nodes.node_work_ledger_parity_receipt_effect.runtime_parity_rece
 )
 from tests.nodes.node_work_ledger_parity_receipt_effect.support import (
     CLEAN,
+    DAILY_PREFIX,
     DAY,
     FRESH,
     LOGIN,
@@ -506,7 +507,9 @@ def test_main_appends_through_the_ledger_command_and_exits_0(
         )
         == 0
     )
-    assert recorded.read_text(encoding="utf-8").splitlines() == [FRESH]
+    parity_row, daily_row = recorded.read_text(encoding="utf-8").splitlines()
+    assert parity_row == FRESH
+    assert daily_row.startswith(DAILY_PREFIX)
     assert "parity receipt: APPENDED" in capsys.readouterr().out
 
 
@@ -564,7 +567,9 @@ def test_main_reads_the_ledger_from_the_environment_and_writes_its_evidence_in_t
         )
         == 0
     )
-    assert recorded.read_text(encoding="utf-8").splitlines() == [FRESH]
+    parity_row, daily_row = recorded.read_text(encoding="utf-8").splitlines()
+    assert parity_row == FRESH
+    assert daily_row.startswith(DAILY_PREFIX)
     evidence = json.loads((state_dir / "last-run.json").read_text(encoding="utf-8"))
     assert evidence["exit_code"] == 0
     assert evidence["day"] == DAY
