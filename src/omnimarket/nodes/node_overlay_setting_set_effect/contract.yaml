@@ -1106,6 +1106,26 @@ settable_settings:
     key: keycloak.admin_base_url
     path: keycloak/admin_base_url
     document_model: "omnimarket.nodes.node_auth_provision_effect.overlay:ModelAuthProvisionOverlay"
+  # OMN-28154: the memory pilot's question sets left the package, so the folder its run reads (pilot_dir) and the digest of that
+  # folder's frozen listing (frozen_hash) are store settings. The overlay has required keys with no default, so `overlay` takes the
+  # whole document and the first set creates the record; pilot_dir and frozen_hash then move one value each. No value is a secret.
+  - overlay_id: node_memory_pilot_effect
+    loader_asserted: false
+    key: overlay
+    path: overlay
+    document_model: "omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot:ModelMemoryPilotOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_memory_pilot_effect
+    loader_asserted: false
+    key: pilot_dir
+    path: pilot_dir
+    document_model: "omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot:ModelMemoryPilotOverlay"
+  - overlay_id: node_memory_pilot_effect
+    loader_asserted: false
+    key: frozen_hash
+    path: frozen_hash
+    document_model: "omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot:ModelMemoryPilotOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
