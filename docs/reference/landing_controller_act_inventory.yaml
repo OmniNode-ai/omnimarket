@@ -22,8 +22,8 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 42
-  ported: 24
-  partial: 5
+  ported: 25
+  partial: 4
   private_to_move: 1
   to_build: 12
 rows:
@@ -289,9 +289,9 @@ rows:
   controller_step: lab_step (the per-repository lab prover is reaped and spawned)
   effect: worker_process
   recorded: 51
-  status: partial
-  nodes: [node_lab_proof_record_compute, node_lab_proof_judge_compute]
-  gap: the proof record and judge exist; the prover start and reap are the controller's
+  status: ported
+  nodes: [node_pr_landing_lab_prover_effect, node_lab_proof_record_compute, node_lab_proof_judge_compute]
+  gap: ''
 - kind: green_requeue
   controller_step: green requeue (a green head the queue dropped is re-admitted)
   effect: local_state

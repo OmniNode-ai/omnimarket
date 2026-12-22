@@ -1,0 +1,59 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27689"
+title: "The landing pass starts the per-repository lab prover and reaps it, recording the proof through the existing lab proof nodes"
+summary: "Adds node_pr_landing_lab_prover_effect (lab prover start, probe and reap), the lab_prover step of the landing workflow and the ported lab_spawn inventory row. AC4 (shadow tick on a lab host) is not claimed here."
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27689-lab-prover-node"
+    statement: "A node starts, probes and reaps the per-repository lab prover, is a step of the landing workflow and is named by the ported inventory row."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a test built from the recorded controller ticks (lab_spawn spawned 16468 16482; lab_release recorded 16467 16472) fails at the merge base and passes once the node performs the lab prover start and reap -- falsifier: uv run --frozen pytest -q --no-cov -p no:randomly -k lab run at the merge base fails and at the branch head passes"
+      - id: "AC2"
+        statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+      - id: "AC3"
+        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+evidence_requirements:
+  - kind: "tests"
+    description: "The lab prover node test, the workflow step test and the act inventory test pass."
+    command: "uv run --frozen pytest tests/unit/nodes/test_pr_landing_lab_prover_effect.py tests/unit/contracts/test_landing_workflow_inventory.py tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27689-lab-prover-ticks"
+    description: "Binds AC1: the lab prover test over rows built from the recorded controller ticks passes at the head; it fails at the merge base because the node is absent."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_pr_landing_lab_prover_effect.py -q --no-cov -p no:randomly -k lab"
+        cwd: "."
+  - id: "dod-omn27689-workflow-step"
+    description: "Binds AC2: the landing workflow names the lab prover node as a step with its own command topic."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly -k lab_prover"
+        cwd: "."
+  - id: "dod-omn27689-inventory-ported"
+    description: "Binds AC3: the lab_spawn inventory row is ported and names a node that exists."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27689-integration-proof"
+    description: "Local Done gate only, so it binds no criterion here: the lab prover node test and the workflow step test run on a lab host at the pushed revision."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27689 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q -n 0 --no-cov -p no:randomly tests/unit/nodes/test_pr_landing_lab_prover_effect.py tests/unit/contracts/test_landing_workflow_inventory.py -k 'lab'"
+        cwd: "."

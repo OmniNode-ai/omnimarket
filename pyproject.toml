@@ -1324,6 +1324,7 @@ node_pr_landing_decision_compute = "omnimarket.nodes.node_pr_landing_decision_co
 node_pr_landing_escalation_plan_compute = "omnimarket.nodes.node_pr_landing_escalation_plan_compute"
 node_pr_landing_github_effect = "omnimarket.nodes.node_pr_landing_github_effect"
 node_pr_landing_judge_touch_effect = "omnimarket.nodes.node_pr_landing_judge_touch_effect"
+node_pr_landing_lab_prover_effect = "omnimarket.nodes.node_pr_landing_lab_prover_effect"
 node_pr_landing_lease_revoke_effect = "omnimarket.nodes.node_pr_landing_lease_revoke_effect"
 node_pr_landing_ledger_facts_compute = "omnimarket.nodes.node_pr_landing_ledger_facts_compute"
 node_pr_landing_liveness_read_effect = "omnimarket.nodes.node_pr_landing_liveness_read_effect"
