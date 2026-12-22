@@ -61,8 +61,6 @@ KNOWN_SKIPS: frozenset[str] = frozenset(
         "node_agent_coordinator_orchestrator",
         "node_agent_learning_retrieval_effect",
         "node_beacon_trace_capture_effect",
-        "node_context_compaction_orchestrator",
-        "node_context_pack_orchestrator",
         "node_dispatch_outcome_bridge_effect",
         "node_emit_daemon",
         "node_extraction_rung_harness_compute",
@@ -92,6 +90,15 @@ KNOWN_SKIPS: frozenset[str] = frozenset(
 )
 
 
+# Recorded as skipped on the good build and wired since: removed from KNOWN_SKIPS.
+FIXED_SINCE_RECORDED: frozenset[str] = frozenset(
+    {
+        "node_context_compaction_orchestrator",  # OMN-21334
+        "node_context_pack_orchestrator",  # OMN-21334
+    }
+)
+
+
 def _recorded(build: str) -> set[str]:
     text = (_FIXTURES / f"dev_runtime_skip_lines_{build}.txt").read_text()
     return {m["node"] for m in _LINE.finditer(text)}
@@ -111,8 +118,11 @@ def _announced_contracts() -> list[Path]:
 def test_known_skips_are_the_recorded_good_build_and_the_bad_build_adds_the_orchestrator() -> (
     None
 ):
-    assert _recorded("d7a0a44f") == KNOWN_SKIPS
-    assert _recorded("f3300500") - KNOWN_SKIPS == {"node_delegation_orchestrator"}
+    assert _recorded("d7a0a44f") - FIXED_SINCE_RECORDED == KNOWN_SKIPS
+    assert _recorded("d7a0a44f") >= FIXED_SINCE_RECORDED
+    assert _recorded("f3300500") - _recorded("d7a0a44f") == {
+        "node_delegation_orchestrator"
+    }
 
 
 def _why(contract_path: Path, packages: str) -> str:

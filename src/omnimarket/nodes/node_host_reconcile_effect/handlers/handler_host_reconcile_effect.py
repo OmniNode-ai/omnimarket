@@ -64,7 +64,12 @@ from .adapter_holder import (
     terminate_holder,
 )
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
-from .pinned_trees import decide, pinned_trees
+from .pinned_trees import (
+    branch_facts,
+    decide,
+    drift_line,
+    pinned_trees,
+)
 from .reconcile_failure_alarm import (
     append_friction,
     failure_alert_text,
@@ -1348,17 +1353,33 @@ class _ReconcilePass:
         done = self.command(
             [sys.executable, "-m", _INSTALLER_MODULE],
             input_text=request.model_dump_json(),
-            discard_stdout=True,
         )
         if done.returncode:
-            self.say(f"pinned tree {unit}: re-render exited {done.returncode}")
+            try:
+                why = str(json.loads(done.stdout)["stderr"])
+            except (ValueError, KeyError, TypeError):
+                why = done.stderr or ""
+            self.say(
+                f"pinned tree {unit}: re-render exited {done.returncode}: "
+                f"{' '.join(why.split())[-300:] or 'no reason given'}"
+            )
         return done.returncode == 0
 
     def pinned_tree_pass(self) -> None:
         """Read each unit that runs a tree other than the canonical clone; re-render the ones nothing holds."""
         repair = self.request.mode != "check"
+        canonical = self.root / "omnimarket"
+
+        def git(
+            *args: str, input_text: str | None = None
+        ) -> subprocess.CompletedProcess[str]:
+            return self.command(
+                ["git", "-C", str(canonical), *args], input_text=input_text
+            )
+
         for tree in pinned_trees(self.root):
             revision, behind, dirty = "", None, False
+            facts = None
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
             if tree.readable and head.returncode == 0:
                 revision = head.stdout.strip()
@@ -1378,6 +1399,10 @@ class _ReconcilePass:
                 )
                 if count.returncode == 0 and count.stdout.strip().isdigit():
                     behind = int(count.stdout.strip())
+                # A branch checkout's own origin refs are frozen at install; the canonical clone's are current.
+                facts = branch_facts(git, revision, f"origin/{self.request.branch}")
+                if facts is not None:
+                    behind = len(facts.lacks)
             else:
                 tree = replace(tree, readable=False)
             action = decide(
@@ -1386,6 +1411,7 @@ class _ReconcilePass:
                 now=datetime.now(UTC),
                 repair=False,
                 rendered=False,
+                merged=bool(facts and facts.merged),
             )
             if action == "stale" and repair:
                 action = decide(
@@ -1394,15 +1420,24 @@ class _ReconcilePass:
                     now=datetime.now(UTC),
                     repair=True,
                     rendered=self.rerender(tree.unit),
+                    merged=bool(facts and facts.merged),
                 )
             row = ModelPinnedTreeRow(
-                unit=tree.unit, revision=revision, behind_dev=behind, action=action
+                unit=tree.unit,
+                revision=revision,
+                behind_dev=behind,
+                action=action,
+                checkout=str(tree.project),
+                merged=facts.merged if facts else None,
+                lacks=facts.lacks[:20] if facts else (),
             )
             self.pinned.append(row)
             self.say(
                 f"pinned tree {row.unit}: revision={row.revision or 'unreadable'} "
                 f"behind_dev={row.behind_dev} action={row.action}"
             )
+            if row.action != "rerendered":
+                self.say(drift_line(tree, revision, facts, row.action))
 
     def run(self) -> ModelHostReconcileRunResult:
         try:
