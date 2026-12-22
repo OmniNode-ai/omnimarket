@@ -56,6 +56,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_own_machine_answer_ends_workflow.py -q --no-cov -p no:randomly -k foreign_machine_answer_ignored"
         cwd: "."
+  - id: "dod-omn28107-door-admits-the-machine-answer"
+    description: >-
+      The batch ingest door admits the machine's inference response and failure topics, writes each only under the
+      verified token's own tenant prefix and refuses another tenant's token, and the admitted response topic is the one
+      whose answer ends the workflow completed with a customer_local receipt.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_inference_response_topics_omn28107.py tests/unit/delegation/test_own_machine_answer_ends_workflow.py -q --no-cov -p no:randomly -k "inference_response or own_machine_answer_ends_workflow"'
+        cwd: "."
   - id: "dod-omn28107-integration-proof"
     description: >-
       Hosted CI is not the lab, so only the local Done gate runs this unbound check: the end-to-end, machine-side,
