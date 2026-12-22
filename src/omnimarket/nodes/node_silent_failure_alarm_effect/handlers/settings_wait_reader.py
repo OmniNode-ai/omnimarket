@@ -29,7 +29,12 @@ def writer_group(*, environment: str, instance: str) -> tuple[str, str]:
         .read_text(encoding="utf-8")
     )
     version = ".".join(str(v) for v in contract["contract_version"].values())
-    (topic,) = contract["event_bus"]["subscribe_topics"]
+    # OMN-26635: the store also subscribes its write command, so it is attached at boot; loads arrive on its one event topic.
+    (topic,) = [
+        name
+        for name in contract["event_bus"]["subscribe_topics"]
+        if name.split(".")[1] == "evt"
+    ]
     group = f"{environment}.omnimarket.{contract['name']}.consume.{version}.__i.{instance}.__t.{topic}"
     return group, str(topic)
 
