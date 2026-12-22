@@ -150,11 +150,11 @@ def test_one_queued_lane_is_sent_end_to_end_and_settled(
     assert lab.run() == 0
     assert lab.sent == ["q-1"]
     assert (lab.queue.row("q-1") or {}).get("state") == "done"
-    # The pass leased a second line in case the first was refused; it goes back with no attempt spent.
+    # The pass leased the other waiting lines in case the first was refused; each goes back with no attempt spent.
     spare = lab.queue.row("q-2") or {}
     assert (spare["state"], spare["attempts"]) == ("released", 0)
     assert capsys.readouterr().out.startswith(
-        "FILL running=29 floor=30 ceiling=40 room=1 leased=2 placed=1 pending=3"
+        "FILL running=29 floor=30 ceiling=40 room=1 leased=3 placed=1 pending=3"
     )
     kept = lab.kept()
     assert (kept["running"], kept["room"], kept["placed"]) == (29, 1, 1)
@@ -438,7 +438,23 @@ def test_a_refused_line_gives_its_slot_to_the_next_one_in_the_same_pass(
     # One lane of room: the first line is refused, the second takes its slot, and nothing goes past the room.
     assert lab.sent == ["q-1", "q-2"]
     assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
-    assert lab.queue.row("q-3") is None
+    spare = lab.queue.row("q-3") or {}
+    assert (spare["state"], spare["attempts"]) == ("released", 0)
+
+
+def test_a_refused_line_frees_its_place_until_the_room_is_full_or_the_queue_is_empty(
+    tmp_path: Path,
+) -> None:
+    """More refusals than a fixed multiple of the room still leave no place empty while a line waits."""
+    lab = _Lab(tmp_path, settings=_settings(), running=29)
+    more = QUEUE
+    for n in (1, 2, 3):
+        more = more.replace(f"q-{n}", f"q-{n + 3}").replace(f"OMN-{n}", f"OMN-{n + 3}")
+    lab.queue.enqueue_documents(lane_queue.read_lines(more))
+    lab.refuse = {f"q-{n}" for n in range(1, 6)}
+    assert lab.run() == 0
+    assert sorted(lab.sent)[-1] == "q-6"
+    assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
 
 
 def test_a_pass_that_leases_past_its_room_never_places_past_it(tmp_path: Path) -> None:
