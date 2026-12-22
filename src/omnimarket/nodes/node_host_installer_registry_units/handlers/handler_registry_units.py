@@ -58,6 +58,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit 
     bootstrap_apply,
     run_dev_host_config,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.installed_inputs import (
+    with_installed_inputs,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_unit import (
     default_overlay,
     run_node_schedule,
@@ -375,6 +378,8 @@ class HandlerRegistryUnits:
                 "nothing was written, loaded, unloaded or run\n"
             )
             return self.result(request, 0, out=plan_text)
+        if request.mode in ("dry-run", "install"):
+            request = with_installed_inputs(request, unit)
         try:
             with self.install_lock(request, unit):
                 if request.branch:
