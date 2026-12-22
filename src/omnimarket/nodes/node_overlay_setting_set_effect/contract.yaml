@@ -65,6 +65,50 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
+  # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
+  # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
+  - overlay_id: node_beta_board_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_beta_board_effect.models.model_beta_board:ModelBetaBoardOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_beta_board_effect
+    loader_asserted: false
+    key: probes.{probe}.repository
+    path: "probes/[id={probe}]/repository"
+    document_model: "omnimarket.nodes.node_beta_board_effect.models.model_beta_board:ModelBetaBoardOverlay"
+  - overlay_id: node_delegation_check_transition_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression:ModelRegressionSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_delegation_check_transition_effect
+    loader_asserted: false
+    key: checks.{check}.repository
+    path: "checks/[check_id={check}]/repository"
+    document_model: "omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression:ModelRegressionSettings"
+  - overlay_id: node_product_floor_verdict_compute_mvp_launch
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_product_floor_verdict_compute_mvp_launch
+    loader_asserted: false
+    key: readings.{reading}.source.repo
+    path: "readings/[id={reading}]/source/repo"
+    document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  - overlay_id: node_product_floor_verdict_compute_mvp_launch
+    loader_asserted: false
+    key: scenarios.{scenario}.source.repo
+    path: "scenarios/[id={scenario}]/source/repo"
+    document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
   # OMN-24028: ``loader_asserted: false`` marks an overlay node_overlay_store_load_effect does not list (its overlay_ids), so only a set
   # writes it and its record is as old as the last set; the live-record age bound below applies to the listed settings only. List an
   # overlay with the loader and drop the line, and the bound applies to it.
