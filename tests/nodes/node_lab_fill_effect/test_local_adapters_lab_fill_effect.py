@@ -338,27 +338,6 @@ def test_watcher_merged_refuses_a_stale_or_unknown_snapshot(
         LocalOwnerReader().watcher_merged(str(state))
 
 
-def test_claims_without_omnibase_internal_are_refused_by_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("OMNIBASE_INTERNAL_HOME", raising=False)
-    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "omni_home"))
-    with pytest.raises(LabFillPortError, match="OMNIBASE_INTERNAL_HOME"):
-        LocalOwnerReader().claims("/l", ["OMN-1"])
-
-
-def test_claims_bridge_failure_is_named(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A project directory with no omnibase_internal in it: the bridge exits nonzero and says so.
-    (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "empty"\nversion = "0"\n'
-    )
-    monkeypatch.setenv("OMNIBASE_INTERNAL_HOME", str(tmp_path))
-    with pytest.raises(LabFillPortError, match="claim bridge"):
-        LocalOwnerReader().claims(str(tmp_path / "L.md"), ["OMN-1"])
-
-
 class _FakeFacts:
     """Stands in for the node-backed ticket facts reader (OMN-22418)."""
 

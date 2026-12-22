@@ -161,6 +161,10 @@ send_gate:
   # A lab-hosted brief naming one of these needs the operator Mac, which no lab lane can reach (case-insensitive regexes).
   mac_bound_patterns: ['\blaunchctl\b', '\blaunchd\b', '\.plist\b', '\binstalled=h200\b', '\boperator Mac\b']
 
+# OMN-20739: how long the plan step waits for the work ledger reader's open-claims answer before it is unreadable.
+open_claims:
+  read_timeout_seconds: 60
+
 # OMN-23376: the public canonical clones whose default branches the merged-ticket skip reads beside the PR watcher's state (no GitHub
 # read). The private repositories the deployment also reads are the overlay's extra_repos, never named here.
 merged_history:
