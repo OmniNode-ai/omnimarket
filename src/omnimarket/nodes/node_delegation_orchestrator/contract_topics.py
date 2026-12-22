@@ -88,6 +88,10 @@ TOPIC_ID_DELEGATION_FAILED_ROUTED_V2: Final[str] = _single_topic(
 TOPIC_ID_DELEGATION_FAILED_UNROUTED_V2: Final[str] = _single_topic(
     _PUBLISH_TOPICS, "delegation-failed-unrouted.v2", section="publish_topics"
 )
+# OMN-27474 AC28: the steps of a run this orchestrator finished, for the run-trace writer.
+TOPIC_ID_DELEGATION_RUN_STEP: Final[str] = _single_topic(
+    _PUBLISH_TOPICS, "delegation-run-step.v1", section="publish_topics"
+)
 # OMN-13629 (WS-F Phase 1): TOPIC_ID_TASK_DELEGATED was removed. The legacy
 # compat task-delegated.v1 event is no longer published by this orchestrator;
 # the terminal collapses to the single canonical delegation-{completed,failed}.v1
@@ -101,6 +105,7 @@ __all__ = [
     "TOPIC_ID_DELEGATION_FAILED_ROUTED_V2",
     "TOPIC_ID_DELEGATION_FAILED_UNROUTED_V2",
     "TOPIC_ID_DELEGATION_REQUEST",
+    "TOPIC_ID_DELEGATION_RUN_STEP",
     "TOPIC_ID_INFERENCE_REQUEST",
     "TOPIC_ID_INFERENCE_RESPONSE",
     "TOPIC_ID_INVOCATION_COMMAND",

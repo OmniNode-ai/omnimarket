@@ -24,6 +24,14 @@ topics:
     topic_max_message_bytes: 1048588
   - topic: onex.evt.omniclaude.tool-executed.v1
     topic_max_message_bytes: 524288
+  - topic: onex.evt.omnibase-infra.delegation-completed.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.delegation-failed.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.inference-response.v1
+    topic_max_message_bytes: 1048588
+  - topic: onex.evt.omnibase-infra.inference-response-failed.v1
+    topic_max_message_bytes: 1048588
 proxy_headers:
   - name: x-forwarded-for
     max_value_bytes: 256

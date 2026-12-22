@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC5"]
+delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,21 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: a failed or rolled-back lab roll writes a STATUS row that names the failing step and carries the check detail and the first line of the refused command message -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_rollout_row_names_failing_step.py -q fails at the merge base"
+  - id: "req-omn27589-ac6"
+    statement: "a lab branch pin carries every dev merge up to the pin time"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: a lab branch pin carries every dev merge up to the pin time: the deploy result and STATUS row name head, dev_tip, merge_base and dev_commits_absent, and dev_commits_absent is 0 for a head whose merge base trails the dev tip -- falsifier: uv run pytest tests/nodes/the lab node -q -k branch_deploy_dev_tip fails at the merge base"
+  - id: "req-omn27589-ac7"
+    statement: "a runtime workload outside the apply and the exceptions follows the roll and returns on rollback"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: a workload on the declared runtime image that is neither in the roll's declared apply list nor in the namespace's rollout-exceptions follows the roll to its tag and returns to its before-tag on rollback, so a dev-bus member created live needs no declaration and the roll no longer ends FAILED on it -- falsifier: uv run pytest tests/nodes/the lab node -q -k undeclared_member_follows_roll fails at the merge base"
+  - id: "req-omn27589-ac8-db-readers"
+    statement: "the omnimarket readers of the lab database use the declared settings, the database part of AC8 only"
+    acceptance:
+      - id: "DOD1"
+        statement: "DOD1: the omnimarket database readers run psql against the declared POSTGRES_HOST, POSTGRES_PORT and POSTGRES_USER, not docker exec into the removed database container; this is part of AC8, whose broker reads are not covered -- falsifier: uv run pytest tests/test_retired_docker_reader_omn27589.py -q fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -147,4 +162,72 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_rollout_row_names_failing_step.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-branch-deploy-dev-tip"
+    description: >-
+      The branch deploy builds the head merged with the registry's dev tip at deploy time (a temporary merge in the build
+      context, never pushed): on a fixture repository whose head's merge base trails the dev tip by a commit that adds a
+      file, the built context holds the file and dev_commits_absent reads 0, and a conflicting dev commit is a refusal
+      naming the file. The result and the STATUS row detail carry head, dev_tip, merge_base and dev_commits_absent. Both
+      tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_branch_deploy.py -q --no-cov -p no:randomly -k branch_deploy_dev_tip"
+        cwd: "."
+  - id: "dod-omn27589-roll-preflight-readiness"
+    description: >-
+      The roll reads the readiness of the namespace's Deployments (ready and desired replicas, the Available and
+      Progressing conditions; a Deployment scaled to zero and the overlay's rollout exceptions are skipped) before the
+      apply. When one the apply would wait on is not Ready, nothing is applied and nothing is rolled back, one STATUS row
+      of verdict failed names the Deployment and the reason, and the run event is failed; a Ready namespace still rolls.
+      On 2026-12-20 a crash-looping Deployment the roll does not own failed the apply wait 21 times and each rollback re-ran
+      the same apply, restarting every workload each tick. The new test file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_roll_preflight_readiness.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-readiness-skips-retired-deployments"
+    description: >-
+      The readiness read before the apply leaves out every Deployment named in the optional settings-store row
+      LAB_ROLLOUT_RETIRED_DEPLOYMENTS (comma separated), the Deployments the lab no longer runs by RULING 2026-12-20T21:08:23Z:
+      while one lingers and is not Ready, the roll is still applied and the run event does not name it; with no row an unready
+      Deployment still blocks the apply. The host installer's store reader carries the row's name. The first test fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly -k retired_does_not_block_the_apply"
+        cwd: "."
+  - id: "dod-omn27589-declared-database-readers-tests"
+    description: >-
+      The database readers build psql argv from the declared POSTGRES_HOST, POSTGRES_PORT and POSTGRES_USER settings, with
+      no docker or ssh command, and name the unset settings otherwise. The test file fails at the merge base, where the
+      readers run docker exec into a removed container. It binds only the database part of AC8: the broker reads through
+      docker exec are unchanged.
+    source: "manual"
+    binds_ac: ["DOD1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_retired_docker_reader_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-follow-the-roll"
+    description: >-
+      A Deployment or CronJob on the declared runtime image that the apply leaves behind and the namespace's
+      rollout-exceptions does not name is moved to the roll's tag by an image-only set image. A rollback gives it back its
+      own before-tag and gives the applied workloads theirs, not the follower's older one. A declared exception is not
+      touched. The tests named undeclared_member_follows_roll fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follow_the_roll.py -q --no-cov -p no:randomly"
         cwd: "."

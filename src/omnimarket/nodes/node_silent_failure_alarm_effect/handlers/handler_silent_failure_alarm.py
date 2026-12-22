@@ -120,6 +120,8 @@ from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
+from .settings_wait import SETTINGS_WAIT, WriterWait, decide_settings_wait
+from .watcher_readers import read_merges, read_trend, read_watcher_tick
 
 LANE = "silent-failure-alarm"
 # The detached assemble-check-dispatch child the tick starts for each episode (OMN-23280).
@@ -145,7 +147,7 @@ RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
-LAB_WIDE = frozenset({QUIET, RESULTS})
+LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -166,7 +168,7 @@ _NON_LANE_ACTOR_PREFIXES = ("timer:", "node:")
 _RUN_KEY = re.compile(r"^\d{4}-(\d\d)-(\d\d)T(\d\d)(\d\d)Z$")
 _LANE_RUN_KEY = re.compile(r"^lab-fill-.+-(\d{8})$")
 _STATUS = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_ALERT_COMMAND = 'set -a; [ -r "$1" ] && . "$1" >/dev/null 2>&1; set +a; . "$2" && alert_channel_send "$3" "$4"'
+_ALERT_COMMAND = 'OMNIBASE_OPERATOR_ENV_FILE=$1; . "$2" && alert_channel_alarm "${@:3}"'
 
 
 def _skip_none() -> tuple[frozenset[str], str]:
@@ -236,9 +238,11 @@ class HandlerSilentFailureAlarm:
         unavailable_hosts: Callable[[], tuple[frozenset[str], str]] | None = None,
         ledger: ProtocolAlarmLedger | None = None,
         policy_source: PostPolicySource | None = None,
+        writer_wait: WriterWait | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
+        self._writer_wait = writer_wait
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
@@ -323,10 +327,10 @@ class HandlerSilentFailureAlarm:
             if controller is None
             else now - controller.last_activity() <= CONTROLLER_LIVE
         )
-        trend_at = self._read_trend(options.trend_file)
+        trend_at = read_trend(options.trend_file)
         # A watcher snapshot with no readable refresh stamp is the results decision's finding
         # (unreadable state); liveness judges the age of a stamp it could read (OMN-19998).
-        watcher_at = self._read_watcher_tick(watcher_state_path(options))
+        watcher_at = read_watcher_tick(watcher_state_path(options))
         ticks = self._liveness.handle(
             ModelTickLivenessRequest(
                 now=now,
@@ -336,7 +340,7 @@ class HandlerSilentFailureAlarm:
                 watcher_at=watcher_at,
             )
         )
-        merges, open_prs = self._read_merges(watcher_state_path(options), now)
+        merges, open_prs = read_merges(watcher_state_path(options), now)
         placed = sum(
             1
             for stamps in host_claims.values()
@@ -424,6 +428,17 @@ class HandlerSilentFailureAlarm:
             tuple(r.label for r in readings) if readable and not unconfigured else None,
         )
 
+        settings = decide_settings_wait(
+            now,
+            options.settings_wait,
+            self._writer_wait,
+            options.alarm_class_tickets.get(SETTINGS_WAIT),
+        )
+        if settings.problem:
+            warnings.append(
+                f"silent_failure_alarm: the settings store's queue could not be read: {settings.problem}"
+            )
+
         alarms: list[str] = []
         rows: list[str] = []
         friction = "not-needed"
@@ -435,6 +450,7 @@ class HandlerSilentFailureAlarm:
             CONTROLLER_MERGES: merges_alarm.state,
             DRAINER: drainer_state,
             CLOSER: closer.state,
+            SETTINGS_WAIT: settings.state,
         }
         raising = (
             (
@@ -480,6 +496,13 @@ class HandlerSilentFailureAlarm:
                 closer.alert_text,
                 "closer_staleness",
             ),
+            (
+                SETTINGS_WAIT,
+                settings.alarm,
+                settings.friction_cells,
+                settings.alert_text,
+                "settings_store_wait",
+            ),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -492,6 +515,7 @@ class HandlerSilentFailureAlarm:
             CONTROLLER_MERGES: merges_alarm.state == "MERGING",
             DRAINER: drainer_state == "LIVE",
             CLOSER: closer.state == "LIVE",
+            SETTINGS_WAIT: settings.state == "ANSWERING",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -584,6 +608,7 @@ class HandlerSilentFailureAlarm:
                 CONTROLLER_MERGES: merges_alarm.state,
                 DRAINER: "DEAD",
                 CLOSER: "STALE",
+                SETTINGS_WAIT: settings.state,
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -868,6 +893,7 @@ class HandlerSilentFailureAlarm:
             f"merges_1h={'unread' if merges is None else merges} placed_1h={placed} "
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
+            f"settings_wait={verdicts[SETTINGS_WAIT]} "
             f"trend_age={_minutes(now, trend_at)} "
             f"job_exit={job_state} failing={','.join(jobs.failing) or 'none'} "
             f"episodes_opened={len(jobs.opened)} pushed={len(jobs.push)} "
@@ -1412,7 +1438,15 @@ class HandlerSilentFailureAlarm:
                 family = (
                     kind
                     if kind
-                    in (LIVENESS, QUIET, RESULTS, CONTROLLER_MERGES, DRAINER, CLOSER)
+                    in (
+                        LIVENESS,
+                        QUIET,
+                        RESULTS,
+                        CONTROLLER_MERGES,
+                        DRAINER,
+                        CLOSER,
+                        SETTINGS_WAIT,
+                    )
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)
@@ -1592,52 +1626,6 @@ class HandlerSilentFailureAlarm:
             if host is not None:
                 newest[host] = max(newest.get(host, at), at)
         return newest, ""
-
-    @staticmethod
-    def _read_watcher_tick(path: Path) -> datetime | None:
-        """The PR watcher's last complete refresh (OMN-19998), or None when unreadable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return _parse_stamp(str(data.get("last_tick") or ""))
-        except (OSError, ValueError, AttributeError, TypeError):
-            return None
-
-    @staticmethod
-    def _read_trend(path: Path) -> datetime | None:
-        """The newest point queue-status wrote, or None when the file says nothing usable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            points = [data.get("last") or {}, *(data.get("history") or [])]
-            stamps = [
-                _parse_stamp(str(p["ts"]))
-                for p in points
-                if isinstance(p, dict) and "ts" in p
-            ]
-        except (OSError, ValueError, AttributeError, TypeError):
-            return None
-        known = [s for s in stamps if s is not None]
-        return max(known) if known else None
-
-    @staticmethod
-    def _read_merges(path: Path, now: datetime) -> tuple[int | None, int | None]:
-        """(merges in the hour before ``now``, open non-draft PRs) from the PR watcher state, or
-        (None, None) when the state says nothing usable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            merges = data["merges"].values()
-            prs = data["prs"].values()
-            stamps = [_parse_stamp(str(m.get("merged_at") or "")) for m in merges]
-            open_prs = sum(
-                1
-                for p in prs
-                if (p.get("facts") or {}).get("state") == "OPEN"
-                and not (p.get("facts") or {}).get("draft")
-            )
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
-            return None, None
-        return sum(
-            1 for at in stamps if at is not None and now - HOUR < at <= now
-        ), open_prs
 
     @staticmethod
     def _read_controller_decisions(

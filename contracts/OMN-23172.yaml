@@ -189,3 +189,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_least_busy_pins.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn23172-r2-child-runs-in-fresh-home
+  description: 'The R2 scenario child runs in the scenario''s fresh home, not the unit''s working directory, so the delegate''s file tools do not read the registry root and push the pinned local-url request past the served model''s context slot (binds the live AC6, the next scheduled R2 run passes delegated_to_local_url).'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_cwd.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28156"
+title: "The stability namespace follows the newest build lab development ran successfully, through the scheduled lab update"
+summary: >-
+  The scheduled lab update rolled one namespace to the newest build in the registry, and nothing updated the stability
+  namespace. A roll whose check passed now records its tag. A second unit of the same node follows that record: it never
+  rolls to a newer build than the recorded one, and rolls nothing when there is no record or the registry does not list
+  its tag. The apply command passes the tier it is given. Delivers AC1, AC2 and AC3; AC4, the unit on the lab host, stays
+  unbound.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28156-follows-proven-build"
+    statement: >-
+      A namespace that follows another one runs only builds the other one passed its check on.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a roll of the first namespace whose check passed records its tag, and a failed or rolled back roll leaves the recorded tag as it was -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_build.py -k records"
+      - id: "AC2"
+        statement: "AC2: an update that names a proven-build record rolls to the recorded tag while the registry lists a newer tag, and refuses with nothing changed when the record is missing, unreadable or names a tag the registry does not list -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_build.py -k follows"
+      - id: "AC3"
+        statement: "AC3: the apply command passes the tier it is given and still passes the shared tier when it is given none -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_build.py -k tier"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28156-follows-proven-build"
+    description: >-
+      The recorded tags of 2026-12-21 drive the record, the follow, the refusals, the host run and the unit declaration.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_build.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28156-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the rollout node's tests run on a lab
+      host at the pushed sha.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane stagingauto2-1630 -- uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly'
+        cwd: "."

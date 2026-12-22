@@ -67,6 +67,7 @@ def test_prove_running_declares_every_overlay_field_the_node_reads() -> None:
     assert sorted((r["key"], r["path"], r["document_model"]) for r in rows) == [
         ("hosts", "hosts", MODEL),
         ("merge_sha_cache", "merge_sha_cache", MODEL),
+        ("prove_running", "prove_running", MODEL),
     ]
     assert set(ModelProveRunningHostsOverlay.model_fields) == {
         "hosts",

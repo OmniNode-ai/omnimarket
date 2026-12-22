@@ -1,5 +1,6 @@
 schema_version: 1.0.0
 ticket_id: OMN-22728
+delivers: ["AC2"]
 title: A ledger reader that the overlay names as moved answers from the bus-fed ledger query node, paged, with watermark freshness and receipt parity, and never reads the file
 summary: node_work_ledger_reader_effect answers one read by one named reader (inbox, holds, open-claims) from node_work_ledger_query_effect over the bus. A reader named in the overlay's moved_readers is read page by page to the end of its open set, is stale when the answer's watermark is older than the overlay bound, reads parity from the daily receipt rows on request, and when the node does not answer it is unreadable and the file is not read in its place. A reader not named keeps its own read. Every read journals an answered or a refused event.
 is_seam_ticket: false
@@ -70,4 +71,21 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_chain_events.py -q --no-cov -k "query_node_timeout or command_route_in_time"
+    cwd: .
+- id: dod-omn22728-receipt-set
+  description: A receipt set lacking a closed day's row reads parity not-exact, a set lacking only today's reads unmeasured, and a complete set reads exact.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_parity_receipt_set_omn22728.py -q --no-cov
+    cwd: .
+- id: dod-omn22728-deploy-reader-parity
+  description: The pushed head carries the reader's closed-day receipt check. The reader runs by command and subscribes to no topic, so no runtime roll carries it.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: >-
+      bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_work_ledger_reader_effect/handlers/handler_work_ledger_reader.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "day < today for day in answer.unreceipted_days" > /dev/null'
     cwd: .

@@ -172,9 +172,10 @@ def test_contract_version_is_bumped_for_the_wiring() -> None:
     1.3.0 (OMN-20866): an arm of a PR GitHub reports mergeable now merges it.
     1.4.0 (OMN-23777): the mutations are sent as the writer App.
     1.5.0 (OMN-27675): close, comment, retarget and three re-run operations.
+    1.6.0 (OMN-28008): an arm or enqueue refuses a moved frozen base.
     """
     contract = _load(_CONTRACT)
-    assert contract["contract_version"] == {"major": 1, "minor": 5, "patch": 0}
+    assert contract["contract_version"] == {"major": 1, "minor": 6, "patch": 0}
 
 
 def test_contract_models_resolve_to_the_seam_models() -> None:

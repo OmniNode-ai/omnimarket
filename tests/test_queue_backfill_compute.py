@@ -15,6 +15,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    split_lines,
+)
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
@@ -386,3 +389,113 @@ def test_every_tracker_skip_prints_its_row_id() -> None:
         ("R1", "has-open-pr"),
         ("R2", "mac-only"),
     ]
+
+
+def _bare(row_id: str, tid: str, **kw: Any) -> dict[str, Any]:
+    """A tracker row whose ticket fact is bare: the id only, no criteria."""
+    return {
+        "row_id": row_id,
+        "label": "STALLED",
+        "ticket": {"id": tid},
+        "next_step": f"next step of {row_id}",
+        **kw,
+    }
+
+
+def test_bare_fact_for_a_claimed_ticket_prints_live_claim_with_its_row_id() -> None:
+    result = run(
+        tracker_rows=[_bare("R1", "OMN-4040")], live_claim_tickets=["OMN-4040"]
+    )
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4040", "live-claim")
+    ]
+
+
+def test_bare_fact_for_a_queued_ticket_prints_already_queued_with_its_row_id() -> None:
+    result = run(tracker_rows=[_bare("R1", "OMN-4041")], queued_tickets=["OMN-4041"])
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4041", "already-queued")
+    ]
+
+
+def test_bare_fact_unclaimed_is_needs_proves_with_its_row_id() -> None:
+    result = run(tracker_rows=[_bare("R1", "OMN-4042")])
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4042", "needs-proves")
+    ]
+
+
+def test_reading_answered_done_closes_the_row() -> None:
+    row = tracker_row(
+        "R1", "STALLED", "OMN-4050", prs_terminal=True, reading_answer="done"
+    )
+    result = run(tracker_rows=[row])
+    assert result.lines == []
+    assert result.skipped == []
+    assert result.printed_lines == ["CLOSE-ROW R1 OMN-4050 read-answered"]
+
+
+def test_reading_answered_blocked_is_not_resent() -> None:
+    row = tracker_row(
+        "R1", "STALLED", "OMN-4051", prs_terminal=True, reading_answer="blocked"
+    )
+    result = run(tracker_rows=[row])
+    assert result.lines == []
+    assert [(s.row_id, s.ticket, s.reason) for s in result.skipped] == [
+        ("R1", "OMN-4051", "read-blocked")
+    ]
+
+
+def test_reading_answered_blocked_with_a_merge_since_is_admitted_again() -> None:
+    row = tracker_row(
+        "R1",
+        "STALLED",
+        "OMN-4052",
+        prs_terminal=True,
+        reading_answer="blocked",
+        merged_since_answer=True,
+    )
+    result = run(tracker_rows=[row])
+    assert [line.ticket for line in result.lines] == ["OMN-4052"]
+    assert result.skipped == []
+
+
+def test_reading_answered_partial_and_absent_behave_as_before() -> None:
+    partial = tracker_row(
+        "R1", "STALLED", "OMN-4053", prs_terminal=True, reading_answer="partial"
+    )
+    plain = tracker_row("R2", "STALLED", "OMN-4054", prs_terminal=True)
+    result = run(tracker_rows=[partial, plain])
+    assert [line.ticket for line in result.lines] == ["OMN-4053", "OMN-4054"]
+    assert result.printed_lines == []
+
+
+def test_reading_answer_is_ignored_while_a_pull_request_is_not_terminal() -> None:
+    row = tracker_row("R1", "STALLED", "OMN-4055", reading_answer="done")
+    result = run(tracker_rows=[row])
+    assert [line.ticket for line in result.lines] == ["OMN-4055"]
+
+
+def test_a_sprint_ticket_with_a_site_and_a_criterion_gives_a_line_the_queue_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-28003 AC5: a sprint line with no fix-site and no criteria quote is refused by the queue's intake."""
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    declared = ticket(
+        "OMN-9001",
+        fix_site="omnimarket@dev:src/omnimarket/__init__.py",
+        repo="omnimarket",
+        criteria=["AC1: it works -- falsifier: f"],
+    )
+    result = HandlerQueueBackfill().handle(
+        ModelQueueBackfillRequest.model_validate(
+            {"sprint_tickets": [declared], "read_at": "2026-12-22T02:00:00Z"}
+        )
+    )
+    (line,) = result.lines
+    assert line.repo == "omnimarket"
+    accepted, refused = split_lines(line.tsv, require_read_at=True)
+    assert list(accepted) == [line.lane]
+    assert refused == ()

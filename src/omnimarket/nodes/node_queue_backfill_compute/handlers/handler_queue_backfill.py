@@ -64,6 +64,7 @@ def _site_brief(
         f"ticket-criteria: {fact.id}",
         *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
         proves_line(fact.criteria),
+        *([f"ticket-state-ack={fact.id}:merged"] if fact.merged_change else []),
     ]
 
 
@@ -166,9 +167,41 @@ class HandlerQueueBackfill:
                     printed_rows.add(row.row_id)
                     printed.append(f"NEEDS-CHILD-TICKET {row.row_id} {row.area}")
                 continue
+            # A claimed or queued ticket is reported as such, whatever its fact holds.
+            hold = "live-claim" if row.ticket.id in claimed else None
+            hold = hold or ("already-queued" if row.ticket.id in queued else None)
+            if hold is not None:
+                skipped.append(
+                    ModelSkipped(ticket=row.ticket.id, reason=hold, row_id=row.row_id)
+                )
+                continue
+            if row.prs_terminal and row.reading_answer == "done":
+                if row.row_id not in printed_rows:
+                    printed_rows.add(row.row_id)
+                    printed.append(
+                        f"CLOSE-ROW {row.row_id} {row.ticket.id} read-answered"
+                    )
+                continue
+            if (
+                row.prs_terminal
+                and row.reading_answer == "blocked"
+                and not row.merged_since_answer
+            ):
+                skipped.append(
+                    ModelSkipped(
+                        ticket=row.ticket.id,
+                        reason="read-blocked",
+                        row_id=row.row_id,
+                    )
+                )
+                continue
             if not proves_line(row.ticket.criteria):
                 skipped.append(
-                    ModelSkipped(ticket=row.ticket.id, reason="needs-proves")
+                    ModelSkipped(
+                        ticket=row.ticket.id,
+                        reason="needs-proves",
+                        row_id=row.row_id,
+                    )
                 )
                 continue
             if not row.prs_terminal and not row.ticket.fix_site.strip():
@@ -200,12 +233,17 @@ class HandlerQueueBackfill:
 
         for t in request.sprint_tickets:
             if admit(t):
+                text = _clean(f"open sprint ticket {t.id}: {t.title}")
+                # A ticket that declares its site and an unmet criterion gives a line the runner takes (OMN-28003).
+                declared = bool(t.fix_site.strip() and proves_line(t.criteria))
                 lines.append(
                     ModelQueueLine(
                         lane=_lane("sprint", t.id),
                         source="sprint",
                         ticket=t.id,
-                        text=_clean(f"open sprint ticket {t.id}: {t.title}"),
+                        text=text,
+                        repo=(t.repo.strip() or "-") if declared else "-",
+                        brief=_site_brief(request, text, t) if declared else [],
                     )
                 )
 

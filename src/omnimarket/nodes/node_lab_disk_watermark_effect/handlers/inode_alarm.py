@@ -22,6 +22,7 @@ from typing import NamedTuple
 import yaml
 
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
+    ModelDiskAlarmDeclaration,
     ModelInodeAlarm,
     ModelInodeAlarmDeclaration,
     ModelInodeReading,
@@ -117,7 +118,7 @@ def alarm_rows(
 
 
 def build_appender(
-    declaration: ModelInodeAlarmDeclaration,
+    declaration: ModelInodeAlarmDeclaration | ModelDiskAlarmDeclaration,
     host_name: str,
     environ: Mapping[str, str],
 ) -> ProtocolReadingAppender | None:
@@ -163,7 +164,7 @@ def raise_alarms(
     appender: ProtocolReadingAppender | None,
     state_file: Path,
     persist: bool,
-    new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
 ) -> tuple[ModelInodeAlarm, ...]:
     """One alarm per volume below the declared share; its rows are appended once per ``repeat_minutes``.
 

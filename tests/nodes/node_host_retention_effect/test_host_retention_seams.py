@@ -699,11 +699,13 @@ def test_archive_seam_the_root_is_the_variable_the_cleanup_policy_names(
     name = load_file_policy().archive_root_env
     adapter = RetentionCleanupArchive()
     monkeypatch.delenv(name, raising=False)
-    assert adapter.root() is None, "no archive root is no archive: nothing is removed"
+    assert adapter.root("host-a") is None, (
+        "no archive root is no archive: nothing is removed"
+    )
     monkeypatch.setenv(name, str(tmp_path / "absent"))
-    assert adapter.root() is None, "a root that is not a folder is no archive"
+    assert adapter.root("host-a") is None, "a root that is not a folder is no archive"
     monkeypatch.setenv(name, str(tmp_path))
-    assert adapter.root() == tmp_path
+    assert adapter.root("host-a") == tmp_path
 
 
 def test_archive_seam_the_adapter_calls_an_entry_archivable_only_when_the_archive_code_copies_all_of_it(
@@ -729,3 +731,14 @@ def test_archive_seam_the_adapter_calls_an_entry_archivable_only_when_the_archiv
         (held / "f").write_bytes(b"x")
         assert not adapter.archivable(held), left_out
     assert not adapter.archivable(tmp_path / "linked" / "link"), "a symlink entry"
+
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "f").write_bytes(b"x")
+    (worktree / ".git").write_text("gitdir: /canonical/.git/worktrees/lane\n")
+    assert adapter.archivable(worktree), (
+        "a worktree's .git pointer file leaves nothing behind (OMN-27964)"
+    )
+    (worktree / ".git").unlink()
+    (worktree / ".git").write_text("not a pointer\n")
+    assert not adapter.archivable(worktree), "a .git file that is no pointer"

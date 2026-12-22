@@ -128,6 +128,10 @@ class ModelAgeClass(_Frozen):
     plain_delete_consent: NonEmptyStr | None = (
         None  # the operator consent row that names this root's run folders removable
     )
+    # Files of a run folder (globs relative to it) copied under the archive root before a plain delete removes it, each read back
+    # by checksum, at most evidence_max_bytes in all; a secret-named file and a symlink are never copied (OMN-27964).
+    evidence_globs: tuple[NonEmptyStr, ...] = ()
+    evidence_max_bytes: int = Field(default=5_000_000, gt=0)
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -161,6 +165,15 @@ class ModelAgeClass(_Frozen):
             and self.terminal.finished_ignores_age
         ):
             raise ValueError("finished_ignores_age is not for an archive class")
+        if self.evidence_globs and self.plain_delete_consent is None:
+            raise ValueError(
+                "evidence_globs need plain_delete_consent: an archive class already holds the whole entry"
+            )
+        for glob in self.evidence_globs:
+            if glob.startswith("/") or ".." in glob.split("/"):
+                raise ValueError(
+                    f"evidence_globs entry {glob!r} must be relative to the run folder and hold no '..'"
+                )
         if self.plain_delete_consent is not None:
             if self.kind != "lane_results":
                 raise ValueError("plain_delete_consent is only for lane_results")
@@ -502,6 +515,17 @@ class ModelRetentionBounds(_Frozen):
     uv_cache_max_timeout_seconds: float = Field(
         gt=0, allow_inf_nan=False
     )  # the most a uv cache row's timeout_seconds may declare: `uv cache size` is never run without a bound
+    # How long a pass waits for busy runners to end a job, and how often it looks. Zero: it does not wait.
+    runner_gap_wait_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    runner_gap_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
+    # A job this young is still in the runner's own set-up and touches none of the folders. Zero: only no job at all counts.
+    runner_job_setup_seconds: int = Field(default=0, ge=0)
+    # The most the sizing of one entry of a busy runner's folder may take; one not sized by then counts as over the limit.
+    runner_entry_measure_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
+    # The most one removal of set-aside entries may take; no job waits for it. Unset: the row's docker timeout.
+    runner_aside_remove_seconds: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
     cold_store: ModelColdStoreBound | None = None
     uv_evictable_buckets: dict[NonEmptyStr, ModelUvBucketBound] = Field(
         default_factory=dict
@@ -513,7 +537,7 @@ class ModelHostRetentionRequest(_Frozen):
 
     ``overlay_file`` pins the overlay document; when empty the node reads the environment
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
-    nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
+    nothing. ``classes`` restricts which classes run; empty runs all. ``age_class_names`` keeps only the age classes of those names (empty: every age class). ``lane_run_roots_only`` keeps, among the
     lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
     folders); every other class kind is unaffected. ``class_budget_seconds`` is the most one pass may
     spend (0 is no limit): an age class stops between entries once it is spent and says so in ``errors``,
@@ -535,6 +559,7 @@ class ModelHostRetentionRequest(_Frozen):
         ...,
     ] = ()
     lane_run_roots_only: bool = False
+    age_class_names: tuple[NonEmptyStr, ...] = ()
     class_budget_seconds: float = Field(default=0, ge=0)
 
 
@@ -608,6 +633,7 @@ class ModelClassTotals(_Frozen):
     removed_count: int = 0
     freed_bytes: int = 0
     kept_count: int = 0
+    kept_by_reason: dict[str, int] = Field(default_factory=dict)
     unknown_count: int = 0
     archived_count: int = 0
 

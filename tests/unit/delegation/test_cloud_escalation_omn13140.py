@@ -64,8 +64,8 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     next_eligible_tier,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from tests.fixtures.task_class_transitions import with_declared_transitions
 
@@ -609,7 +609,7 @@ class TestCodeGenerationEscalatesToGeminiCloud:
         self, code_gen_cloud_routable: None
     ) -> None:
         workflow = HandlerDelegationWorkflow(workflows={})
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         gate_handler = HandlerQualityGateIntent()
         request = _make_request()
         cid = request.correlation_id
@@ -617,7 +617,7 @@ class TestCodeGenerationEscalatesToGeminiCloud:
         # Hop 1-2: orchestrator -> routing reducer -> first decision (local).
         routing_intents = workflow.handle_delegation_request(request)
         assert len(routing_intents) == 1
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         assert decision.tier_name == "local"
 
         # Hop 3-4: orchestrator -> inference effect. This test proves the
@@ -649,7 +649,7 @@ class TestCodeGenerationEscalatesToGeminiCloud:
 
         # Hop 8: routing reducer resolves the escalated tier -> canonical Gemini
         # cloud endpoint. This is the proof escalation actually reaches Google.
-        escalated_decision = routing_handler.handle(escalation_intents[0])
+        escalated_decision = routing_handler.decide(escalation_intents[0])
         assert escalated_decision.tier_name == "cheap_cloud"
         assert escalated_decision.endpoint_url == (
             "https://cloud.test/gemini/v1/chat/completions"

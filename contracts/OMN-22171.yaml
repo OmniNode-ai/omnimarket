@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-22171"
 title: "Installers install a branch revision of overlays and registry tick units"
 summary: "Two nodes: node_overlay_tree_install_effect installs the overlay plugin tree from a branch or commit (built whole, checked equal, smoked, swapped by rename, rolled back on failure, revision recorded), and node_host_installer_registry_units renders and installs a registry_module_tick unit whose contract declares a project path override, so the unit runs a branch checkout and records the revision it runs."
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +21,10 @@ requirements:
         statement: "The two fix branches are installed through the new route on the host that runs the launchd job, and two consecutive unit publishes advance published_at of the served publish-status."
       - id: "AC5"
         statement: "No installed file is hand-edited and the installed unit records the revision it runs."
+      - id: "AC6"
+        statement: "A lane on a lab host installs a registry_module_tick unit from a pushed branch through one declared installer command, from a checkout that outlives the lane, and the installed unit records the branch revision."
+      - id: "AC7"
+        statement: "A unit installed from a branch checkout returns to the canonical clone once the branch's change has merged, by a scheduled reconcile, and until it has, a drift line names the unit, its checkout and the merged change it lacks."
 evidence_requirements:
   - kind: "tests"
     description: "Focused node tests for both new nodes."
@@ -44,6 +49,22 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units -q --no-cov"
+        cwd: "."
+  - id: "dod-omn22171-lane-branch-install"
+    description: "One installer request naming a pushed branch makes a standalone checkout that survives removal of the lane worktree, renders the unit on it and records the branch and revision; unpushed branches, a wrong revision and worktree project paths are refused."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest -q -k branch_install_from_lane tests/nodes/node_host_installer_registry_units --no-cov"
+        cwd: "."
+  - id: "dod-omn22171-return-after-merge"
+    description: "The host reconcile re-renders a unit whose squash-merged branch install is still unexpired, keeps an unmerged one and writes a drift line naming the unit, checkout and lacked merged change, and replays the installed unit's inputs into the re-render."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest -q -k branch_install_returns_after_merge tests/test_host_reconcile_pinned_trees.py --no-cov"
         cwd: "."
   - id: "dod-omn22171-node-shape"
     description: "Each new node directory carries a contract.yaml, and the contract names a handler and entrypoint that import."
@@ -76,4 +97,12 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-omn22171 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_overlay_tree_install_effect tests/nodes/node_host_installer_registry_units -q --no-cov'
+        cwd: "."
+  - id: "dod-omn22171-reinstall-marketplace-root"
+    description: "A unit installed from a branch with its overlay roots overridden records no marketplace root, so the re-install naming only the unit that returns it to the canonical clone was refused. The installer reads the root from the host's Claude marketplace record when exactly one registered marketplace holds the paths the unit needs, and refuses otherwise. The positive case fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_marketplace_root_from_host_record_omn24239.py -q --no-cov -n 0 -p no:cacheprovider"
         cwd: "."

@@ -24,7 +24,10 @@ description: >
   inside the overlay's dedupe window appends no second row. A channel or ledger step that fails is a typed failure
   of the run, never a silent skip. A request that does not write (a probe or a drill) delivers nothing and keeps
   nothing. Every destination, window and cell is the overlay's; the backend (in-memory recorders or the alert
-  channel and the ledger bus) comes from the overlay.
+  channel and the ledger bus) comes from the overlay. A lab_wide_placement_outage request carries the pool's
+  placement attempts, and the delivery derives the outcome itself: no successful placement inside the overlay's
+  placement_outage_window_seconds while one error class repeats is one alarm for the whole pool, posted once and
+  answered by one five whys lane start, until a successful placement clears it.
 
 handler:
   module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route
@@ -52,13 +55,13 @@ descriptor:
   runtime_profiles: [main, effects]
   purity: impure
   idempotent: true
-  side_effects: [alert-channel-post, ledger-append, state-file-write]
+  side_effects: [alert-channel-post, ledger-append, state-file-write, five-whys-lane-start]
   timeout_ms: 240000
 
 input_model:
   name: ModelLabAlarmDeliveryRequest
   module: omnimarket.models.lab_alarm_delivery
-  description: The condition, its outcome, and every subject that is alarming.
+  description: The condition, its outcome, and every subject that is alarming, or the placement attempts to read.
 output_model:
   name: ModelLabAlarmDeliveryResult
   module: omnimarket.models.lab_alarm_delivery
@@ -68,6 +71,9 @@ terminal_event: onex.evt.omnimarket.lab-alarm-delivery-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+  # The routed lab alarm builds this node's channel, ledger and handler and runs the delivery in process.
+  callers:
+    - path: src/omnimarket/nodes/node_lab_alarm/adapters/routed_delivery_adapters.py
 
 topics:
   delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
@@ -106,7 +112,8 @@ overlay:
 # The two references the alert-channel library reads on the host that runs the delivery: the same names
 # node_slack_publish_effect and node_consumer_flow_stall_alert_effect declare. The values are never here: the
 # library takes them from the unit's environment, then from the operator env file the unit's overlay names
-# (node_lab_alarm host environment OMNIBASE_OPERATOR_ENV_FILE). A host with neither gets a typed failed channel
+# (node_lab_alarm host environment OMNIBASE_OPERATOR_ENV_FILE). The python sender then reads them from the settings
+# store by reference with that host's store identity (OMN-27751). A host with none of these gets a typed failed channel
 # receipt from the run, never a silent skip, so a reference is not required to load the node.
 secrets:
   SLACK_BOT_TOKEN:

@@ -32,6 +32,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryHygieneLastRunSource,
     InMemoryRunRecords,
 )
+from omnimarket.nodes.node_lab_alarm.adapters.job_adapters import (
+    InMemoryJobReader,
+    SshKubectlJobReader,
+)
 from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
     GatewayLabPassReceiptSource,
     HttpDeliveredShaSource,
@@ -62,6 +66,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import 
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import (
     load_topics as container_restarts_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
+    HandlerFailedJobs,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
+    events_for as failed_jobs_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
+    load_topics as failed_jobs_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale import (
     HandlerHygieneLastRunStale,
@@ -122,6 +135,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_failed_jobs import (
+    EnumFailedJobsOutcome,
+    ModelFailedJobsCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_hygiene_last_run_stale import (
     EnumHygieneLastRunStaleOutcome,
     ModelHygieneLastRunStaleCommand,
@@ -152,6 +169,7 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate 
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
+    ModelFailedJobsSettings,
     ModelHygieneLastRunStaleSettings,
     ModelLabAlarmOverlay,
     ModelLabPassReceiptSettings,
@@ -164,6 +182,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
     ProtocolHygieneLastRunSource,
+    ProtocolJobReader,
     ProtocolRestartBoundSource,
     RunRecordUnwritableError,
 )
@@ -176,6 +195,7 @@ __all__ = [
     "JOURNALED_EXIT_VERBS",
     "add_condition_parsers",
     "build_container_restarts_handler",
+    "build_failed_jobs_reader",
     "build_hygiene_last_run_stale_ports",
     "build_lab_pass_receipt_handler",
     "build_lane_census_handler",
@@ -185,6 +205,7 @@ __all__ = [
     "journal_exit",
     "run_condition_verb",
     "run_container_restarts",
+    "run_failed_jobs",
     "run_hygiene_last_run_stale",
     "run_lab_pass_receipt",
     "run_lane_census",
@@ -508,6 +529,27 @@ def build_container_restarts_handler(
     )
 
 
+def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
+    return InMemoryJobReader()
+
+
+def _runtime_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
+    return SshKubectlJobReader(settings.kubectl_command)
+
+
+_JOB_READERS: dict[str, Callable[[ModelFailedJobsSettings], ProtocolJobReader]] = {
+    "inmemory": _inmemory_job_reader,
+    "runtime": _runtime_job_reader,
+}
+
+
+def build_failed_jobs_reader(
+    overlay: ModelLabAlarmOverlay, settings: ModelFailedJobsSettings
+) -> ProtocolJobReader:
+    """The Job reader of the overlay's backend: kubectl through the overlay's prefix on the runtime backend, fixtures in memory."""
+    return _JOB_READERS[overlay.bus.backend](settings)
+
+
 # ---------------------------------------------------------------------------
 # Exit-code tables
 # ---------------------------------------------------------------------------
@@ -522,6 +564,12 @@ _CONTAINER_RESTARTS_EXIT: dict[EnumContainerRestartsOutcome, int] = {
     EnumContainerRestartsOutcome.OK: 0,
     EnumContainerRestartsOutcome.ALARM: 2,
     EnumContainerRestartsOutcome.INDETERMINATE: 3,
+}
+
+_FAILED_JOBS_EXIT: dict[EnumFailedJobsOutcome, int] = {
+    EnumFailedJobsOutcome.OK: 0,
+    EnumFailedJobsOutcome.ALARM: 2,
+    EnumFailedJobsOutcome.INDETERMINATE: 3,
 }
 
 _LAB_PASS_RECEIPT_EXIT: dict[EnumLabPassReceiptOutcome, int] = {
@@ -639,6 +687,52 @@ def run_container_restarts(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _CONTAINER_RESTARTS_EXIT[EnumContainerRestartsOutcome.ALARM]
     return _CONTAINER_RESTARTS_EXIT[result.outcome]
+
+
+def run_failed_jobs(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerFailedJobs | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One failed-jobs tick."""
+    settings = overlay.failed_jobs
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED failed_jobs: the overlay has no failed_jobs block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        handler = HandlerFailedJobs(
+            settings=settings,
+            reader=build_failed_jobs_reader(overlay, settings),
+            clock=lambda: datetime.now(UTC),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelFailedJobsCommand(
+            correlation_id=f"lab-alarm-failed-jobs-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in failed_jobs_events_for(result, failed_jobs_load_topics()):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"FAILED-JOBS outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    for reading in result.readings:
+        out(f"NAMESPACE {reading}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _FAILED_JOBS_EXIT[EnumFailedJobsOutcome.ALARM]
+    return _FAILED_JOBS_EXIT[result.outcome]
 
 
 def run_lab_pass_receipt(
@@ -978,6 +1072,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "loaded-code-sha",
     "container-restarts",
     "container-restarts-probe",
+    "failed-jobs",
+    "failed-jobs-probe",
     "dev-image-stale",
     "dev-image-stale-probe",
     "hygiene-last-run-stale",
@@ -1028,6 +1124,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("failed-jobs", "failed-jobs-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("hygiene-last-run-stale", "hygiene-last-run-stale-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1061,6 +1161,8 @@ def run_condition_verb(
         return run_onex_dev_image_stale(verb, overlay=overlay)
     if base == "hygiene-last-run-stale":
         return run_hygiene_last_run_stale(verb, overlay=overlay)
+    if base == "failed-jobs":
+        return run_failed_jobs(verb, overlay=overlay)
     if base == "loaded-code-sha":
         return run_loaded_code_sha(overlay=overlay)
     if base == "container-restarts":

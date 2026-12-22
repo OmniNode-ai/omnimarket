@@ -186,6 +186,7 @@ SCHEDULABLE_VERBS = (
     "lane-drift",
     "container-unhealthy",
     "container-restarts",
+    "failed-jobs",
     "lab-pass-receipt",
     "stale-indeterminate",
     "alarm-digest",
@@ -220,6 +221,21 @@ class ModelContainerRestartsSettings(BaseModel):
     #: The argv prefix that reaches docker on the lane's host.
     docker_command: tuple[str, ...] = Field(min_length=1)
     #: The bound on one ``docker inspect``, held here as data.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelFailedJobsSettings(BaseModel):
+    """The failed-jobs condition (OMN-28033): which lab Kubernetes namespaces, reached how, and how far back a failure counts."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The namespaces whose Jobs are read; none is assumed.
+    namespaces: tuple[str, ...] = Field(min_length=1)
+    #: The argv prefix that reaches kubectl on the lab cluster's server host.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: A Job that failed longer ago than this is history a CronJob keeps, not a current failure.
+    window_seconds: float = Field(gt=0)
+    #: The bound on one ``kubectl get jobs``, held here as data.
     timeout_seconds: float = Field(gt=0)
 
 
@@ -274,15 +290,62 @@ class ModelDeployAgentUnitSettings(BaseModel):
     timeout_seconds: float = Field(gt=0)
 
 
+class ModelClusterApiSettings(BaseModel):
+    """The cluster API the dev Deployments are listed from, with a mounted service account token."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    url: str = Field(min_length=1)
+    namespace: str = Field(min_length=1)
+    token_path: str = Field(min_length=1)
+    #: The CA bundle that signs the API's certificate; absent, the system store is used.
+    ca_path: str | None = None
+
+
+class ModelLabRolloutRecordSettings(BaseModel):
+    """The records the lab Kubernetes dev build and rollout write (OMN-23937).
+
+    The build writes one tag per image into the lab registry; the rollout writes the image of each dev
+    Deployment. The Deployments are listed by exactly one of ``workloads_command`` (an argv that prints a
+    Deployment list as JSON) or ``cluster_api``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The lab registry's plain-HTTP base URL, without ``/v2``.
+    registry_url: str = Field(min_length=1)
+    #: The image the dev build pushes and the rollout applies, as the registry names it.
+    image_repository: str = Field(min_length=1)
+    #: The source repository whose head the build tags name.
+    source_repository: str = Field(min_length=1)
+    #: The Deployments the rollout moves; one held on its own tag is left out of this list.
+    deployments: tuple[str, ...] = Field(min_length=1)
+    workloads_command: tuple[str, ...] | None = Field(default=None, min_length=1)
+    cluster_api: ModelClusterApiSettings | None = None
+
+    @model_validator(mode="after")
+    def _one_workload_reader(self) -> ModelLabRolloutRecordSettings:
+        if (self.workloads_command is None) == (self.cluster_api is None):
+            raise ValueError(
+                "lab_record takes exactly one of workloads_command or cluster_api"
+            )
+        return self
+
+
 class ModelDevTagHeartbeatSettings(BaseModel):
-    """The dev-tag heartbeat condition (OMN-24400): the agent to read, the repositories it must beat for, how old a beat may be."""
+    """The dev-tag heartbeat condition (OMN-24400): the source to read, the repositories it must beat for, how old a beat may be.
+
+    The source is exactly one of ``lab_record`` (OMN-23937) or a deploy agent's ``agent_url`` and
+    ``endpoint_path``. With ``lab_record``, ``max_age_seconds`` is how long a built tag may go untaken.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The deploy agent's base URL, the old config key ``agent_url``.
-    agent_url: str = Field(min_length=1)
+    agent_url: str | None = Field(default=None, min_length=1)
     #: The path under the base URL that serves the heartbeat document.
-    endpoint_path: str = Field(min_length=1)
+    endpoint_path: str | None = Field(default=None, min_length=1)
+    lab_record: ModelLabRolloutRecordSettings | None = None
     #: The tag-followed repositories the agent must carry a beat for, the old ``dev_tag_heartbeat_repositories``.
     repositories: tuple[str, ...] = Field(min_length=1)
     #: How old a beat's observed_at may be; the old script's 30 minute bound (two publish periods).
@@ -293,6 +356,21 @@ class ModelDevTagHeartbeatSettings(BaseModel):
     #: own streak instead of waiting out the beat-age bound. Absent, the condition reads the
     #: heartbeat alone (the behaviour before OMN-26316), so every older overlay still loads.
     unit: ModelDeployAgentUnitSettings | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> ModelDevTagHeartbeatSettings:
+        agent = (self.agent_url, self.endpoint_path, self.unit)
+        if self.lab_record is not None:
+            if any(value is not None for value in agent):
+                raise ValueError(
+                    "dev_tag_heartbeat takes exactly one source: lab_record, or the deploy agent's "
+                    "agent_url, endpoint_path and unit"
+                )
+        elif self.agent_url is None or self.endpoint_path is None:
+            raise ValueError(
+                "dev_tag_heartbeat takes exactly one source: lab_record, or agent_url with endpoint_path"
+            )
+        return self
 
 
 class ModelOnexDevImageStaleSettings(BaseModel):
@@ -495,6 +573,8 @@ class ModelLabAlarmOverlay(BaseModel):
     #: Read by the lane-drift and container-unhealthy verbs alone; absent, the overlay still loads and the other verbs run.
     #: Read by the container-restarts verbs alone; absent, the other verbs run and these refuse it themselves.
     container_restarts: ModelContainerRestartsSettings | None = None
+    #: Read by the failed-jobs verbs alone; absent, the other verbs run and these refuse it themselves.
+    failed_jobs: ModelFailedJobsSettings | None = None
     lane_census: ModelLaneCensusSettings | None = None
     #: Read by the lab-pass-receipt verbs alone; absent, the overlay still loads and the other verbs run.
     lab_pass_receipt: ModelLabPassReceiptSettings | None = None
@@ -539,6 +619,7 @@ __all__ = [
     "ModelAlarmBackend",
     "ModelAlarmDeliveryWiring",
     "ModelBrokerListenerSettings",
+    "ModelClusterApiSettings",
     "ModelConditionPersistence",
     "ModelContainerRestartsSettings",
     "ModelDeclaredNode",
@@ -547,6 +628,7 @@ __all__ = [
     "ModelDevTagHeartbeatSettings",
     "ModelEffectsHeldSettings",
     "ModelEscalationSettings",
+    "ModelFailedJobsSettings",
     "ModelGroupDerivation",
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",
@@ -554,6 +636,7 @@ __all__ = [
     "ModelLabAlarmSchedule",
     "ModelLabAlarmScheduleHost",
     "ModelLabPassReceiptSettings",
+    "ModelLabRolloutRecordSettings",
     "ModelLagGrowthRule",
     "ModelLagSettings",
     "ModelLaneCensusSettings",

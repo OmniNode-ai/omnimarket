@@ -15,7 +15,9 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelDeploymentReadiness,
     ModelLabBranchPin,
+    ModelProvenBuild,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -27,6 +29,10 @@ class ProtocolRegistryTagReader(Protocol):
 
 class ProtocolWorkloadReader(Protocol):
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]: ...
+
+    def read_readiness(
+        self, namespace: str
+    ) -> tuple[ModelDeploymentReadiness, ...]: ...
 
 
 class ProtocolRolloutApplier(Protocol):
@@ -59,9 +65,21 @@ class ProtocolBranchPin(Protocol):
     def write(self, pin: ModelLabBranchPin | None) -> None: ...
 
 
+class ProtocolProvenBuild(Protocol):
+    """The newest build a namespace passed its check on, kept between runs; none recorded is ``None`` (OMN-28156)."""
+
+    def read(self) -> ModelProvenBuild | None: ...
+
+    def write(self, build: ModelProvenBuild) -> None: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
-    """The five ports one run uses, and the hold and branch pin a host that starts a fresh process per run keeps between them."""
+    """The five ports one run uses, and what a host that starts a fresh process per run keeps between them.
+
+    ``proven`` is where this namespace records the build it passed its check on. ``follows`` is another namespace's
+    record: when it is set, no build newer than the recorded one is a candidate.
+    """
 
     registry: ProtocolRegistryTagReader
     workloads: ProtocolWorkloadReader
@@ -70,11 +88,14 @@ class LabRolloutPorts:
     status: ProtocolStatusWriter
     hold: ProtocolRollHold | None = None
     pin: ProtocolBranchPin | None = None
+    proven: ProtocolProvenBuild | None = None
+    follows: ProtocolProvenBuild | None = None
 
 
 __all__: list[str] = [
     "LabRolloutPorts",
     "ProtocolBranchPin",
+    "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",
     "ProtocolRollHold",
     "ProtocolRolloutApplier",

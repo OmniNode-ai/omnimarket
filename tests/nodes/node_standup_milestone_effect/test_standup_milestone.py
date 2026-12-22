@@ -937,3 +937,169 @@ def test_read_p0_answers_a_dict_that_does_not_pass_as_configured_without_a_list(
     p0 = read_p0({})
     assert isinstance(p0, dict)
     assert p0.get("configured") is not True
+
+
+def hand_run_runner(conclusion: str | None, at: str = "2026-12-06T20:00:00Z") -> Any:
+    """A listing empty for the declared event, holding one hand run without it."""
+
+    def runner(args: list[str]) -> tuple[int, str, str]:
+        if "event=" in args[1] or conclusion is None:
+            return 0, '{"workflow_runs": []}', ""
+        run = {"created_at": at, "conclusion": conclusion, "event": "workflow_dispatch"}
+        return 0, json.dumps({"workflow_runs": [run]}), ""
+
+    return runner
+
+
+def test_workflow_check_hand_run_failed_dispatch_reads_fails() -> None:
+    result = node._check_workflow(
+        wf(event="schedule"), hand_run_runner("failure"), NOW, "t"
+    )
+    assert result["state"] == "fails"
+    assert "workflow_dispatch" in result["reason"]
+    assert "2026-12-06T20:00:00Z" in result["reason"]
+    assert "the proof fails" in result["reason"]
+
+
+def test_workflow_check_hand_run_passed_dispatch_reads_not_built() -> None:
+    result = node._check_workflow(
+        wf(event="schedule"), hand_run_runner("success"), NOW, "t"
+    )
+    assert result["state"] == "not_built"
+    assert "workflow_dispatch" in result["reason"]
+
+
+def test_workflow_check_hand_run_empty_branch_reads_not_built() -> None:
+    result = node._check_workflow(wf(event="schedule"), hand_run_runner(None), NOW, "t")
+    assert result["state"] == "not_built"
+
+
+def test_workflow_check_hand_run_failed_but_older_than_max_age_reads_error() -> None:
+    result = node._check_workflow(
+        wf(event="schedule", max_age_hours=1),
+        hand_run_runner("failure", "2026-12-06T18:00:00Z"),
+        NOW,
+        "t",
+    )
+    assert result["state"] == "error"
+    assert "older than 1 hours" in result["reason"]
+
+
+# --- the P0 items' own checks, declared as a setting (OMN-28115) -------------------------------------------------
+
+P0_CHECKS = (
+    "p0_items:\n"
+    '- {"id": "staging", "name": "Delegation works on staging", "keywords": ["staging"], "check_ids": ["staging-delegation"]}\n'
+    '- {"id": "production", "name": "Delegation works in production", "keywords": ["production"], "check_ids": ["prod-deploy"]}\n'
+    "p0_checks:\n"
+    '- {"id": "staging-delegation", "kind": "workflow_run", "repo": "OmniNode-ai/x", "workflow": "staging.yml", "event": "schedule", '
+    '"covers": "a delegation through the staging gateway reaches its routing record", "plain_fail": "a delegation on staging does not complete"}\n'
+    '- {"id": "prod-deploy", "kind": "board_probe", "probe": "deploy-onex-prod", '
+    '"covers": "the cloud is deployed on production", "plain_fail": "the cloud is not deployed on production"}\n'
+)
+
+
+def p0_checks_read(
+    tmp_path: Path, conclusion: str, probes: dict[str, Any] | None = None
+) -> ModelStandupMilestoneResult:
+    path = overlay(
+        tmp_path,
+        "P0 checks",
+        [step("up", "Up", http("health", "https://a.test/health"))],
+        P0_CHECKS,
+    )
+    run = {"created_at": "2026-12-06T20:00:00Z", "conclusion": conclusion}
+
+    def runner(args: list[str]) -> tuple[int, str, str]:
+        return 0, json.dumps({"workflow_runs": [run]}), ""
+
+    return read(
+        path,
+        runner=runner,
+        fetch=fetcher({"https://a.test/health": (200, "", "")}),
+        board_probes=probes
+        if probes is not None
+        else {"deploy-onex-prod": {"state": "red", "last_ok": "2026-09-19"}},
+    )
+
+
+def test_a_p0_item_takes_its_state_from_a_declared_p0_check(tmp_path: Path) -> None:
+    p0 = cast(dict[str, Any], p0_checks_read(tmp_path, "failure").p0)
+    by_id = {i["id"]: i for i in p0["items"]}
+    assert by_id["staging"]["state"] == "fails"
+    assert "a delegation on staging does not complete" in by_id["staging"]["reason"]
+    assert "newest run failure at 2026-12-06T20:00:00Z" in by_id["staging"]["reason"]
+    assert by_id["production"]["state"] == "fails"
+    assert "the cloud is not deployed on production" in by_id["production"]["reason"]
+    assert "last passed 2026-09-19" in by_id["production"]["reason"]
+
+
+def test_a_passing_p0_check_makes_its_item_work_with_what_it_covers(
+    tmp_path: Path,
+) -> None:
+    result = p0_checks_read(
+        tmp_path,
+        "success",
+        {"deploy-onex-prod": {"state": "green", "last_ok": "2026-12-06"}},
+    )
+    items = {i["id"]: i for i in cast(dict[str, Any], result.p0)["items"]}
+    assert items["staging"]["state"] == "works"
+    assert (
+        items["staging"]["reason"]
+        == "a delegation through the staging gateway reaches its routing record"
+    )
+    assert items["production"]["state"] == "works"
+    assert not result.errors
+
+
+def test_a_p0_check_never_changes_the_milestones_own_state(tmp_path: Path) -> None:
+    result = p0_checks_read(tmp_path, "failure")
+    assert result.current_milestone["overall"] == "works"
+    assert [s["id"] for s in result.current_milestone["steps"]] == ["up"]
+
+
+def test_a_p0_check_that_shares_an_id_with_a_step_check_is_an_error(
+    tmp_path: Path,
+) -> None:
+    extra = (
+        "p0_items:\n"
+        '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "check_ids": ["health"]}\n'
+        "p0_checks:\n"
+        '- {"id": "health", "kind": "board_probe", "probe": "x", "covers": "a probe"}\n'
+    )
+    result = p0_read(tmp_path, extra)
+    assert any(
+        "the id health is also a check of a milestone step" in e for e in result.errors
+    )
+
+
+def test_read_p0_carries_the_checks_of_the_store_document() -> None:
+    import asyncio
+
+    class FakeStore:
+        async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+            await asyncio.sleep(0)
+            return {
+                "document": {
+                    "p0_items": [
+                        {
+                            "id": "production",
+                            "name": "Delegation works in production",
+                            "keywords": ["production"],
+                            "check_ids": ["prod-deploy"],
+                        }
+                    ],
+                    "p0_checks": [
+                        {
+                            "id": "prod-deploy",
+                            "kind": "board_probe",
+                            "probe": "deploy-onex-prod",
+                            "covers": "the cloud is deployed on production",
+                        }
+                    ],
+                }
+            }
+
+    p0 = node.read_p0(None, {}, store=cast(Any, FakeStore()))
+    assert [c["id"] for c in p0["checks"]] == ["prod-deploy"]
+    assert p0["checks"][0]["probe"] == "deploy-onex-prod"

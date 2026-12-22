@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import time
 from collections.abc import Callable
@@ -556,6 +557,12 @@ def _write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
+        # mkstemp creates 0600, which only the writer's account reads; the lab fill pod reads the snapshot as another
+        # user through a read-only mount (OMN-28003). The file takes its directory's read bits, so it is never readable
+        # by an account the directory does not admit.
+        os.chmod(
+            tmp, stat.S_IRUSR | stat.S_IWUSR | (path.parent.stat().st_mode & 0o044)
+        )
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

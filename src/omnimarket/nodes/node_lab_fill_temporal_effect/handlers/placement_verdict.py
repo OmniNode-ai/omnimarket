@@ -39,7 +39,12 @@ _RUNNER_CAUSE = re.compile(
     r"REMOTE-LANE-[A-Z-]+|status=[\w-]+ exit=\d+|cannot resolve |cannot read the default branch"
 )
 _ACK = re.compile(r"ticket-state-ack=(OMN-\d+):(\w+)`?(?: after read|`)")
-_ACK_STALE = re.compile(r"ticket-state-ack=(OMN-\d+):\w+ is stale")
+_ACK_STALE = re.compile(
+    r"ticket-state-ack=(OMN-\d+):(\w+) is stale(?:: (OMN-\d+ reads .+? in Linear))?"
+)
+# The line's own memory of the acks refused as stale. It must not read as an ack to the runner, so it is not spelled
+# ``ticket-state-ack=``.
+_STALE_MEMORY = re.compile(r"^stale-ack-refused=(OMN-\d+):(\w+)(?: \((.*)\))?$", re.M)
 _MERGED = re.compile(r"(OMN-\d+) has a merged implementation")
 _CITES = re.compile(
     r"cites-pr=([\w.-]+#\d+): name it"
@@ -94,18 +99,43 @@ def refusal_text(output: str) -> str:
     return " ".join(last)
 
 
+def _asked(refusal: str) -> list[tuple[str, str]]:
+    """The acks the refusal asks the brief to carry."""
+    merged = [(ticket, "merged") for ticket in _MERGED.findall(refusal)]
+    return list(dict.fromkeys(_ACK.findall(refusal) + merged))
+
+
+def _remembered(brief: str) -> dict[tuple[str, str], str]:
+    """The acks this line had refused as stale, each with what the runner read."""
+    return {(t, s): reading for t, s, reading in _STALE_MEMORY.findall(brief)}
+
+
+def _refused_both_ways(brief: str, refusal: str) -> str:
+    """Names each ack the refusal asks for that the line has had refused as stale; empty when there is none."""
+    remembered = _remembered(brief)
+    remembered.update({(t, s): read for t, s, read in _ACK_STALE.findall(refusal)})
+    return "".join(
+        f"refused both ways: ticket-state-ack={ticket}:{state} was stale"
+        f"{f' ({reading})' if (reading := remembered[ticket, state]) else ''}"
+        " and is asked for again: "
+        for ticket, state in _asked(refusal)
+        if (ticket, state) in remembered
+    )
+
+
 def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
     """The brief and pull request cell with every fix the refusal names applied (unchanged when it names none)."""
-    for ticket in dict.fromkeys(_ACK_STALE.findall(refusal)):
+    stale = _ACK_STALE.findall(refusal)
+    for ticket, state, reading in stale:
         brief = re.sub(rf" ?ticket-state-ack={re.escape(ticket)}:\w+", "", brief)
-    acks = [
-        (ticket, state)
-        for ticket, state in _ACK.findall(refusal)
-        if ticket not in _ACK_STALE.findall(refusal)
-    ]
-    for ticket, state in dict.fromkeys(
-        acks + [(t, "merged") for t in _MERGED.findall(refusal)]
-    ):
+        if (ticket, state) not in _remembered(brief):
+            said = f" ({reading})" if reading else ""
+            brief += f"\nstale-ack-refused={ticket}:{state}{said}"
+    stale_tickets = {ticket for ticket, _state, _reading in stale}
+    remembered = _remembered(brief)
+    for ticket, state in _asked(refusal):
+        if ticket in stale_tickets or (ticket, state) in remembered:
+            continue
         if f"ticket-state-ack={ticket}:" not in brief:
             brief += f"\nticket-state-ack={ticket}:{state}"
     for covering in dict.fromkeys(_COVERED.findall(refusal)):
@@ -145,7 +175,10 @@ def judge(
 ) -> ModelPlacementVerdict:
     """The verdict of one placement run; ``attempts`` is how many counted tries the line already had."""
     refusal = refusal_text(output)
-    reason = refusal[:REASON_CHARS] or f"exit {exit_code} with no output"
+    # The earlier reason goes first: the ledger row keeps only the start of a reason.
+    reason = _refused_both_ways(brief, refusal) + (
+        refusal[:REASON_CHARS] or f"exit {exit_code} with no output"
+    )
 
     def verdict(
         action: Literal["placed", "release", "refuse"],
@@ -185,12 +218,21 @@ def judge(
     if "REFUSED" not in refusal:
         return verdict("release", reason, delay_seconds=RETRY_DELAY_SECONDS)
     new_brief, new_pr = repaired(brief, pr, refusal)
-    if (new_brief, new_pr) != (brief, pr):
+    # Remembering a stale ack is not a repair: a brief that changed in nothing else would be sent again as it was.
+    if (_STALE_MEMORY.sub("", new_brief).rstrip(), new_pr) != (
+        _STALE_MEMORY.sub("", brief).rstrip(),
+        pr,
+    ):
         return verdict("release", f"repaired: {reason}", brief=new_brief, pr=new_pr)
     if "REFUSED stale:" in refusal:
-        return verdict("release", reason)
+        return verdict("release", reason, brief=new_brief)
     if "is held by lane" in refusal:
-        return verdict("release", reason, delay_seconds=HELD_TICKET_DELAY_SECONDS)
+        return verdict(
+            "release",
+            reason,
+            brief=new_brief,
+            delay_seconds=HELD_TICKET_DELAY_SECONDS,
+        )
     return verdict("refuse", reason)
 
 

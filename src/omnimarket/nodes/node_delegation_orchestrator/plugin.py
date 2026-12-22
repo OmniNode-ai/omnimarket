@@ -25,12 +25,15 @@ Related:
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
+from omnibase_infra.event_bus.models import ModelEventHeaders
 from omnibase_infra.runtime.contract_topic_router import (
     build_topic_router_from_contract,
 )
@@ -43,9 +46,18 @@ from omnibase_infra.runtime.protocol_domain_plugin import (
 )
 from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
 
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
+from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
+    TOPIC_ID_INFERENCE_REQUEST,
+)
+
 if TYPE_CHECKING:
     from omnibase_infra.runtime.event_bus_subcontract_wiring import (
         EventBusSubcontractWiring,
+    )
+
+    from omnimarket.protocols.protocol_user_runtime_models import (
+        ProtocolUserRuntimeModels,
     )
 
 logger = logging.getLogger(__name__)
@@ -77,20 +89,88 @@ def _owns_delegation_orchestration_consumers(profile: str) -> bool:
     return profile.strip().lower() in _DELEGATION_CONSUMER_RUNTIME_PROFILES
 
 
+class _TenantAddressingBus:
+    """Publishes an inference request addressed to the tenant machine that serves its model.
+
+    The result applier publishes every output event through ``publish_envelope`` with no destination. This
+    wrapper asks the injected tenant model list for the machine and, when one answers, publishes the same
+    envelope addressed to it; when none answers, or the event is not an inference request, it publishes
+    exactly as the wrapped bus does.
+    """
+
+    def __init__(
+        self, event_bus: Any, user_runtimes: ProtocolUserRuntimeModels
+    ) -> None:
+        self._event_bus = event_bus
+        self._user_runtimes = user_runtimes
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._event_bus, name)
+
+    async def publish_envelope(
+        self, *, envelope: Any, topic: str, key: bytes | None = None
+    ) -> None:
+        payload = getattr(envelope, "payload", None)
+        tenant_id = getattr(envelope, "tenant_id", None)
+        model = getattr(payload, "model", None)
+        destination = None
+        if (
+            topic == TOPIC_ID_INFERENCE_REQUEST
+            and getattr(payload, "route", None) == OWN_MACHINE_ROUTE
+        ):
+            # OMN-28107: the routing decision already names the machine.
+            destination = getattr(payload, "provider", None)
+        elif (
+            topic == TOPIC_ID_INFERENCE_REQUEST
+            and tenant_id is not None
+            and isinstance(model, str)
+        ):
+            destination = await self._user_runtimes.runtime_for(tenant_id, model)
+        if destination is None:
+            await self._event_bus.publish_envelope(
+                envelope=envelope, topic=topic, key=key
+            )
+            return
+        # A model on the tenant's own machine: the same envelope, addressed to that machine.
+        await self._event_bus.publish(
+            topic,
+            key,
+            json.dumps(envelope.model_dump(mode="json")).encode("utf-8"),
+            ModelEventHeaders(
+                source="delegation-orchestrator",
+                event_type=topic,
+                content_type="application/json",
+                timestamp=datetime.now(UTC),
+                correlation_id=envelope.correlation_id,
+                destination=destination,
+            ),
+        )
+
+
 def _build_delegation_result_applier(
     *,
     event_bus: Any,
     output_topic: str,
     published_events_map: dict[str, str],
     publish_topics: list[str],
+    user_runtimes: ProtocolUserRuntimeModels | None = None,
 ) -> Any:
-    """Build the plugin-managed applier from the delegation contract."""
+    """Build the plugin-managed applier from the delegation contract.
+
+    With a tenant model list injected, an inference request for a model one of the tenant's connected
+    machines serves is published addressed to that machine; with none, nothing changes.
+    """
     from omnibase_infra.runtime.service_dispatch_result_applier import (
         DispatchResultApplier,
     )
 
+    bus: Any = (
+        event_bus
+        if user_runtimes is None
+        else _TenantAddressingBus(event_bus, user_runtimes)
+    )
     return DispatchResultApplier(
-        event_bus=event_bus,
+        event_bus=bus,
         output_topic=output_topic,
         topic_router=_TOPIC_ROUTER,
         output_topic_map=published_events_map,
@@ -111,10 +191,29 @@ class PluginDelegation:
     positive. Do not delete without first removing the service_kernel wiring.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, user_runtimes: ProtocolUserRuntimeModels | None = None) -> None:
+        self._user_runtimes = user_runtimes
         self._wiring: EventBusSubcontractWiring | None = None
         self._handler_wiring_succeeded: bool = False
         self._dispatcher_wiring_succeeded: bool = False
+
+    async def tenant_runtime_models(
+        self, config: ModelDomainPluginConfig
+    ) -> ProtocolUserRuntimeModels | None:
+        """The tenant machine model list the result applier addresses requests with (OMN-28105).
+
+        An injected list wins. Otherwise the list is built from the gateway session events, read through the bus
+        record reader the container holds, with the session topic and window of the batch pull node's settings. The
+        kernel constructs this plugin before the reader is registered, so the list is built here, at consumer start,
+        and not in the constructor. With no reader registered there is no list and requests are published unaddressed.
+        """
+        if self._user_runtimes is not None:
+            return self._user_runtimes
+        from omnimarket.handlers.tenant_runtime_models import (
+            container_tenant_runtime_models,
+        )
+
+        return await container_tenant_runtime_models(config.container)
 
     @property
     def plugin_id(self) -> str:
@@ -352,6 +451,7 @@ class PluginDelegation:
                 output_topic=config.output_topic,
                 published_events_map=published_events_map,
                 publish_topics=subcontract.publish_topics,
+                user_runtimes=await self.tenant_runtime_models(config),
             )
 
             if config.container.service_registry is not None:

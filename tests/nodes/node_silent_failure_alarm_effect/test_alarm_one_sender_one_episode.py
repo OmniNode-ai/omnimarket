@@ -50,7 +50,7 @@ def _host(
     options = world(root)
     lib = root / "alert.sh"
     lib.write_text(
-        'alert_channel_send() { printf "%s\\n" "$2" >> "$CHANNEL"; echo 1234567890.123; }\n'.replace(
+        'alert_channel_alarm() { printf "%s\\n" "$2" >> "$CHANNEL"; echo 1234567890.123; }\n'.replace(
             "$CHANNEL", str(channel)
         )
     )
@@ -296,6 +296,7 @@ def test_no_umbrella_ticket_declared_maps_hold_no_umbrella() -> None:
     assert ALARM_CLASS_TICKETS == {
         "controller-merges": "OMN-26950",
         "drainer-dead": "OMN-23976",
+        "settings-store-wait": "OMN-24052",
     }
     assert JOB_TICKETS == {"ai.omninode.landing-tick-orchestrator": "OMN-26609"}
     stamped = set(ALARM_CLASS_TICKETS.values()) | set(JOB_TICKETS.values())

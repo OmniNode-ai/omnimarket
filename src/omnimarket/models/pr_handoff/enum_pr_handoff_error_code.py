@@ -54,6 +54,9 @@ class EnumPrHandoffErrorCode(StrEnum):
     REVIEW_STATUS_OTHER_HEAD = "review_status_other_head"
     """A new-work PR whose fable-review-gate commit status is only on an older head; a status on another head does not count."""
 
+    CI_RED = "ci_red"
+    """A needs=land handoff whose live head the PR watcher reads RED: the failing checks are named, and the lane that owns the red keeps it."""
+
     SUPERSEDED = "superseded"
     """A newer handoff request for the same PR replaced this one while it waited."""
 
@@ -78,6 +81,7 @@ DECISION_REFUSAL_CODES: frozenset[EnumPrHandoffErrorCode] = frozenset(
         EnumPrHandoffErrorCode.REVIEW_STATUS_MISSING,
         EnumPrHandoffErrorCode.REVIEW_STATUS_FAILING,
         EnumPrHandoffErrorCode.REVIEW_STATUS_OTHER_HEAD,
+        EnumPrHandoffErrorCode.CI_RED,
         EnumPrHandoffErrorCode.HELD,
         EnumPrHandoffErrorCode.WITHHELD,
         EnumPrHandoffErrorCode.PR_NOT_OPEN,

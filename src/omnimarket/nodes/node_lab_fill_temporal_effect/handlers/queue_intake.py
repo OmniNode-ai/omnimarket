@@ -10,6 +10,7 @@ a ``continues-pr=`` the pr cell does not carry) is refused when it is loaded, so
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -50,8 +51,18 @@ ADMISSIONS_FILE = "admissions.jsonl"
 STATE_DIR_ENV = "LANDING_STATE_DIR"
 STATE_DIR_FALLBACK = ".local/state/omni/landing"
 
+_DOCKER_DEV_READ = re.compile(
+    r"\bdocker[ \t]+(?:logs|exec|inspect)\b[^;|&`\n]*?(?<![\w-])omninode-runtime[\w-]*"
+    r"|\breads?\b[^\n]*?\bdev[ -]runtime\b[^\n]*?\bomni-201\b(?:[ \t]+dev[ -]runtime)?",
+    re.IGNORECASE,
+)
+
 #: Answers why the landing controller keeps a pull request (``repo#n``) out, or "" when it admits it or says nothing.
 KeptOut = Callable[[str], str]
+#: Open pull requests (``repo#n``) of the operator account on ``(ticket, repo)``; an unreadable snapshot answers none.
+OpenChanges = Callable[[str, str], Sequence[str]]
+WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
+_NAMES_CHANGE = re.compile(r"(?:continues|supersedes|cites)-pr=([\w.-]+#\d+)")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
 #: Time of the latest dev image roll.
@@ -69,6 +80,40 @@ def _unfenced(brief: str) -> str:
         elif fence is None:
             kept.append(line)
     return "\n".join(kept)
+
+
+def _docker_dev_read_refusals(brief: str, read_prefix: str) -> list[str]:
+    """DEV-RUNTIME-DOCKER for each own line that reads the dev runtime from the retired Docker copy.
+
+    Quoted text, fenced examples and Evidence lines report what was read and order nothing.
+    """
+    prefix = read_prefix.strip()
+    hint = (
+        ""
+        if prefix
+        else " (set dev_runtime_read_prefix in queue-settings to have it named here)"
+    )
+    fix = (
+        "fix: read the dev cluster with "
+        f"`{prefix or '<cluster reader> -n <dev namespace>'} logs deploy/omninode-runtime --since=<window>`{hint}"
+    )
+    out: list[str] = []
+    fence: str | None = None
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        marker = text[:3]
+        if marker in _FENCE:
+            fence = None if fence == marker else marker if fence is None else fence
+        elif (
+            fence is None
+            and not text.lstrip("-* ").startswith((">", "Evidence"))
+            and (found := _DOCKER_DEV_READ.search(text))
+        ):
+            out.append(
+                f"DEV-RUNTIME-DOCKER: line {number} reads the dev runtime from the Docker dev copy "
+                f"({found.group(0)}), which does not run recent merges; {fix}"
+            )
+    return out
 
 
 def _umbrella_refusals(
@@ -123,6 +168,34 @@ def controller_kept_out_reader(
     return kept_out
 
 
+def watcher_open_changes_reader(environ: Mapping[str, str]) -> OpenChanges:
+    """``open_changes(ticket, repo)`` from the PR watcher snapshot on this host; no readable snapshot names none."""
+    path = environ.get(WATCHER_STATE_ENV, "").strip()
+    try:
+        state = json.loads(Path(path).read_text()) if path else {}
+        operator = str(state.get("operator") or "")
+        prs = dict(state.get("prs") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return lambda _ticket, _repo: ()
+
+    def open_changes(ticket: str, repo: str) -> tuple[str, ...]:
+        mark = re.compile(rf"(?<![\w-]){re.escape(ticket)}(?!\d)", re.IGNORECASE)
+        found: list[str] = []
+        for ref, record in prs.items():
+            facts = (record or {}).get("facts") or {}
+            if (
+                str(facts.get("state") or "").upper() == "OPEN"
+                and operator
+                and facts.get("author") == operator
+                and facts.get("repo") == repo
+                and mark.search(f"{facts.get('title', '')} {facts.get('head_ref', '')}")
+            ):
+                found.append(str(ref))
+        return tuple(sorted(found))
+
+    return open_changes
+
+
 def intake_problems(
     ticket: str,
     pr: str,
@@ -131,6 +204,9 @@ def intake_problems(
     model: str = "",
     kept_out: KeptOut | None = None,
     environ: Mapping[str, str] | None = None,
+    repo: str = "",
+    open_changes: OpenChanges | None = None,
+    dev_read_prefix: str = "",
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -165,6 +241,16 @@ def intake_problems(
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
     problems.extend(_criteria_fit_refusals(ticket, brief))
+    problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
+    if pr == "-" and open_changes is not None and repo:
+        named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
+        problems.extend(
+            f"the pr cell is - but {ticket} has the open change {ref} of {repo} by the operator account, and the brief "
+            f"names none of continues-pr=, supersedes-pr= or cites-pr= for it, so a lane would build a branch the "
+            f"duplicate guard then refuses; fix: put {ref} in the pr cell and add continues-pr={ref}"
+            for ref in open_changes(ticket, repo)
+            if ref not in named
+        )
     return tuple(problems)
 
 
@@ -202,6 +288,8 @@ _LAB_NAME = re.compile(
 _MAC_PATH = re.compile(
     r"/(?:Users|home)/[^\s/]+/|(?<![\w.])~/|\$HOME\b|/(?:[\w.-]+/)*[\w.-]*scratch[\w.-]*/|/var/folders/"
 )
+#: Host cells that name the launching machine itself: a path it holds is readable there, so no MAC-BOUND refusal.
+LAUNCHING_HOSTS = frozenset({"mac", "launching"})
 #: The fit lines of the placement door: a quoted label (``AC1:`` after an optional checkbox), ``proves:``, ``appends-criterion:``.
 _QUOTE_LABEL = re.compile(r"(?:[-*][ \t]*(?:\[.\][ \t]*)?)?(AC\d+)[ \t]*:")
 _PROVES_LINE = re.compile(
@@ -210,7 +298,26 @@ _PROVES_LINE = re.compile(
 )
 _APPENDS = re.compile(r"^[ \t]*appends-criterion:[ \t]*(AC\d+)\b", re.MULTILINE)
 _LABEL = re.compile(r"\bAC\d+\b")
+#: The ``proves:`` line as the remote-lane runner reads it for the CLAIM's ``delivers=`` cell: commas only.
+_RUNNER_PROVES = re.compile(
+    r"^[ \t]*[-*]?[ \t]*proves:[ \t]*(AC\d+(?:[ \t]*,[ \t]*AC\d+)*)[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_KIND_CODE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]*)*(?:lane[ \t]+)?kind:[ \t]+code\b",
+    re.MULTILINE | re.IGNORECASE,
+)
+_OWN_PR_NEW = re.compile(r"^[ \t]*own-pr=new[ \t]*$", re.MULTILINE)
+#: A five whys report is cited by its file name; the words alone, or a ``-plan.md`` file, cite none.
+_FIVE_WHYS_REPORT = re.compile(
+    r"(?:five[-_]?whys|fivewhys)[\w./*-]*(?<!-plan)\.md\b", re.IGNORECASE
+)
 APPEND_VERB = "onex ticket append-criteria"
+#: A pytest command as a falsifier writes it, up to the prose that follows it.
+_PYTEST_COMMAND = re.compile(r"\bpytest\b([^,;`]*)")
+_K_FILTER = re.compile(r"(?:^|\s)-k(?=[\s=\w'\"])")
+_TESTS_ROOTS = frozenset({"tests", "tests/", "./tests", "./tests/"})
+_NARROWER_PATH = re.compile(r"^(?:\./)?tests/.|\.py\b|::")
 _ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 _PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
 
@@ -286,24 +393,123 @@ def _criteria_refusals(
     return []
 
 
-def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
-    """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
-    if is_read_only(brief):
-        return []
-    if APPEND_VERB in brief and _APPENDS.search(brief):
-        return []
-    quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
-    named = [
+def _own_lines(brief: str) -> str:
+    """The line's own words: no fenced example and no quoted ticket text."""
+    return "\n".join(
+        line
+        for line in _unfenced(brief).splitlines()
+        if not line.lstrip().startswith(">")
+    )
+
+
+def _proved(brief: str) -> list[str]:
+    """The labels the ``proves:`` lines name, in order, repeats kept."""
+    return [
         label.upper()
         for found in _PROVES_LINE.finditer(brief)
         for label in _LABEL.findall(found[1])
     ]
+
+
+def delivers_of(brief: str) -> tuple[str, ...]:
+    """The job's delivers list: the labels its ``proves:`` lines name, in order, once each."""
+    return tuple(dict.fromkeys(_proved(brief)))
+
+
+def delivers_line(brief: str) -> str:
+    """The ``proves:`` line the launch text adds so the runner's CLAIM carries the whole list; empty when it already will."""
+    read = [
+        label.upper()
+        for found in _RUNNER_PROVES.finditer(brief)
+        for label in _LABEL.findall(found[1].upper())
+    ]
+    wanted = delivers_of(brief)
+    if tuple(dict.fromkeys(read)) == wanted:
+        return ""
+    return f"proves: {', '.join(wanted)}"
+
+
+def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
+    """The unticked labels of the ticket's criteria as the brief quotes them."""
+    return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
+
+
+def _outruns_lane(criterion: str) -> bool:
+    """An ``integrated:`` criterion, or a falsifier running the whole tests tree behind only a ``-k`` filter."""
+    if criterion.lower().startswith("integrated:"):
+        return True
+    for command in _PYTEST_COMMAND.findall(criterion.partition("falsifier:")[2]):
+        words = command.split()
+        if (
+            _K_FILTER.search(command)
+            and any(word in _TESTS_ROOTS for word in words)
+            and not any(_NARROWER_PATH.search(word) for word in words)
+        ):
+            return True
+    return False
+
+
+def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
+    """A code line may not claim to prove a criterion its one lane cannot show."""
+    if not _KIND_CODE.search(_own_lines(brief)):
+        return []
+    quoted = {
+        found[1]: item[found.end() :].strip()
+        for item in _quoted(ticket, brief)
+        if (found := _QUOTE_LABEL.match(item))
+    }
+    named = delivers_of(brief)
+    stuck = [label for label in named if _outruns_lane(quoted.get(label, ""))]
+    if not stuck:
+        return []
+    fix = (
+        f"prove a lane-provable criterion or append one with `{APPEND_VERB} {ticket} --label ACn --line-file <f>` "
+        "and declare `appends-criterion: ACn`"
+    )
+    if provable := [label for label in named if label not in stuck]:
+        fix = (
+            f"split it in two: one code line with `proves: {', '.join(provable)}`, and one proving line with "
+            f"`proves: {', '.join(stuck)}` that waits for the merge"
+        )
+    return [
+        f"CRITERIA-FIT {ticket} `proves:` names {', '.join(stuck)}, which one lane cannot show: an `integrated:` "
+        f"criterion, or a falsifier running pytest over the whole tests tree behind only a -k filter; fix: {fix}"
+    ]
+
+
+def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
+    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+    own = _own_lines(brief)
+    if not (
+        _KIND_CODE.search(own)
+        and _OWN_PR_NEW.search(own)
+        and _FIVE_WHYS_REPORT.search(own)
+    ) or _APPENDS.search(own):
+        return []
+    return [
+        f"CRITERIA-FIT {ticket} takes a repair from a five whys report on a new pull request, and the line carries "
+        f"no `appends-criterion:` line: a `proves:` line alone can name a criterion the repair does not prove; "
+        f"fix: order the first step `{APPEND_VERB} {ticket} --label ACn --line-file <f>` for the criterion this "
+        "change proves and declare `appends-criterion: ACn`"
+    ]
+
+
+def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
+    """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
+    if is_read_only(brief):
+        return []
+    if unprovable := _unprovable_refusals(ticket, brief):
+        return unprovable
+    if APPEND_VERB in brief and _APPENDS.search(brief):
+        return []
+    quote = [m[1] for q in _quoted(ticket, brief) if (m := _QUOTE_LABEL.match(q))]
+    named = _proved(brief)
     if not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
     elif stray := [label for label in dict.fromkeys(named) if label not in quote]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"
     else:
-        return []
+        return _five_whys_refusals(ticket, brief)
     return [
         f"CRITERIA-FIT {ticket} lists no criterion this change is shown to prove: {why}; fix: add `proves: AC<n>` "
         f"with a quoted label this change proves, or order the first step `{APPEND_VERB} {ticket} --label ACn "
@@ -312,7 +518,17 @@ def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list[str]:
+def _whole_path(text: str, found: re.Match[str]) -> str:
+    """The whitespace-delimited token that holds the match, so the refusal names the whole path."""
+    start = text.rfind(" ", 0, found.start()) + 1
+    end = text.find(" ", found.end())
+    return text[start : end if end >= 0 else len(text)].strip("`'\"(),.")
+
+
+def _text_refusals(
+    brief: str, repo: str, public_repos: Collection[str], host: str = ""
+) -> list[str]:
+    on_launcher = host.strip().lower() in LAUNCHING_HOSTS
     out: list[str] = []
     for number, line in enumerate(brief.splitlines(), 1):
         text = line.strip()
@@ -324,9 +540,9 @@ def _text_refusals(brief: str, repo: str, public_repos: Collection[str]) -> list
                 f"PUBLIC-LAB: line {number} names a lab host or node ({found.group(0)}) in a public repository; "
                 "fix: say it in a fix-site, creates, Evidence or quote line, or leave it out"
             )
-        if found := _MAC_PATH.search(text):
+        if not on_launcher and (found := _MAC_PATH.search(text)):
             out.append(
-                f"MAC-BOUND: line {number} names a path on the launching machine ({found.group(0)}); "
+                f"MAC-BOUND: line {number} names a path on the launching machine ({_whole_path(text, found)}); "
                 "fix: inline the content into the brief"
             )
     return out
@@ -384,6 +600,44 @@ def reading_repeat_refusals(
     )
 
 
+#: The words of a line that reads whether a change or criterion is running.
+_RUNNING_READ = re.compile(r"\bseen running\b|\bchange where it runs\b", re.IGNORECASE)
+_WHETHER_LABEL_RUNNING = re.compile(
+    r"\bwhether (?:AC\d+|the criterion) is running\b", re.IGNORECASE
+)
+_TRIGGER_LINE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]*)?trigger:[ \t]*(?:command|event|schedule)[ \t]+(\S.*?)[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def reading_trigger_refusals(ticket: str, brief: str) -> tuple[str, ...]:
+    """READING-NO-TRIGGER for a read-only line that reads whether a criterion is running and names nothing that runs it.
+
+    The line's own words are read, never a fenced example or quoted ticket text. A line reads a criterion when its
+    ``proves:`` names a label, or it asks whether that criterion is running.
+    """
+    if not is_read_only(brief):
+        return ()
+    own = "\n".join(
+        line
+        for line in _unfenced(brief).splitlines()
+        if not line.lstrip().startswith(">")
+    )
+    if not (
+        _WHETHER_LABEL_RUNNING.search(own)
+        or (_PROVES_LINE.search(own) and _RUNNING_READ.search(own))
+    ) or any(
+        found[1].lower() not in _PLACEHOLDERS for found in _TRIGGER_LINE.finditer(own)
+    ):
+        return ()
+    return (
+        f"READING-NO-TRIGGER {ticket} reads whether a criterion is running and names nothing that makes the path "
+        "run; fix: name the command, event or schedule that makes it run with a "
+        "`trigger: command|event|schedule <name>` line",
+    )
+
+
 def row_verdict(
     ticket: str,
     repo: str,
@@ -396,17 +650,28 @@ def row_verdict(
     parked: Mapping[str, str],
     now: str,
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
+    host: str = "",
 ) -> tuple[str, ...]:
     """Every refusal of one line, none when it may be sent; a row parked within 24 hours and still refused is one ``PARKED``."""
     refusals = [
-        *intake_problems(ticket, pr, brief, kept_out=kept_out, environ=environ),
+        *intake_problems(
+            ticket,
+            pr,
+            brief,
+            kept_out=kept_out,
+            environ=environ,
+            repo=repo,
+            open_changes=open_changes,
+        ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
-        *_text_refusals(brief, repo, public_repos),
+        *_text_refusals(brief, repo, public_repos, host),
         *reading_repeat_refusals(ticket, brief, last_partial_at, latest_roll_at),
+        *reading_trigger_refusals(ticket, brief),
     ]
     if refusals and _parked_within_window(parked, park_key(ticket, pr, brief), now):
         return (f"PARKED {'; '.join(refusals)}",)
@@ -422,6 +687,7 @@ def batch_verdicts(
     parked: Mapping[str, str],
     now: str,
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
@@ -442,7 +708,7 @@ def batch_verdicts(
         elif name in seen:
             out.append((name, (f"DUPLICATE {name}",)))
         else:
-            ticket, repo, _host, pr = (c.strip() for c in cells[1:5])
+            ticket, repo, host, pr = (c.strip() for c in cells[1:5])
             out.append(
                 (
                     name,
@@ -457,9 +723,11 @@ def batch_verdicts(
                         parked=parked,
                         now=now,
                         kept_out=kept_out,
+                        open_changes=open_changes,
                         environ=environ,
                         last_partial_at=last_partial_at,
                         latest_roll_at=latest_roll_at,
+                        host=host,
                     ),
                 )
             )
@@ -509,12 +777,13 @@ def declare_row_site(
     tree_for: TreeFor,
     *,
     baseline: Collection[str] = (),
+    base: str = SITE_BASE,
 ) -> SiteDecision:
     """The site a producer declares: ``kind: analysis`` for a read-only ask, else the first usable path at the base; none parks."""
     text = f"{ticket_title}\n{ticket_text}"
     if _READ_ONLY_ASK.search(text):
         return SiteDecision("analysis", "kind: analysis", "")
-    tree = tree_for(repo, SITE_BASE)
+    tree = tree_for(repo, base)
     named = [path for path in _named_paths(text) if path in tree]
     chosen = ""
     if pr_files is None:
@@ -530,7 +799,7 @@ def declare_row_site(
         chosen = pick[0] if pick else ""
     if not chosen:
         return SiteDecision("park", "", PARK_REASON_NEEDS_SITE)
-    return SiteDecision("site", f"fix-site: {repo}@{SITE_BASE}:{chosen}", "")
+    return SiteDecision("site", f"fix-site: {repo}@{base}:{chosen}", "")
 
 
 def declare_or_park(
@@ -555,7 +824,6 @@ PARK_REASON_TICKET_CLOSED = "ticket-closed"
 PARK_REASON_NO_LABELLED_CRITERIA = "no-labelled-criteria"
 PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
 _CLOSED_STATES = frozenset({"done", "duplicate"})
-_INTEGRATED = re.compile(r"^(?:AC\d+)[ \t]*:[ \t]*integrated:", re.IGNORECASE)
 _TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
 
 
@@ -570,14 +838,25 @@ class ProvesDecision(NamedTuple):
 
 
 def _labelled(criteria: Collection[str]) -> list[tuple[str, bool]]:
-    """``(label, integrated)`` per labelled, unticked criterion of the live ticket, in order."""
+    """``(label, showable)`` per labelled, unticked criterion, in order; showable by the door's own one-lane rule."""
     out: list[tuple[str, bool]] = []
     for raw in criteria:
         text = raw.strip()
-        match = _QUOTE_LABEL.match(_norm(text))
+        normed = _norm(text)
+        match = _QUOTE_LABEL.match(normed)
         if match and not _TICKED.match(text):
-            out.append((match[1], _INTEGRATED.match(_norm(text)) is not None))
+            out.append((match[1], not _outruns_lane(normed[match.end() :].strip())))
     return out
+
+
+def _next_label(criteria: Collection[str]) -> str:
+    """The first ``AC<n>`` above every label the ticket already carries, ticked ones included."""
+    used = [
+        int(match[1][2:])
+        for raw in criteria
+        if (match := _QUOTE_LABEL.match(_norm(raw)))
+    ]
+    return f"AC{max(used, default=0) + 1}"
 
 
 def _park_draft(pr: str, ticket: str, reason: str, contract: Mapping[str, Any]) -> str:
@@ -605,11 +884,15 @@ def declare_row_proves(
     pr_title: str,
     contract: Mapping[str, Any] | None,
 ) -> ProvesDecision:
-    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park."""
+    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park.
+
+    A label one lane cannot show is never named, because the door refuses it on a code line; a ticket with none left
+    is bind-first on a criterion the lane appends.
+    """
     del ticket_title
     data: Mapping[str, Any] = contract or {}
     labelled = _labelled(live_criteria)
-    live = [label for label, _ in labelled]
+    live = [label for label, showable in labelled if showable]
     delivers = data.get("delivers") if contract is not None else None
     reason = ""
     if ticket_state.strip().lower() in _CLOSED_STATES:
@@ -631,13 +914,22 @@ def declare_row_proves(
         return ProvesDecision(
             "proves", f"proves: {' '.join(chosen)}", "", tuple(chosen)
         )
-    open_labels = [label for label, integrated in labelled if not integrated]
-    bind = tuple(dict.fromkeys(open_labels or live))
+    bind = tuple(dict.fromkeys(live))
+    if bind:
+        step = (
+            f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
+            f"end blocked naming {ticket} if it proves none."
+        )
+        return ProvesDecision(
+            "bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind
+        )
+    added = _next_label(live_criteria)
     step = (
-        f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
-        f"end blocked naming {ticket} if it proves none."
+        f"First step: `{APPEND_VERB} {ticket} --label {added} --line-file <f>` for the criterion the diff proves, "
+        f"then name it in `delivers:` of contracts/{ticket}.yaml; end blocked naming {ticket} if it proves none.\n"
+        f"appends-criterion: {added}"
     )
-    return ProvesDecision("bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind)
+    return ProvesDecision("bind-first", step, "")
 
 
 ROW_WRITE = "write"
@@ -681,6 +973,7 @@ def build_producer_row(
     now: str,
     baseline: Collection[str] = (),
     kept_out: KeptOut | None = None,
+    open_changes: OpenChanges | None = None,
     environ: Mapping[str, str] | None = None,
     last_partial_at: PartialAt | None = None,
     latest_roll_at: RollAt | None = None,
@@ -719,6 +1012,7 @@ def build_producer_row(
         parked=parked,
         now=now,
         kept_out=kept_out,
+        open_changes=open_changes,
         environ=environ,
         last_partial_at=last_partial_at,
         latest_roll_at=latest_roll_at,

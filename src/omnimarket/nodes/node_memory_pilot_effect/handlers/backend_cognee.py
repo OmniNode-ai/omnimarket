@@ -78,6 +78,25 @@ def cognee_environment(overlay: ModelMemoryPilotOverlay) -> dict[str, str]:
     return env
 
 
+def cognify_batches(overlay: ModelMemoryPilotOverlay) -> tuple[int, int]:
+    """How many documents, and chunks of each, Cognee may extract at once under the overlay's ``lab_max_in_flight``.
+
+    Cognee opens one model call per chunk of a batch, for each document it works on, and defaults the chunk batch to a
+    number of its own: four documents held eleven calls open on a server with two slots, and every other user of that
+    server waited behind them (OMN-23660). The product of the two never exceeds the cap.
+    """
+    cap = overlay.lab_max_in_flight
+    documents = overlay.ingest_data_per_batch
+    if cap is None:
+        raise ValueError(
+            "cognee needs lab_max_in_flight (how many model calls it may hold open on the shared lab model)"
+        )
+    if documents is None:
+        raise ValueError("cognee overlay incomplete")
+    documents = min(documents, cap)
+    return documents, cap // documents
+
+
 def _is_connection_failure(exc: BaseException) -> bool:
     seen: set[int] = set()
     cursor: BaseException | None = exc
@@ -117,6 +136,7 @@ class BackendCognee:
     async def ingest(
         self, dataset: str, documents: tuple[ModelMemoryPilotDocument, ...]
     ) -> int:
+        data_per_batch, chunks_per_batch = cognify_batches(self._overlay)
         self._probe_models()
         cognee = self._load()
         try:
@@ -127,7 +147,8 @@ class BackendCognee:
             )
             runs = await cognee.cognify(
                 datasets=[dataset],
-                data_per_batch=self._overlay.ingest_data_per_batch,
+                data_per_batch=data_per_batch,
+                chunks_per_batch=chunks_per_batch,
             )
         except Exception as exc:
             if _is_connection_failure(exc):
