@@ -159,6 +159,13 @@ event_bus:
         correlation: {location: body, field: correlation_id}
         timeout_seconds: 30
 
+# OMN-21334: discovery skips a contract whose publish_topics reach a package domain
+# outside ONEX_ACTIVE_RUNTIME_PACKAGES, and dev runs omnibase_infra,omnimarket. The
+# pack command is in the omniintelligence domain, so without this the handler is never
+# registered and every compaction falls back to native.
+compatibility_publish_topics:
+  - "onex.cmd.omniintelligence.context-pack-requested.v1"
+
 # The runtime publishes each event the handler returns. The activated receipt goes to the
 # static topic its row names for the class (event_type is the class name minus its Model
 # prefix). The prepared, fallback and package reply events go to a reply topic PER
@@ -210,6 +217,8 @@ metadata:
 # activated receipt, the one static topic the node publishes (on install only).
 runtime_dispatch:
   command_topic: onex.cmd.omniintelligence.context-compaction-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_claude_code_hook_adapter_effect/contract.yaml
   terminal_events:
     success: onex.evt.omnimarket.context-compaction-activated.v1
 
