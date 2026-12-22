@@ -11,7 +11,7 @@ description: >-
   `uv run --frozen --project <project> python -m <module>`. The project is the canonical registry clone unless the
   unit declares a project path override and the request names a checkout: then the rendered unit runs that checkout,
   which must be a clean git checkout carrying the unit's entry file (and, when the request names an expected
-  revision, be at it). The revision the unit runs is read from the checkout and written to the unit's install record
+  revision, be at it). A request that names a pushed branch instead (--branch) makes the installer itself create a standalone clone of that commit under <registry root>/.onex_state/branch-installs/<unit>/<revision>/ from the canonical clone's origin/<branch> ref, one directory per revision, and install from it; the record names the branch and a 72 h expiry the host reconcile honours. A path under omni_worktrees or a linked worktree stays refused. The revision the unit runs is read from the checkout and written to the unit's install record
   beside its state directory, so the installed unit records the revision it runs. A unit may also declare
   environment variables whose value is a path the request may override (the installed overlay tree, for the factory
   floor publisher); an override of any other variable is refused. Declared environment inputs are persisted in

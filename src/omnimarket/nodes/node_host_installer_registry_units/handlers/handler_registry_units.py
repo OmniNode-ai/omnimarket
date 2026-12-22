@@ -44,6 +44,13 @@ from omnimarket.handlers.rules_unit_roots import (
     pinned_plugin_cache_version,
     under_worktrees,
 )
+from omnimarket.handlers.scm.scm_branch_checkout import (
+    checkout_path,
+    default_expiry,
+    make_checkout,
+    pushed_revision,
+    require_entry_file,
+)
 from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
@@ -370,6 +377,8 @@ class HandlerRegistryUnits:
             return self.result(request, 0, out=plan_text)
         try:
             with self.install_lock(request, unit):
+                if request.branch:
+                    self.refuse_branch(request, unit)
                 if unit.get("kind") == "copied_tree":
                     return self.copied_unit(request, unit)
                 if unit.get("kind") == "dev_host_config":
@@ -395,6 +404,11 @@ class HandlerRegistryUnits:
                         overlay_root=self.overlays_root,
                         overlay=self.schedule_overlay,
                     )
+                if request.branch:
+                    planned = self.branch_checkout(request, unit)
+                    if isinstance(planned, ModelRegistryUnitsResult):
+                        return planned
+                    request = planned
                 if unit.get("platform") == "systemd":
                     return self.dispatch_systemd(request, unit)
                 return self.dispatch(request, unit)
@@ -431,7 +445,7 @@ class HandlerRegistryUnits:
             handle.seek(0)
             handle.truncate()
             handle.write(
-                f"pid={os.getpid()} mode={request.mode} project={request.project_path or 'canonical'} "
+                f"pid={os.getpid()} mode={request.mode} project={request.project_path or request.branch or 'canonical'} "
                 f"since={datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
             )
             handle.flush()
@@ -541,6 +555,48 @@ class HandlerRegistryUnits:
         if self.is_linked_worktree(project):
             raise UnitProjectWorktreeError(request.unit, str(project))
         return project, project.resolve() == canonical.resolve()
+
+    @staticmethod
+    def refuse_branch(request: ModelRegistryUnitsRequest, unit: dict[str, Any]) -> None:
+        if not unit.get("project_path_override"):
+            raise ValueError(f"{request.unit} declares no project path override")
+        if request.mode not in ("dry-run", "install"):
+            raise ValueError(
+                f"branch applies to install or dry-run, not {request.mode}; the install record names the checkout"
+            )
+
+    def branch_checkout(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> ModelRegistryUnitsRequest | ModelRegistryUnitsResult:
+        """The request with ``branch`` turned into the installer's own checkout; a dry run returns its plan."""
+        root = Path(request.registry_root)
+        source = root / str(unit["registry_project"])
+        revision = pushed_revision(
+            self.run, source, request.branch, request.expected_revision
+        )
+        require_entry_file(self.run, source, revision, str(unit["entry_file"]))
+        target = checkout_path(
+            root, request.unit, str(unit["registry_project"]), revision
+        )
+        if request.mode == "dry-run":
+            return self.result(
+                request,
+                0,
+                out=f"dry-run: would check out origin/{request.branch} at {revision} into {target} and install "
+                f"{request.unit} from it; nothing was written\n",
+                project=target,
+                revision=revision,
+                canonical=False,
+            )
+        make_checkout(self.run, source, target, revision)
+        return request.model_copy(
+            update={
+                "project_path": str(target),
+                "expected_revision": revision,
+                "branch_install_expires_at": request.branch_install_expires_at
+                or default_expiry(),
+            }
+        )
 
     def is_linked_worktree(self, project: Path) -> bool:
         """True when ``project`` is a linked worktree: its git directory is not the common one of its repository.
@@ -1217,6 +1273,7 @@ class HandlerRegistryUnits:
                     "project_is_canonical": canonical,
                     "held": request.held,
                     "branch_install": self.branch_install(request, canonical),
+                    "branch": request.branch,
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1701,6 +1758,7 @@ class HandlerRegistryUnits:
                     "project_is_canonical": canonical,
                     "held": request.held,
                     "branch_install": self.branch_install(request, canonical),
+                    "branch": request.branch,
                     "revision": revision,
                     "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
