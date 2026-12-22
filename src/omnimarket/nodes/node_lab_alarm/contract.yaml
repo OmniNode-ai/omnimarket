@@ -40,7 +40,12 @@ description: >
   name cannot be resolved or the bootstrap string is malformed. The verdict is handed to the alarm delivery
   when the overlay's alarm_delivery block turns it on.
 
-  The dev-tag-heartbeat condition (HandlerDevTagHeartbeat, verb dev-tag-heartbeat) reads the deploy agent's
+  The dev-tag-heartbeat condition (HandlerDevTagHeartbeat, verb dev-tag-heartbeat) reads, with the overlay's
+  lab_record block (OMN-23937), the records the lab Kubernetes dev build and rollout write: the image's tags in the
+  lab registry and the image tag of each declared dev Deployment with replicas, listed through the cluster API or
+  the overlay's workloads_command. A Deployment on an older tag than the registry's newest reads behind, its lag
+  counted from the first tag it has not taken, and breaches past max_age_seconds; otherwise it reads current. A
+  registry or Deployment list that cannot be read is INDETERMINATE. Without lab_record it reads a deploy agent's
   heartbeat document at the overlay's agent_url and endpoint_path. For every repository in the overlay's
   repositories, a beat that is missing, stale or alarmed is a breach; a repository alarms only after its
   streak of consecutive breaching runs reaches the overlay's persistence bound, before that the run is OK
@@ -470,3 +475,11 @@ alarm_sources:
      cause: "workspace reconcile FAILED DID_NOT_MOVE"}
   - {condition: always_red_digest_lines, severity: fix-cause, review_name: the always-red digest lines, basis: named, posts_via: direct, raised_at: not found,
      cause: "runtime-judge HTTP 000; the unreadable lane manifest; the scheduled workflows that have never succeeded; the dod-closeout-sweep zero-flip-over-10 condition that is ledger only"}
+
+# Where this node runs and what proves it (OMN-28118): it subscribes to no topic.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "Lab CronJobs and host units run the node's own verbs on their cadence; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one pass of the changed verb read against live lab records"
+    host_classes: [lab]

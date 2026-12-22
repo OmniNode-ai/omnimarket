@@ -6,7 +6,7 @@ title: "A lane on a lab host can open its pull request: the duplicate guard read
 summary: >-
   The duplicate guard brings a new branch that is absent from its checkouts into the clone from origin, through the
   same git call that refreshes a base, before it reads the branch. A branch absent from origin is still unchecked.
-delivers: ["AC4"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,9 +47,10 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn27013-opener-argv"
     description: >-
-      Parses every argv the lane PR opener and its tick build with the onex scm click command, with ONEX_LANE unset,
-      and reads that pr-create carries the lane that asked. With the source at the merge base, four of the five tests
-      fail, three of them on the missing lane option.
+      Parses every argv the lane PR opener and its tick build with the CLI's own click command, with ONEX_LANE unset:
+      the onex scm verbs, and the ledger append of a whole tick pass under both declared command shapes (a host unit's
+      command that names append, and a single-program command that forwards what follows it). With the source at the
+      merge base the single-program shape fails on the missing lane option.
     source: "manual"
     binds_ac: ["AC3"]
     checks:
