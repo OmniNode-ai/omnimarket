@@ -81,6 +81,11 @@ class HandlerStabilityLaneRefresh:
         self._disk = disk
         self._health = health
 
+    @property
+    def lane(self) -> str:
+        """The lane of this host's overlay, named on every answer."""
+        return self._overlay.lane
+
     def _result(
         self,
         command: ModelStabilityRefreshCommand,
@@ -322,18 +327,51 @@ def _unwrap_envelope(raw: bytes | str) -> bytes | str:
     return raw
 
 
+def _request_id(command_body: bytes | str) -> str | None:
+    """The request id of a command that does not validate, when it carries a usable one."""
+    try:
+        document = json.loads(command_body)
+    except ValueError:
+        return None
+    value = document.get("correlation_id") if isinstance(document, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _non_release_refs(error: ValidationError) -> str | None:
+    """The refusal detail when the only fault is a requested ref that is not a release tag (a dev tag, sha or branch)."""
+    faults = error.errors()
+    if not all(
+        fault["type"] == "string_pattern_mismatch" and fault["loc"][0] == "requested"
+        for fault in faults
+    ):
+        return None
+    named = ", ".join(f"{fault['loc'][-1]} {fault['input']!r}" for fault in faults)
+    return f"release-tag-only: requested {named} is not a v<major>.<minor>.<patch> tag"
+
+
 def answer_command(
     raw: bytes | str,
     handler: HandlerStabilityLaneRefresh,
     topics: Mapping[str, str],
 ) -> list[tuple[str, bytes]]:
     """Answer one refresh command from the bus as events: (topic, body) in order, all under its correlation id."""
+    command_body = _unwrap_envelope(raw)
     try:
-        command = ModelStabilityRefreshCommand.model_validate_json(
-            _unwrap_envelope(raw)
-        )
+        command = ModelStabilityRefreshCommand.model_validate_json(command_body)
     except ValidationError as error:
+        request_id = _request_id(command_body)
+        detail = _non_release_refs(error)
+        if request_id is not None and detail is not None:
+            refusal = {
+                "correlation_id": request_id,
+                "lane": handler.lane,
+                "outcome": EnumStabilityRefreshOutcome.REFUSED_NOT_RELEASE_TAG.value,
+                "detail": detail,
+            }
+            return [(topics["stability_refresh_refused"], json.dumps(refusal).encode())]
         body = {"failure": f"bad-payload: {error.error_count()} errors"}
+        if request_id is not None:
+            body["correlation_id"] = request_id
         return [(topics["stability_refresh_failed"], json.dumps(body).encode())]
     result = handler.handle(command)
     base = {"correlation_id": result.correlation_id, "lane": result.lane}
