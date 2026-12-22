@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from omnimarket.handlers.container.container_bus_record_reader import (
     bind_bus_record_reader,
 )
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_sessions import (
+from omnimarket.handlers.tenant_runtime_sessions import (
     SessionRuntimeDirectory,
     session_event,
 )

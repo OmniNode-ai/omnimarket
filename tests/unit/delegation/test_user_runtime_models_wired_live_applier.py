@@ -20,7 +20,7 @@ from omnibase_infra.runtime.event_bus_subcontract_wiring import (
     load_published_events_map,
 )
 
-from omnimarket.models.tenant_runtime_models.runtime_models import (
+from omnimarket.handlers.tenant_runtime_models import (
     TenantRuntimeModels,
 )
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (

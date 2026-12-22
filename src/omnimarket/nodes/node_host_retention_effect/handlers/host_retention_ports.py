@@ -33,6 +33,9 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelLedgerLoader,
     ModelUvArchiveEntry,
 )
+from omnimarket.nodes.node_retention_cleanup.handlers.archive_root_setting import (
+    stored_archive_root,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention import (
     _ensure_archive,
     _has_marker,
@@ -228,7 +231,7 @@ class PreCommitStorePort(Protocol):
 class ArchivePort(Protocol):
     """Verified copies of aging entries, written outside the trees the pass removes."""
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         """The archive root, or None when none is declared or it is not a directory."""
 
     def archive(self, source: Path, dest: Path) -> int:
@@ -943,8 +946,9 @@ class RetentionCleanupArchive:
     remove it, and ``synced`` reads the contract's ``synced_marker_xattr`` off the copy.
     """
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         raw = os.environ.get(load_file_policy().archive_root_env)
+        raw = stored_archive_root(host, load_file_policy()) or raw
         if not raw:
             return None
         path = Path(raw)

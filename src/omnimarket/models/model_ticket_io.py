@@ -66,6 +66,23 @@ class ModelTicketBatchEntry(BaseModel):
     unread_reason: str = Field(
         default="", description="Exception type name or timeout when read is False."
     )
+    chain_read: bool = Field(
+        default=False,
+        description=(
+            "True when parent_id, project_id and project_name were read: an empty "
+            "parent_id then means the ticket has no parent. False means they are "
+            "unknown, never empty (OMN-28009)."
+        ),
+    )
+    chain_unread_reason: str = Field(
+        default="",
+        description="Exception type name when read is True and chain_read is False.",
+    )
+    parent_id: str = Field(
+        default="", description="The parent's identifier, empty when none."
+    )
+    project_id: str = Field(default="", description="Empty when in no project.")
+    project_name: str = Field(default="", description="Empty when in no project.")
 
 
 class ModelTicketSearchEntry(BaseModel):
@@ -326,6 +343,15 @@ class ModelCreateTicketResult(BaseModel):
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
     )
+    chain_read: bool = Field(
+        default=False,
+        description="read: True when parent_id and the project fields were read (OMN-28009).",
+    )
+    parent_id: str = Field(
+        default="", description="read: the parent's identifier, empty when none."
+    )
+    project_id: str = Field(default="", description="read: empty when in no project.")
+    project_name: str = Field(default="", description="read: empty when in no project.")
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
         default="", description="The ticket-creation guard that admitted a create."

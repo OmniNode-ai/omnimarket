@@ -416,6 +416,11 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # handler in those nodes also declares the capability.
     # DelegationBudgetReadingsProjectionWriter is its node's only DB writer,
     # dispatched once per consumed event by runtime auto-wiring.
+    # RunTraceRuntimeWriter (OMN-28138) is node_projection_run_trace's only routed handler: it
+    # runs RunTraceProjectionWriter once per consumed step on the node's standalone writer
+    # operation (run_trace_projection_writer), so the dev-bus runtimes that fold the profile can
+    # run it. The runner itself and the node's pure fold, HandlerProjectionRunTrace, do NOT
+    # declare the capability.
     # DelegationProjectionWriter (OMN-21288) is node_projection_delegation's
     # only routed handler: it composes DelegationProjectionRunner once per
     # delivery, and the runner itself does not declare the capability.
@@ -514,6 +519,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "OverlayStoreProjectionWriter",
         "EvalResultsProjectionWriter",
         "ExperimentResultProjectionWriter",
+        "RunTraceRuntimeWriter",
     }, f"unexpected {attr} declarations: {sorted(declared)}"
 
 

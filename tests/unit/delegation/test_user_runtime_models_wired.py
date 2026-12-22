@@ -18,7 +18,7 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
-from omnimarket.models.tenant_runtime_models.runtime_models import (
+from omnimarket.handlers.tenant_runtime_models import (
     TenantRuntimeModels,
 )
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (

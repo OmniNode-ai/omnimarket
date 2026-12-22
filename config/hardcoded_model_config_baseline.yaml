@@ -6951,12 +6951,6 @@ entries:
   - path: src/omnimarket/nodes/node_memory_lifecycle_orchestrator/handlers/handler_memory_tick.py
     family: O
     content_sha1: a56289f2ac7533d1c83509779e65dd965bf911d9
-  - path: src/omnimarket/nodes/node_memory_pilot_effect/pilot/stage1/bar.json
-    family: M
-    content_sha1: 0a6742af7ade7b5ce99fded7a87ab36b0e7ac5bb
-  - path: src/omnimarket/nodes/node_memory_pilot_effect/pilot/stage1/bar.json
-    family: M
-    content_sha1: ec965f0afc12fb4fe8ae04577327e0c82d7f3bcf
   - path: src/omnimarket/nodes/node_memory_retrieval_effect/clients/embedding_client.py
     family: B
     content_sha1: 71cd1d28254018b7e00f674a67bb635854b86913
@@ -14550,9 +14544,6 @@ entries:
   - path: tests/nodes/node_measured_model_selection_compute/test_measured_model_selection_omn21207.py
     family: M
     content_sha1: 7affa9163c367121d5b2ed66c34e45bd0a84c9d4
-  - path: tests/nodes/node_memory_pilot_effect/test_stage2_graphiti_candidate.py
-    family: M
-    content_sha1: 2a5fd2a960c2f1369ddc5088ebf90d820f7e5c72
   - path: tests/nodes/node_merge_attribution_compute/test_merge_attribution.py
     family: M
     content_sha1: 6954126d877bb8520b7bbee31e70c4053e35cd37

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.models.tenant_runtime_models.runtime_models import (
+from omnimarket.handlers.tenant_runtime_models import (
     TenantRuntimeModels,
 )
 
