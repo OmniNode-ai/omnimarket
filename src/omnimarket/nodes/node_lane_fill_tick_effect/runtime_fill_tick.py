@@ -251,7 +251,7 @@ def lane_launcher(
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def launch(
-        plan: ModelLaneQueuePlan, place: Placer, _run_seconds: int, /
+        plan: ModelLaneQueuePlan, place: Placer, fill: int, /
     ) -> ModelLaneQueueLaunch:
         return launch_tick(
             plan,
@@ -261,6 +261,7 @@ def lane_launcher(
             start_by=last_start,
             now=now,
             on_refused=refusal_appender(config, env, now),
+            fill=fill,
         )
 
     return launch
@@ -447,6 +448,7 @@ def main(
                 config["bounds"]
             ).max_parallel,
             placement_seconds=budget.placement_s,
+            lease_factor=budget.lease_factor,
         )
         result = handler.handle(request)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:

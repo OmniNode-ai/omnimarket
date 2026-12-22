@@ -57,8 +57,8 @@ class ProtocolLanePlanner(Protocol):
 
 
 class ProtocolLaneLauncher(Protocol):
-    """Places the leased lines and settles each, until the pass's last start time."""
+    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time."""
 
     def __call__(
-        self, plan: ModelLaneQueuePlan, place: Placer, run_seconds: int, /
+        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, /
     ) -> ModelLaneQueueLaunch: ...

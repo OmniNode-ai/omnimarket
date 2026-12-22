@@ -59,6 +59,7 @@ class HandlerLaneFillTick:
         clock: Callable[[], datetime],
         last_start: datetime,
         wave_size: int,
+        lease_factor: int,
         placement_seconds: int,
     ) -> None:
         self._read_settings = read_settings
@@ -72,6 +73,7 @@ class HandlerLaneFillTick:
         self._clock = clock
         self._last_start = last_start
         self._wave_size = wave_size
+        self._lease_factor = lease_factor
         self._placement_seconds = placement_seconds
 
     def _placeable(self) -> tuple[int, float]:
@@ -162,10 +164,12 @@ class HandlerLaneFillTick:
                 f"with {room} under the floor"
             )
         room = min(room, capacity)
+        # Lines the brief rules refuse place nothing, so the pass leases more than its room and stops when the room is full.
+        lease = room * self._lease_factor
 
         try:
-            plan = self._plan(room, lanes)
-            launched = self._launch(plan, placer, request.run_seconds)
+            plan = self._plan(lease, lanes)
+            launched = self._launch(plan, placer, room)
         except LaneQueueError as exc:
             return refused(
                 EnumLaneFillRefusal.LINE_REFUSED,
