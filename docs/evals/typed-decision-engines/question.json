@@ -1,0 +1,53 @@
+{
+ "instructions": "Which kind of deliverable does `request` ask to receive back? Classify by the deliverable the requester wants returned, not by the subject the request talks about.",
+ "criteria": {
+  "code_generation": {
+   "what": "New source code: a function, class, script, endpoint, migration or tool the requester will run.",
+   "not_for": "Changing existing code without changing behaviour (refactor); tests (test); prose about code (document)."
+  },
+  "code_review": {
+   "what": "Find defects in a code diff or patch, citing the specific lines.",
+   "not_for": "Critiquing prose or plans (review); rewriting the code (refactor)."
+  },
+  "complex_reasoning": {
+   "what": "A methodical, multi-factor analysis that weighs options or failure orderings step by step and ends in a recommendation.",
+   "not_for": "Explaining one mechanism or cause (reasoning); an ordered work schedule (planning)."
+  },
+  "document": {
+   "what": "Reference or explanatory prose for readers: a README section, guide, API reference, docstring or architecture note.",
+   "not_for": "Shortening given text (summarization); critiquing a document (review)."
+  },
+  "planning": {
+   "what": "An ordered set of work steps or phases with dependencies, sequencing or a schedule.",
+   "not_for": "Choosing between designs (complex_reasoning); documentation of an existing process (document)."
+  },
+  "reasoning": {
+   "what": "Explain why something happens or how a mechanism works, step by step.",
+   "not_for": "Weighing several options to a recommendation (complex_reasoning); gathering external sources (research)."
+  },
+  "refactor": {
+   "what": "Rewrite existing code to improve its structure while keeping behaviour identical.",
+   "not_for": "New functionality (code_generation); tests (test)."
+  },
+  "research": {
+   "what": "Gather information from external, citable sources and report it with citations.",
+   "not_for": "Explaining from general knowledge (reasoning); summarising text the request supplies (summarization)."
+  },
+  "review": {
+   "what": "Critique a non-code artifact (design note, plan, runbook, policy, prose), pointing to the exact part each problem is in.",
+   "not_for": "Code diffs (code_review); rewriting the artifact (document)."
+  },
+  "summarization": {
+   "what": "Shorten text the request itself supplies into a brief overview, gist or status line.",
+   "not_for": "Writing new explanatory material (document); analysing causes (reasoning)."
+  },
+  "test": {
+   "what": "Test code: unit or regression test cases for given code or behaviour.",
+   "not_for": "The code under test itself (code_generation)."
+  },
+  "none_of_these": {
+   "what": "No task deliverable at all: a liveness probe, echo, or one-word reply request.",
+   "not_for": "Any request for code, prose or analysis."
+  }
+ }
+}

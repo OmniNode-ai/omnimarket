@@ -8,6 +8,11 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
+from omnimarket.models.goal_scope_admission import (
+    ModelGoalCandidate,
+    ModelGoalScopeAdmissionRequest,
+    ModelGoalScopeAdmissionResult,
+)
 from omnimarket.models.landing_decision import ModelLandingFacts
 
 
@@ -32,7 +37,29 @@ class ProtocolWatcherFactsPublisher(Protocol):
     def publish(self, topic: str, event: BaseModel) -> None: ...
 
 
+@runtime_checkable
+class ProtocolGoalAdmissionSource(Protocol):
+    """What the goal-scope rule needs, read by the caller of the one rule (OMN-28008)."""
+
+    def declared_write_logins(self) -> frozenset[str]:
+        """The write logins the settings store declares; empty when none or unreadable."""
+        ...
+
+    def admission_request(
+        self, candidates: dict[str, ModelGoalCandidate]
+    ) -> ModelGoalScopeAdmissionRequest | None:
+        """The rule, scope and ticket facts for these candidates; None when no rule is installed."""
+        ...
+
+    def admit(
+        self, request: ModelGoalScopeAdmissionRequest
+    ) -> ModelGoalScopeAdmissionResult:
+        """The one goal-scope admission rule's answer."""
+        ...
+
+
 __all__: list[str] = [
+    "ProtocolGoalAdmissionSource",
     "ProtocolLandingFactsSink",
     "ProtocolWatcherFactsPublisher",
     "ProtocolWatcherStateSource",

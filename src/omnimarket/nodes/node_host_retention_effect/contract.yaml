@@ -125,6 +125,7 @@ retention_bounds:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}
     git-v1/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
+    git-v2/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
     # uv's sdists buckets (`<bucket>/<kind>/<hash>`, kind one of editable, git, path): a source build uv redoes when it is missing; no hard link
     # into a virtual environment guards an entry, so the changed-within-keep_days and live-process guards are the only ones.
     sdists-v9: {depth: 2, keep_linked: false}
@@ -139,6 +140,9 @@ retention_bounds:
   # hook come first, and neither reads these folders). One look at 12 runners took 1.05 seconds.
   runner_gap_poll_seconds: 0.25
   runner_job_setup_seconds: 1
+  # An entry is sized only until it passes the folder's limit, and for at most this long. The whole walk of one 25 GiB cache took over 26
+  # minutes on a disk that was 90 percent busy. The sizes a pass reports for a busy runner are therefore the least it freed.
+  runner_entry_measure_seconds: 60
   # Removing a 25 GiB uv cache on a busy disk took over six minutes, past the docker timeout of the row; what is left is removed by the next pass.
   runner_aside_remove_seconds: 900
   # The one sanctioned reader of the rolling work ledger (the bus-fed rows loader; it counts any file fallback itself). A terminal guard

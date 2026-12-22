@@ -18,6 +18,7 @@ import yaml
 
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
+    last_runs,
     status_line,
 )
 from omnimarket.handlers.node_overlay_reader import (
@@ -36,6 +37,9 @@ from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
+    ProtocolAlarmChannel,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_bus import (
     LaneBusHostDiskPublisher,
 )
@@ -46,7 +50,15 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     load_disk_alarm,
     raise_disk_alarms,
     remember,
+    undeclared_volume_faults,
     volume_faults,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_day import (
+    day_file,
+    load_rules,
+    note_day,
+    read_host_days,
+    run_day_verdict,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes import (
     HostDiskClassReader,
@@ -109,6 +121,10 @@ class Usage(NamedTuple):
     #: where the filesystem reports no file-node count (f_files 0).
     total_inodes: int | None = None
     used_inodes: int | None = None
+
+
+#: Opens the alert channel for posts that may take this many seconds; None posts nothing.
+OpenChannel = Callable[[float], ProtocolAlarmChannel | None]
 
 
 def disk_usage(path: str) -> Usage:
@@ -266,6 +282,19 @@ def expand(value: str, home: Path) -> Path:
     return Path(os.path.normpath(value))
 
 
+def _mounts() -> str:
+    """The mounted filesystems as the kernel lists them; empty on a system without ``/proc``."""
+    try:
+        return Path("/proc/self/mounts").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _runs_file(reading_file: Path, user: bool) -> Path:
+    scope = "user" if user else "system"
+    return reading_file.with_name(f"{reading_file.name}.{scope}-cleanup-runs.json")
+
+
 def _same_filesystem(first: str, second: str) -> bool:
     try:
         return os.stat(first).st_dev == os.stat(second).st_dev
@@ -295,6 +324,8 @@ class HandlerLabDiskWatermark:
         inode_appender: ProtocolReadingAppender | None = None,
         cleanup_units: Callable[[], Sequence[tuple[str, tuple[str, ...]]]]
         | None = None,
+        open_channel: OpenChannel = lambda _timeout: None,
+        mounts: Callable[[], str] | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -305,11 +336,26 @@ class HandlerLabDiskWatermark:
         self.environ = environ if environ is not None else os.environ
         self.inodes = inodes if inodes is not None else inode_usage
         self.inode_appender = inode_appender
-        # The dead cleanup units of this host's user manager and the system manager (OMN-26097).
-        self.cleanup_units = (
-            cleanup_units
-            if cleanup_units is not None
-            else (lambda: (*check_cleanup_units(), *check_cleanup_units(user=True)))
+        # The dead cleanup units of this host's user manager and the system manager (OMN-26097); a test names its own.
+        self.cleanup_units = cleanup_units
+        # The command line gives the real alert channel; a caller that gives none posts nothing.
+        self.open_channel = open_channel
+        self.mounts = mounts if mounts is not None else _mounts
+
+    def _dead_units(
+        self, reading_file: Path, persist: bool
+    ) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Without a run history a unit that failed every run read as alive (OMN-28174)."""
+        if self.cleanup_units is not None:
+            return tuple(self.cleanup_units())
+        return tuple(
+            dead
+            for user in (False, True)
+            for dead in check_cleanup_units(
+                user=user,
+                history_path=_runs_file(reading_file, user),
+                record_history=persist,
+            )
         )
 
     def handle(
@@ -370,7 +416,7 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.inode-alarm.json"),
             persist=not request.dry_run,
         )
-        dead_units = tuple(self.cleanup_units())
+        dead_units = self._dead_units(reading_file, not request.dry_run)
         reading = ModelLabDiskWatermarkGrowthReading(
             host_name=row.name,
             read_at=self.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -465,22 +511,63 @@ class HandlerLabDiskWatermark:
                 )
                 for dead in reading.dead_cleanup_units
             ),
+            *undeclared_volume_faults(
+                row.name, self.mounts(), (volume.path for volume in row.volumes)
+            ),
         ]
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
             remember(volume_file, volumes, now, free, span)
             if sizes:
                 remember(class_file, folders, now, sizes, span)
+        appender = self.inode_appender or build_appender(
+            declared, row.name, self.environ
+        )
+        # A run by hand has no ledger route, and it posts nothing either.
+        channel = self.open_channel(declared.post_timeout_seconds) if appender else None
+        if persist:
+            self._disk_day(row, reading, reading_file, declared.lane, appender, channel)
         return raise_disk_alarms(
             row.name,
             faults,
             declared,
             now=now,
-            appender=self.inode_appender
-            or build_appender(declared, row.name, self.environ),
+            appender=appender,
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
+            channel=channel,
         )
+
+    def _disk_day(
+        self,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        reading_file: Path,
+        lane: str,
+        appender: ProtocolReadingAppender | None,
+        channel: ProtocolAlarmChannel | None,
+    ) -> None:
+        """Note this reading in the host's day, and judge yesterday on the one host whose row says so (OMN-28174)."""
+        rules, now = load_rules(), self.now()
+        runs = {
+            **last_runs(_runs_file(reading_file, False)),
+            **last_runs(_runs_file(reading_file, True)),
+        }
+        dead = (unit.unit for unit in reading.dead_cleanup_units)
+        note_day(day_file(reading_file), now, reading, dead, runs, rules)
+        if row.day_verdict is not None:
+            run_day_verdict(
+                row.day_verdict,
+                lane,
+                rules,
+                now=now,
+                read=read_host_days(row.day_verdict, row.name, reading_file, self.home),
+                state_file=reading_file.with_name(
+                    f"{reading_file.name}.day-verdicts.json"
+                ),
+                appender=appender,
+                channel=channel,
+            )
 
     def _host_disk(
         self,

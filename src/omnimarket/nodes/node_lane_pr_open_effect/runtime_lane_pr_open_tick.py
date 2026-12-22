@@ -13,6 +13,10 @@ row goes to ``HandlerLanePrOpen``. Each row is answered once: an ACK (opened, al
 FRICTION row (the opener refused or failed, with its output, so a PR-DUPLICATE-REFUSED names the overlapping
 PRs once). A row already answered by this tick's lane is not answered again.
 
+A pass spends the contract's ``pass_budget``, below the unit's run limit (OMN-28069): requests are taken oldest
+first, a request the pass has no time for is left unanswered for the next one, and ``last-run.json`` under the
+state directory records the requests handled and deferred and the wall time of each ``onex scm`` call.
+
 ``--probe`` makes the same rows read and prints ``PROBE ok`` only when it answers (exit 1 when it is unreadable); it writes nothing.
 ``--omni-home`` and ``--state-dir`` are the installer's tick arguments. Exit codes: 0 the pass ran,
 1 a read or an append failed, 3 a deployment fact (the host name or the bus append command) is missing.
@@ -28,15 +32,20 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from omnibase_core.container import ModelONEXContainer
 
 from omnimarket.handlers.declared_repositories import UndeclaredRepositoryError
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.handlers.ledger_append_via_node import append_row_via_bus
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_via_node
@@ -47,10 +56,15 @@ from omnimarket.nodes.node_lane_pr_open_effect.handlers.handler_lane_pr_open imp
 )
 from omnimarket.nodes.node_lane_pr_open_effect.models import (
     EnumLanePrOpenOutcome,
+    ModelLanePrOpenPassBudget,
+    ModelLanePrOpenReceipt,
     ModelLanePrOpenRequest,
     ModelLanePrOpenResult,
+    ModelScmCall,
 )
+from omnimarket.nodes.node_lane_pr_open_effect.protocols import ProtocolPrOpener
 from omnimarket.nodes.node_lane_pr_open_effect.protocols.onex_scm_pr_opener import (
+    OnexScmPrOpener,
     scm_argv,
 )
 
@@ -72,6 +86,71 @@ class TickReport:
     opened: int
     skipped: int
     failed: int
+    requests_handled: int = 0
+    requests_deferred: int = 0
+
+
+class PassBudgetSpentError(subprocess.SubprocessError):
+    """An ``onex scm`` call was asked for after the pass budget ran out."""
+
+
+class PassClock:
+    """One pass's time budget; ``run_scm`` is ``subprocess.run`` cut to it and timed."""
+
+    def __init__(self, budget: ModelLanePrOpenPassBudget) -> None:
+        self.budget = budget
+        self.calls: list[ModelScmCall] = []
+        self._started = time.monotonic()
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self._started
+
+    def remaining(self) -> float:
+        return self.budget.budget_s - self.elapsed()
+
+    def can_start_request(self) -> bool:
+        return self.remaining() >= self.budget.request_reserve_s
+
+    def run_scm(
+        self, argv: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        remaining = self.remaining()
+        if remaining <= 0:
+            raise PassBudgetSpentError("the pass budget is spent")
+        kwargs["timeout"] = min(self.budget.scm_call_timeout_s, remaining)
+        at = argv.index("scm")
+        began, outcome = time.monotonic(), "error"
+        try:
+            done: subprocess.CompletedProcess[str] = subprocess.run(argv, **kwargs)
+            outcome = "ok" if done.returncode == 0 else f"rc={done.returncode}"
+            return done
+        except subprocess.TimeoutExpired:
+            outcome = "timeout"
+            raise
+        finally:
+            self.calls.append(
+                ModelScmCall(
+                    verb=argv[at + 1],
+                    repo=argv[at + 2],
+                    wall_s=round(time.monotonic() - began, 3),
+                    outcome=outcome,
+                )
+            )
+
+
+def _load_settled(path: Path) -> set[str]:
+    """The targets an earlier, deferred pass already saw a PR for."""
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        return set()
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    held = path.with_suffix(path.suffix + ".tmp")
+    held.write_text(text, encoding="utf-8")
+    held.replace(path)
 
 
 def _row_id(raw: str, kind: str, cells: Mapping[str, str]) -> str:
@@ -236,6 +315,7 @@ def run_tick(
     append: Callable[[str], str],
     now: datetime,
     state_dir: Path,
+    can_start_request: Callable[[], bool] = lambda: True,
 ) -> TickReport:
     """One pass over ``rows``; ``append`` returns an error text, empty when the row landed."""
     answered: set[str] = set()
@@ -243,10 +323,13 @@ def run_tick(
         kind, cells = row_cells(raw)
         if kind in ("ACK", "FRICTION") and TICK_LANE in raw and cells.get("re"):
             answered.add(cells["re"])
-    opened = skipped = failed = 0
+    opened = skipped = failed = handled = deferred = 0
+    settled_path = state_dir / "deferred-targets.json"
+    settled = _load_settled(settled_path)
     seen: set[tuple[str, str]] = set()
     unlisted: dict[str, str] = {}
-    for raw in rows:
+    # Oldest first, so a request left by one pass is ahead of every newer one in the next.
+    for raw in sorted(rows, key=lambda row: row.split(_SEPARATOR, 1)[0]):
         kind, cells = row_cells(raw)
         if not _wants_pr(kind, cells):
             continue
@@ -257,15 +340,24 @@ def run_tick(
         targets = [t for t in named if t not in seen]
         if named and not targets:
             continue
+        if not can_start_request():
+            deferred += 1
+            continue
         seen.update(targets)
         to = cells.get("lane") or cells.get("from", "orchestrator")
         results: list[ModelLanePrOpenResult] = []
         note = "" if named else "the row names no repo or branch"
+        done_targets: list[str] = []
+        cut = ""
         for repo, branch in targets:
             if repo in unlisted:
                 continue
+            key = f"{repo}#{branch}"
             try:
-                exists = pr_exists(repo, branch)
+                exists = key in settled or pr_exists(repo, branch)
+            except (subprocess.TimeoutExpired, PassBudgetSpentError) as exc:
+                cut = str(exc)
+                break
             except UndeclaredRepositoryError as exc:
                 results.append(
                     ModelLanePrOpenResult(
@@ -283,13 +375,29 @@ def run_tick(
                 failed += 1
                 continue
             if exists:
+                done_targets.append(key)
                 note = "a PR for this repo and branch exists already"
                 continue
             body = cells.get("body", "")
             if not (body and Path(body).is_file()):
                 body = str(_generated_body(state_dir, raw, cells, repo, branch))
             one = {**cells, "repo": repo, "branch": branch, "body": body}
-            results.append(open_pr(_as_msg(raw, kind, one)))
+            try:
+                results.append(open_pr(_as_msg(raw, kind, one)))
+            except (subprocess.TimeoutExpired, PassBudgetSpentError) as exc:
+                cut = str(exc)
+                break
+            if results[-1].outcome in _ANSWERED:
+                done_targets.append(key)
+        if cut:
+            # No answer: the request stays for the next pass, which skips the targets already settled.
+            deferred += 1
+            opened += sum(r.outcome == EnumLanePrOpenOutcome.OPENED for r in results)
+            if done_targets:
+                settled.update(done_targets)
+                _write_atomically(settled_path, json.dumps(sorted(settled)))
+            sys.stderr.write(f"{re_id} left to the next pass: {_one_line(cut)}\n")
+            continue
         if not results and any(repo in unlisted for repo, _ in targets):
             continue  # unanswered: the next tick lists that repository again
         # One answer per row: the first refusal or failure speaks for it, else the first result.
@@ -316,7 +424,15 @@ def run_tick(
         if error:
             sys.stderr.write(f"answer to {re_id} not appended: {error}\n")
             failed += 1
-    return TickReport(opened=opened, skipped=skipped, failed=failed)
+        else:
+            handled += 1
+    return TickReport(
+        opened=opened,
+        skipped=skipped,
+        failed=failed,
+        requests_handled=handled,
+        requests_deferred=deferred,
+    )
 
 
 def _append_environ(environ: Mapping[str, str]) -> Mapping[str, str]:
@@ -331,13 +447,19 @@ def _append_environ(environ: Mapping[str, str]) -> Mapping[str, str]:
     return {**environ, BUS_APPEND_COMMAND_ENV: f"{command} append"}
 
 
-def scm_pr_exists(repo: str, branch: str, onex: Sequence[str] = ("onex",)) -> bool:
+def scm_pr_exists(
+    repo: str,
+    branch: str,
+    onex: Sequence[str] = ("onex",),
+    *,
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> bool:
     """True when ``onex scm`` lists a PR (open) or a merged head for the branch; an unread answer raises."""
     for verb, extra in (
         ("pr-list", ["--limit", "300"]),
         ("pr-heads", ["--branch", branch]),
     ):
-        done = subprocess.run(
+        done = (run or subprocess.run)(
             scm_argv(onex, verb, repo, "dev", *extra),
             capture_output=True, text=True, timeout=600, check=False,
         )  # fmt: skip
@@ -368,34 +490,69 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{LEDGER_READER_ENV} and {BUS_APPEND_COMMAND_ENV} must be set\n"
         )
         return 3
+    clock = PassClock(
+        ModelLanePrOpenPassBudget.model_validate(
+            load_packaged_contract_section("node_lane_pr_open_effect", "pass_budget")
+        )
+    )
+    ran_at = datetime.now(UTC).isoformat()
+    state_dir = Path(args.state_dir or ".")
+
+    def write_receipt(report: TickReport) -> None:
+        receipt = ModelLanePrOpenReceipt(
+            ran_at=ran_at,
+            budget_s=clock.budget.budget_s,
+            elapsed_s=round(clock.elapsed(), 3),
+            scm_calls=tuple(clock.calls),
+            **report.__dict__,
+        )
+        _write_atomically(state_dir / "last-run.json", receipt.model_dump_json())
+
     try:
-        rows = read_ledger_rows_via_node(LEDGER_READER, WINDOW_HOURS)
+        rows = read_ledger_rows_via_node(
+            LEDGER_READER, WINDOW_HOURS, timeout_s=clock.budget.budget_s
+        )
     except LedgerRowsUnreadableError as exc:
         sys.stderr.write(f"ledger rows unreadable: {exc}\n")
+        if not args.probe:
+            write_receipt(TickReport(opened=0, skipped=0, failed=1))
         return 1
     if args.probe:
         sys.stdout.write("PROBE ok\n")
         return 0
-    handler = HandlerLanePrOpen(ModelONEXContainer())
+    container = ModelONEXContainer()
+    # The protocol is the container's lookup key; it is never instantiated.
+    key: type[Any] = ProtocolPrOpener
+    if container.get_service_optional(key) is None:
+        # The handler resolves its opener from the container: register the one whose calls the pass times and cuts.
+        asyncio.run(
+            container.service_registry.register_instance(
+                key, OnexScmPrOpener(run=clock.run_scm)
+            )
+        )
+    handler = HandlerLanePrOpen(container)
     append_environ = _append_environ(environ)
 
     def append(row: str) -> str:
         ok, message = append_row_via_bus(
             row, lane=TICK_LANE, request_id=uuid.uuid5(uuid.NAMESPACE_URL, f"onex:{TICK_LANE}:{row}"),
             command_env=BUS_APPEND_COMMAND_ENV, environ=append_environ,
+            timeout_s=clock.budget.append_timeout_s,
         )  # fmt: skip
         return "" if ok else message
 
     report = run_tick(
         rows=rows,
-        pr_exists=scm_pr_exists,
+        pr_exists=lambda repo, branch: scm_pr_exists(repo, branch, run=clock.run_scm),
         open_pr=lambda raw: asyncio.run(
             handler.handle(ModelLanePrOpenRequest(raw_row=raw))
         ),
         append=append,
         now=datetime.now(UTC),
-        state_dir=Path(args.state_dir or "."),
+        state_dir=state_dir,
+        can_start_request=clock.can_start_request,
     )
+    write_receipt(report)
     sys.stdout.write(json.dumps(report.__dict__) + "\n")
     return 1 if report.failed else 0
 
