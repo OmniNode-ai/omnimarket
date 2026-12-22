@@ -394,3 +394,83 @@ def test_pinned_tree_recorded_state_worker_tree_follows_merges(
     assert row.action == "rerendered"
     assert (row.behind_dev or 0) > 0
     assert rerender_calls == [unit]
+
+
+# --------------------------------------------------------------------------- #
+# A branch that has merged no longer holds its unit, expiry or not (OMN-27984)
+# --------------------------------------------------------------------------- #
+
+
+def _commit(clone: Path, name: str, text: str) -> None:
+    (clone / name).write_text(text)
+    run_git(clone, "add", "-A")
+    run_git(
+        clone,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture",
+        "commit",
+        "-m",
+        f"change {name}",
+    )
+
+
+def _branch_tree(tmp_path: Path, root: Path, *, merged: bool) -> tuple[Path, str]:
+    """A branch install tree one commit ahead of dev; ``merged`` squashes it onto dev and then edits the same file."""
+    clone = tmp_path / "branch_clone"
+    run_git(tmp_path, "clone", str(tmp_path / "remote.git"), str(clone))
+    run_git(clone, "checkout", "-b", "feature", "origin/dev")
+    _commit(clone, "feature.py", "feature\n")
+    head = run_git(clone, "rev-parse", "HEAD")
+    run_git(clone, "push", "origin", "feature")
+    run_git(root / "omnimarket", "fetch", "origin", "feature")
+    _advance_origin(tmp_path)
+    if merged:
+        seed = tmp_path / "seed"
+        _commit(seed, "feature.py", "feature\n")
+        # A later change to the same file: a tip-to-tip comparison would now read "not merged".
+        _commit(seed, "feature.py", "feature, then changed\n")
+        run_git(seed, "push", "origin", "dev")
+    return clone, head
+
+
+@pytest.mark.parametrize(
+    ("merged", "held", "mode", "action"),
+    [
+        (True, False, "repair", "rerendered"),
+        (True, False, "check", "stale"),
+        (True, True, "repair", "held"),
+        (False, False, "repair", "unexpired"),
+    ],
+)
+def test_pinned_tree_reconcile_merged_branch_install_returns_before_expiry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    merged: bool,
+    held: bool,
+    mode: str,
+    action: str,
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    clone, head = _branch_tree(tmp_path, root, merged=merged)
+    future = (datetime.now(UTC) + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _write_installed_record(
+        root,
+        "omnibase_infra",
+        "omnibase-core",
+        project=str(clone),
+        revision=head,
+        held=held,
+        branch_install={"expires_at": future},
+    )
+
+    rerender_calls = _rerender_recorder(monkeypatch)
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
+        command(root, mode)  # type: ignore[arg-type]
+    )
+
+    row = _row_for(_pinned_rows(result), "omnibase-core")
+    assert row is not None
+    assert row.action == action
+    assert rerender_calls == (["omnibase-core"] if action == "rerendered" else [])

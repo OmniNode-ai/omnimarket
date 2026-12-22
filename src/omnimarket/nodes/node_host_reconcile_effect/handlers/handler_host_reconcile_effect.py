@@ -64,6 +64,7 @@ from .adapter_holder import (
     terminate_holder,
 )
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
+from .merged_branch import merged_commit
 from .pinned_trees import decide, pinned_trees
 from .reconcile_failure_alarm import (
     append_friction,
@@ -1358,7 +1359,7 @@ class _ReconcilePass:
         """Read each unit that runs a tree other than the canonical clone; re-render the ones nothing holds."""
         repair = self.request.mode != "check"
         for tree in pinned_trees(self.root):
-            revision, behind, dirty = "", None, False
+            revision, behind, dirty, merged = "", None, False, ""
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
             if tree.readable and head.returncode == 0:
                 revision = head.stdout.strip()
@@ -1378,6 +1379,15 @@ class _ReconcilePass:
                 )
                 if count.returncode == 0 and count.stdout.strip().isdigit():
                     behind = int(count.stdout.strip())
+                # The canonical clone, not the pinned tree: nothing fetches the tree after its install.
+                merged = merged_commit(
+                    self.command,
+                    self.root / "omnimarket",
+                    revision,
+                    self.request.branch,
+                )
+                if merged:
+                    self.say(f"pinned tree {tree.unit}: branch merged as {merged}")
             else:
                 tree = replace(tree, readable=False)
             action = decide(
@@ -1386,6 +1396,7 @@ class _ReconcilePass:
                 now=datetime.now(UTC),
                 repair=False,
                 rendered=False,
+                merged=bool(merged),
             )
             if action == "stale" and repair:
                 action = decide(
@@ -1394,6 +1405,7 @@ class _ReconcilePass:
                     now=datetime.now(UTC),
                     repair=True,
                     rendered=self.rerender(tree.unit),
+                    merged=bool(merged),
                 )
             row = ModelPinnedTreeRow(
                 unit=tree.unit, revision=revision, behind_dev=behind, action=action

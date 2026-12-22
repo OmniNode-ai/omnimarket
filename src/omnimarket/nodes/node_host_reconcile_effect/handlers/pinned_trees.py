@@ -59,14 +59,23 @@ def pinned_trees(root: Path) -> list[PinnedTree]:
 
 
 def decide(
-    tree: PinnedTree, *, dirty: bool, now: datetime, repair: bool, rendered: bool
+    tree: PinnedTree,
+    *,
+    dirty: bool,
+    now: datetime,
+    repair: bool,
+    rendered: bool,
+    merged: bool = False,
 ) -> str:
-    """The action for one tree: held, dirty and unexpired trees change nothing."""
+    """The action for one tree: held, dirty and unexpired trees change nothing.
+
+    An expiry protects a branch only until it merges.
+    """
     if not tree.readable:
         return "unreadable"
     if tree.held:
         return "held"
-    if tree.expires_at is not None and tree.expires_at > now:
+    if not merged and tree.expires_at is not None and tree.expires_at > now:
         return "unexpired"
     if dirty:
         return "dirty"
