@@ -39,7 +39,7 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "command"
-        check_value: "grep -q 'def is_p0' src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -q 'def is_p0'"
+        check_value: "grep -q 'def is_p0' src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'def is_p0'"
         cwd: "."
   - id: "dod-omn24520-integration-proof"
     description: "On a lab host, at the pushed sha, the P0 queue test file runs through the lab work unit."
