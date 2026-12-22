@@ -14,11 +14,25 @@ import re
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
+
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelDailyStoreDumps,
+)
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+KUBECTL_ENGINE = "kubectl"
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 #: The ledger tables the snapshot holds, each with the SQL that names its newest row. The key of a
@@ -123,6 +137,19 @@ class ModelDailyReport(BaseModel):
     actor: str = Field(min_length=1)
 
 
+class ModelDailyKubernetes(BaseModel):
+    """Where the restore drill runs when the engine is kubectl: the lab wrapper and a namespace.
+
+    The wrapper is a program name on the store host; it holds the cluster login itself, so no credential
+    is named here. The dump never uses it: it reaches the database over the network.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    wrapper: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+
+
 class ModelDailyOverlay(BaseModel):
     """Every deployment fact of the daily snapshot. No key has a default and none is a password."""
 
@@ -136,7 +163,28 @@ class ModelDailyOverlay(BaseModel):
     freshness_max_age_hours: int = Field(ge=1)
     # The program that starts the scratch restore container on the store host is a deployment fact, like the host names.
     container_engine: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    # Required when the engine is kubectl: the restore drill runs through this wrapper.
+    kubernetes: ModelDailyKubernetes | None = None
     timeout_seconds: int = Field(ge=1)
+    # OMN-27588 AC4: the settings store and both key stores. A run without this part raises the alert.
+    stores: ModelDailyStoreDumps | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_parts(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """An overlay without ``kubernetes`` or ``stores`` serialises as it did before they existed."""
+        data: dict[str, Any] = handler(self)
+        for key in ("kubernetes", "stores"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+    @model_validator(mode="after")
+    def _kubectl_names_its_target(self) -> ModelDailyOverlay:
+        if self.container_engine == KUBECTL_ENGINE and self.kubernetes is None:
+            raise ValueError("a kubectl engine needs the kubernetes namespace")
+        return self
 
 
 class ModelTableFacts(BaseModel):
