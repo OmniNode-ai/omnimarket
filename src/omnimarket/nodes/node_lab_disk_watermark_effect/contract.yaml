@@ -30,6 +30,19 @@ output_model:
 handler:
   name: HandlerLabDiskWatermark
   module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark
+# A reading and the daily verdict over the readings are the node's two operations (OMN-28174).
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark:HandlerLabDiskWatermark
+  handlers:
+    - operation: host_disk_read
+      handler:
+        name: HandlerLabDiskWatermark
+        module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark
+    - operation: daily_disk_verdict
+      handler:
+        name: HandlerDailyDiskVerdict
+        module: omnimarket.nodes.node_lab_disk_watermark_effect.handlers.daily_disk_verdict
 entrypoint:
   name: NodeLabDiskWatermarkEffect
   module: omnimarket.nodes.node_lab_disk_watermark_effect.node
