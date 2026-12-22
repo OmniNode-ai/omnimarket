@@ -34,6 +34,7 @@ from omnimarket.nodes.node_swarm_custody_compute.models.model_swarm_custody_requ
 from omnimarket.nodes.node_swarm_custody_compute.models.model_swarm_custody_result import (
     ModelSwarmCustodyResult,
 )
+from tests.runtime_local_compat import RuntimeLocal
 
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
 LATER = NOW + timedelta(hours=8)
@@ -293,6 +294,37 @@ def test_handoff_only_narrows_refuses_wrong_issuer_unknown_and_second_token() ->
     )
     twice = _evaluate(root, (child,), (_token(child), _token(child)))
     assert _codes(twice) == [EnumSwarmCustodyRefusal.DUPLICATE_TOKEN]
+
+
+@pytest.mark.asyncio
+async def test_golden_chain_request_ends_on_the_completed_topic(
+    tmp_path: Path,
+) -> None:
+    contract_path = CONTRACT_DOC.with_name("contract.yaml")
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    completed = "onex.evt.omnimarket.swarm-custody-completed.v1"
+    assert contract["terminal_event"] == completed
+    assert contract["event_bus"]["publish_topics"] == [completed]
+
+    root = _root()
+    child = _agent(root.root_id, "child")
+    request = ModelSwarmCustodyRequest(
+        root=root, agents=(child,), tokens=(_token(child),), as_of=NOW
+    )
+    input_path = tmp_path / "request.json"
+    input_path.write_text(request.model_dump_json(), encoding="utf-8")
+    runtime = RuntimeLocal(
+        workflow_path=contract_path,
+        input_path=input_path,
+        state_root=tmp_path / "state",
+        backend_overrides={"event_bus": "inmemory"},
+        timeout=10,
+    )
+    await runtime.run_async()
+    result = runtime.handler_result
+    assert isinstance(result, ModelSwarmCustodyResult)
+    assert result.accepted_token_agent_ids == (child.agent_id,)
+    assert result.refusals == ()
 
 
 def test_narrowing_token_contract_names_a_source_for_every_field() -> None:
