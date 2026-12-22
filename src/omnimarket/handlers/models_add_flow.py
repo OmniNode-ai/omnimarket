@@ -27,6 +27,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.handlers.routing.local_byok_route import server_base
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+    LOCAL_URL_PROVIDER,
     HandlerModelSetup,
     ModelSetupRefusedError,
     model_test_bound,
@@ -120,7 +121,7 @@ def shown_test(row: ModelModelStatus) -> ModelModelTestResult | None:
     server it names (OMN-26620 AC182). Without the provider's own test, a model's
     failure is shown before another's pass. A key's stays as routing reads it.
     """
-    if row.provider != "local":
+    if row.provider != LOCAL_URL_PROVIDER:
         return row.last_test
 
     def counts(test: ModelModelTestResult | None) -> bool:
@@ -140,21 +141,21 @@ def shown_test(row: ModelModelStatus) -> ModelModelTestResult | None:
     return next(failed, tests[0] if tests else None)
 
 
-def say_untested(row: ModelModelStatus, label: str, models: str) -> None:
-    """The ``onex models list`` lines for a provider with no test to show."""
-    click.echo(f"{label} set up, not tested yet{models}")
-    if row.provider == "local":
-        click.echo("  Run: onex models test local")
-
-
-def say_failed_test(
-    row: ModelModelStatus,
-    last: ModelModelTestResult,
-    label: str,
-    models: str,
-    verbose: bool,
+def say_last_test(
+    row: ModelModelStatus, label: str, models: str, verbose: bool
 ) -> None:
-    """The ``onex models list`` lines for a provider whose last test failed."""
+    """The ``onex models list`` lines for a provider that is set up."""
+    last = shown_test(row)
+    if last is None:
+        click.echo(f"{label} set up, not tested yet{models}")
+        if row.provider == LOCAL_URL_PROVIDER:
+            click.echo(f"  Run: onex models test {row.provider}")
+        return
+    if last.status == "passed":
+        click.echo(
+            f"{label} set up, last test passed {last.tested_at} ({last.model}){models}"
+        )
+        return
     failed_on = f" on {last.model}" if last.model else ""
     click.echo(
         f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "

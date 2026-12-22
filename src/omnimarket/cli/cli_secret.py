@@ -56,9 +56,7 @@ from omnimarket.handlers.model_default_listing import key_models, listed_default
 from omnimarket.handlers.models_add_flow import (
     add_hosted_key,
     add_local_model,
-    say_failed_test,
-    say_untested,
-    shown_test,
+    say_last_test,
 )
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
@@ -986,19 +984,10 @@ def list_models(as_json: bool, verbose: bool) -> None:
         if row.provider in provider_labels.RETIRED_PROVIDERS:
             click.echo(f"{label} no longer offered{models_text(row)}")
             continue
-        last = shown_test(row)
-        models = models_text(row)
         if not row.set_up:
             click.echo(f"{label} not set up")
-        elif last is None:
-            say_untested(row, label, models)
-        elif last.status == "passed":
-            click.echo(
-                f"{label} set up, last test passed {last.tested_at} "
-                f"({last.model}){models}"
-            )
         else:
-            say_failed_test(row, last, label, models, verbose)
+            say_last_test(row, label, models_text(row), verbose)
 
 
 @models_group.command("default-model")
