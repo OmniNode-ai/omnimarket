@@ -400,7 +400,6 @@ class LocalRuntimeDispatch:
                 completion_tokens=0,
                 total_tokens=0,
                 fallback_to_claude=False,
-                failure_reason="",
             )
             envelope = ModelEventEnvelope[ModelDelegationResult](
                 payload=result,
