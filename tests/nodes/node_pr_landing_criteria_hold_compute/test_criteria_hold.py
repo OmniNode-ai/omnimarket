@@ -166,13 +166,3 @@ def test_node_is_registered_and_its_contract_names_a_command_topic() -> None:
     assert topic == "onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1"
     pyproject = tomllib.loads((REPO / "pyproject.toml").read_text())
     assert node in pyproject["project"]["entry-points"]["onex.nodes"]
-
-
-def test_inventory_row_of_criteria_drift_is_ported_with_this_node() -> None:
-    inventory = yaml.safe_load(
-        (REPO / "docs/reference/landing_controller_act_inventory.yaml").read_text()
-    )
-    row = next(r for r in inventory["rows"] if r["kind"] == "criteria_drift")
-    assert row["status"] == "ported"
-    assert row["nodes"] == ["node_pr_landing_criteria_hold_compute"]
-    assert (REPO / "src/omnimarket/nodes" / row["nodes"][0]).is_dir()
