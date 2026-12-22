@@ -145,6 +145,20 @@ settable_settings:
     key: scenarios.{scenario}.source.repo
     path: "scenarios/[id={scenario}]/source/repo"
     document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
+  # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
+  - overlay_id: node_lab_alarm
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_alarm.overlay:ModelLabAlarmOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_alarm
+    loader_asserted: false
+    key: delegation_chain_canary.repository
+    path: delegation_chain_canary/repository
+    document_model: "omnimarket.nodes.node_lab_alarm.overlay:ModelLabAlarmOverlay"
   # OMN-24028: ``loader_asserted: false`` marks an overlay node_overlay_store_load_effect does not list (its overlay_ids), so only a set
   # writes it and its record is as old as the last set; the live-record age bound below applies to the listed settings only. List an
   # overlay with the loader and drop the line, and the bound applies to it.
