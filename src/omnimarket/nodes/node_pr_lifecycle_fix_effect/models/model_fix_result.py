@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_command import (
     EnumPrBlockReason,
 )
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_update_branch_refusal import (
+    ModelUpdateBranchRefusal,
+)
 
 
 class EnumDelegationOutcome(StrEnum):
@@ -114,6 +117,13 @@ class ModelPrLifecycleFixResult(BaseModel):
         ),
     )
     error: str | None = Field(default=None, description="Error message if fix failed.")
+    refusal: ModelUpdateBranchRefusal | None = Field(
+        default=None,
+        description=(
+            "Set when update-branch was not sent (draft, closed or held). An "
+            "answer, not a failure: error is None and fix_applied is False."
+        ),
+    )
     completed_at: datetime = Field(..., description="When the fix completed.")
     delegated: bool = Field(
         default=False,

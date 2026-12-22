@@ -106,6 +106,11 @@ outputs:
   error:
     type: str
     description: "Error message if fix failed (null on success)"
+  refusal:
+    type: object
+    description: >
+      Set when update-branch was not sent: draft, closed, hold_in_force or
+      holds_unknown (OMN-20866). An answer, not an error; nothing is retried.
 
 terminal_event: onex.evt.omnimarket.pr-lifecycle-fix-completed.v1
 

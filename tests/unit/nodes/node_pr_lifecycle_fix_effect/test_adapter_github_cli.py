@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from uuid import uuid4
+
 import pytest
 
 from omnimarket.github_api import GitHubApiError
@@ -10,6 +13,77 @@ from omnimarket.nodes.node_pr_lifecycle_fix_effect.handlers.adapter_github_cli i
     GitHubCliAdapter,
     _run_id_from_details_url,
 )
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.handlers.handler_pr_lifecycle_fix import (
+    HandlerPrLifecycleFix,
+)
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_command import (
+    EnumPrBlockReason,
+    ModelPrLifecycleFixCommand,
+)
+
+_ADAPTER = "omnimarket.nodes.node_pr_lifecycle_fix_effect.handlers.adapter_github_cli"
+# The connect seam of the reader the landing nodes use; the reader itself and its
+# HOLD rule run for real over these rows.
+_LEDGER_CONNECT = (
+    "omnimarket.nodes.node_pr_landing_orchestrator.orchestration."
+    "gate_facts_reader._asyncpg_connect"
+)
+
+
+class _FakeLedger:
+    def __init__(self, held_pr: str) -> None:
+        self._held_pr = held_pr
+
+    async def fetch(self, query: str, *args: object) -> list[dict[str, object]]:
+        if "kind = 'hold'" not in query:
+            return []
+        return [
+            {
+                "entity_key": "hold:2026-01-01T00:00:00Z-some-lane",
+                "repo": None,
+                "pr": self._held_pr,
+                "scope_surface": None,
+                "until_at": None,
+                "raw_row": f"| HOLD | lane=some-lane | pr={self._held_pr}",
+            }
+        ]
+
+    async def fetchval(self, query: str, *args: object) -> datetime:
+        return datetime.now(tz=UTC)
+
+    async def close(self) -> None:
+        return None
+
+
+def _ledger_holding(monkeypatch: pytest.MonkeyPatch, held_pr: str) -> None:
+    async def connect(dsn: str) -> _FakeLedger:
+        return _FakeLedger(held_pr)
+
+    monkeypatch.setenv("OMNINODE_INTERNAL_DB_URL", "postgresql://ledger.invalid/db")
+    monkeypatch.setattr(_LEDGER_CONNECT, connect)
+
+
+def _github_reading(
+    monkeypatch: pytest.MonkeyPatch, *, draft: bool = False, state: str = "open"
+) -> list[str]:
+    """Fake GitHub with one PR; returns the methods sent, in order."""
+    sent: list[str] = []
+
+    def fake_rest_json(
+        method: str,
+        path: str,
+        *,
+        body: dict[str, object] | None = None,
+        token: str | None = None,
+    ) -> dict[str, object]:
+        sent.append(method)
+        if method == "GET":
+            return {"head": {"sha": "deadbeef"}, "draft": draft, "state": state}
+        return {"message": "Updating pull request branch."}
+
+    monkeypatch.setattr(f"{_ADAPTER}.rest_json", fake_rest_json)
+    monkeypatch.setenv("GITHUB_TOKEN", "fake-token")
+    return sent
 
 
 @pytest.mark.unit
@@ -162,7 +236,7 @@ class TestGitHubCliAdapter:
         ) -> dict[str, object]:
             calls.append((method, path, body))
             if method == "GET":
-                return {"head": {"sha": "deadbeef"}}
+                return {"head": {"sha": "deadbeef"}, "draft": False, "state": "open"}
             return {"message": "Updating pull request branch."}
 
         monkeypatch.setattr(
@@ -170,6 +244,7 @@ class TestGitHubCliAdapter:
             fake_rest_json,
         )
         monkeypatch.setenv("GITHUB_TOKEN", "fake-token")
+        _ledger_holding(monkeypatch, "omnimarket#421")
 
         adapter = GitHubCliAdapter()
         result = await adapter.resolve_conflicts("OmniNode-ai/omnimarket", 42)
@@ -200,7 +275,7 @@ class TestGitHubCliAdapter:
         ) -> dict[str, object]:
             del path, body, token
             if method == "GET":
-                return {"head": {"sha": "deadbeef"}}
+                return {"head": {"sha": "deadbeef"}, "draft": False, "state": "open"}
             raise _BoomError("structural conflict - manual merge required")
 
         monkeypatch.setattr(
@@ -208,10 +283,83 @@ class TestGitHubCliAdapter:
             fake_rest_json,
         )
         monkeypatch.setenv("GITHUB_TOKEN", "fake-token")
+        _ledger_holding(monkeypatch, "omnimarket#421")
 
         adapter = GitHubCliAdapter()
         with pytest.raises(RuntimeError, match="manual resolution"):
             await adapter.resolve_conflicts("OmniNode-ai/omnimarket", 42)
+
+    @pytest.mark.parametrize(
+        ("draft", "state", "reason"),
+        [
+            (True, "open", "draft"),
+            (False, "closed", "closed"),
+            (True, "closed", "closed"),
+        ],
+    )
+    async def test_draft_not_updated(
+        self, monkeypatch: pytest.MonkeyPatch, draft: bool, state: str, reason: str
+    ) -> None:
+        sent = _github_reading(monkeypatch, draft=draft, state=state)
+        _ledger_holding(monkeypatch, "omnimarket#421")
+
+        result = await GitHubCliAdapter().resolve_conflicts(
+            "OmniNode-ai/omnimarket", 42
+        )
+
+        assert sent == ["GET"], "a draft or closed pull request gets no write"
+        assert result.reason == reason
+        assert reason in str(result)
+
+    async def test_draft_not_updated_nor_a_held_pr(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = _github_reading(monkeypatch)
+        _ledger_holding(monkeypatch, "omnimarket#42")
+
+        result = await GitHubCliAdapter().resolve_conflicts(
+            "OmniNode-ai/omnimarket", 42
+        )
+
+        assert sent == ["GET"], "a held pull request gets no write"
+        assert result.reason == "hold_in_force"
+        assert result.hold_ids == ("2026-01-01T00:00:00Z-some-lane",)
+
+    async def test_draft_not_updated_nor_when_holds_are_unreadable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = _github_reading(monkeypatch)
+        monkeypatch.delenv("OMNINODE_INTERNAL_DB_URL", raising=False)
+
+        result = await GitHubCliAdapter().resolve_conflicts(
+            "OmniNode-ai/omnimarket", 42
+        )
+
+        assert sent == ["GET"], "an unread hold state gets no write"
+        assert result.reason == "holds_unknown"
+
+    async def test_draft_not_updated_is_an_answer_not_a_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = _github_reading(monkeypatch, draft=True)
+        handler = HandlerPrLifecycleFix(github_adapter=GitHubCliAdapter())
+
+        result = await handler.handle(
+            ModelPrLifecycleFixCommand(
+                correlation_id=uuid4(),
+                pr_number=42,
+                repo="OmniNode-ai/omnimarket",
+                block_reason=EnumPrBlockReason.CONFLICT,
+                requested_at=datetime.now(tz=UTC),
+            )
+        )
+
+        assert sent == ["GET"]
+        assert result.fix_applied is False
+        assert result.error is None
+        assert result.refusal is not None
+        assert result.refusal.reason == "draft"
+        assert "draft" in result.fix_action
 
     async def test_cancel_obsolete_runs_protects_current_head_run(
         self, monkeypatch: pytest.MonkeyPatch

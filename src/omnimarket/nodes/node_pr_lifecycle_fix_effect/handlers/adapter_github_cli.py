@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from omnimarket.github_api import (
     GitHubApiError,
@@ -20,6 +22,10 @@ from omnimarket.inference.secret_store_resolver import (
     resolve_api_key_async,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_update_branch_refusal import (
+    EnumUpdateBranchRefusal,
+    ModelUpdateBranchRefusal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +43,7 @@ def _resolve_github_token() -> str:
 
     Sync variant — only safe to call from sync helpers running in
     ``asyncio.to_thread`` (e.g. ``_failed_run_ids_sync``,
-    ``_resolve_conflicts_sync``).
+    ``_update_branch_sync``).
 
     ``env_var_fallback`` (OMN-14452): the deployed lane's secret resolver is
     LLM/Slack-scoped with convention fallback disabled and never resolves
@@ -67,6 +73,54 @@ async def _resolve_github_token_async() -> str:
             "ensure GITHUB_TOKEN is set in the secret store."
         )
     return secret.get_secret_value()
+
+
+async def _hold_refusal(
+    repo: str, pr_number: int, head_sha: str
+) -> ModelUpdateBranchRefusal | None:
+    """Refuse a held PR, through the reader and HOLD rule the landing nodes use.
+
+    Holds that cannot be read, or a ledger projection past its freshness bound,
+    refuse too: a hold written since could not be seen.
+    """
+    # Imported here so that loading this adapter does not load the orchestrator.
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+        load_contract_config,
+    )
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
+        decide_gate,
+    )
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts_reader import (
+        ProjectionGateFactsReader,
+    )
+
+    gate = load_contract_config().gate_facts
+    if gate is None:
+        return ModelUpdateBranchRefusal(
+            reason=EnumUpdateBranchRefusal.HOLDS_UNKNOWN,
+            repo=repo,
+            pr_number=pr_number,
+            detail="the landing contract declares no ledger source",
+        )
+    now = datetime.now(tz=UTC)
+    facts = await ProjectionGateFactsReader(gate).read(repo, pr_number, head_sha, now)
+    decision = decide_gate(
+        facts,
+        now=now,
+        lab_proof_required=False,
+        ledger_freshness_bound=gate.ledger_freshness_bound,
+    )
+    if decision.withheld is None:
+        return None
+    return ModelUpdateBranchRefusal(
+        reason=EnumUpdateBranchRefusal.HOLD_IN_FORCE
+        if decision.hold_ids
+        else EnumUpdateBranchRefusal.HOLDS_UNKNOWN,
+        repo=repo,
+        pr_number=pr_number,
+        detail=decision.detail,
+        hold_ids=decision.hold_ids,
+    )
 
 
 _PR_STATUS_QUERY = """
@@ -197,21 +251,55 @@ class GitHubCliAdapter:
             f"head run {'protected' if protected_head else 'absent'})"
         )
 
-    async def resolve_conflicts(self, repo: str, pr_number: int) -> str:
-        return await asyncio.to_thread(self._resolve_conflicts_sync, repo, pr_number)
+    async def resolve_conflicts(
+        self, repo: str, pr_number: int
+    ) -> str | ModelUpdateBranchRefusal:
+        """Update a PR's branch, unless it is a draft, closed or held (OMN-20866).
 
-    def _resolve_conflicts_sync(self, repo: str, pr_number: int) -> str:
-        token = _resolve_github_token()
-        owner, repo_name = split_repo(repo)
-        pr = rest_json(
-            "GET", f"/repos/{owner}/{repo_name}/pulls/{pr_number}", token=token
-        )
+        The pull request is read right before the write. A refusal is returned,
+        not raised.
+        """
+        pr = await asyncio.to_thread(self._read_pull_sync, repo, pr_number)
         head = pr.get("head") or {}
         head_sha = head.get("sha")
         if not isinstance(head_sha, str) or not head_sha:
             raise RuntimeError(
                 f"update-branch failed on {repo}#{pr_number}: missing head sha"
             )
+        state = pr.get("state")
+        draft = pr.get("draft")
+        if state not in ("open", "closed") or not isinstance(draft, bool):
+            raise RuntimeError(
+                f"update-branch failed on {repo}#{pr_number}: missing state or draft"
+            )
+        refusal: ModelUpdateBranchRefusal | None
+        if state == "closed" or draft:
+            refusal = ModelUpdateBranchRefusal(
+                reason=EnumUpdateBranchRefusal.CLOSED
+                if state == "closed"
+                else EnumUpdateBranchRefusal.DRAFT,
+                repo=repo,
+                pr_number=pr_number,
+            )
+        else:
+            refusal = await _hold_refusal(repo, pr_number, head_sha)
+        if refusal is not None:
+            logger.info("%s", refusal)
+            return refusal
+        return await asyncio.to_thread(
+            self._update_branch_sync, repo, pr_number, head_sha
+        )
+
+    def _read_pull_sync(self, repo: str, pr_number: int) -> dict[str, Any]:
+        token = _resolve_github_token()
+        owner, repo_name = split_repo(repo)
+        return rest_json(
+            "GET", f"/repos/{owner}/{repo_name}/pulls/{pr_number}", token=token
+        )
+
+    def _update_branch_sync(self, repo: str, pr_number: int, head_sha: str) -> str:
+        token = _resolve_github_token()
+        owner, repo_name = split_repo(repo)
         try:
             rest_json(
                 "PUT",
@@ -224,9 +312,7 @@ class GitHubCliAdapter:
                 f"update-branch failed on {repo}#{pr_number}: {exc} — falling back to manual resolution"
             ) from exc
 
-        refreshed = rest_json(
-            "GET", f"/repos/{owner}/{repo_name}/pulls/{pr_number}", token=token
-        )
+        refreshed = self._read_pull_sync(repo, pr_number)
         refreshed_head = refreshed.get("head") or {}
         new_sha = refreshed_head.get("sha")
         if isinstance(new_sha, str) and new_sha:

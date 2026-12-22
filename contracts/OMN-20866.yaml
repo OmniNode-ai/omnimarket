@@ -6,6 +6,7 @@ ticket_id: "OMN-20866"
 title: "The PR landing orchestrator leaves shadow mode on the lab dev lane: its config comes from the contract and companion commands stop being sent as dry runs"
 summary: "node_pr_landing_orchestrator builds PrLandingOrchestratorConfig from the landing_config block of its contract.yaml (mode per repository, companion-exempt, queue and observed-prompt repositories, arm policy), wires classify_head_checks as its head-check classifier with the base branch's required contexts read by the GitHub landing effect, and runs the omnimarket canary in enforce for reads and the arm, companion-exempt, with rerun_runs, update_branch and disarm kept dry_run everywhere. AC3 is read live on the dev lane after the deploy agent rolls it."
 is_seam_ticket: false
+delivers: ["AC4"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -19,7 +20,15 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: for a canary repository in enforce, a companion command is sent with dry_run false, or the repository is companion-exempt, and a replay test reaches READY then ARMED for a green PR -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_leaves_shadow_omn_20866.py -q -k enforce"
+  - id: "req-ac4"
+    statement: "The lifecycle fix effect does not update the branch of a draft, a closed or a held pull request, and says which."
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the lifecycle fix effect reads the pull request again right before it updates the branch, and a draft, a closed one or one with a hold in force gets no write and a typed refusal that names which -- falsifier: uv run pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_adapter_github_cli.py -q -k draft_not_updated fails at the merge base and passes on the change"
 evidence_requirements:
+  - kind: "tests"
+    description: "AC4: a draft, closed or held pull request gets no update-branch write and a typed refusal."
+    command: "uv run pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_adapter_github_cli.py -q -k draft_not_updated"
   - kind: "tests"
     description: "AC1: the contract's landing_config decides each repository's mode; a handler on the code default fails."
     command: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_leaves_shadow_omn_20866.py -q -k config"
@@ -34,6 +43,21 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn20866-ac4"
+    description: "AC4: a draft, closed or held pull request, or unreadable holds, gets no update-branch write and a typed refusal that names which."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_lifecycle_fix_effect/test_adapter_github_cli.py -q -k draft_not_updated"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC4"]
+  - id: "dod-omn20866-ac4-deploy-probe"
+    description: "Deploy probe: the adapter at the checked-out commit runs the hold check before update-branch. It exits nonzero on a tree without it, so it fails at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -cF 'refusal = await _hold_refusal(' src/omnimarket/nodes/node_pr_lifecycle_fix_effect/handlers/adapter_github_cli.py"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn20866-ac1"
     description: "AC1: the contract's landing_config decides each repository's mode; a handler on the code default fails."
     source: "manual"

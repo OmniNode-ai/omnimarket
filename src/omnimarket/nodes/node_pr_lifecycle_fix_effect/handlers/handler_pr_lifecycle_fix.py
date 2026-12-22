@@ -64,6 +64,9 @@ from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_result impor
     ModelOccCompanionVerification,
     ModelPrLifecycleFixResult,
 )
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_update_branch_refusal import (
+    ModelUpdateBranchRefusal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,7 @@ class _FixRun(NamedTuple):
     fix_applied: bool
     occ_companion_verified: bool
     delegation_info: _DelegationInfo
+    refusal: ModelUpdateBranchRefusal | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -105,8 +109,10 @@ class ProtocolGitHubAdapter(Protocol):
         """Re-run failed CI checks for a PR. Returns a human-readable action string."""
         ...
 
-    async def resolve_conflicts(self, repo: str, pr_number: int) -> str:
-        """Attempt to resolve merge conflicts for a PR. Returns action string."""
+    async def resolve_conflicts(
+        self, repo: str, pr_number: int
+    ) -> str | ModelUpdateBranchRefusal:
+        """Update a PR's branch. Returns the action string, or why it did not."""
         ...
 
 
@@ -581,15 +587,20 @@ class HandlerPrLifecycleFix:
         fix_applied = False
         occ_companion_verified = False
         delegation_info = _NOT_DELEGATED
+        refusal: ModelUpdateBranchRefusal | None = None
         try:
             # A dry_run command (the landing orchestrator's shadow mode) is
             # routed through the no-op adapters: it describes the action and
             # sends nothing, whatever adapters this handler was built with.
             router = HandlerPrLifecycleFix() if command.dry_run else self
-            fix_action, delegation_info = await HandlerPrLifecycleFix._route(
+            answer, delegation_info = await HandlerPrLifecycleFix._route(
                 router, command
             )
-            fix_applied = True
+            if isinstance(answer, ModelUpdateBranchRefusal):
+                # Nothing was written and nothing failed (OMN-20866).
+                refusal = answer
+            fix_action = str(answer)
+            fix_applied = refusal is None
             # OMN-14173 fail-closed accounting: the autobind arm's success is
             # measured by the EFFECT (a pushed OCC companion + Evidence-Source
             # patch), never by the call returning. Re-read GitHub to confirm.
@@ -643,6 +654,7 @@ class HandlerPrLifecycleFix:
             fix_applied=fix_applied,
             occ_companion_verified=occ_companion_verified,
             delegation_info=delegation_info,
+            refusal=refusal,
         )
 
     @staticmethod
@@ -658,6 +670,7 @@ class HandlerPrLifecycleFix:
             fix_action=run.fix_action,
             occ_companion_verified=run.occ_companion_verified,
             error=run.error,
+            refusal=run.refusal,
             completed_at=datetime.now(tz=UTC),
             delegated=run.delegation_info.delegated,
             delegation_model=run.delegation_info.model,
@@ -667,7 +680,7 @@ class HandlerPrLifecycleFix:
 
     async def _route(
         self, command: ModelPrLifecycleFixCommand
-    ) -> tuple[str, _DelegationInfo]:
+    ) -> tuple[str | ModelUpdateBranchRefusal, _DelegationInfo]:
         """Dispatch to the correct adapter based on block_reason."""
         reason = command.block_reason
         repo = command.repo
