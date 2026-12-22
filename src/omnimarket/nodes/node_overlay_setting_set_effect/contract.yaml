@@ -236,6 +236,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
+  # runtime start; with no record the contract's values hold.
+  - overlay_id: delegation_reaper
+    loader_asserted: false
+    key: bound
+    path: bound
+    document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
+    first_document: {}
+    whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
