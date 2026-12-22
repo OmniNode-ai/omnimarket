@@ -1,0 +1,64 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28118
+title: A node's own contract declares where it runs and what proves it, the lab proof judge reads that, and a node with no determinable surface is refused at pre-commit and in the PR's CI
+summary: >-
+  The landing lab proof refused 29 revisions with changed_path_live from 2026-12-16 to 2026-12-21, 27 because the silent node was absent from a hand-kept declaration list outside the node. A node contract can now carry a lab_proof_surface block (runs_by, reason, substitute_proof) that the judge reads from the probe text beside the overlay entries; a repository the overlay does not name is judged by its contracts alone. The judge node's contract-surface command classifies each touched node contract as local, consumed, declared or undetermined and refuses the undetermined ones at pre-commit and in the PR's CI. A silent runtime node, and a declared node with no substitute receipt, are still refused in the lab.
+is_seam_ticket: true
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28118-surface
+    statement: A node's contract says where the lab can see it run, the judge reads it, and a contract that does not say is refused before a lab slot is spent.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a planted node contract with a runtime profile and publish topics but no consumer topic and no lab_proof_surface is refused by the contract-surface command before any lab slot is spent -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface.py -q'
+      - id: AC2
+        statement: 'AC2: a contract that declares lab_proof_surface is accepted, and the judge reads it from the probe text and judges the silent node NOT_APPLICABLE only with a matching substitute receipt at the exact head -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_declared_surface.py -q'
+      - id: AC3
+        statement: 'AC3: a node with a consumer topic and a runtime profile that stays silent in the lab is still refused by the judge, and a declared node with no receipt is still refused -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_declared_surface.py -q'
+      - id: AC4
+        statement: 'AC4: the pre-commit hook runs the contract-surface command over the touched node directories -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py -q'
+evidence_requirements:
+  - kind: tests
+    description: The judge node's tests, the three new files and the existing ones they extend.
+    command: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28118-planted-refused
+    description: The planted node with a profile and a publish topic but no consumer and no declaration is refused by the command, and a declared node is accepted.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-judge-reads-contract
+    description: The judge reads the declared surface from the probe text, judges the silent node NOT_APPLICABLE only with a receipt at the exact head, and still refuses a silent consumer node and a declared node with no receipt.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_declared_surface.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-wiring
+    description: The pre-commit hook and the CI step run the command over the node directories a change touches.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-integration-proof
+    description: Runs the judge node's tests at the pushed head on a lab host through the lab work runner; hosted CI cannot reach the lab runner, so only the local Done gate runs this check. It binds no acceptance criterion; the lab reading is in the pull request body.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28118 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

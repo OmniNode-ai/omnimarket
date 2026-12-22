@@ -94,6 +94,13 @@ BACKSTOPS: dict[str, tuple[Path, str, tuple[str, ...]]] = {
         "lint",
         ("scripts/validation/validate_contract_overlay_boundary.py",),
     ),
+    # OMN-28118: the hook judges the node directories of the staged files; the
+    # lint step judges every node directory changed against the pull request base.
+    "contract-lab-surface": (
+        CI_WORKFLOW,
+        "lint",
+        ("node_lab_proof_judge_compute contract-surface --changed-since",),
+    ),
     "ruff-format": (
         CI_WORKFLOW,
         "lint",
