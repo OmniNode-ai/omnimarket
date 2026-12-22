@@ -187,6 +187,9 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.projection-query.v1
   terminal_events:
     success: onex.evt.omnimarket.projection-query-completed.v1
+  # The standalone projection API server answers its routes through this node.
+  callers:
+    - path: src/omnimarket/projection/api_server.py
 
 event_bus:
   subscribe_topics:
