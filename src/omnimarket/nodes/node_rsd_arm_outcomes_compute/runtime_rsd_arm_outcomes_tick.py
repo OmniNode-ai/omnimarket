@@ -7,7 +7,8 @@
 The host installer renders the unit (``rsd-arm-outcomes-systemd`` in ``node_host_installer_registry_units``). One pass reads the rows from
 ``history_margin_days`` before the baseline window (both from the contract's config) through the bus-fed reader, and reads the PR watcher state
 at the path the contract's ``scheduled_report`` block names under the registry root when that file exists (a source not read prints ``unread``). It reads no ledger file. The printed lines (header, baseline, one per arm, comparison) replace the file the contract's ``scheduled_report``
-block names under the registry root. A run that fails leaves the last report in place, whose first line says when it was made, and records its
+block names under the registry root. A read that fails (the bus reader answers ``node-stale`` while its projection lags) is tried
+again up to ``ATTEMPTS`` times. A run that fails leaves the last report in place, whose first line says when it was made, and records its
 exit code in ``last-run.json`` in the state directory. ``--probe`` is the installer's start check: it prints ``probe_ok`` and reads and writes nothing.
 """
 
@@ -18,7 +19,8 @@ import contextlib
 import io
 import json
 import sys
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TextIO
@@ -39,6 +41,8 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.runtime_rsd_arm_outcomes imp
 PROBE_FLAG = "--probe"
 PROBE_STATUS = "probe_ok"
 EVIDENCE_FILE = "last-run.json"
+ATTEMPTS = 3
+RETRY_WAIT_SECONDS = 120.0
 _STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -81,6 +85,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     stdout: TextIO | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     out = sys.stdout if stdout is None else stdout
     parser = argparse.ArgumentParser(prog="node_rsd_arm_outcomes_compute.tick")
@@ -94,9 +99,13 @@ def main(
     if args.registry_root is None or args.state_dir is None:
         parser.error("--omni-home and --state-dir are required")
     ran_at = datetime.now(UTC).strftime(_STAMP_FORMAT)
-    captured = io.StringIO()
-    with contextlib.redirect_stdout(captured):
-        code = run_report(report_argv(args.registry_root))
+    for attempt in range(1, ATTEMPTS + 1):
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            code = run_report(report_argv(args.registry_root))
+        if code == 0 or attempt == ATTEMPTS:
+            break
+        sleep(RETRY_WAIT_SECONDS)
     out.write(captured.getvalue())
     report: Path | None = None
     if code == 0:

@@ -86,6 +86,7 @@ def _run(
             str(tmp_path / "state"),
         ],
         stdout=out,
+        sleep=lambda _: None,
     )
     return code, out.getvalue()
 
@@ -186,6 +187,28 @@ def test_an_unreadable_ledger_fails_the_run_and_keeps_the_last_report(
     record = json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))
     assert record["exit_code"] == 2
     assert record["report"] is None
+
+
+def test_a_stale_read_is_tried_again_before_the_run_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = [69, 0]
+
+    def loader(argv: Sequence[str]) -> int:
+        code = answers.pop(0)
+        if code == 0:
+            print(_BUS_ROW)
+        return code
+
+    monkeypatch.setattr(runtime_rsd_arm_outcomes, "rows_loader_main", loader)
+    waits: list[float] = []
+    code = _tick().main(
+        ["--omni-home", str(tmp_path / "omni"), "--state-dir", str(tmp_path / "state")],
+        stdout=io.StringIO(),
+        sleep=waits.append,
+    )
+    assert code == 0
+    assert waits == [_tick().RETRY_WAIT_SECONDS]
 
 
 def test_the_probe_reads_and_writes_nothing(tmp_path: Path) -> None:
