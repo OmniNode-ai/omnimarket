@@ -135,7 +135,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_t
     terminal_from_record,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget import (
-    load_delegation_reaper_config,
+    process_delegation_reaper_config,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_bound import (
     load_prompt_size_bound,
@@ -2266,7 +2266,7 @@ def _request_reap_context(
     execution_seconds = (
         ceiling if requested is None or requested > ceiling else requested
     )
-    config = load_delegation_reaper_config()
+    config = process_delegation_reaper_config()
     return ModelDelegationReapContext(
         correlation_id=request.correlation_id,
         task_type=request.task_type,

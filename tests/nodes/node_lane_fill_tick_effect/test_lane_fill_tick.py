@@ -90,6 +90,7 @@ class _Lab:
         if settings is not None:
             self.queue.put_document(SETTINGS_KEY, settings.model_dump_json())
         self.sent: list[str] = []
+        self.refuse: set[str] = set()
         self._running = running
         self._unreadable = unreadable
         self._no_runner = no_runner
@@ -112,6 +113,8 @@ class _Lab:
 
         def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
             self.sent.append(line.lane)
+            if line.lane in self.refuse:
+                return 2, f"REFUSED SITE-UNDECLARED the line for {line.lane}"
             return 0, f"PLACED lane={line.lane}"
 
         return place
@@ -140,16 +143,30 @@ class _Lab:
         return dict(json.loads((self.state / LAST_RUN_FILE).read_text())["result"])
 
 
+def _one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Which leased line takes a free slot depends on thread timing; one worker places them in queue order."""
+    real = runtime_fill_tick.load_queue_config
+
+    def one_worker(root: str) -> dict[str, Any]:
+        config = real(root)
+        return {**config, "bounds": {**config["bounds"], "max_parallel": 1}}
+
+    monkeypatch.setattr(runtime_fill_tick, "load_queue_config", one_worker)
+
+
 def test_one_queued_lane_is_sent_end_to_end_and_settled(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _one_at_a_time(monkeypatch)
     lab = _Lab(tmp_path, settings=_settings(), running=29)
     assert lab.run() == 0
     assert lab.sent == ["q-1"]
     assert (lab.queue.row("q-1") or {}).get("state") == "done"
-    assert lab.queue.row("q-2") is None
+    # The pass leased the other waiting lines in case the first was refused; each goes back with no attempt spent.
+    spare = lab.queue.row("q-2") or {}
+    assert (spare["state"], spare["attempts"]) == ("released", 0)
     assert capsys.readouterr().out.startswith(
-        "FILL running=29 floor=30 ceiling=40 room=1 leased=1 placed=1 pending=3"
+        "FILL running=29 floor=30 ceiling=40 room=1 leased=3 placed=1 pending=3"
     )
     kept = lab.kept()
     assert (kept["running"], kept["room"], kept["placed"]) == (29, 1, 1)
@@ -383,10 +400,10 @@ def _budgeted(lab: _Lab, started_ago_s: int, tmp_path: Path) -> int:
     )
 
 
-def test_the_contract_declares_the_pass_budget_in_seconds() -> None:
+def test_the_contract_declares_the_pass_budget() -> None:
     budget = load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
     assert isinstance(budget, dict)
-    assert set(budget) == {"deadline_s", "placement_s", "margin_s"}
+    assert set(budget) == {"deadline_s", "placement_s", "margin_s", "lease_factor"}
     assert budget["placement_s"] + budget["margin_s"] < budget["deadline_s"]
 
 
@@ -404,7 +421,7 @@ def test_a_pass_past_its_last_start_time_leases_nothing_and_says_why(
     assert "no placement can start" in capsys.readouterr().out
 
 
-def test_a_pass_leases_no_more_than_the_waves_it_can_still_start(
+def test_a_pass_places_no_more_than_the_waves_it_can_still_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = runtime_fill_tick.load_queue_config
@@ -416,9 +433,47 @@ def test_a_pass_leases_no_more_than_the_waves_it_can_still_start(
     monkeypatch.setattr(runtime_fill_tick, "load_queue_config", two_at_once)
     lab = _Lab(tmp_path, settings=_settings(), running=0)
     assert _budgeted(lab, 250, tmp_path) == 0
-    assert sorted(lab.sent) == ["q-1", "q-2"]
-    assert lab.queue.row("q-3") is None
-    assert lab.kept()["leased"] == 2
+    assert len(lab.sent) == 2
+    (waiting,) = {"q-1", "q-2", "q-3"} - set(lab.sent)
+    left = lab.queue.row(waiting) or {}
+    assert (left["state"], left.get("attempts", 0)) == ("released", 0)
+    assert (lab.kept()["leased"], lab.kept()["placed"]) == (3, 2)
+
+
+def test_a_refused_line_gives_its_slot_to_the_next_one_in_the_same_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-22T03:20Z: 12 lines leased for a room of 13, 7 placed, and the 5 refused slots stayed empty for ten minutes."""
+    _one_at_a_time(monkeypatch)
+    lab = _Lab(tmp_path, settings=_settings(), running=29)
+    lab.refuse = {"q-1"}
+    assert lab.run() == 0
+    # One lane of room: the first line is refused, the second takes its slot, and nothing goes past the room.
+    assert lab.sent == ["q-1", "q-2"]
+    assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
+    spare = lab.queue.row("q-3") or {}
+    assert (spare["state"], spare["attempts"]) == ("released", 0)
+
+
+def test_a_refused_line_frees_its_place_until_the_room_is_full_or_the_queue_is_empty(
+    tmp_path: Path,
+) -> None:
+    """More refusals than a fixed multiple of the room still leave no place empty while a line waits."""
+    lab = _Lab(tmp_path, settings=_settings(), running=29)
+    more = QUEUE
+    for n in (1, 2, 3):
+        more = more.replace(f"q-{n}", f"q-{n + 3}").replace(f"OMN-{n}", f"OMN-{n + 3}")
+    lab.queue.enqueue_documents(lane_queue.read_lines(more))
+    lab.refuse = {f"q-{n}" for n in range(1, 6)}
+    assert lab.run() == 0
+    assert lab.sent[-1] == "q-6"
+    assert (lab.kept()["room"], lab.kept()["placed"]) == (1, 1)
+
+
+def test_a_pass_that_leases_past_its_room_never_places_past_it(tmp_path: Path) -> None:
+    lab = _Lab(tmp_path, settings=_settings(), running=28)
+    assert lab.run() == 0
+    assert (lab.kept()["leased"], lab.kept()["placed"], len(lab.sent)) == (3, 2, 2)
 
 
 def test_an_unreadable_start_stamp_refuses_before_any_line_is_leased(

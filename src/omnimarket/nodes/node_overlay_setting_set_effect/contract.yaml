@@ -33,6 +33,13 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_overlay_setting_set_effect --overlay <id> --key <declared key> --value-json <json> --actor <who>
     owner: OmniNode Platform Team
+# OMN-28118: the node consumes no topic, so no runtime wires it; it runs as the command above.
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or an agent runs it on demand; it publishes the write and reads the store's reply itself, and subscribes to no topic."
+  substitute_proof:
+    how: "Run the node's command, or its focused tests, at the head on a lab host."
+    host_classes: [lab]
 event_bus:
   # The store's answer to the write, committed or conflict, under the write id, is read by the command itself on its own
   # consumer (the READ grants below), as it reads the snapshot topic; no dispatcher handles it, so it is not subscribed here.
@@ -286,6 +293,15 @@ settable_settings:
     key: admitted_assignees
     path: admitted_assignees
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
+  # runtime start; with no record the contract's values hold.
+  - overlay_id: delegation_reaper
+    loader_asserted: false
+    key: bound
+    path: bound
+    document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
     first_document: {}
     whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing

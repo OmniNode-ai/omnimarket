@@ -23,7 +23,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from threading import Event
+from threading import Condition, Event
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -68,6 +68,7 @@ DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
 RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
 RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
+RUN_FULL = "not tried: the run placed as many lines as it had room for"
 STOPPED_BY_DONE = StoppedBy.DONE
 STOPPED_BY_DEADLINE = StoppedBy.DEADLINE
 STOPPED_BY_HOST = StoppedBy.NO_SLOT
@@ -721,6 +722,31 @@ def placement_shortfall(
     )
 
 
+class _Room:
+    """The lines a run may still place. A refused line gives its slot to the next one, and a line waits only while a slot
+    may come back from one being placed."""
+
+    def __init__(self, slots: int) -> None:
+        self._free = slots
+        self._placing = 0
+        self._changed = Condition()
+
+    def take(self) -> bool:
+        with self._changed:
+            self._changed.wait_for(lambda: self._free > 0 or self._placing == 0)
+            if self._free == 0:
+                return False
+            self._free -= 1
+            self._placing += 1
+            return True
+
+    def settle(self, *, placed: bool) -> None:
+        with self._changed:
+            self._placing -= 1
+            self._free += 0 if placed else 1
+            self._changed.notify_all()
+
+
 def launch_tick(
     plan: ModelLaneQueuePlan,
     queue: HandlerFloorFillWorkQueue,
@@ -730,15 +756,33 @@ def launch_tick(
     start_by: datetime,
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
+    fill: int | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
-    uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
+    room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     a placement finds no host, or that this host cannot place, the lines not yet started go back."""
     stopped = Event()
     out_of_time = Event()
     started: list[str] = []
+    room = _Room(plan.leased if fill is None else fill)
 
     def one(lane: str) -> ModelLaneQueuePlacement:
+        if not room.take():
+            queue.release(lane, plan.placer, RUN_FULL, counted=False)
+            return ModelLaneQueuePlacement(
+                lane=lane, outcome="release", reason=RUN_FULL
+            )
+        held = False
+        try:
+            settled = tried(lane)
+            # A placement that gave no answer may have started its lane, so its slot stays taken.
+            held = settled.outcome in ("placed", "unsettled")
+            return settled
+        finally:
+            room.settle(placed=held)
+
+    def tried(lane: str) -> ModelLaneQueuePlacement:
         def said(
             outcome: str, reason: str = "", code: int | None = None
         ) -> ModelLaneQueuePlacement:
@@ -795,14 +839,14 @@ def launch_tick(
     )
     return ModelLaneQueueLaunch(
         placed=placed,
-        room=plan.room,
+        room=plan.room if fill is None else fill,
         leased=plan.leased,
         pending=plan.pending,
         attempted=len(started),
         stopped_by=stopped_by,
         shortfall=placement_shortfall(
             placed=placed,
-            room=plan.room,
+            room=plan.room if fill is None else fill,
             pending=plan.pending,
             percent=bounds.shortfall_percent,
             stopped_by=stopped_by,
