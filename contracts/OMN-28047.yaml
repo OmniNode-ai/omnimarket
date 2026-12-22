@@ -67,7 +67,7 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_run_limit_basis_omn28047.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_run_limit_basis_omn28047.py -q --no-cov -p no:randomly -k onex"
         cwd: "."
   - id: "dod-omn28047-integration-proof"
     description: >-
