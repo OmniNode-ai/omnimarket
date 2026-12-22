@@ -167,12 +167,6 @@ dod_evidence:
     source: manual
     binds_ac:
       - AC6
-    ac_bindings:
-      - label: AC6
-        criterion_hash: "sha256:4e7e41673fc4d658f16bce4c2c7e107e883624bce1705dfde1ae22588f4c0354"
-        proposed_by: "lane=q-5wledgersend-0950c"
-        accepted_by: "landing-L68665"
-        accepted_at: "2026-12-22T11:53:14Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/handlers/bus_binding/test_append_sends_before_settlement.py -q --no-cov --tb=line
