@@ -135,3 +135,11 @@ metadata:
   description: "Runs the ten delegation checks (customer-local through the responder chain, the rest through the dev gateway) and publishes each run"
   author: "OmniNode Team"
   tags: ["effect", "probe", "delegation", "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c28", "c29", "c30", "gateway", "OMN-26043", "OMN-26642"]
+
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob delegation-check-probe runs the node's own tick every hour; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then one probe pass read from its result topic"
+    host_classes: [lab]
