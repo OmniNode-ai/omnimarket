@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ProtocolFloorStateBulkReader,
     ProtocolFloorStateStore,
 )
 
@@ -112,7 +113,16 @@ class HandlerFloorFillWorkQueue:
     def rows(self) -> dict[str, dict[str, Any]]:
         """Every queued key with its row, in queue order (an empty row for a key nothing happened to yet)."""
         held, _ = self._index()
-        return {item: self.row(item) or {} for item in held}
+        if not isinstance(self._store, ProtocolFloorStateBulkReader):
+            return {item: self.row(item) or {} for item in held}
+        read = self._store.load_many([LEASE_PREFIX + item for item in held])
+        found = {key: found.payload for key, found in read.items() if found.payload}
+        return {
+            item: json.loads(found[LEASE_PREFIX + item])
+            if LEASE_PREFIX + item in found
+            else {}
+            for item in held
+        }
 
     def counts(self) -> dict[str, int]:
         """How many keys are in each state."""

@@ -464,8 +464,9 @@ def test_drainer_installer_receives_backlog_and_the_observed_state_root(
     )
     result = DrainerWatchProbe(options, run=run).repair()
     assert result.succeeded
-    assert calls[0][0] == ["bash", str(installer), "--dry-run"]
-    argv, kwargs = calls[1]
+    installs = [call for call in calls if call[0][0] == "bash"]
+    assert installs[0][0] == ["bash", str(installer), "--dry-run"]
+    argv, kwargs = installs[1]
     assert argv == ["bash", str(installer)]
     assert kwargs["env"]["ONEX_HOOK_EMIT_PRESERVE_BACKLOG"] == "1"
     assert kwargs["env"]["ONEX_STATE_DIR"] == str(options.state_dir)

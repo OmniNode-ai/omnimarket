@@ -9363,6 +9363,7 @@
         "node_remote_lane_start_orchestrator",
         "node_retention_cleanup",
         "node_runtime_bus_forward_effect",
+        "node_runtime_resources_render_compute",
         "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
         "node_sprint_closer_effect",

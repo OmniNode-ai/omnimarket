@@ -39,6 +39,15 @@ from omnimarket.models.model_host_disk_reading import (
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_bus import (
     LaneBusHostDiskPublisher,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
+    DiskFault,
+    baseline_of,
+    grower,
+    load_disk_alarm,
+    raise_disk_alarms,
+    remember,
+    volume_faults,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes import (
     HostDiskClassReader,
     volume_for,
@@ -64,6 +73,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     Level,
     ModelClassScanSkip,
     ModelDeadCleanupUnit,
+    ModelDiskAlarm,
     ModelHostDiskReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
@@ -81,6 +91,7 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 )
 
 NODE_NAME = "node_lab_disk_watermark_effect"
+_GIB = 1024**3
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
 CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
@@ -178,13 +189,10 @@ def check_page_mark_above_floor(
         )
 
 
-def read_level(
-    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
-) -> Level | None:
-    """The level in the host's reading file; None when no overlay is deployed, the host has no row or no file is written yet.
-
-    A reading file that exists and cannot be parsed raises, so a page is never lost to a corrupt file.
-    """
+def _read_reading_file(
+    host_name: str, environ: Mapping[str, str] | None, home: Path | None
+) -> tuple[Path, dict[str, object]] | None:
+    """The host's reading file and its path; None when no overlay is deployed, the host has no row or no file is written yet."""
     try:
         overlay = load_structured_overlay(
             NODE_NAME,
@@ -202,11 +210,50 @@ def read_level(
         text = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    level = json.loads(text).get("level")
+    body = json.loads(text)
+    if not isinstance(body, dict):
+        raise WatermarkRefusalError(f"{target} holds no JSON object")
+    return target, body
+
+
+def read_level(
+    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
+) -> Level | None:
+    """The level in the host's reading file; None when no overlay is deployed, the host has no row or no file is written yet.
+
+    A reading file that exists and cannot be parsed raises, so a page is never lost to a corrupt file.
+    """
+    found = _read_reading_file(host_name, environ, home)
+    if found is None:
+        return None
+    target, body = found
     for known in LEVEL_ORDER:
-        if level == known:
+        if body.get("level") == known:
             return known
     raise WatermarkRefusalError(f"{target} holds no level of ok, warn or page")
+
+
+def read_paged_volumes(
+    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
+) -> tuple[str, ...]:
+    """One line per volume of the host's reading file that is past its page mark: the mount, what is free, what
+    is needed to get back under the mark, and the setting that holds the mark (OMN-28162)."""
+    found = _read_reading_file(host_name, environ, home)
+    if found is None:
+        return ()
+    listed = found[1].get("volumes")
+    lines: list[str] = []
+    for item in listed if isinstance(listed, list) else []:
+        volume = ModelVolumeReading.model_validate(item)
+        if volume.level != "page":
+            continue
+        total, over = volume.total_bytes, volume.used_percent - volume.page_percent
+        lines.append(
+            f"{volume.path} has {volume.free_bytes / _GIB:.1f} GiB free, {volume.used_percent:.1f}% used of "
+            f"{total / _GIB:.1f} GiB, limit {volume.page_percent}%, needs {max(0.0, over) / 100 * total / _GIB:.1f} GiB "
+            f"more free (setting {NODE_NAME} hosts[{host_name}].volumes[{volume.path}].page_percent)"
+        )
+    return tuple(lines)
 
 
 def expand(value: str, home: Path) -> Path:
@@ -346,7 +393,13 @@ class HandlerLabDiskWatermark:
         if not request.dry_run:
             self._write(reading_file, reading)
         if settings is None:
-            return reading
+            return reading.model_copy(
+                update={
+                    "disk_alarms": self._disk_alarms(
+                        row, reading, None, reading_file, not request.dry_run
+                    )
+                }
+            )
         # The reading file is written first: the class scan walks whole caches and must never delay the level
         # placement reads (the unit's start timeout is the contract's, and is not widened for it).
         host_disk = self._host_disk(
@@ -363,11 +416,70 @@ class HandlerLabDiskWatermark:
         return reading.model_copy(
             update={
                 "host_disk": host_disk,
+                "disk_alarms": self._disk_alarms(
+                    row, reading, host_disk, reading_file, not request.dry_run
+                ),
                 "scan_skipped": tuple(
                     ModelClassScanSkip(class_name=name, skipped_entries=count)
                     for name, count in self.classes.skipped_by_class()
                 ),
             }
+        )
+
+    def _disk_alarms(
+        self,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        host_disk: ModelHostDiskRead | ModelHostDiskReadFailed | None,
+        reading_file: Path,
+        persist: bool,
+    ) -> tuple[ModelDiskAlarm, ...]:
+        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        declared, now = load_disk_alarm(), self.now()
+        span = declared.min_span_minutes
+        volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
+        class_file = reading_file.with_name(f"{reading_file.name}.class-history.json")
+        volumes, folders = load_history(volume_file), load_history(class_file)
+        sizes: dict[str, int] = {}
+        unread: list[str] = [root.name for root in row.class_roots]
+        if isinstance(host_disk, ModelHostDiskRead):
+            sizes = {
+                c.class_name: c.total_bytes
+                for c in host_disk.classes
+                if c.status == "read"
+            }
+            unread = [c.class_name for c in host_disk.classes if c.status != "read"]
+        faults = [
+            *volume_faults(
+                row.name,
+                reading.volumes,
+                baseline_of(volumes, now, span),
+                now,
+                declared.horizon_hours,
+                grower(baseline_of(folders, now, span), sizes, unread),
+            ),
+            *(
+                DiskFault(
+                    f"cleanup:{dead.unit}",
+                    f"cleanup unit {dead.unit} on {row.name} is dead: {', '.join(dead.reasons)}",
+                )
+                for dead in reading.dead_cleanup_units
+            ),
+        ]
+        if persist:
+            free = {volume.path: volume.free_bytes for volume in reading.volumes}
+            remember(volume_file, volumes, now, free, span)
+            if sizes:
+                remember(class_file, folders, now, sizes, span)
+        return raise_disk_alarms(
+            row.name,
+            faults,
+            declared,
+            now=now,
+            appender=self.inode_appender
+            or build_appender(declared, row.name, self.environ),
+            state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
+            persist=persist,
         )
 
     def _host_disk(
@@ -563,6 +675,7 @@ class HandlerLabDiskWatermark:
                     "growth",
                     "growth_paged",
                     "inodes",
+                    "disk_alarms",
                     "inode_alarms",
                     "inodes_unread",
                     "scan_skipped",

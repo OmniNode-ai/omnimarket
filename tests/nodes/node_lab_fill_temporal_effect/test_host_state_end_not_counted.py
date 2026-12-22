@@ -36,6 +36,7 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
     claim_grace_seconds=900,
     claim_lookback_seconds=10800,
     max_restarts=1,
+    host_state_delay_seconds=1800,
 )
 
 
@@ -109,21 +110,48 @@ def test_host_state_end_not_counted() -> None:
     assert int(str(lab.row().get("restarts", 0))) == 0
 
 
-def test_host_state_end_cap() -> None:
+def test_a_host_refusal_is_reopened_on_the_next_pass_not_after_the_claim_grace() -> (
+    None
+):
+    """2026-12-22T11:09Z: ten lines a host had refused waited out the 900 s a lane is given to write its CLAIM."""
+    lab = _Lab()
+    lab.send(lab.plan("run-1", 1))
+    lab.now = T0 + timedelta(seconds=300)
+    plan = lab.plan("run-2", 1, {"q-a": (T0 + timedelta(seconds=60), STATUS)})
+    assert (plan.never_started, plan.take) == (("q-a",), ("q-a",))
+
+
+def test_a_long_host_outage_never_uses_up_the_line() -> None:
     lab = _Lab()
     lab.send(lab.plan("run-0", 1))
-    for end in range(1, 7):
+    waited = []
+    for end in range(1, 15):
         placed = lab.now
-        lab.now = placed + timedelta(seconds=901)
-        seen = {"q-a": (placed + timedelta(seconds=10), STATUS)}
-        plan = lab.plan(f"run-{end}", 1 if end < 6 else 0, seen)
-        if end < 6:
-            assert plan.never_started == ("q-a",), end
-            lab.send(plan)
-    assert plan.gave_up == ("q-a",)
-    reason = str(lab.row()["reason"])
-    assert STATUS in reason
-    assert lab.row()["state"] == "refused"
+        lab.now = placed + timedelta(seconds=600)
+        plan = lab.plan(
+            f"run-{end}", 1, {"q-a": (placed + timedelta(seconds=10), STATUS)}
+        )
+        assert plan.gave_up == (), end
+        assert lab.row()["state"] in ("leased", "released"), end
+        assert int(str(lab.row().get("restarts", 0))) == 0
+        if plan.take == ():
+            waited.append(end)
+            assert STATUS in str(lab.row()["reason"])
+            lab.now += timedelta(seconds=1801)
+            plan = lab.plan(f"run-{end}-late", 1)
+        assert plan.take == ("q-a",), end
+        lab.send(plan)
+    assert waited == [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+    ]  # from the sixth end in a row it is sent once a delay, not once a pass
 
 
 def test_plain_never_started_unchanged() -> None:
@@ -161,7 +189,11 @@ def test_host_state_recorded_rows(tmp_path: Path) -> None:
             T0 + timedelta(seconds=960),
             f"status={STATUS} | exit=75 | host=h0 | PR watcher state older than its limit",
         ),
-        _status(T0 + timedelta(seconds=970), "status=no-host | exit=75 | reason=r"),
+        # As the host runner wrote it on 2026-12-22T11:16:36Z for q-startproof202-1055c: no reason cell, and its line was lost after two sends.
+        _status(
+            T0 + timedelta(seconds=970),
+            "status=no-host | host=none | exit=75 | the lane must be re-sent",
+        ),
     ]
     reader = tmp_path / "reader.py"
     answer = {"status": "ok", "truncated": False, "rows": rows}
@@ -171,9 +203,8 @@ def test_host_state_recorded_rows(tmp_path: Path) -> None:
     environ = {cfg["command_env"]: f"{sys.executable} {reader}"}
     lanes = fill.lane_rows(cfg, until - timedelta(hours=3), until, environ)
     assert lanes.host_state == {
-        "q-a": (T0 + timedelta(seconds=960), STATUS),
+        "q-a": (T0 + timedelta(seconds=970), "no-host"),
     }
-    assert lanes.no_host == {"q-a": "r"}
     lab = _Lab()
     lab.send(lab.plan("run-1", 1))
     lab.now = T0 + timedelta(seconds=901)
