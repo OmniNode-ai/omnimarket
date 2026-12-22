@@ -38,8 +38,8 @@ dod_evidence:
       - label: "AC1"
         criterion_hash: "sha256:6f7e455e4a315b663bae102683240bad471789536326c623582d512f1bcde2fc"
         proposed_by: "lane=q-5wclaude56-0050c"
-        accepted_by: "lane=q-5wclaude56-0050c"
-        accepted_at: "2026-12-22T02:27:05Z"
+        accepted_by: "landing-L68726"
+        accepted_at: "2026-12-22T14:17:19Z"
   - id: "dod-omn28165-ac2"
     description: >-
       The focused test for AC2 fails at the merge base and passes on the change.
@@ -53,8 +53,8 @@ dod_evidence:
       - label: "AC2"
         criterion_hash: "sha256:0ffd66b9c3bd1f0d9dd9f18388f0d7b31c6fa12bcc38f4f7083378ae104dade1"
         proposed_by: "lane=q-5wclaude56-0050c"
-        accepted_by: "lane=q-5wclaude56-0050c"
-        accepted_at: "2026-12-22T02:27:05Z"
+        accepted_by: "landing-L68726"
+        accepted_at: "2026-12-22T14:17:19Z"
   - id: "dod-omn28165-integration-proof-catalogue-on-lab"
     description: >-
       The focused tests run on a lab host at the pushed head. It binds no acceptance criterion and is not the pinned
