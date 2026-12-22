@@ -260,7 +260,7 @@ def test_ac3_read_passes_on_the_event_the_real_node_returns(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    fired = datetime(2026, 11, 17, 12, 30, tzinfo=UTC)
+    fired = datetime(2026, 11, 18, 10, 30, tzinfo=UTC)  # 05:30 Eastern
 
     class _Runner:
         def run(self) -> ModelDailyLinePublication:
