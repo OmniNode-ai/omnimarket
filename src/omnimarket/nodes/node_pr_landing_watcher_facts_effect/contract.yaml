@@ -13,7 +13,7 @@ lifecycle: experimental
 node_type: "EFFECT_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 node_version:
   major: 0
@@ -54,6 +54,10 @@ dependencies:
     dependency_type: protocol
     description: "publishes the written or failed event; in memory by default; the file profile appends to watcher-facts-events.jsonl beside the overlay's emission_journal."
     required: true
+  - name: ProtocolGoalAdmissionSource
+    dependency_type: protocol
+    description: "the goal-scope rule's inputs (rule and scope, the declared write logins, ticket parent and project from Linear with LINEAR_API_KEY); none by default; the file profile reads them live. A person's and a declared writer's pull request are judged alike by the goal-scope admission rule."
+    required: false
 handler_routing:
   routing_strategy: "operation_match"
   default_handler: "omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts:HandlerPrLandingWatcherFacts"
@@ -102,3 +106,4 @@ metadata:
     - watcher-facts
   related_tickets:
     - OMN-23507
+    - OMN-28008
