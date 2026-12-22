@@ -60,7 +60,7 @@ async def host_read_turn(cursor_path: Path, source: str) -> AsyncIterator[HostRe
         descriptor = os.open(
             cursor_path.with_name(f"{cursor_path.name}.lock"),
             os.O_RDWR | os.O_CREAT | os.O_CLOEXEC,
-            0o644,
+            0o600,
         )
     except OSError:
         yield HostReadTurn(None, source)

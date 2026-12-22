@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_overlay_setting_set_effect``: set one declared key of one overlay in the store."""
+"""``python -m omnimarket.nodes.node_overlay_setting_set_effect``: set or remove one declared key of one overlay."""
 
 from __future__ import annotations
 
@@ -207,6 +207,9 @@ def main(argv: list[str] | None = None) -> int:
     value.add_argument(
         "--value-file", type=Path, help="a file holding the new value as JSON"
     )
+    value.add_argument(
+        "--remove", action="store_true", help="delete the key's stored value"
+    )
     parser.add_argument("--kafka-bootstrap", default=None)
     parser.add_argument("--read-window-s", type=float, default=None)
     parser.add_argument(
@@ -225,17 +228,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        text = (
-            args.value_json
-            if args.value_json is not None
-            else args.value_file.read_text(encoding="utf-8")
-        )
+        change: dict[str, Any] = {"remove": True}
+        if not args.remove:
+            text = (
+                args.value_json
+                if args.value_json is not None
+                else args.value_file.read_text(encoding="utf-8")
+            )
+            change = {"value": json.loads(text)}
         request = ModelOverlaySettingSetRequest(
             overlay_id=args.overlay,
             key=args.key,
-            value=json.loads(text),
             actor=args.actor,
             expected_revision=args.expect_revision,
+            **change,
         )
         # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
         overlay = load_structured_overlay(

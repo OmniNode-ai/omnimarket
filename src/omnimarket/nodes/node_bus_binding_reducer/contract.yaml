@@ -71,6 +71,9 @@ recovery_policy:
   # row. An episode that heals inside the bound writes no row and records one typed recovery event.
   health_read_attempts: 4
   health_read_backoff_seconds: 2.0
+  # OMN-21959: all the ledger reads of one command's refusal settlement share this many seconds. The command's own
+  # row is already published; a read cut off here leaves its case open for the next command.
+  settlement_read_budget_seconds: 15
 
 # How the binding settles its exception rows in code (OMN-21959). An episode emits one row; a degraded
 # command while that episode is open emits no other, whoever closed the row. A healthy durable command with

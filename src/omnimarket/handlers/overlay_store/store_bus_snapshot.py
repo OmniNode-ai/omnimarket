@@ -58,13 +58,12 @@ from omnimarket.handlers.overlay_store.group_release import (
     GroupDeleter,
     release_quietly,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import OverlayStoreReadOnlyError
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    BusEndOffsetOverlayStore,
+    OpenBus,
+)
 from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
-
-OpenBus = Callable[[], Any]
-
-
-class OverlayStoreReadOnlyError(RuntimeError):
-    """A host asked to write the store: the loader publishes and the projection stores."""
 
 
 def reader_cursor_path(environ: Mapping[str, str], broker: str) -> Path | None:
@@ -215,10 +214,6 @@ class BusSnapshotOverlayStore:
         self, bus: Any, reader: ProtocolBusRecordReader, broker: str
     ) -> dict[str, dict[str, JsonType]]:
         """Every overlay's newest record at the log's end, through the copy this host's readers share."""
-        from omnimarket.handlers.overlay_store.store_bus_to_end import (
-            BusEndOffsetOverlayStore,
-        )
-
         with contextlib.ExitStack() as own:
             cursor = reader_cursor_path(os.environ, broker)
             if cursor is None:

@@ -26,14 +26,13 @@ from typing import Any, cast
 from omnibase_core.types import JsonType
 
 from omnimarket.handlers.overlay_store.host_read_turn import host_read_turn
+from omnimarket.handlers.overlay_store.overlay_errors import OverlayStoreReadOnlyError
 from omnimarket.handlers.overlay_store.snapshot_root import write_atomic
-from omnimarket.handlers.overlay_store.store_bus_snapshot import (
-    OpenBus,
-    OverlayStoreReadOnlyError,
-)
 from omnimarket.models.model_bus_record import ModelBusPosition, ModelBusRecord
 from omnimarket.models.overlay_store import ModelOverlayTopicCursor
 from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
+
+OpenBus = Callable[[], Any]
 
 # A poll that fails drops what it had gathered, so progress is kept at this grain.
 _POLL_RECORDS = 100
@@ -183,4 +182,4 @@ def _revision(record: Mapping[str, Any]) -> int:
     return value if isinstance(value, int) else 0
 
 
-__all__ = ["BusEndOffsetOverlayStore", "OverlayStoreEndNotReachedError"]
+__all__ = ["BusEndOffsetOverlayStore", "OpenBus", "OverlayStoreEndNotReachedError"]
