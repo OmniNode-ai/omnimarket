@@ -171,7 +171,6 @@ def _customer_route(
         "openrouter",
         KEY,
         model=GEMMA,
-        model_chosen_by="catalogue",
         db_path=db_path,
     )
     _install_ladder(monkeypatch, max_escalations=0)
