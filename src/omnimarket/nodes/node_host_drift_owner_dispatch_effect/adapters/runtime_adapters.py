@@ -18,12 +18,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
+from omnimarket.handlers.handler_drift_state_file import FileDriftOpenItems
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
-    ModelDriftOpenItem,
-    ModelDriftState,
     ModelLiveLanes,
     ModelPlaceOutcome,
 )
@@ -31,7 +28,6 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.overlay import (
     ModelBriefSettings,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
-    DriftStateUnreadableError,
     LiveLanesUnreadableError,
 )
 
@@ -42,38 +38,6 @@ _OPEN_CLAIM_LANE = re.compile(r"^OPEN-CLAIM lane=(\S+)")
 _CAUSE_CELL = re.compile(r"\| cause=([^|]+)")
 
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
-
-
-class FileDriftOpenItems:
-    """Reads the checker's ``state.json``: ``{"host": str, "open": [{key, kind, declared, observed, first_seen_at, bound_seconds, verdict}]}``."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-
-    def read(self) -> ModelDriftState:
-        try:
-            document = json.loads(self._path.read_text(encoding="utf-8"))
-            host = str(document["host"])
-            items = tuple(
-                ModelDriftOpenItem(host=host, **{k: row[k] for k in _ITEM_FIELDS})
-                for row in document["open"]
-            )
-        except (OSError, ValueError, KeyError, TypeError, ValidationError) as exc:
-            raise DriftStateUnreadableError(
-                f"{self._path}: {type(exc).__name__}"
-            ) from exc
-        return ModelDriftState(host=host, items=items)
-
-
-_ITEM_FIELDS = (
-    "key",
-    "kind",
-    "declared",
-    "observed",
-    "first_seen_at",
-    "bound_seconds",
-    "verdict",
-)
 
 
 class FileDispatchRecord:
