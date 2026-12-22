@@ -8,6 +8,9 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
+from omnimarket.models.lane_settlement import (
+    ModelLaneSettlement,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueLaunch,
     ModelLaneQueueLine,
@@ -16,9 +19,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     ModelLaneRows,
-)
-from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
-    ModelLaneSettlement,
 )
 
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.

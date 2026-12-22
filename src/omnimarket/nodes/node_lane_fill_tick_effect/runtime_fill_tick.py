@@ -33,6 +33,10 @@ from omnimarket.handlers.handler_packaged_contract_loader import (
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.lane_settlement import (
+    ModelLaneHost,
+    ModelLaneHosts,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -93,10 +97,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
 )
 from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlement import (
     HandlerLaneSettlement,
-)
-from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
-    ModelLaneHost,
-    ModelLaneHosts,
 )
 
 LAST_RUN_FILE = "last-run.json"

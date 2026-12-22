@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
+from omnimarket.models.lane_settlement import (
     ModelLaneEnding,
     ModelLaneSettlement,
     ModelLaneSettlementRequest,
