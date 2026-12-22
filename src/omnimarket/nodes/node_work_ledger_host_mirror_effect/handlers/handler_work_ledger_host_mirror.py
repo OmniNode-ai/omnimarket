@@ -14,6 +14,11 @@ from a watermark, re-reads ``overlap_seconds`` behind it, and drops a row it alr
 The mirror's byte length is recorded in the state after each append, so a tick that died between the
 append and the state write truncates back to what the state recorded and never leaves a duplicate.
 A failed read keeps the pages already recorded and appends nothing more.
+
+A tick that found no watermark has no earlier mirror and may be the only one: the lab fill pod runs it once on an empty
+directory and ends its whole pass on a failure (OMN-27381). Such a tick asks a timed-out read again, ``timeout_rereads``
+times in all; the ledger reader's replacement leaves it without a ready pod for longer than one read's bound. A tick
+that resumes a mirror asks once, because the next tick is its retry and its run limit holds one read.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_work_ledg
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
     LedgerReadError,
+    LedgerReadTimeoutError,
     ModelLedgerRow,
     ProtocolLedgerRowsReader,
 )
@@ -77,21 +83,35 @@ class HandlerWorkLedgerHostMirror:
         detail = ""
         failed = False
         slowest = 0.0
+        rereads = request.timeout_rereads if watermark is None else 0
+        reread = 0
+        page_reads = 0
         while True:
             if pages == request.max_pages:
                 partial = True
                 break
             started = time.monotonic()
+            page_reads += 1
             try:
                 page = self._reader.read_rows(
                     since=since, cursor=cursor, page_size=request.page_size
                 )
             except LedgerReadError as exc:
                 slowest = max(slowest, time.monotonic() - started)
+                timed_out = isinstance(exc, LedgerReadTimeoutError)
+                if timed_out and reread < rereads:
+                    reread += 1
+                    continue
                 failed, detail = True, str(exc)
+                if timed_out:
+                    detail = (
+                        f"rows page {pages + 1} since {since:%Y-%m-%dT%H:%M:%SZ} "
+                        f"unanswered after {page_reads} reads: {detail}"
+                    )
                 break
             slowest = max(slowest, time.monotonic() - started)
             pages += 1
+            page_reads = 0
             record_newest = page.record_newest_row_ts or record_newest
             fresh = sorted(
                 (row for row in page.rows if row.row_id not in seen),
@@ -126,6 +146,10 @@ class HandlerWorkLedgerHostMirror:
             status = EnumHostMirrorStatus.MIRRORED
         if pages or failed:
             read_note = f"slowest read {slowest:.1f} s"
+            if reread:
+                read_note = (
+                    f"a timed-out read was asked again {reread} time(s); {read_note}"
+                )
             detail = f"{detail}; {read_note}" if detail else read_note
         return ModelHostMirrorResult(
             status=status,

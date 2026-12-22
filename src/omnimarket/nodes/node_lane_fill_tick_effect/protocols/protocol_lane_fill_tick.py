@@ -8,6 +8,9 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
+from omnimarket.models.lane_settlement import (
+    ModelLaneSettlement,
+)
 from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelQueueBackfillResult,
@@ -38,6 +41,13 @@ class ProtocolLaneRowsReader(Protocol):
     def __call__(self, since: datetime, until: datetime, /) -> ModelLaneRows: ...
 
 
+class ProtocolLaneSettler(Protocol):
+    """Reads the lab hosts' live runs and writes the TERMINAL of each claimed run that ended without one; raises
+    ``LaneQueueInputError`` when no host answers."""
+
+    def __call__(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement: ...
+
+
 class ProtocolPlacerFactory(Protocol):
     """Builds the placer for these settings, or raises ``LaneQueueInputError`` naming what this host lacks."""
 
@@ -57,10 +67,10 @@ class ProtocolLanePlanner(Protocol):
 
 
 class ProtocolLaneLauncher(Protocol):
-    """Places the leased lines and settles each, until the pass's last start time."""
+    """Places the leased lines and settles each, until ``fill`` are placed or the pass's last start time."""
 
     def __call__(
-        self, plan: ModelLaneQueuePlan, place: Placer, run_seconds: int, /
+        self, plan: ModelLaneQueuePlan, place: Placer, fill: int, /
     ) -> ModelLaneQueueLaunch: ...
 
 

@@ -16,6 +16,7 @@ from typing import Literal
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
 from omnimarket.handlers import ledger_row_grammar as grammar
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
+from omnimarket.handlers.ledger_host_reads import without_worktree_disk
 from omnimarket.handlers.relay_admission import (
     CoreRelayAdmission,
     load_relay_requires_rule,
@@ -668,7 +669,13 @@ class HandlerWorkLedgerAppendEffect:
                 70,
                 "the serve stands on the database with no judge bound; nothing was written",
             )
-        refusal = judge.refusal(stamped_rows)
+        # OMN-20275: another host's worktree is not on this disk, so this host's cannot answer for it.
+        with (
+            contextlib.nullcontext()
+            if request.requesting_host == self.host_name
+            else without_worktree_disk()
+        ):
+            refusal = judge.refusal(stamped_rows)
         if refusal is not None:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
         landed = store.append(request.request_id, len(rows), stamped_rows)

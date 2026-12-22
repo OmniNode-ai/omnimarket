@@ -3,11 +3,11 @@
 """Host measurement and actions over a shell: local, or ssh to the profile's target."""
 
 import shlex
-import subprocess
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from omnimarket.handlers.adapter_host_bash import host_script_bound, run_bash
 from omnimarket.handlers.handler_host_profile import (
     WATCHER_STATE_FIRST_PATH,
     HandlerHostProfileCompute,
@@ -30,13 +30,7 @@ ShellRunner = Callable[[ModelHostProfile, str], str]
 
 def run_script(profile: ModelHostProfile, script: str) -> str:
     """Run a script through bash, locally or over the existing ssh transport."""
-    if profile.ssh_target is None:
-        argv = ["bash", "-s"]
-    else:
-        argv = ["ssh", "-o", "BatchMode=yes", profile.ssh_target, "bash", "-s"]
-    done = subprocess.run(
-        argv, input=script, text=True, capture_output=True, check=False, timeout=120
-    )
+    done = run_bash(profile.ssh_target, script, timeout=host_script_bound())
     if done.stderr:
         sys.stderr.write(done.stderr)
     if done.returncode != 0:

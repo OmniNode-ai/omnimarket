@@ -465,6 +465,37 @@ def resolve_overlay_file(
     return find_node_overlay(node_name, env) or default
 
 
+PR_STATE_READ_NODE = "node_pr_state_read_effect"
+
+
+def load_projection_api_url(
+    environ: Mapping[str, str] | None = None, *, env_vars: tuple[str, ...] = ()
+) -> str:
+    """The pull request projection's address: a variable of ``env_vars``, else the settings store, else a declared file.
+
+    The store is read first (OMN-28078): the address moves with one set and no file edit. A declared store that does
+    not answer refuses, so a file's older address is never read behind it.
+    """
+    # Imported here: the overlay models are read through this module.
+    from omnimarket.models.node_overlays.model_node_overlays import (
+        ModelPrStateReadOverlay,
+    )
+
+    env = os.environ if environ is None else environ
+    for name in env_vars:
+        if value := env.get(name, "").strip():
+            return value
+    return load_structured_overlay(
+        PR_STATE_READ_NODE,
+        ModelPrStateReadOverlay,
+        env,
+        declared_only=True,
+        missing_message=not_configured_message(
+            PR_STATE_READ_NODE, "projection_api_url", env_vars
+        ),
+    ).projection_api_url
+
+
 SWARM_REGISTRY_NODE = "node_swarm_registry_compute"
 SWARM_REGISTRY_ENV = "OMNIMARKET_SWARM_ENDPOINT_REGISTRY"
 

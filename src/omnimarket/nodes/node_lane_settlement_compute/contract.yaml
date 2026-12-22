@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lane Settlement Compute (OMN-26673)
+# Direct invocation only: no event bus or terminal event. Pure: handle(ModelLaneSettlementRequest) -> ModelLaneSettlement.
+# The request carries the open CLAIM rows, each lab host's answer and the time; the handler reads no clock, host or ledger.
+name: "node_lane_settlement_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Says which lab lanes run and writes the ending of each that has none. A lane runs when a lab host reports its process; a
+  CLAIM alone never counts, except while the lane is still starting or its host did not answer. A claimed run that ended
+  without a TERMINAL gets one row: the outcome the lane stated, or died with its signal, worktree and branch when it
+  stated none. No row is written while any host is unread, or right after the end, when the lane's own runner writes it.
+
+input_model:
+  name: "ModelLaneSettlementRequest"
+  module: "omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement"
+  description: "The open CLAIM rows, each lab host's live runs and evidence, the time and the waits."
+output_model:
+  name: "ModelLaneSettlement"
+  module: "omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement"
+  description: "The live count, the lanes that hold room, the hosts not read and the TERMINAL rows to append."
+handler:
+  module: "omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlement"
+  class: "HandlerLaneSettlement"
+  input_model: "omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement.ModelLaneSettlementRequest"
+  output_model: "omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement.ModelLaneSettlement"
+dependency_ownership:
+  sources: "Owned by node_lane_fill_tick_effect, which reads the ledger and the lab hosts and appends the rows."
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct invocation by node_lane_fill_tick_effect, once in each pass of the lab fill."
+  on_demand:
+    command: python -m omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick --state-dir <dir> --plans-today-dir <dir> --min-lanes 30 --max-lanes 40 --dry-run
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+
+metadata:
+  ticket: OMN-26673
+  transport_type: local
+  description: "Lane Settlement Compute: live lab lanes and the missing endings."
+  author: "OmniNode Team"
+  created: "2026-12-22"
+  tags: ['compute', 'lab-fill', 'lane-settlement']

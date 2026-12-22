@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     LaneQueueError,
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     ProtocolLaneLauncher,
     ProtocolLanePlanner,
     ProtocolLaneRowsReader,
+    ProtocolLaneSettler,
     ProtocolPlacerFactory,
     ProtocolSettingsReader,
 )
@@ -53,6 +55,7 @@ class HandlerLaneFillTick:
         *,
         read_settings: ProtocolSettingsReader,
         read_lanes: ProtocolLaneRowsReader,
+        settle_lanes: ProtocolLaneSettler,
         make_placer: ProtocolPlacerFactory,
         plan: ProtocolLanePlanner,
         launch: ProtocolLaneLauncher,
@@ -61,11 +64,13 @@ class HandlerLaneFillTick:
         clock: Callable[[], datetime],
         last_start: datetime,
         wave_size: int,
+        lease_factor: int,
         placement_seconds: int,
         keep_floor: ProtocolFloorKeeper,
     ) -> None:
         self._read_settings = read_settings
         self._read_lanes = read_lanes
+        self._settle_lanes = settle_lanes
         self._make_placer = make_placer
         self._plan = plan
         self._launch = launch
@@ -74,6 +79,7 @@ class HandlerLaneFillTick:
         self._clock = clock
         self._last_start = last_start
         self._wave_size = wave_size
+        self._lease_factor = lease_factor
         self._placement_seconds = placement_seconds
         self._keep_floor = keep_floor
 
@@ -120,11 +126,18 @@ class HandlerLaneFillTick:
             lanes = self._read_lanes(
                 until - timedelta(seconds=self._lookback_seconds), until
             )
+            # The hosts' processes are the count: a CLAIM says a lane was sent, never that it still runs (OMN-26673).
+            settled = self._settle_lanes(lanes)
         except LaneQueueInputError as exc:
             return refused(
                 EnumLaneFillRefusal.LANES_UNREADABLE, str(exc), ceiling=ceiling
             )
-        running = len(lanes.running)
+        running = len(settled.running)
+        reading: dict[str, Any] = {
+            "live": settled.live,
+            "unread_hosts": settled.unread,
+            "settled_lanes": tuple(f"{e.lane}:{e.outcome}" for e in settled.endings),
+        }
         room = max(0, min(request.min_lanes, ceiling) - running)
 
         try:
@@ -149,6 +162,7 @@ class HandlerLaneFillTick:
                 placed=0,
                 pending=0,
                 dry_run=True,
+                **reading,
             )
 
         late = ""
@@ -159,10 +173,12 @@ class HandlerLaneFillTick:
                 f"with {room} under the floor"
             )
         room = min(room, capacity)
+        # Lines the brief rules refuse place nothing, so the pass leases more than its room and stops when the room is full.
+        lease = room * self._lease_factor
 
         try:
-            plan = self._plan(room, lanes)
-            launched = self._launch(plan, placer, request.run_seconds)
+            plan = self._plan(lease, lanes)
+            launched = self._launch(plan, placer, room)
         except LaneQueueError as exc:
             return self._floor_of_refusal(
                 refused(
@@ -187,6 +203,7 @@ class HandlerLaneFillTick:
             queue_empty=running + launched.placed < request.min_lanes
             and plan.pending == 0,
             shortfall=late or launched.shortfall,
+            **reading,
         )
         floor = self._keep_floor(
             ModelFloorBackfillRequest(
