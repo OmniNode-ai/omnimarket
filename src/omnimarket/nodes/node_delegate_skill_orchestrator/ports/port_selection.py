@@ -25,6 +25,8 @@ Two execution models exist (OMN-13601):
 
 from __future__ import annotations
 
+import contextlib
+import os
 from pathlib import Path
 
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
@@ -39,6 +41,32 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
     ProtocolDelegationEventBus,
     RuntimeDelegationDispatchPort,
 )
+
+
+def _file_tools_root() -> Path | None:
+    """The folder the model may read, or None in the home folder or one above it.
+
+    A terminal opens in the home folder, and a model must not be offered all of it
+    (OMN-28180). Both ``~`` and the account's own home count, for ``HOME``
+    can name another folder. ``samefile`` sees through links and letter case. With no
+    home that exists, nothing is offered; an empty ``HOME`` reads as ``/``, no home.
+    """
+    here = Path.cwd()
+    named: list[Path] = []
+    with contextlib.suppress(RuntimeError):
+        named.append(Path("~").expanduser())
+    # Windows has no pwd module, and a container user may have no account entry.
+    with contextlib.suppress(ImportError, KeyError):
+        import pwd
+
+        named.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    homes = [home.resolve() for home in named if home.is_dir()]
+    homes = [home for home in homes if home != Path("/")]
+    if not homes or any(
+        here.samefile(folder) for home in homes for folder in (home, *home.parents)
+    ):
+        return None
+    return here
 
 
 def select_delegation_dispatch_port(
@@ -87,7 +115,7 @@ def select_delegation_dispatch_port(
             evidence_db=resolve_local_delegation_evidence_db(),
             # OMN-19998: the in-process CLI and setup screen run from the user's
             # folder; the model may read it, read-only, and nothing outside it.
-            file_tools_root=Path.cwd(),
+            file_tools_root=_file_tools_root(),
             roi_overlay_reader=(
                 dod_overlay.dod_roi_overlay_reader(
                     dod_reader, dod_overlay.resolve_eval_line_reader()
