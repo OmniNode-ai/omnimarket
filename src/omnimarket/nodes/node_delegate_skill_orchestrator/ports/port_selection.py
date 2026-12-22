@@ -44,8 +44,8 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
 )
 
 
-def _path_on_disk(folder: Path) -> Path:
-    """``folder`` by its path on the disk itself.
+def _path_on_disk(folder: Path) -> Path | None:
+    """``folder`` by its path on the disk itself, or None when it cannot be told.
 
     macOS shows the home folders at two paths, and only the system knows the
     longer one, which goes through the volume that holds them.
@@ -62,7 +62,7 @@ def _path_on_disk(folder: Path) -> Path:
         finally:
             os.close(opened)
         return Path(os.fsdecode(said.rstrip(b"\0")))
-    return folder
+    return None
 
 
 def _holds(folder: Path, home: Path) -> bool:
@@ -98,10 +98,11 @@ def _file_tools_root() -> Path | None:
     # os.path.isdir, for Path.is_dir raises on a folder this user may not open.
     homes = [home.resolve() for home in named if os.path.isdir(home)]
     homes = [home for home in homes if home != Path("/")]
-    again = [_path_on_disk(home) for home in homes]
-    if not homes or any(_holds(here, home) for home in homes + again):
+    again = [path for home in homes if (path := _path_on_disk(home))]
+    # With a home whose other path is not known, any folder may be above it.
+    if not homes or len(again) < len(homes):
         return None
-    return here
+    return None if any(_holds(here, home) for home in homes + again) else here
 
 
 def select_delegation_dispatch_port(

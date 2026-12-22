@@ -16,11 +16,15 @@ Failure modes:
   M10 a folder holds the home folder but is not one of its parents, as the macOS
       data volume does.
   M11 a folder above that volume holds the home folder by a longer way round.
+  M12 macOS cannot say what that way is, so a folder above the volume is offered.
 """
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import json
+import os
 import pwd
 import subprocess
 import sys
@@ -30,6 +34,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import port_selection
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
 )
@@ -309,25 +314,52 @@ def test_home_folder_reached_another_way_offers_no_file_tools(
     assert "tools" not in body
 
 
-def test_home_folder_below_the_data_volume_offers_no_file_tools(
-    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
-) -> None:
-    """M11: a link to / stands in for the volume, which holds every path again,
-    and the home folder's path through it for the one macOS gives."""
+@pytest.fixture
+def volumes(monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path) -> Path:
+    """A folder laid out as /System/Volumes is, on a system that answers as macOS does.
+
+    A link to / stands in for the data volume, which holds every path again.
+    """
     volumes = tmp_path / "system" / "volumes"
     volumes.mkdir(parents=True)
     (volumes / "data").symlink_to("/")
-    monkeypatch.setattr(
-        "omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection"
-        "._path_on_disk",
-        lambda folder: volumes.joinpath("data", *folder.parts[1:]),
-        raising=False,
-    )
+    inside = os.fsencode(volumes.joinpath("data", *home.parts[1:]))
+
+    def macos(opened: int, command: int, room: bytes = b"") -> bytes:
+        if command != 102:  # F_GETPATH_NOFIRMLINK
+            raise OSError(errno.EINVAL, "no such command")
+        assert os.path.samestat(os.fstat(opened), home.stat())
+        return inside.ljust(len(room), b"\0")
+
+    monkeypatch.setattr(port_selection, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(fcntl, "fcntl", macos)
+    return volumes
+
+
+def test_home_folder_below_the_data_volume_offers_no_file_tools(
+    monkeypatch: pytest.MonkeyPatch, home: Path, volumes: Path
+) -> None:
+    """M11."""
     for folder in (volumes, volumes.parent):
         body, _ = _asked_from(monkeypatch, folder)
         assert "tools" not in body, folder
     body, _ = _asked_from(monkeypatch, home / "project")
     assert "tools" in body
+
+
+def test_home_folder_macos_cannot_name_offers_no_file_tools(
+    monkeypatch: pytest.MonkeyPatch, home: Path, volumes: Path
+) -> None:
+    """M12: as for a home folder its own account may enter but not list."""
+
+    def refused(*_: object) -> bytes:
+        raise PermissionError(errno.EACCES, "refused")
+
+    monkeypatch.setattr(fcntl, "fcntl", refused)
+    for folder in (volumes, volumes.parent, home / "project"):
+        body, answer = _asked_from(monkeypatch, folder)
+        assert "tools" not in body, folder
+        assert answer == "an answer"
 
 
 def test_home_folder_is_known_without_the_account_module(home: Path) -> None:
