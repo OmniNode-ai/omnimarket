@@ -135,7 +135,7 @@ def strict_slot_record(
         )
         entry["from_head"] = from_head
         entry["updated_at"] = now_ts
-        fresh = list(entry["fresh"])  # type: ignore[call-overload]
+        fresh = list(prior.fresh) if prior else []
         m = _UPDATED_TO_RE.search(detail or "")
         if m:
             if m[1] not in fresh:

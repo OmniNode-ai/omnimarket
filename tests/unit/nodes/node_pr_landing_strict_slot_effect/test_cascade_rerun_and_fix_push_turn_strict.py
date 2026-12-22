@@ -14,12 +14,14 @@ from omnimarket.nodes.node_pr_landing_cascade_rerun_plan_compute.handlers.handle
     HandlerPrLandingCascadeRerunPlan,
 )
 from omnimarket.nodes.node_pr_landing_cascade_rerun_plan_compute.models.model_cascade_rerun_plan import (
+    ModelCascadeRerunPlan,
     ModelCascadeRerunPlanRequest,
 )
 from omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_turn import (
     HandlerPrLandingRerunTurn,
 )
 from omnimarket.nodes.node_pr_landing_rerun_request_compute.models.model_rerun_turn import (
+    ModelRerunTurnAnswer,
     ModelRerunTurnRequest,
 )
 
@@ -29,7 +31,7 @@ HEAD = "a" * 40
 SUBJECT = "OmniNode-ai/omnimarket#1"
 
 
-def _turn(**over: object) -> object:
+def _turn(**over: object) -> ModelRerunTurnAnswer:
     body: dict[str, object] = {
         "row_detail_chars": 200,
         "kind": "rerun",
@@ -47,13 +49,14 @@ def test_strict_rerun_becomes_an_update_branch_when_a_worker_pushed_the_cause_fi
     None
 ):
     answer = _turn()
-    assert answer.next_action == "update_branch"  # type: ignore[attr-defined]
-    assert answer.row is None  # type: ignore[attr-defined]
+    assert answer.next_action == "update_branch"
+    assert answer.row is None
 
 
 def test_strict_rerun_fix_push_updated_row_names_the_merged_fix() -> None:
     answer = _turn(update_result={"outcome": "updated", "detail": "a -> b"})
-    row = answer.row  # type: ignore[attr-defined]
+    row = answer.row
+    assert row is not None
     assert (row.kind, row.outcome, row.detail) == (
         "update_branch",
         "updated",
@@ -63,12 +66,13 @@ def test_strict_rerun_fix_push_updated_row_names_the_merged_fix() -> None:
 
 def test_strict_rerun_fix_push_already_current_falls_back_to_the_rerun() -> None:
     answer = _turn(update_result={"outcome": "skipped", "detail": "current"})
-    assert answer.next_action == "rerun"  # type: ignore[attr-defined]
+    assert answer.next_action == "rerun"
     done = _turn(
         update_result={"outcome": "skipped", "detail": "current"},
         rerun_result={"outcome": "rerun", "detail": "queued"},
     )
-    row = done.row  # type: ignore[attr-defined]
+    row = done.row
+    assert row is not None
     assert (row.kind, row.outcome) == ("rerun", "rerun")
     assert (
         row.detail
@@ -79,15 +83,15 @@ def test_strict_rerun_fix_push_already_current_falls_back_to_the_rerun() -> None
 def test_strict_rerun_without_a_fix_push_is_a_plain_rerun_of_the_head() -> None:
     for kind in ("rerun", "eligibility_rerun"):
         answer = _turn(kind=kind, fix_updates={})
-        assert answer.next_action == "rerun"  # type: ignore[attr-defined]
-        assert answer.head_sha == HEAD  # type: ignore[attr-defined]
+        assert answer.next_action == "rerun"
+        assert answer.head_sha == HEAD
     moved = _turn(
         fix_updates={"omnimarket#1": {"head_sha": "c" * 40, "fix": "omnimarket#9"}}
     )
-    assert moved.next_action == "rerun"  # type: ignore[attr-defined]
+    assert moved.next_action == "rerun"
 
 
-def _cascade(**over: object) -> object:
+def _cascade(**over: object) -> ModelCascadeRerunPlan:
     body: dict[str, object] = {
         "actions": [{"subject": "OmniNode-ai/omnimarket#5"}],
         "rerun_now": {"omnimarket#1": HEAD, "omnimarket#5": "d" * 40},
@@ -101,14 +105,14 @@ def _cascade(**over: object) -> object:
 
 def test_strict_cascade_rerun_plans_each_dependent_the_tick_does_not_act_on() -> None:
     plan = _cascade(rerun_now={"omnimarket#3": "e" * 40, "omnimarket#1": HEAD})
-    assert [(r.subject, r.head_sha) for r in plan.reruns] == [("omnimarket#1", HEAD)]  # type: ignore[attr-defined]
-    assert plan.skipped == {"omnimarket#3": "shared_base_wait"}  # type: ignore[attr-defined]
+    assert [(r.subject, r.head_sha) for r in plan.reruns] == [("omnimarket#1", HEAD)]
+    assert plan.skipped == {"omnimarket#3": "shared_base_wait"}
 
 
 def test_strict_cascade_rerun_leaves_a_pr_the_decision_acts_on_to_that_action() -> None:
     plan = _cascade()
-    assert [r.subject for r in plan.reruns] == ["omnimarket#1"]  # type: ignore[attr-defined]
-    assert plan.skipped == {"omnimarket#5": "acted"}  # type: ignore[attr-defined]
+    assert [r.subject for r in plan.reruns] == ["omnimarket#1"]
+    assert plan.skipped == {"omnimarket#5": "acted"}
 
 
 def test_strict_cascade_rerun_rows_carry_the_effects_outcome() -> None:
@@ -117,7 +121,7 @@ def test_strict_cascade_rerun_rows_carry_the_effects_outcome() -> None:
             "omnimarket#1": {"outcome": "rerun", "detail": "queued"},
         }
     )
-    assert [(r.kind, r.subject, r.outcome, r.detail) for r in plan.rows] == [  # type: ignore[attr-defined]
+    assert [(r.kind, r.subject, r.outcome, r.detail) for r in plan.rows] == [
         ("cascade_rerun", "omnimarket#1", "rerun", "queued")
     ]
-    assert plan.rows[0].lease_id is None  # type: ignore[attr-defined]
+    assert plan.rows[0].lease_id is None

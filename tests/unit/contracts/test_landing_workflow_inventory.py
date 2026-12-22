@@ -349,7 +349,7 @@ def test_the_strict_unit_nodes_are_workflow_steps_that_replace_a_controller_step
     None
 ):
     """OMN-27678 AC2: a step absent from the workflow fails here, with the topic its own contract declares."""
-    steps = {s["id"]: s for s in _workflow()["steps"]}  # type: ignore[attr-defined]
+    steps = {s["id"]: s for s in _workflow()["steps"]}
     for step_id, (node, topic) in STRICT_UNIT_STEPS.items():
         assert step_id in steps, f"the workflow has no {step_id} step"
         step = steps[step_id]

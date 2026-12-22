@@ -239,5 +239,5 @@ def test_landing_act_inventory_strict_unit_rows_read_ported_with_their_node() ->
     for kind, node in PORTED_BY_STRICT_UNIT.items():
         row = rows[kind]
         assert row["status"] == "ported", kind
-        assert node in row["nodes"], f"{kind} does not name {node}"  # type: ignore[operator]
+        assert node in row["nodes"], f"{kind} does not name {node}"
         assert (NODES / node / "contract.yaml").is_file(), f"{node} does not exist"
