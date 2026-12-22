@@ -46,7 +46,6 @@ DELETED_TESTS = (
 # exempted test fixture), never this repository's own deleted file.
 _ALLOWED_REFERENCES = {
     REPO_ROOT / ".github" / "workflows" / "ci-bus-overlay-parity.yml",
-    REPO_ROOT / ".github" / "workflows" / "runtime-rebuild-trigger.yml",
     REPO_ROOT / "scripts" / "ci" / "check_ci_bus_overlay_parity.py",
     REPO_ROOT / "tests" / "ci" / "test_ci_bus_overlay_parity.py",
     REPO_ROOT
@@ -112,22 +111,3 @@ def test_no_workflow_or_contract_still_invokes_the_deleted_script() -> None:
         "the following files still invoke the deleted "
         f"scripts/trigger_rebuild_on_merge.py: {offenders}"
     )
-
-
-@pytest.mark.unit
-def test_runtime_rebuild_trigger_workflow_delegates_and_does_not_run_a_local_script() -> (
-    None
-):
-    """Pins the OMN-18268 shape this ticket's regression depends on."""
-    workflow = REPO_ROOT / ".github" / "workflows" / "runtime-rebuild-trigger.yml"
-    text = workflow.read_text(encoding="utf-8")
-    assert (
-        "uses: OmniNode-ai/omnibase_infra/.github/workflows/runtime-rebuild-trigger-reusable.yml@"
-        in text
-    ), (
-        "the live merge-path workflow must delegate to the pinned omnibase_infra "
-        "reusable workflow; if this changes, re-derive whether a local "
-        "classifier script is warranted again"
-    )
-    assert "run: python scripts/trigger_rebuild_on_merge.py" not in text
-    assert "run: uv run python scripts/trigger_rebuild_on_merge.py" not in text

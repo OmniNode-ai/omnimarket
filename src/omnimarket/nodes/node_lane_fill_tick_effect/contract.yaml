@@ -36,14 +36,6 @@ handler:
 # That CLI also builds the floor step's pure HandlerFloorBackfill (OMN-28003). The node declares no handler_routing
 # table because it subscribes to no command topic.
 
-# OMN-28118: the node consumes no topic, so no runtime wires it; the lab CronJob fill-tick runs it.
-lab_proof_surface:
-  runs_by: schedule
-  reason: "The lab CronJob fill-tick runs one pass through the node's own CLI; the node subscribes to no topic."
-  substitute_proof:
-    how: "Run the node's CLI with --dry-run, or its focused tests, at the head on a lab host."
-    host_classes: [lab]
-
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]
@@ -76,6 +68,14 @@ runtime_dispatch:
     # OMN-28006: runtime_place_claude_config (--marketplace-source <plugin repository tree> --pins <file> --pins-key <key> --plugin <name>)
     # writes the Claude configuration the runner places lanes with (settings, marketplace checkout, install record naming the
     # pinned commit) from the image's own tree, so no host's configuration is copied.
+
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): no runtime consumes a topic for it.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob fill-tick runs the node's own command every ten minutes; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one fill-tick pass read from its pod log"
+    host_classes: [lab]
 
 # The pass's time budget (OMN-28116), in seconds. The CronJob ends the pod at its activeDeadlineSeconds, counted from the
 # job's start, so no placement starts later than deadline_s - placement_s - margin_s after that start, and a pass leases
