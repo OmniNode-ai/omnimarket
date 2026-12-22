@@ -13,6 +13,12 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_ticket_rules import (
+    binding_label,
+)
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
+)
 from omnimarket.nodes.node_dod_verify.services.scoped_item_binding import (
     scoped_item_binding_violation,
 )
@@ -207,6 +213,21 @@ def _is_repo_test_target(path: str) -> bool:
     return candidate.is_dir() and candidate.resolve().is_relative_to(REPO_ROOT)
 
 
+def _required_bindings(contract: dict[str, Any], criteria: set[str]) -> set[str]:
+    """Match the verifier's delivery scope. Never narrow on a partial parse."""
+    raw = contract.get("delivers")
+    labels = contract_delivers(contract)
+    if not labels or not isinstance(raw, list | tuple) or len(raw) != len(labels):
+        return criteria
+    scope = {binding_label(label) for label in labels}
+    declared = {binding_label(label) for label in criteria}
+    if "" in declared or len(declared) != len(criteria):
+        return criteria
+    if len(scope) != len(labels) or not scope <= declared:
+        return criteria
+    return {label for label in criteria if binding_label(label) in scope}
+
+
 def contract_binds_violations(name: str, contract: dict[str, Any]) -> list[str]:
     violations: list[str] = []
     criteria = {
@@ -278,6 +299,9 @@ def contract_binds_violations(name: str, contract: dict[str, Any]) -> list[str]:
             violations.append(
                 f"{label}: binds_ac requires uv run pytest evidence naming an existing repo test file"
             )
+    # Scope only the coverage requirement. Every supplied item above is checked,
+    # including those for other slices. The closer still needs every criterion.
+    criteria = _required_bindings(contract, criteria)
     if not criteria <= bound:
         violations.append(
             f"{name}: acceptance criteria missing binds_ac: {sorted(criteria - bound)}"
@@ -814,6 +838,51 @@ def _contract_with_scoped_item(*, binds: list[str]) -> dict[str, Any]:
             scoped,
         ],
     }
+
+
+@pytest.mark.parametrize("label", ["AC1", "ac1"])
+def test_partial_delivery_needs_proof_for_only_its_declared_work(label: str) -> None:
+    contract = _contract_with_scoped_item(binds=[])
+    contract["delivers"] = [label]
+    hosted = contract["dod_evidence"][0]
+    hosted["binds_ac"] = ["AC1"]
+    assert contract_binds_violations("partial.yaml", contract) == []
+
+    hosted["binds_ac"] = ["AC3"]
+    assert contract_binds_violations("partial.yaml", contract) == [
+        "partial.yaml: acceptance criteria missing binds_ac: ['AC1']"
+    ]
+
+
+@pytest.mark.parametrize(
+    "scope", [None, [], "AC1", ["AC1", None], ["AC1", ""], ["AC1", "AC99"]]
+)
+def test_missing_or_bad_scope_cannot_hide_a_missing_binding(scope: object) -> None:
+    contract = _contract_with_scoped_item(binds=[])
+    contract["dod_evidence"][0]["binds_ac"] = ["AC1"]
+    if scope is not None:
+        contract["delivers"] = scope
+    assert contract_binds_violations("partial.yaml", contract)
+
+
+@pytest.mark.parametrize(
+    ("labels", "other"),
+    [(["AC1", "ac1"], "AC3"), (["AC1"], "goal"), (["AC1"], "ac1")],
+)
+def test_ambiguous_labels_require_full_coverage(labels: list[str], other: str) -> None:
+    contract = _contract_with_scoped_item(binds=[])
+    contract["delivers"] = labels
+    contract["requirements"][0]["acceptance"][1]["id"] = other
+    contract["dod_evidence"][0]["binds_ac"] = ["AC1"]
+    assert contract_binds_violations("partial.yaml", contract)
+
+
+def test_partial_delivery_still_checks_deferred_items() -> None:
+    contract = _contract_with_scoped_item(binds=["AC3"])
+    contract["delivers"] = ["AC1"]
+    contract["dod_evidence"][0]["binds_ac"] = ["AC1"]
+    violations = contract_binds_violations("partial.yaml", contract)
+    assert any("local_done_gate" in error for error in violations)
 
 
 def test_contract_binds_refuses_a_bound_local_done_gate_item() -> None:
