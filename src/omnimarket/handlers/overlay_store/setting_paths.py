@@ -5,7 +5,8 @@
 A setting is one value of a document, named by a path: its keys from the document's root, joined by ``/``. A list
 whose items are all mappings with a distinct string ``name`` is addressed by that name, ``hosts/[name=h1]/cap``, so
 a host the repository adds ahead of it moves nothing; a list of backends is addressed the same way by its ``backend_id``,
-``backends/[backend_id=gpu-a]/endpoint_url``; any other list is addressed by position, ``roots/[0]``. A key
+``backends/[backend_id=gpu-a]/endpoint_url``, and a list of checks or readings by its ``check_id`` or ``id``,
+``checks/[check_id=C16]/repository``; any other list is addressed by position, ``roots/[0]``. A key
 is escaped (``~`` as ``~0``, ``/`` as ``~1``, a leading ``[`` as ``~2``), so a path always splits on ``/``.
 
 A record names the paths an operator set through the store (``operator_paths``). A refresh takes the repository's
@@ -24,7 +25,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
-_NAME_FIELDS: Final = ("name", "backend_id")
+_NAME_FIELDS: Final = ("name", "backend_id", "id", "check_id")
 
 
 class SettingPathError(ValueError):
