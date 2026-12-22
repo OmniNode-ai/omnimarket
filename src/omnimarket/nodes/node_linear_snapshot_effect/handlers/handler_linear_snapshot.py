@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import time
 from collections.abc import Callable
@@ -550,9 +551,6 @@ def render_text(snapshot: ModelLinearSnapshot) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-PUBLISHED_MODE = 0o644
-
-
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
@@ -560,8 +558,11 @@ def _write_atomic(path: Path, text: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
         # mkstemp creates 0600, which only the writer's account reads; the lab fill pod reads the snapshot as another
-        # user through a read-only mount (OMN-28003).
-        os.chmod(tmp, PUBLISHED_MODE)
+        # user through a read-only mount (OMN-28003). The file takes its directory's read bits, so it is never readable
+        # by an account the directory does not admit.
+        os.chmod(
+            tmp, stat.S_IRUSR | stat.S_IWUSR | (path.parent.stat().st_mode & 0o044)
+        )
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

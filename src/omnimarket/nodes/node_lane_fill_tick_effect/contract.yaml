@@ -87,6 +87,12 @@ floor_backfill:
   alarm_after_passes: 2
   snapshot_max_age_s: 21600
 
+# The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
+floor_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill
+    class: HandlerFloorBackfill
+
 # Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): the bound on a program this node runs is its own default, read through
 # load_packaged_contract_section; the code holds none of its own.
 timeouts:
