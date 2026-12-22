@@ -15,7 +15,10 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_host_retention_effect.handlers import host_retention_ports
+from omnimarket.nodes.node_host_retention_effect.handlers import (
+    handler_host_retention,
+    host_retention_ports,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
     tree_bytes,
 )
@@ -103,6 +106,27 @@ def test_runner_cache_limit_sets_every_runner_aside_before_it_removes_any(
         "remove ci-runner-1",
         "remove ci-runner-2",
     ]
+
+
+def test_sizing_stops_once_an_entry_is_past_the_limit(tmp_path: Path) -> None:
+    for name in range(50):
+        (tmp_path / f"f{name}").write_text("x" * 5000)
+    whole = tree_bytes(tmp_path)
+
+    read = handler_host_retention._bytes_up_to(tmp_path, 10_000, 60)
+
+    assert 10_000 < read < whole / 2
+    assert handler_host_retention._bytes_up_to(tmp_path, whole, 60) == whole
+
+
+def test_an_entry_not_sized_in_time_counts_as_over_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "small").write_text("x")
+    ticks = iter(range(0, 1000, 40))
+    monkeypatch.setattr(handler_host_retention, "_monotonic", lambda: next(ticks))
+
+    assert handler_host_retention._bytes_up_to(tmp_path, GIB, 60) == GIB + 1
 
 
 def test_runner_cache_limit_touches_nothing_while_the_job_runs(
