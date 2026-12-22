@@ -1296,6 +1296,11 @@ broker_acl_grants:
 
 metadata:
   transport_type: kafka
+  # OMN-27474 AC5: the run's command is consumed only to hold its prompt for the
+  # terminal; it never writes a delegation_events row, so it closes no golden
+  # chain here (node_golden_chain_sweep reachability reads this list).
+  golden_chain_non_closing_topics:
+    - onex.cmd.omnibase-infra.delegation-request.v1
   demo_path: true  # OMN-12777: demo-path topic coherence gate scope marker
   # Projection-API exposure topics declared here so the topic gate can verify
   # each widget topic has a producing node. These snapshot topics are written
