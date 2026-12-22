@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria or search"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion or search"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "search"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -132,7 +132,11 @@ inputs:
     required: false
   criterion_line:
     type: str
-    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria)"
+    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria); or the exact current text of the line to change (replace_criterion, remove_criterion)"
+    required: false
+  replacement_line:
+    type: str
+    description: "The criterion line that takes the named line's place (replace_criterion)"
     required: false
   requesting_principal:
     type: str

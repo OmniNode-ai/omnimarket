@@ -217,6 +217,11 @@ class ModelPinnedTreeRow(BaseModel):
     behind_dev: int | None
     # rerendered, stale (check mode), held, dirty, unexpired, unreadable or rerender-failed.
     action: str
+    checkout: str = ""
+    # Whether the tree's own change is already in the dev branch; None when unreadable.
+    merged: bool | None = None
+    # Subjects of the dev branch commits the tree lacks, newest first (the first 20).
+    lacks: tuple[str, ...] = ()
 
 
 class ModelHostReconcileRunResult(BaseModel):

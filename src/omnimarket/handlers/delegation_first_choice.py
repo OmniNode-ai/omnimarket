@@ -27,6 +27,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     resolve_delegation_backend,
 )
 from omnimarket.handlers.routing.local_byok_route import (
+    has_no_chosen_model,
     registered_local_model_routes,
     resolve_pinned_byok_route,
     with_byok_model,
@@ -259,10 +260,9 @@ def selected_model_routes(
         if route is None:
             continue
         models = resolve_local_byok_credential_models(provider, db_path=db_path)
-        if not models:
-            routes.append(route)
-        for chosen in models:
-            routes.append(with_byok_model(route, chosen))
+        keyed = [with_byok_model(route, chosen) for chosen in models] or [route]
+        # OMN-21365: a key with no chosen model is not a selection.
+        routes.extend(r for r in keyed if not has_no_chosen_model(r, db_path=db_path))
     overlay = local_model_tests_path(db_path).with_name("bifrost_overrides.yaml")
     for row in read_named_connections(db_path=db_path):
         connection = ModelEndpointConnection.model_validate(row)

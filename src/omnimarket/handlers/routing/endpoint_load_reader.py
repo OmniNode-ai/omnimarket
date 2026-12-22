@@ -39,6 +39,9 @@ LOAD_READ_TIMEOUT_SECONDS = 2.0
 VLLM_WAITING_METRIC = "vllm:num_requests_waiting"
 #: llama.cpp's counter of requests deferred because every slot was busy.
 LLAMACPP_WAITING_METRIC = "llamacpp:requests_deferred"
+#: The same two servers' counters of requests being worked on.
+VLLM_RUNNING_METRIC = "vllm:num_requests_running"
+LLAMACPP_RUNNING_METRIC = "llamacpp:requests_processing"
 
 #: One scrape sample line: name, optional label set, value.
 _SAMPLE = re.compile(
@@ -50,29 +53,35 @@ _SAMPLE = re.compile(
 MetricsFetch = Callable[[str], str]
 
 
-def parse_waiting_count(scrape: str) -> int | None:
-    """The waiting-request count in a Prometheus scrape, or ``None`` when absent.
+def _parse_count(scrape: str, metrics: tuple[str, ...]) -> int | None:
+    """The first of ``metrics`` a Prometheus scrape carries, or ``None`` when it has none.
 
-    vLLM's counter is read first, llama.cpp's when the scrape carries no vLLM
-    one. A counter reported once per engine (label set) is summed.
+    A counter reported once per engine (label set) is summed.
     """
     totals: dict[str, float] = {}
     for line in scrape.splitlines():
         match = _SAMPLE.match(line)
-        if match is None or match["name"] not in (
-            VLLM_WAITING_METRIC,
-            LLAMACPP_WAITING_METRIC,
-        ):
+        if match is None or match["name"] not in metrics:
             continue
         try:
             value = float(match["value"])
         except ValueError:
             continue
         totals[match["name"]] = totals.get(match["name"], 0.0) + value
-    for name in (VLLM_WAITING_METRIC, LLAMACPP_WAITING_METRIC):
+    for name in metrics:
         if name in totals:
             return max(0, round(totals[name]))
     return None
+
+
+def parse_waiting_count(scrape: str) -> int | None:
+    """The waiting-request count in a scrape: vLLM's counter, else llama.cpp's, else ``None``."""
+    return _parse_count(scrape, (VLLM_WAITING_METRIC, LLAMACPP_WAITING_METRIC))
+
+
+def parse_running_count(scrape: str) -> int | None:
+    """The count of requests being worked on in a scrape, read the same way (OMN-28167)."""
+    return _parse_count(scrape, (VLLM_RUNNING_METRIC, LLAMACPP_RUNNING_METRIC))
 
 
 def metrics_url(endpoint_url: str) -> str:
@@ -128,7 +137,9 @@ def _read_one(ref: str, endpoint_url: str, fetch: MetricsFetch) -> ModelEndpoint
                 f"nor {LLAMACPP_WAITING_METRIC}"
             ),
         )
-    return ModelEndpointLoad(backend_ref=ref, waiting=waiting)
+    return ModelEndpointLoad(
+        backend_ref=ref, waiting=waiting, running=parse_running_count(scrape)
+    )
 
 
 def read_endpoint_load(
@@ -159,6 +170,7 @@ __all__: list[str] = [
     "MetricsFetch",
     "endpoint_load_targets",
     "metrics_url",
+    "parse_running_count",
     "parse_waiting_count",
     "read_endpoint_load",
 ]

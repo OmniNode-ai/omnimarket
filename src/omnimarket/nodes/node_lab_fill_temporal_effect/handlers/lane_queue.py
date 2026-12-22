@@ -23,7 +23,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from threading import Event
+from threading import Condition, Event
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -43,6 +43,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    ModelPlacementVerdict,
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
@@ -67,6 +68,7 @@ DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
 RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
 RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
+RUN_FULL = "not tried: the run placed as many lines as it had room for"
 STOPPED_BY_DONE = StoppedBy.DONE
 STOPPED_BY_DEADLINE = StoppedBy.DEADLINE
 STOPPED_BY_HOST = StoppedBy.NO_SLOT
@@ -417,6 +419,30 @@ def _told(
     on_refused(lane, ticket, reason)
 
 
+def _settle_unplaced(
+    queue: HandlerFloorFillWorkQueue,
+    placer: str,
+    line: ModelLaneQueueLine,
+    verdict: ModelPlacementVerdict,
+    on_refused: RefusedHook | None,
+) -> None:
+    """Refuse a held line with the runner's words, or put it back with the repair and the wait its refusal names."""
+    if verdict.action == "refuse":
+        if queue.refuse(line.lane, placer, verdict.reason) and on_refused:
+            on_refused(line.lane, line.ticket, verdict.reason)
+        return
+    if (verdict.brief, verdict.pr) != (line.brief, line.pr):
+        repaired = {"brief": verdict.brief, "pr": verdict.pr}
+        queue.put_document(line.lane, line.model_copy(update=repaired).raw)
+    queue.release(
+        line.lane,
+        placer,
+        verdict.reason,
+        delay_seconds=verdict.delay_seconds,
+        counted=verdict.counted,
+    )
+
+
 _ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
 
@@ -456,6 +482,7 @@ def plan_tick(
     on_queue_ended: Callable[[str, str, str], None] | None = None,
     no_host: Mapping[str, str] | None = None,
     host_state: Mapping[str, tuple[datetime, str]] | None = None,
+    runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -467,6 +494,8 @@ def plan_tick(
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
     maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
     row; a never-started line with one newer than its send is reopened without spending a send, up to ``bounds.max_host_state_ends`` times. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
+    ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
+    verdict a refused placement gets.
     """
     crashed = crashed or {}
     why = why or {}
@@ -480,6 +509,26 @@ def plan_tick(
     # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
     rows = queue.rows()
     changed: list[str] = []
+    for lane, (at, code, said) in (runner_refused or {}).items():
+        row = rows.get(lane) or {}
+        age = _age(row, "placed_at", now)
+        if row.get("state") != STATE_DONE or age is None or at <= now - age:
+            continue
+        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+            continue
+        line = _line_of(queue, lane)
+        verdict = judge(
+            line.brief,
+            line.pr,
+            code,
+            said,
+            attempts=int(row.get("attempts", 0)),
+            max_attempts=bounds.max_attempts,
+        )
+        _settle_unplaced(queue, placer, line, verdict, on_refused)
+        rows[lane] = queue.row(lane) or {}
+        if verdict.action == "refuse":
+            gave_up.append(lane)
     for lane, row in list(rows.items()):
         age = _age(row, "placed_at", now)
         # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
@@ -673,6 +722,31 @@ def placement_shortfall(
     )
 
 
+class _Room:
+    """The lines a run may still place. A refused line gives its slot to the next one, and a line waits only while a slot
+    may come back from one being placed."""
+
+    def __init__(self, slots: int) -> None:
+        self._free = slots
+        self._placing = 0
+        self._changed = Condition()
+
+    def take(self) -> bool:
+        with self._changed:
+            self._changed.wait_for(lambda: self._free > 0 or self._placing == 0)
+            if self._free == 0:
+                return False
+            self._free -= 1
+            self._placing += 1
+            return True
+
+    def settle(self, *, placed: bool) -> None:
+        with self._changed:
+            self._placing -= 1
+            self._free += 0 if placed else 1
+            self._changed.notify_all()
+
+
 def launch_tick(
     plan: ModelLaneQueuePlan,
     queue: HandlerFloorFillWorkQueue,
@@ -682,15 +756,33 @@ def launch_tick(
     start_by: datetime,
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
+    fill: int | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
-    uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
+    room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
     a placement finds no host, or that this host cannot place, the lines not yet started go back."""
     stopped = Event()
     out_of_time = Event()
     started: list[str] = []
+    room = _Room(plan.leased if fill is None else fill)
 
     def one(lane: str) -> ModelLaneQueuePlacement:
+        if not room.take():
+            queue.release(lane, plan.placer, RUN_FULL, counted=False)
+            return ModelLaneQueuePlacement(
+                lane=lane, outcome="release", reason=RUN_FULL
+            )
+        held = False
+        try:
+            settled = tried(lane)
+            # A placement that gave no answer may have started its lane, so its slot stays taken.
+            held = settled.outcome in ("placed", "unsettled")
+            return settled
+        finally:
+            room.settle(placed=held)
+
+    def tried(lane: str) -> ModelLaneQueuePlacement:
         def said(
             outcome: str, reason: str = "", code: int | None = None
         ) -> ModelLaneQueuePlacement:
@@ -729,26 +821,10 @@ def launch_tick(
         )
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
-        elif verdict.action == "refuse":
-            if queue.refuse(lane, plan.placer, verdict.reason) and on_refused:
-                on_refused(lane, line.ticket, verdict.reason)
         else:
             if verdict.stops_run:
                 stopped.set()
-            if (verdict.brief, verdict.pr) != (line.brief, line.pr):
-                queue.put_document(
-                    lane,
-                    line.model_copy(
-                        update={"brief": verdict.brief, "pr": verdict.pr}
-                    ).raw,
-                )
-            queue.release(
-                lane,
-                plan.placer,
-                verdict.reason,
-                delay_seconds=verdict.delay_seconds,
-                counted=verdict.counted,
-            )
+            _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
         return said(verdict.action, verdict.reason, code)
 
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
@@ -763,14 +839,14 @@ def launch_tick(
     )
     return ModelLaneQueueLaunch(
         placed=placed,
-        room=plan.room,
+        room=plan.room if fill is None else fill,
         leased=plan.leased,
         pending=plan.pending,
         attempted=len(started),
         stopped_by=stopped_by,
         shortfall=placement_shortfall(
             placed=placed,
-            room=plan.room,
+            room=plan.room if fill is None else fill,
             pending=plan.pending,
             percent=bounds.shortfall_percent,
             stopped_by=stopped_by,

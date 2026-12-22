@@ -287,6 +287,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
+  # runtime start; with no record the contract's values hold.
+  - overlay_id: delegation_reaper
+    loader_asserted: false
+    key: bound
+    path: bound
+    document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
+    first_document: {}
+    whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
@@ -463,6 +472,15 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
+    first_document: {}
+  # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
+  # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared
+  # setting holds no secret: an address and a port.
+  - overlay_id: node_pr_state_read_effect
+    loader_asserted: false
+    key: projection_api_url
+    path: projection_api_url
+    document_model: "omnimarket.models.node_overlays.model_node_overlays:ModelPrStateReadOverlay"
     first_document: {}
   # OMN-28102: the per-host commit signing rows of a lab lane (the private key path the host holds and the committer address of the account
   # that registered its public half). The landing worker's signing lines read this document from the store first, so a row is set here

@@ -104,6 +104,9 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.data-flow-sweep-start.v1
+  on_demand:
+    command: uv run onex node node_data_flow_sweep --input <request.json>
+    owner: OmniNode Platform Team
 
 # Topics this node PROBES for producer/consumer/projection health. It never
 # consumes or publishes them, so they are not event_bus subscriptions; the
@@ -118,3 +121,7 @@ probed_topics:
 externally_consumed_topics:
   - onex.evt.omnimarket.data-flow-sweep-completed.v1
   - onex.evt.omnimarket.data-flow-sweep-result.v1
+
+# OMN-27589: durations the node's code reads; the code holds no default.
+timeouts:
+  database_query_timeout_seconds: 15  # Bounds each psql read of the database.
