@@ -27,6 +27,10 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelDailyStoreDumps,
+)
+
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 KUBECTL_ENGINE = "kubectl"
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -162,15 +166,18 @@ class ModelDailyOverlay(BaseModel):
     # Required when the engine is kubectl: the restore drill runs through this wrapper.
     kubernetes: ModelDailyKubernetes | None = None
     timeout_seconds: int = Field(ge=1)
+    # OMN-27588 AC4: the settings store and both key stores. A run without this part raises the alert.
+    stores: ModelDailyStoreDumps | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_unset_kubernetes(
+    def _omit_unset_parts(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        """A container-engine overlay serialises as it did before the kubectl engine: no ``kubernetes`` key."""
+        """An overlay without ``kubernetes`` or ``stores`` serialises as it did before they existed."""
         data: dict[str, Any] = handler(self)
-        if data.get("kubernetes") is None:
-            data.pop("kubernetes", None)
+        for key in ("kubernetes", "stores"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
     @model_validator(mode="after")
