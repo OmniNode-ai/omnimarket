@@ -84,6 +84,7 @@ from omnimarket.cloud.model_cloud_delegation import (
 from omnimarket.models.throttle_backoff import (
     next_throttle_pause,
     poll_budget_note,
+    poll_failure_note,
     poll_throttle_note,
     receipt_budget,
     receipt_refusal,
@@ -313,13 +314,19 @@ class TransportCloudDelegation:
             return None
         return None
 
-    def status(self, workflow_id: str) -> ModelCloudDelegationStatus:
-        """Read one workflow's current lifecycle state."""
+    def status(
+        self, workflow_id: str, *, max_timeout_seconds: float | None = None
+    ) -> ModelCloudDelegationStatus:
+        """Read one workflow's current lifecycle state.
+
+        ``max_timeout_seconds`` lowers this request's timeout, never raises it.
+        """
         response = self._request(
             "GET",
             f"/v1/workflows/{workflow_id}/status",
             json_body=None,
             operation="read the delegation status",
+            max_timeout_seconds=max_timeout_seconds,
         )
         self._raise_for_status(response, operation="read the delegation status")
         return ModelCloudDelegationStatus.model_validate(self._json(response))
@@ -343,6 +350,9 @@ class TransportCloudDelegation:
         ``max_interval_seconds``, and a throttled poll waits longer still. A
         count would mean a customer who asked for five minutes got a different
         number of minutes depending on how hard the gateway pushed back.
+
+        Each status request's timeout is capped by the time left, and no poll
+        starts once none is left (OMN-18296).
 
         Returns the last status observed. ``failed`` ends the loop on the spot:
         it is a terminal answer, and continuing to poll it would turn a legible
@@ -379,6 +389,9 @@ class TransportCloudDelegation:
                 customer can retrieve it later, and a run that spent its budget
                 being throttled says so -- "still running" and "never asked"
                 are different facts and the message must not merge them.
+            ModelOnexError: a poll failed. The message names the bound and the
+                failure; the code is the failure's own, or
+                ``TIMEOUT_EXCEEDED`` if the bound was spent by then.
         """
         started_at = monotonic_fn()
         self._poll_ends_at = started_at + deadline_seconds
@@ -387,9 +400,10 @@ class TransportCloudDelegation:
         throttle_base: float | None = None
         throttled_polls = 0
 
-        while True:
+        remaining = deadline_seconds
+        while remaining > 0.0:
             try:
-                last = self.status(workflow_id)
+                last = self.status(workflow_id, max_timeout_seconds=remaining)
             except CloudDelegationThrottledError as throttled:
                 throttled_polls += 1
                 throttle_base, wait = next_throttle_pause(
@@ -399,6 +413,21 @@ class TransportCloudDelegation:
                     minimum=DEFAULT_POLL_INTERVAL_SECONDS,
                     jitter_fn=jitter_fn,
                 )
+            except ModelOnexError as failed:
+                elapsed = monotonic_fn() - started_at
+                raise ModelOnexError(
+                    poll_failure_note(
+                        workflow_id,
+                        failed.message,
+                        elapsed_seconds=elapsed,
+                        deadline_seconds=deadline_seconds,
+                        deadline_source=deadline_source,
+                        observed=last.status if last is not None else "unknown",
+                    ),
+                    error_code=EnumCoreErrorCode.TIMEOUT_EXCEEDED
+                    if elapsed >= deadline_seconds
+                    else failed.error_code,
+                ) from failed
             else:
                 if last.status in TERMINAL_STATUSES:
                     return last
@@ -407,10 +436,10 @@ class TransportCloudDelegation:
                 wait = interval
                 interval = min(interval * _POLL_BACKOFF_FACTOR, max_interval_seconds)
 
+            sleep_fn(
+                max(0.0, min(wait, deadline_seconds - (monotonic_fn() - started_at)))
+            )
             remaining = deadline_seconds - (monotonic_fn() - started_at)
-            if remaining <= 0.0:
-                break
-            sleep_fn(min(wait, remaining))
 
         observed = last.status if last is not None else "unknown"
         throttle_note = poll_throttle_note(throttled_polls)
@@ -500,6 +529,7 @@ class TransportCloudDelegation:
         json_body: dict[str, Any] | None,
         operation: str,
         params: dict[str, str] | None = None,
+        max_timeout_seconds: float | None = None,
     ) -> httpx.Response:
         """Issue one request, translating an unreached server into an error.
 
@@ -514,7 +544,9 @@ class TransportCloudDelegation:
                 json=json_body,
                 params=params,
                 headers=self._headers(has_body=json_body is not None),
-                timeout=self._timeout,
+                timeout=self._timeout
+                if max_timeout_seconds is None
+                else min(self._timeout, max_timeout_seconds),
             )
         except httpx.HTTPError as exc:
             raise ModelOnexError(

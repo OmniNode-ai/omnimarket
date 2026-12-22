@@ -6,8 +6,9 @@ title: "A delegation reaches a terminal state inside a declared bound that the s
 summary: >-
   The delegation reaper's bound is a contract default that a settings store record replaces, with the measured completion
   times it was sized from stated beside it. Tests cover a command no consumer picked up in time, a runtime that died
-  mid-flight, an answer after the bound and a duplicate delivery. Delivers AC1 only.
-delivers: ["AC1"]
+  mid-flight, an answer after the bound and a duplicate delivery. AC1 delivered first; the cloud client's poll
+  then stops at the bound when a status request stalls or fails (AC4).
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,12 +19,32 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a delegation whose owning runtime restarts between publish and completion reaches a terminal state within a bound declared in the relevant contract -- falsifier: a test that cycles the owning runtime between publish and completion still reads published past the bound"
+  - id: "req-omn18296-client-stops-at-bound"
+    statement: >-
+      The cloud client stops polling at the declared bound and returns a typed error that names it.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the client surfaces the declared bound and stops polling at it, returning a typed error instead of polling forever -- falsifier: the client still polls past the declared bound"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn18296-client-poll-stops-at-the-bound"
+    description: >-
+      Mock-transport cases where the third status poll stalls, answers 503 or is refused: the wait ends by the bound
+      with a typed error naming the bound and the failure, and no request's timeout exceeds the time left.
+    source: "manual"
+    binds_ac: ["AC4"]
+    ac_bindings:
+      - label: "AC4"
+        criterion_hash: "sha256:a189ad6109324ecd2d45931b3b5a367e97c248b8c006b95be723c28e3e517307"
+        proposed_by: "lane=q-5wpollstall-1545c"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cloud/test_omn_18296_poll_stall_bound.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn18296-restart-ends-inside-the-bound"
     description: >-
       The restart recovery cases cycle the owning runtime between claim and completion and read one typed terminal at the
