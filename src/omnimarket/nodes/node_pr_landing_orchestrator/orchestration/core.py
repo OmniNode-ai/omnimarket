@@ -1160,6 +1160,12 @@ def match_in_flight(
         or message.head_sha != head
     ):
         return None
+    if (
+        not isinstance(message, ModelPrLandingGithubRequest)
+        and message.pr_state is not None
+        and message.pr_state.pr_number != row.pr_number
+    ):
+        return None
     return in_flight
 
 

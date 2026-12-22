@@ -123,20 +123,25 @@ async def test_older_prompt_queues_read_without_backdating_active_work(
 
 
 @pytest.mark.parametrize("pending", [False, True])
-async def test_merge_before_first_snapshot_retires_read_once(pending: bool) -> None:
+@pytest.mark.parametrize("snapshot_first", [False, True])
+async def test_merge_before_first_snapshot_retires_read_once(
+    pending: bool, snapshot_first: bool
+) -> None:
     store = InMemoryPrLandingRowStore()
     handler = _handler(store, FixedClassifier())
     read = only_request(await handler.handle(CURRENT))
     if pending:
         assert not await handler.handle(NEWER)
-    events = await handler.handle(MERGE)
+    snapshot = answer(read, pr_state=CLOSED.model_copy(update={"merged": True}))
+    events = await handler.handle(snapshot if snapshot_first else MERGE)
     (terminal,) = [e for e in events if isinstance(e, ModelPrLandingMerged)]
-    assert terminal.head_sha is None
+    assert terminal.head_sha == (CURRENT.head_sha if snapshot_first else None)
     assert not requests_in(events)
     row, _ = await store.load(CURRENT.landing_key)
     assert row is not None
     assert row.landing is not None
     assert row.landing.state is EnumPrLandingState.MERGED
+    assert row.terminal_episodes == (0,)
     assert row.effect_in_flight is None
     assert not row.pending_read
 
@@ -148,9 +153,26 @@ async def test_merge_before_first_snapshot_retires_read_once(pending: bool) -> N
     restored = _handler(cold, FixedClassifier())
     before = await cold.load(CURRENT.landing_key)
     assert not await restored.handle(answer(read, pr_state=OPEN))
+    assert not await restored.handle(snapshot)
     assert not await restored.handle(MERGE)
     assert not await restored.handle(CURRENT)
     assert await cold.load(CURRENT.landing_key) == before
+
+
+async def test_first_read_rejects_another_pr_without_consuming_the_request() -> None:
+    store = InMemoryPrLandingRowStore()
+    handler = _handler(store, FixedClassifier())
+    read = only_request(await handler.handle(CURRENT))
+    before = await store.load(CURRENT.landing_key)
+    fact = CLOSED.model_copy(update={"merged": True})
+    other = fact.model_copy(update={"pr_number": CURRENT.pr_number + 1})
+    assert not await handler.handle(answer(read, pr_state=other))
+    assert await store.load(CURRENT.landing_key) == before
+
+    events = await handler.handle(answer(read, pr_state=fact))
+    (terminal,) = [e for e in events if isinstance(e, ModelPrLandingMerged)]
+    assert terminal.pr_number == CURRENT.pr_number
+    assert terminal.head_sha == CURRENT.head_sha
 
 
 async def test_merge_before_any_prompt_creates_no_row() -> None:
