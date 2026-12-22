@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -28,6 +28,10 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     EnumDailyOutcome,
     ModelDailyOverlay,
     ModelDailyRequest,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
+    ProtocolDailyRestorer,
+    ProtocolDailyStore,
 )
 
 pytestmark = pytest.mark.unit
@@ -98,7 +102,7 @@ def test_the_kubectl_restore_drill_runs_through_the_wrapper_and_always_removes_i
     assert "delete pod" in seen[-1]
 
 
-def test_a_failed_dump_row_names_the_engine() -> None:
+def test_a_failed_dump_row_names_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     overlay = ModelDailyOverlay.model_validate(_raw())
     login = f"postgresql://u:x@{overlay.source.host}:5432/d"
     dumper = DsnDumper(overlay, login)
@@ -108,7 +112,8 @@ def test_a_failed_dump_row_names_the_engine() -> None:
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess([], 1, "", "could not connect to server")
 
-    dumper._run_stdin = gone  # type: ignore[method-assign]  # the process seam, the one thing a unit test cannot reach
+    # The process seam: the one thing a unit test cannot reach.
+    monkeypatch.setattr(dumper, "_run_stdin", gone)
     rows: list[str] = []
 
     def append(argv: Any, env: Any, timeout: int) -> subprocess.CompletedProcess[str]:
@@ -123,8 +128,8 @@ def test_a_failed_dump_row_names_the_engine() -> None:
         source_host=overlay.source.host,
         store_host=overlay.store.ssh_target,
         dumper=dumper,
-        store=Store(),  # type: ignore[arg-type]
-        restorer=None,  # type: ignore[arg-type]
+        store=cast(ProtocolDailyStore, Store()),
+        restorer=cast(ProtocolDailyRestorer, None),
         reporter=DailyReporter(overlay, run=append),
         keep=overlay.store.keep,
         min_free_bytes=overlay.store.min_free_bytes,
