@@ -193,3 +193,11 @@ def test_landing_act_inventory_judge_touch_and_hostile_report_are_ported() -> No
         "node_landing_hostile_review_compute",
         "node_landing_hostile_verdict_effect",
     ]
+
+
+def test_the_worker_start_and_rebuild_rows_are_ported_with_the_lease_node() -> None:
+    """OMN-27680 AC3: each covered row reads ported and names the node that performs it."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in ("dispatch_worker", "companion_rebuild"):
+        assert rows[kind]["status"] == "ported", kind
+        assert "node_pr_landing_worker_lease_effect" in _row_nodes(rows[kind]), kind
