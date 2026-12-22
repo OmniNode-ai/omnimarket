@@ -312,3 +312,19 @@ def test_ledgermsg_inventory_rows_read_ported() -> None:
         assert rows[kind]["status"] == "ported", kind
         assert rows[kind]["nodes"] == [NODE.name], kind
     assert (NODE / "contract.yaml").is_file()
+
+
+async def test_ledgermsg_records_land_on_the_declared_event_topics() -> None:
+    contract = yaml.safe_load((NODE / "contract.yaml").read_text(encoding="utf-8"))
+    assert contract["terminal_event"] == (
+        "onex.evt.omnimarket.pr-landing-ledger-relay-completed.v1"
+    )
+    node, _, log = _node()
+    await node.handle(_request_for({"tick": 16465, "kind": "parent_msg"}))
+    await node.handle(
+        _request(
+            parks=(ModelRelayPark(action={"subject": "cause:x"}),),
+        )
+    )
+    assert log.records("onex.evt.omnimarket.pr-landing-park-evidence-recorded.v1")
+    assert log.records("onex.evt.omnimarket.pr-landing-parent-note-recorded.v1")
