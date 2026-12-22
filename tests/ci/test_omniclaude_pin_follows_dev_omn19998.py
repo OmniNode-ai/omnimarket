@@ -50,13 +50,13 @@ def test_a_dev_merge_no_longer_dispatches_the_pin_refresh_to_omniclaude() -> Non
     """OMN-18594: omniclaude moves its omnimarket pin only when it needs to.
 
     RULING 2026-11-09T21:54:25Z lane=orchestrator-31d9. The merge-triggered
-    ``notify-omniclaude-pin`` job is gone, and nothing in the trigger workflow
-    sends ``omnimarket-dev-moved`` any more.
+    ``notify-omniclaude-pin`` job is gone, its workflow went with OMN-22949, and
+    no workflow sends ``omnimarket-dev-moved``.
     """
-    text = (WORKFLOWS / "runtime-rebuild-trigger.yml").read_text(encoding="utf-8")
-    assert "notify-omniclaude-pin" not in _load("runtime-rebuild-trigger.yml")["jobs"]
-    assert DISPATCH_TYPE not in text
-    assert "repos/OmniNode-ai/omniclaude/dispatches" not in text
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        text = workflow.read_text(encoding="utf-8")
+        assert DISPATCH_TYPE not in text, workflow.name
+        assert "repos/OmniNode-ai/omniclaude/dispatches" not in text, workflow.name
 
 
 def test_the_wire_gate_grades_omniclaudes_pinned_dev_tag() -> None:
