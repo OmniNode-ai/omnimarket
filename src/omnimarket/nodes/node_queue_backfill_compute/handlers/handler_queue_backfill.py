@@ -64,6 +64,7 @@ def _site_brief(
         f"ticket-criteria: {fact.id}",
         *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
         proves_line(fact.criteria),
+        *([f"ticket-state-ack={fact.id}:merged"] if fact.merged_change else []),
     ]
 
 
