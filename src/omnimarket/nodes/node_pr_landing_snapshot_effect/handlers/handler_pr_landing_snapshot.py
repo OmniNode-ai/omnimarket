@@ -32,6 +32,7 @@ from omnimarket.models.landing_controller_carry import (
 )
 from omnimarket.models.landing_decision import (
     EnumLandingPrState,
+    EnumLandingSuspension,
     EnumLivenessRead,
     ModelLandingControllerState,
     ModelLandingExternalJudged,
@@ -192,10 +193,15 @@ def carry_controller_state(
         if controller is None or controller.head_sha != pr.head_sha:
             prs.append(pr)
             continue
+        unread_base = tuple(
+            s for s in pr.suspensions if s is EnumLandingSuspension.BASE_UNREAD
+        )
         prs.append(
             pr.model_copy(
                 update={
                     **{name: getattr(controller, name) for name in CARRIED_PR_FIELDS},
+                    # The node's own reading, which the controller's suspensions never lift.
+                    "suspensions": (*controller.suspensions, *unread_base),
                     "external_judged": tuple(
                         j
                         for j in judged.get(pr.pr.rpartition("/")[2], ())
