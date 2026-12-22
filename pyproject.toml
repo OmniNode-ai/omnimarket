@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.359"
+version = "0.4.360"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -654,6 +654,7 @@ node_delegation_check_probe_effect = "omnimarket.nodes.node_delegation_check_pro
 node_delegation_check_regression_effect = "omnimarket.nodes.node_delegation_check_regression_effect"
 node_delegation_check_transition_effect = "omnimarket.nodes.node_delegation_check_transition_effect"
 node_delegation_client_verdict_compute = "omnimarket.nodes.node_delegation_client_verdict_compute"
+node_delegation_cloud_forward_effect = "omnimarket.nodes.node_delegation_cloud_forward_effect"
 node_delegation_code_budget_compute = "omnimarket.nodes.node_delegation_code_budget_compute"
 node_delegation_completion_rate_compute = "omnimarket.nodes.node_delegation_completion_rate_compute"
 node_delegation_completion_rate_effect = "omnimarket.nodes.node_delegation_completion_rate_effect"
@@ -706,6 +707,7 @@ node_delegation_size_band_compute = "omnimarket.nodes.node_delegation_size_band_
 node_delegation_split_compute = "omnimarket.nodes.node_delegation_split_compute"
 node_delegation_synthetic_probe_compute = "omnimarket.nodes.node_delegation_synthetic_probe_compute"
 node_delegation_task_kind_guard_compute = "omnimarket.nodes.node_delegation_task_kind_guard_compute"
+node_delegation_tenant_fold_effect = "omnimarket.nodes.node_delegation_tenant_fold_effect"
 node_delegation_tier_comparison_compute = "omnimarket.nodes.node_delegation_tier_comparison_compute"
 node_delivery_replay_projection_compute = "omnimarket.nodes.node_delivery_replay_projection_compute"
 node_demo_cost_compute = "omnimarket.nodes.node_demo_cost_compute"
@@ -1092,6 +1094,7 @@ node_lane_container_budget_compute = "omnimarket.nodes.node_lane_container_budge
 node_lane_dispatch_effect = "omnimarket.nodes.node_lane_dispatch_effect"
 node_lane_dispatch_intake_effect = "omnimarket.nodes.node_lane_dispatch_intake_effect"
 node_lane_failure_recovery_effect = "omnimarket.nodes.node_lane_failure_recovery_effect"
+node_lane_fill_tick_effect = "omnimarket.nodes.node_lane_fill_tick_effect"
 node_lane_gh_read_guard_effect = "omnimarket.nodes.node_lane_gh_read_guard_effect"
 node_lane_gh_read_scan_compute = "omnimarket.nodes.node_lane_gh_read_scan_compute"
 node_lane_github_budget_effect = "omnimarket.nodes.node_lane_github_budget_effect"
@@ -1541,6 +1544,8 @@ node_route_line_parse_compute = "omnimarket.nodes.node_route_line_parse_compute"
 node_routing_complexity_compute = "omnimarket.nodes.node_routing_complexity_compute"
 node_routing_policy_engine = "omnimarket.nodes.node_routing_policy_engine"
 node_rrh_compute = "omnimarket.nodes.node_rrh_compute"
+node_rsd_arm_facts_compute = "omnimarket.nodes.node_rsd_arm_facts_compute"
+node_rsd_arm_outcomes_compute = "omnimarket.nodes.node_rsd_arm_outcomes_compute"
 node_rsd_fill_compute = "omnimarket.nodes.node_rsd_fill_compute"
 node_rsd_migration_orchestrator = "omnimarket.nodes.node_rsd_migration_orchestrator"
 node_rsd_offline_c0_validate_compute = "omnimarket.nodes.node_rsd_offline_c0_validate_compute"
@@ -1599,6 +1604,7 @@ node_session_phase_evaluator = "omnimarket.nodes.node_session_phase_evaluator"
 node_session_phase_orchestrator = "omnimarket.nodes.node_session_phase_orchestrator"
 node_session_phase_reducer = "omnimarket.nodes.node_session_phase_reducer"
 node_session_post_mortem = "omnimarket.nodes.node_session_post_mortem"
+node_session_recovery_orchestrator = "omnimarket.nodes.node_session_recovery_orchestrator"
 node_session_resume_compute = "omnimarket.nodes.node_session_resume_compute"
 node_session_round_effect = "omnimarket.nodes.node_session_round_effect"
 node_session_stall_alarm_compute = "omnimarket.nodes.node_session_stall_alarm_compute"
@@ -2102,7 +2108,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-27474: infra moves to dev-20261218033649-18a0111798ee, the dev tag of omnibase-infra 0.38.107, the first dev tag that vendors node_projection_savings migration 103_delegation_savings_free_runs_zero.sql byte-identical (omnibase_infra#6777; Sibling Release Compatibility Gate). The core and memory pins are unchanged.
 # OMN-27896: infra moves to dev-20261219104350-26a61e838e29, the first dev tag that vendors work_ledger_state migration 0016 (the inbox and claim index migration, omnibase_infra#6813) byte-identical; the Sibling Release Compatibility Gate refuses this change's copy of that migration until the pinned tag carries it. The core and memory pins are unchanged.
 # OMN-21161: infra moves to dev-20261219180325-3048c8e13eb0, the first dev tag that vendors node_projection_usage_by_model_day migration 0005_usage_by_model_day_tier_key.sql byte-identical (omnibase_infra#6822; Sibling Release Compatibility Gate). The core and memory pins are unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261219180325-3048c8e13eb0" }
+# OMN-27474: infra moves to dev-20261220125704-daeca78e01ac, the first infra dev tag that locks the core tag below (dev-20261219161842-18a7f14ef3f6); the tag before it locked dev-20261213081718-8dc4baccc994 and uv refused the two as conflicting URLs for omnibase-core (Sibling Release Compatibility Gate).
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261220125704-daeca78e01ac" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
@@ -2118,13 +2125,15 @@ omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag
 # OMN-26706: core moves to dev-20261127051535-94ed7507315d, which carries the lane work types (omnibase_core#2381) and is the core tag infra dev-20261128050503-277c1f2fe0b2 locks.
 # OMN-26615: core moves to dev-20261129034636-6b3bad5d9476 (core 0.47.82.dev6), the tag omnibase_infra dev locks, and infra to dev-20261129072310-5e0a666bc857 (infra 0.38.88, which locks that same core tag), so the two tags move together. The core span carries omnibase_core#2369, the entry-point metadata reader the onex.cli.help entries omnimarket#6828 declared need, and omnibase_core#2386's overlay_pr_needed lane work event kind.
 # OMN-26961: core moves to dev-20261206152635-2c741fd4bdc5 (0.47.90), a core tag that carries the optional delivers list of ModelTicketContract (omnibase_core#2428).
-omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261213081718-8dc4baccc994" }
+# OMN-27474: core moves to dev-20261219161842-18a7f14ef3f6, the first dev tag carrying the run-facts and provider_reported_cost_usd wire fields (core#2451).
+omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261219161842-18a7f14ef3f6" }
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
 # OMN-26961: omnimemory moves to dev-20261208050331-f30683f19eb5, the first omnimemory dev tag that locks the core tag above (dev-20261206152635-2c741fd4bdc5); the tag before it locked dev-20261205023958-9acdcef5dcf8 and uv refused the two as conflicting URLs for omnibase-core. It carries omnimemory#759 (supabase dropped so websockets 17.4 locks).
 # OMN-26992: omnimemory moves to dev-20261214164137-dcb24b4d17f6 (omnimemory OMN-27462), the omnimemory dev tag that locks the core tag above (dev-20261213081718-8dc4baccc994).
-omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261214164137-dcb24b4d17f6" }
+# OMN-27474: omnimemory moves to dev-20261220124953-e5760e8df0f5, the omnimemory dev tag that locks the core tag above (dev-20261219161842-18a7f14ef3f6).
+omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261220124953-e5760e8df0f5" }
 # OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
 # removed). The version-range overrides below already target the released
 # artifacts: core>=0.46.7,<0.47.0.

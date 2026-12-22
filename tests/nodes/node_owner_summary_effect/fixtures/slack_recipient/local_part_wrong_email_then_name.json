@@ -1,0 +1,32 @@
+{
+  "_note": "The local-part search found someone else; the awaiting-reply rule stops at the first step with candidates, so the later display-name hit is not used.",
+  "linear_email": "owner@example.test",
+  "linear_display_name": "Pillar Owner",
+  "attempts": [
+    {
+      "step": "email",
+      "query": "owner@example.test",
+      "candidates": []
+    },
+    {
+      "step": "local_part",
+      "query": "owner",
+      "candidates": [
+        {
+          "slack_id": "U0CCCC333",
+          "profile_email": "owner@other.example.test"
+        }
+      ]
+    },
+    {
+      "step": "display_name",
+      "query": "Pillar Owner",
+      "candidates": [
+        {
+          "slack_id": "U0AAAA111",
+          "profile_email": "owner@example.test"
+        }
+      ]
+    }
+  ]
+}

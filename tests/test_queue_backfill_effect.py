@@ -16,6 +16,7 @@ from omnimarket.nodes.node_active_work_binding_compute.handlers.handler_active_w
 )
 from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
     ModelQueueBackfillRequest,
+    ModelReadingAnswer,
 )
 from omnimarket.nodes.node_queue_backfill_effect.cli import tracker_model_rows
 from omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append import (
@@ -171,3 +172,18 @@ def test_tracker_file_flags_of_each_row_are_read() -> None:
     assert rows["A303"].mac_only
     assert rows["A301"].label == "STALLED"
     assert rows["A304"].label == "WAITING-RELEASE"
+
+
+def test_tracker_rows_join_the_newest_reading_answer_by_ticket() -> None:
+    base = {r.row_id: r for r in tracker_model_rows(FIXTURE.read_text(), {})}
+    ticket_id = base["A301"].ticket.id
+    answers = {
+        ticket_id: ModelReadingAnswer(
+            ticket=ticket_id, outcome="blocked", merged_since=True
+        )
+    }
+    rows = {r.row_id: r for r in tracker_model_rows(FIXTURE.read_text(), {}, answers)}
+    assert rows["A301"].reading_answer == "blocked"
+    assert rows["A301"].merged_since_answer
+    assert base["A301"].reading_answer is None
+    assert not base["A301"].merged_since_answer

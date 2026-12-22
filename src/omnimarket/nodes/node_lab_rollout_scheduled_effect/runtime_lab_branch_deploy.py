@@ -9,8 +9,10 @@ value from a file and names no host. One deploy:
 
 1. takes the state directory's roll lock, so the scheduled rollout never applies while it does;
 2. refuses when another head's pin is in force (``release`` ends it first);
-3. builds the runtime image the way a composed runtime is built: the head's own ``Dockerfile.runtime`` layered on the
-   newest merge build's runtime image (the registry's newest stamped tag), with the head as ``OMNIMARKET_VCS_REF``;
+3. builds the runtime image the way a composed runtime is built: the head merged with the registry's dev tip at deploy
+   time (a temporary merge in the build context, never pushed; a conflict is a refusal naming the files), its own
+   ``Dockerfile.runtime`` layered on the newest merge build's runtime image (the registry's newest stamped tag), with
+   the head as ``OMNIMARKET_VCS_REF``;
 4. pushes it to the lab registry under the branch tag ``<merge build tag>-mkt-<sha10>``, which the rollout decision
    never ranks, and reads the tag back from the registry;
 5. pins the namespace to it for the hold, so the scheduled rollout rolls nothing until the pin lapses;
@@ -33,6 +35,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -85,6 +88,41 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_REFUSED = 2
+
+_GIT_IDENTITY = (
+    "-c",
+    "user.name=lab-branch-deploy",
+    "-c",
+    "user.email=lab@example.invalid",
+)
+
+
+class DevMergeConflictError(RuntimeError):
+    """The head does not merge with the dev tip; ``files`` are the paths in conflict."""
+
+    def __init__(self, files: tuple[str, ...], dev_tip: str, merge_base: str) -> None:
+        self.files = files
+        self.dev_tip = dev_tip
+        self.merge_base = merge_base
+        super().__init__(
+            f"the head conflicts with the dev tip {dev_tip[:12]} in: {', '.join(files) or 'unknown files'}"
+        )
+
+
+@dataclass(frozen=True)
+class DevMerge:
+    """What the build context holds: the head, the dev tip, their merge base and the dev commits the context lacks."""
+
+    head: str
+    dev_tip: str
+    merge_base: str
+    dev_commits_absent: int
+
+    def facts(self) -> str:
+        return (
+            f"head={self.head[:12]} dev_tip={self.dev_tip[:12]} merge_base={self.merge_base[:12]} "
+            f"dev_commits_absent={self.dev_commits_absent}"
+        )
 
 
 def branch_tag(base_tag: str, sha: str, infix: str) -> str:
@@ -163,8 +201,48 @@ class BranchDeploy:
                 f"the registry clone at {source} does not hold {sha}; refresh it before deploying the branch"
             )
 
-    def build_and_push(self, sha: str, base_tag: str, tag: str) -> None:
-        """Build the head's runtime image on the merge build's and push it under the branch tag; raise on failure."""
+    def _merge_dev(self, source: Path, sha: str, work: Path) -> tuple[Path, DevMerge]:
+        """Merge the head with the registry's dev tip in a throwaway clone of the registry clone; nothing is pushed."""
+        dev_ref = str(self._settings["dev_ref"])
+        dev_tip = self._ctx.run(
+            ("git", "-C", str(source), "rev-parse", "--verify", f"{dev_ref}^{{commit}}")
+        ).strip()
+        if not dev_tip:
+            raise RuntimeError(f"the registry clone at {source} holds no {dev_ref}")
+        clone = work / "merge"
+        # --shared reads the registry clone's objects by alternates, so the head and the tip are present by sha.
+        self._ctx.run(
+            (
+                "git",
+                "clone",
+                "--quiet",
+                "--shared",
+                "--no-checkout",
+                str(source),
+                str(clone),
+            )
+        )
+        git = ("git", "-C", str(clone), *_GIT_IDENTITY)
+        self._ctx.run((*git, "checkout", "--quiet", "--detach", sha))
+        merge_base = self._ctx.run((*git, "merge-base", sha, dev_tip)).strip()
+        merged = self._runner.run(
+            (*git, "merge", "--quiet", "--no-edit", "--no-ff", dev_tip), env={}
+        )
+        if merged.returncode != 0:
+            listed = self._runner.run(
+                (*git, "diff", "--name-only", "--diff-filter=U"), env={}
+            )
+            files = tuple(line for line in listed.stdout.splitlines() if line.strip())
+            raise DevMergeConflictError(files, dev_tip, merge_base)
+        commit = self._ctx.run((*git, "rev-parse", "HEAD")).strip()
+        absent = int(
+            self._ctx.run((*git, "rev-list", "--count", dev_tip, f"^{commit}")).strip()
+            or "0"
+        )
+        return clone, DevMerge(sha, dev_tip, merge_base, absent)
+
+    def build_and_push(self, sha: str, base_tag: str, tag: str) -> DevMerge:
+        """Build the head merged with the dev tip on the merge build's image and push it under the branch tag."""
         source = self._registry_root / "omnimarket"
         self._require_commit(source, sha)
         root = Path(
@@ -174,15 +252,16 @@ class BranchDeploy:
             tree = root / "ctx"
             tree.mkdir()
             tarball = root / "head.tar"
+            clone, merge = self._merge_dev(source, sha, root)
             self._ctx.run(
                 (
                     "git",
                     "-C",
-                    str(source),
+                    str(clone),
                     "archive",
                     "--format=tar",
                     f"--output={tarball}",
-                    sha,
+                    "HEAD",
                 )
             )
             self._ctx.run(("tar", "-x", "-f", str(tarball), "-C", str(tree)))
@@ -214,6 +293,7 @@ class BranchDeploy:
         )
         if tag not in listed:
             raise RuntimeError(f"the registry does not list {tag} after the push")
+        return merge
 
     def _read_back(
         self, namespace: str, tag: str
@@ -290,7 +370,18 @@ class BranchDeploy:
         tag = branch_tag(base_tag, sha, str(self._settings["tag_infix"]))
         before = self._merge_tags(base_tag)
         try:
-            self.build_and_push(sha, base_tag, tag)
+            merge = self.build_and_push(sha, base_tag, tag)
+        except DevMergeConflictError as exc:
+            return ModelLabBranchDeployResult(
+                verdict=EnumBranchDeployVerdict.REFUSED,
+                namespace=namespace,
+                from_tag=base_tag,
+                sha=sha,
+                head=sha,
+                dev_tip=exc.dev_tip,
+                merge_base=exc.merge_base,
+                detail=f"{exc}; head={sha[:12]} dev_tip={exc.dev_tip[:12]} merge_base={exc.merge_base[:12]}",
+            )
         except Exception as exc:
             detail = f"the branch image was not built or pushed: {type(exc).__name__}: {str(exc)[:300]}"
             return ModelLabBranchDeployResult(
@@ -299,8 +390,15 @@ class BranchDeploy:
                 from_tag=base_tag,
                 to_tag=tag,
                 sha=sha,
+                head=sha,
                 detail=detail,
             )
+        facts = {
+            "head": sha,
+            "dev_tip": merge.dev_tip,
+            "merge_base": merge.merge_base,
+            "dev_commits_absent": merge.dev_commits_absent,
+        }
         until = now + timedelta(hours=hold_hours)
         self._pin.write(
             ModelLabBranchPin(
@@ -328,7 +426,7 @@ class BranchDeploy:
             problems.append(f"{type(exc).__name__}: {str(exc)[:300]}")
         if not problems:
             outside = sorted({w.name for w in workloads if w.tag != tag})
-            detail = f"branch {sha[:12]} on {tag} until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+            detail = f"branch {sha[:12]} on {tag} until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}; {merge.facts()}"
             if outside:
                 detail += f"; outside the overlay, still on their own tag: {','.join(outside)}"
             self._row(namespace, base_tag, tag, EnumRolloutVerdict.ROLLED, detail)
@@ -338,12 +436,13 @@ class BranchDeploy:
                 from_tag=base_tag,
                 to_tag=tag,
                 sha=sha,
+                **facts,
                 until=until,
                 workloads=workloads,
                 ready_status=status,
                 detail=detail,
             )
-        detail = "; ".join(problems)
+        detail = "; ".join(problems) + f"; {merge.facts()}"
         try:
             self._applier.apply_tags(before)
             self._pin.write(None)
@@ -361,6 +460,7 @@ class BranchDeploy:
             from_tag=base_tag,
             to_tag=tag,
             sha=sha,
+            **facts,
             workloads=workloads,
             ready_status=status,
             detail=detail,
@@ -507,6 +607,8 @@ if __name__ == "__main__":
 
 __all__: list[str] = [
     "BranchDeploy",
+    "DevMerge",
+    "DevMergeConflictError",
     "branch_tag",
     "main",
     "newest_stamped",

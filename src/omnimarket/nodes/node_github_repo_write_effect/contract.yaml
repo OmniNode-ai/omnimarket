@@ -286,7 +286,18 @@ github_identity:
       contents: read
       pull_requests: write
       checks: write
+  # Operations whose mutation was read accepted for the App, each with the
+  # reading. An operation joins app_proven only with its reading, and is listed
+  # in personal_operations otherwise; the contract test refuses one in neither
+  # (OMN-27927: the ready flip was refused for nine lanes on 2026-12-19 after the
+  # App took it with only a stubbed test).
+  app_proven:
+    pr_create: "five whys fivewhys-1215, 2026-12-19: lanes' PR creates answered after the 16:43Z roll"
+    pr_comment: "five whys fivewhys-1215, 2026-12-19: nine lanes' Lab comments posted after the 16:43Z roll"
+    pr_label: "five whys fivewhys-1215, 2026-12-19: label writes answered after the 16:43Z roll"
   personal_operations:
+    pr_ready: "Pull requests: Read and write (repository); the App's markPullRequestReadyForReview was refused on 2026-12-19"
+    pr_edit_draft: "Pull requests: Read and write (repository); the draft toggle is the same GraphQL pair as pr_ready"
     repo_variable_set: "Variables: Read and write (repository)"
     repo_variable_get: "Variables: Read-only (repository)"
     runner_list: "Self-hosted runners: Read-only (organization)"

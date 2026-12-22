@@ -1,0 +1,27 @@
+{
+  "_note": "The reported case: the email search returned nothing and one display-name candidate was taken without a profile email to compare.",
+  "linear_email": "owner@example.test",
+  "linear_display_name": "Pillar Owner",
+  "attempts": [
+    {
+      "step": "email",
+      "query": "owner@example.test",
+      "candidates": []
+    },
+    {
+      "step": "local_part",
+      "query": "owner",
+      "candidates": []
+    },
+    {
+      "step": "display_name",
+      "query": "Pillar Owner",
+      "candidates": [
+        {
+          "slack_id": "U0AAAA111",
+          "profile_email": null
+        }
+      ]
+    }
+  ]
+}

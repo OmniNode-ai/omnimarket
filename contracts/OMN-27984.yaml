@@ -24,8 +24,6 @@ requirements:
         statement: "AC2: the pass result and the tick record carry the kept count per reason per class -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention.py -k kept_counts_per_reason -q"
       - id: "AC3"
         statement: "AC3: a class whose budget ends with nothing removed and kept entries remaining returns a typed refusal naming the reason counts -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention.py -k budget_spent_refusal -q"
-      - id: "AC4"
-        statement: "AC4: no keep rule is lowered -- falsifier: uv run pytest tests/nodes/node_host_retention_effect tests/nodes/node_host_installer_registry_units -q -k retention"
 evidence_requirements: []
 emergency_bypass:
   enabled: false

@@ -13,6 +13,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout_status import (
     EnumRolloutVerdict,
+    ModelDeploymentReadiness,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -20,6 +21,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout
 __all__: list[str] = [
     "EnumBranchDeployVerdict",
     "EnumRolloutVerdict",
+    "ModelDeploymentReadiness",
     "ModelLabBranchDeployResult",
     "ModelLabBranchPin",
     "ModelLabBranchWorkload",

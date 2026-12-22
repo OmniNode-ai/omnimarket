@@ -202,10 +202,10 @@ class HandlerWorkLedgerQuery:
     def _count(
         request: ModelWorkLedgerQueryRequest, result: ModelWorkLedgerQueryResult
     ) -> ModelWorkLedgerQueryResult:
-        """One log line per request, so requests per interval by kind are countable from the
-        member's own log (OMN-27896). It names the kind, the status and the request's shape (which
-        filter it carries, never the filter's value), so senders that ask for different shapes are
-        told apart. No request value is logged."""
+        """One log line per request, so requests per interval by kind and sender are countable from the
+        member's own log (OMN-27896, OMN-27953). It names the kind, the status, who asked (the sender
+        the shared client stamps, a bounded token), the request's scope and which other filters it
+        carries, never a filter's value, so senders that ask for different shapes are told apart."""
         scope = (
             "lane"
             if request.lane is not None
@@ -217,11 +217,24 @@ class HandlerWorkLedgerQuery:
             if request.pr is not None
             else "none"
         )
+        filters = ",".join(
+            name
+            for name, carried in (
+                ("kinds", bool(request.kinds)),
+                ("term", request.term is not None),
+                ("repo", request.repo is not None),
+                ("since", request.since is not None),
+                ("until", request.until is not None),
+            )
+            if carried
+        )
         _LOG.info(
-            "ledger-query request kind=%s status=%s scope=%s full=%s paged=%s",
+            "ledger-query request kind=%s status=%s sender=%s scope=%s filters=%s full=%s paged=%s",
             request.query.value,
             result.status,
+            request.sender or "none",
             scope,
+            filters or "none",
             request.full,
             request.page_size is not None or request.cursor is not None,
         )

@@ -368,6 +368,51 @@ units:
       ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR: "{registry_root}/.onex_state/hook_cloud_forward"
     evidence_file: .local/state/omni/hook-cloud-forward/last-run.json
     state_directory: .onex_state/hook-cloud-forward
+  # OMN-27910: the delegation cloud forwarder (node_delegation_cloud_forward_effect), beside the runtime whose runs it carries.
+  # Each tick reads the delegation_cloud_forward settings from the store, reads the runtime's delegation terminal topics from
+  # the offsets it keeps in its spool under the unit's state directory, keeps the one named tenant's terminals and drains them to the cloud batch ingest door
+  # with that tenant's token (a file or store reference the settings hold). The broker login comes through the host store
+  # reader, the same way the hook forwarder's does; a PLAINTEXT broker needs none.
+  delegation-cloud-forward-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-delegation-cloud-forward
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 60
+      run_timeout_s: 240
+      run_at_load: true
+      description: every 60 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_delegation_cloud_forward_effect.runtime_delegation_cloud_forward_tick
+    entry_file: src/omnimarket/nodes/node_delegation_cloud_forward_effect/runtime_delegation_cloud_forward_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        DELEGATION_CLOUD_FORWARD_BROKER_USERNAME: "{host_prefix}_DELEGATION_CLOUD_FORWARD_BROKER_USERNAME"
+        DELEGATION_CLOUD_FORWARD_BROKER_PASSWORD: "{host_prefix}_DELEGATION_CLOUD_FORWARD_BROKER_PASSWORD"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/delegation-cloud-forward/last-run.json
+    state_directory: .onex_state/delegation-cloud-forward
   # OMN-23557: one tick refreshes the clone this host's lab_hosts row declares for the knowledge base, which the registry-root
   # scan cannot list. The overlay of node_canonical_clone_refresh_effect holds every value this unit does not declare.
   declared-clone-refresh:
@@ -1240,6 +1285,7 @@ units:
         LAB_ROLLOUT_IMAGE_API: LAB_ROLLOUT_IMAGE_API
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+        LAB_ROLLOUT_RETIRED_DEPLOYMENTS: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
     environment:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_WRITE_VIA: "bus"
@@ -1377,9 +1423,11 @@ units:
   # The C15 chain canary check cadence (node_c15_check_trigger_effect, OMN-26963), every 3600 s on a Linux lab host: a systemd user
   # service and timer. One tick publishes one command on onex.cmd.platform.chain-canary-check.v1; omnibase_infra's
   # node_chain_canary_check_effect runs the canary and publishes its verdict on onex.evt.platform.chain-canary-checked.v1. The gateway
-  # URL, tenant and the optional broker, DSN variable names and budgets are read from the unit's environment file, placed on the host by
-  # its operator and never by this contract; a tick missing one required input publishes nothing and exits 3. The 60 s run limit is
-  # the node contract's timeout_ms (the tick only publishes) and is under the 3600 s interval. The probe runs the module's start check.
+  # URL, tenant and terminal broker are the probe_url, tenant and terminal_bootstrap_servers settings of the store's node_c15_check_trigger_effect record
+  # (OMN-27062, OMN-28023), read on every host through the store's live snapshot; the optional quarantine broker, DSN variable names and budgets are
+  # read from the unit's environment file, placed on the host by its operator and never by this contract; a tick missing one required setting
+  # publishes nothing and exits 3. The 150 s run limit is
+  # the node contract's timeout_ms (a tick reads its three settings from the store in one 30 s snapshot window, then publishes) and is under the 3600 s interval. The probe runs the module's start check.
   c15-chain-canary-check-systemd:
     platform: systemd
     kind: registry_module_tick
@@ -1388,7 +1436,7 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 3600
-      run_timeout_s: 60
+      run_timeout_s: 150
       run_at_load: false
       description: every 3600 s
     registry_project: omnimarket
@@ -1403,8 +1451,13 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment_file: .config/onex/c15-chain-canary-check.env
     environment:
+      # The broker publisher finds the node's event_bus overlay under the declared overlay roots first, then the frozen config root (OMN-24239).
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/c15-chain-canary-check/last-run.json
@@ -1412,8 +1465,8 @@ units:
   # The C28 consumer flow check cadence (node_c28_check_trigger_effect, OMN-26963), every 1800 s on a Linux lab host: a systemd user
   # service and timer. One tick publishes one command on onex.cmd.platform.c28-consumer-flow-check.v1; omnibase_infra's
   # node_c28_consumer_flow_effect reads the lane and publishes its verdict on onex.evt.platform.c28-consumer-flow-checked.v1. The
-  # compose project and runtime URL are read from the unit's environment file, placed on the host by its operator and never by this
-  # contract; a tick missing one publishes nothing and exits 3. The 60 s run limit is the node contract's timeout_ms (the tick only
+  # compose project and runtime URL are the compose_project and base_url settings of the store's node_c28_check_trigger_effect record (OMN-27062),
+  # read on every host through the store's live snapshot; a tick missing one publishes nothing and exits 3. The 150 s run limit is the node contract's timeout_ms (a tick reads its two settings in one 30 s snapshot window, then publishes
   # publishes) and is under the 1800 s interval. The probe runs the module's start check.
   c28-consumer-flow-check-systemd:
     platform: systemd
@@ -1423,7 +1476,7 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 1800
-      run_timeout_s: 60
+      run_timeout_s: 150
       run_at_load: false
       description: every 1800 s
     registry_project: omnimarket
@@ -1438,8 +1491,13 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment_file: .config/onex/c28-consumer-flow-check.env
     environment:
+      # The broker publisher finds the node's event_bus overlay under the declared overlay roots first, then the frozen config root (OMN-24239).
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/c28-consumer-flow-check/last-run.json
@@ -1908,11 +1966,12 @@ units:
     evidence_file: .local/state/omni/memory-pilot-daily/last-run.json
     state_directory: .onex_state/memory-pilot-daily
   # The daily work-ledger database snapshot (node_work_ledger_copy_effect, OMN-27588): once a day one pass cuts the five
-  # ledger tables inside the database container, streams the dump over the database host's own ssh link to a second lab
-  # host, restores it on a scratch database there and compares every table's row count and newest row with the manifest
-  # read in the dump's own database snapshot; a difference raises the alert (exit 1, STATUS alert=raised). The hosts, the
-  # container and the store directory are the node's overlay (found under ONEX_SKILL_OVERLAY_ROOTS); this unit holds
-  # none of them and no database password: the dump needs none.
+  # ledger tables from the lab Kubernetes Postgres over the network (OMN-24239: no database container remains), streams the
+  # dump over ssh to a second lab host, restores it on a scratch database there and compares every table's row count and
+  # newest row with the manifest read in the dump's own database snapshot; a difference raises the alert (exit 1,
+  # STATUS alert=raised). The hosts and the store directory are the node's overlay (read from the settings store); the
+  # database login is not: the program starts through the host store reader, which hands it the database URL in
+  # ONEX_LEDGER_DAILY_SOURCE_DSN from the store key named below, so this unit holds no password and no file does.
   work-ledger-daily-snapshot-systemd:
     platform: systemd
     kind: registry_module_tick
@@ -1940,6 +1999,21 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-24239: the lab Postgres login, read from the store at start and never held on the host. H201_OMNINODE_INTERNAL_DB_URL is the
+    # omninode_runtime login to the lab Postgres pod (published on the control-plane host); the overlay's source.dsn_env names the variable.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        ONEX_LEDGER_DAILY_SOURCE_DSN: H201_OMNINODE_INTERNAL_DB_URL
+    # OMN-24239: the overlay is a store record (node_work_ledger_copy_effect_daily); the host's store snapshot directory is the last
+    # root, so this process reads the record the host's refresh kept (the overlay is on the store's keep list) and no file of a hand-placed root.
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
@@ -1976,6 +2050,11 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-24239: the overlay is a store record (node_work_ledger_copy_effect_daily); the host's store snapshot directory is the last
+    # root, so this process reads the record the host's refresh kept (the overlay is on the store's keep list) and no file of a hand-placed root.
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
@@ -2102,9 +2181,19 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
+    # OMN-27785: the ledger reader node reads its reader overlay through the settings store the process declares, found through the
+    # bootstrap file the store provision node's overlay names under this root. A unit with no root resolved no store and kept the
+    # overlay file in force. An overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
-      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      # OMN-28049: the append runs from the dispatch venv, which every lab host carries. The installed-units/dev-deploy-reading tree
+      # exists only on the host that installed that reading; on the host running this unit the old path ended ENOENT on every
+      # append, so 3,064 answers piled up as a backlog and the run ended at its limit (0 successes of 962 starts, 2026-12-14 to 2026-12-21).
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     # The name the ledger knows this host by: the rows loader reads as it and a unit installed without it ends exit 3 every tick.
     environment_inputs:
@@ -2883,7 +2972,12 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 60
-      run_timeout_s: 50
+      # OMN-28047, the limit from measurement: 352 runs from 2026-12-14 to 2026-12-20T14:16Z ended on the former 50 s limit (269 on one
+      # host, 83 on the other) while the hosts were loaded, and none since. Over the 22 hours after it, 1,315 finished runs on the slower host (p50 36.2 s, p99 41.1 s,
+      # max 43.95 s) and 1,019 on the other (p50 26.4 s, max 37.7 s) were all under 50 s, so that maximum is not cut by the limit and the margin
+      # is 1.25: ceil(1.25 x 43.95 s) = 55 s. A run ends within its 60 s interval (a test holds it); a run on a loaded host that needs
+      # more is not given more by this limit, and its cause is the load, not the limit.
+      run_timeout_s: 55
       run_at_load: true
       description: every 60 s and at load
     registry_project: omnimarket
@@ -3335,8 +3429,9 @@ units:
   # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
   # row, so the default is once a day (86400 s), which is less often than the six hours of the Linux unit. The pass runs
   # `uv cache size`, which walks every file of a cache that held 245 GB on h101, so the run limit is the Linux unit's 3600 s;
-  # the agent does not run at load, so an install never starts a cache walk on its own. The pass is the uv cache, the pre-commit
-  # store and the ended lanes' run folders, as on the Linux unit.
+  # the agent does not run at load, so an install never starts a cache walk on its own.
+  # OMN-26097: unlike the Linux unit, the pass is the uv_cache class alone (runtime_host_retention_uv_cache_tick). The host's row also declares the
+  # pre-commit store and the ended lanes' receipts; the shared tick would run them, so this unit's module names the one class.
   host-retention-uv-cache-launchd:
     platform: launchd
     kind: registry_module_tick
@@ -3352,8 +3447,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick
-    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_tick.py
+    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_uv_cache_tick
+    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_uv_cache_tick.py
     probe_argv: ["--probe"]
     project_path_override:
       request_field: project_path

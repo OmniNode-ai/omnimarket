@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 import httpx
+from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import (
     EnumCredentialSource,
     ModelDelegationContractEvidence,
@@ -90,12 +91,23 @@ from omnimarket.models.model_call_correlation import (
     SELF_HOSTED_CORRELATION_HEADER,
     SELF_HOSTED_CORRELATION_QUERY_PARAM,
 )
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
+    contract_topic_of_payload,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_inference_call_budget import (
     INFERENCE_TIMEOUT_LOG_TOKEN,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_call import (
+    ask_own_machine,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings import (
+    load_own_machine_settings,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
+    provider_reported_cost,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -363,6 +375,21 @@ def _parse_usage(data: dict[str, Any]) -> tuple[int, int, int]:
         prompt_tokens + completion_tokens
     )
     return prompt_tokens, completion_tokens, total_tokens
+
+
+def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """The charge the provider stated for this call, as a response kwarg, if the wire carries one.
+
+    OMN-27474 r6: OpenRouter states each call's charge as ``usage.cost`` (USD). The local call path
+    already reads it (``provider_usage_cost.provider_reported_cost``, OMN-23756); this boundary
+    dropped it, so a paid cloud run was re-priced from tokens and read as unknown spend. A missing,
+    non-numeric or negative figure is no charge (absent), never $0. Guarded on the pinned omnibase_core
+    declaring the field, as the tenant round-trip is.
+    """
+    if "provider_reported_cost_usd" not in ModelInferenceResponseData.model_fields:
+        return {}
+    charge = provider_reported_cost(data)
+    return {} if charge is None else {"provider_reported_cost_usd": charge}
 
 
 def _tenant_round_trip_fields(intent: ModelInferenceIntent) -> dict[str, Any]:
@@ -1354,6 +1381,42 @@ class HandlerInferenceIntent:
             **_attempt_round_trip_fields(intent),
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
+            **_reported_charge_fields(data),
+        )
+
+
+class HandlerTenantInferenceIntent(HandlerInferenceIntent):
+    """The inference handler the runtime builds: a provider call, or a call on the tenant's own machine (OMN-28107).
+
+    An intent whose route is the tenant's own machine is never posted by a hosted runtime; it is sent to the machine on
+    the bus. On the machine itself, which its settings name, the same intent is posted to the machine's own endpoint.
+    """
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    async def handle_async(
+        self, intent: ModelInferenceIntent
+    ) -> ModelInferenceResponseData:
+        if intent.route != OWN_MACHINE_ROUTE:
+            return await super().handle_async(intent)
+        own = await asyncio.to_thread(load_own_machine_settings, _CONTRACT_PATH)
+        if own.own_machine_runtime_id == intent.provider:
+            return await super().handle_async(
+                intent.model_copy(
+                    update={
+                        "base_url": own.own_machine_endpoint_url,
+                        "api_key_ref": None,
+                    }
+                )
+            )
+        return await ask_own_machine(
+            intent,
+            container=self._container,
+            request_topic=contract_topic_of_payload(
+                _CONTRACT_PATH, ModelInferenceIntent
+            ),
+            limit_s=await asyncio.to_thread(_resolve_effective_timeout, intent),
         )
 
 
@@ -1361,6 +1424,7 @@ __all__ = [
     "CREDENTIAL_UNRESOLVED_ONEX_CODE",
     "CredentialUnresolvedError",
     "HandlerInferenceIntent",
+    "HandlerTenantInferenceIntent",
     "InferenceUsageError",
     "ModelAttributionMismatchError",
 ]

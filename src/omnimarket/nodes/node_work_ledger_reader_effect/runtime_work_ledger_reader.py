@@ -140,6 +140,13 @@ def _inbox_as_rows(
     )
 
 
+def reader_sender(reader: str, lane: str | None) -> str:
+    """The name a reader run gives the ledger-query requests it makes (OMN-27953): the reader, and
+    the lane that runs it when there is one, so the lane that asks every minute is read too."""
+    lane = (lane or "").strip()
+    return f"reader:{reader}@{lane}" if lane else f"reader:{reader}"
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -226,7 +233,11 @@ def main(
     overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
         overlay,
-        point_read if point_read is not None else build_point_read(overlay.route, env),
+        point_read
+        if point_read is not None
+        else build_point_read(
+            overlay.route, env, sender=reader_sender(args.reader, env.get("ONEX_LANE"))
+        ),
         build_sink(overlay, env),
     )
     result = handler.handle(

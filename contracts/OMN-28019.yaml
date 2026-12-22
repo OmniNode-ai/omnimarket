@@ -1,0 +1,52 @@
+schema_version: 1.0.0
+ticket_id: OMN-28019
+title: The machine principal grant audit runs as a lab Kubernetes CronJob with its broker login read from the settings store by reference
+summary: The grant audit node runs with no container (a null issuer_container) and a broker_login section in its overlay, and the secret store node writes the two stored login values the overlay names to a private env file under the pod home. The CronJob that runs it is the lab infrastructure change of the same ticket (AC3 and AC4).
+delivers:
+  - AC1
+  - AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28019-grant-audit-node-and-login-binding
+    statement: The machine principal grant audit node runs in a pod with its broker login read from the settings store by reference.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the grant audit node runs with no container declared: its argv names no container, a script that finds no broker identity ends audit_error and never drift, the dry run names no container, and an overlay with a null container and a broker_login section loads -- falsifier: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_runs_the_audit_with_no_container_flag tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_script_that_finds_no_broker_identity_is_an_audit_error_not_drift tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_dry_run_names_no_container tests/nodes/node_principal_grant_audit_effect/test_overlay.py::test_a_null_issuer_container_and_a_broker_login_section_load -q --no-cov -n 0 fails at the merge base and passes at the head'
+      - id: AC2
+        statement: 'AC2: the secret store node writes the two stored values the grant audit overlay names to a private env file under the pod home with mode 0600 and no value in its receipt -- falsifier: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_secret_env_file.py::test_the_principal_grant_audit_broker_login_binding_writes_both_stored_names -q --no-cov -n 0 fails at the merge base where the binding is not declared'
+evidence_requirements:
+  - kind: tests
+    description: The grant audit node tests and the secret store login binding test pass.
+    command: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect tests/unit/nodes/node_secret_store_effect/test_secret_env_file.py -q --no-cov -n 0 -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn28019-grant-audit-node
+    description: 'AC1: the principal grant audit runs with a null issuer_container: its argv names no container, a script that finds no broker identity ends audit_error and never drift, the dry run names no container, and an overlay with a null container and a broker_login section loads. The new cases fail at the merge base, where a null container is refused and the exit-1 case reads as drift.'
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_runs_the_audit_with_no_container_flag tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_script_that_finds_no_broker_identity_is_an_audit_error_not_drift tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py::test_a_null_issuer_container_dry_run_names_no_container tests/nodes/node_principal_grant_audit_effect/test_overlay.py::test_a_null_issuer_container_and_a_broker_login_section_load -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28019-broker-login-binding
+    description: The secret store node writes the two stored values the grant audit overlay names to a private env file under the pod home (mode 0600, no value in the receipt); the case fails at the merge base, where the binding is not declared.
+    source: manual
+    binds_ac:
+      - AC2
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_secret_store_effect/test_secret_env_file.py::test_the_principal_grant_audit_broker_login_binding_writes_both_stored_names -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28019-integration-proof
+    description: Run the grant audit node and secret store login binding tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28019 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect tests/unit/nodes/node_secret_store_effect/test_secret_env_file.py -q --no-cov -n 0

@@ -33,6 +33,7 @@ _EXPORTS: dict[str, str] = {
     "HandlerHarnessEvalProcess": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process",
     "HandlerLabJobDelegation": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation",
     "HandlerLlmDelegationCall": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
+    "HandlerTenantInferenceIntent": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent",
     "ModelClaudeCredentialProbeReceipt": "omnimarket.models.delegation.model_claude_credential_probe",
     "ModelClaudeCredentialProbeRequest": "omnimarket.models.delegation.model_claude_credential_probe",
     "ModelCodexHarnessPolicy": "omnimarket.nodes.node_llm_delegation_call_effect.models.model_codex_harness_attempt",
@@ -98,6 +99,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_eval_process import (
         HandlerHarnessEvalProcess as HandlerHarnessEvalProcess,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
+        HandlerTenantInferenceIntent as HandlerTenantInferenceIntent,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation import (
         HandlerLabJobDelegation as HandlerLabJobDelegation,
@@ -168,6 +172,7 @@ __all__ = [
     "HandlerHarnessEvalProcess",
     "HandlerLabJobDelegation",
     "HandlerLlmDelegationCall",
+    "HandlerTenantInferenceIntent",
     "ModelClaudeCredentialProbeReceipt",
     "ModelClaudeCredentialProbeRequest",
     "ModelCodexHarnessPolicy",

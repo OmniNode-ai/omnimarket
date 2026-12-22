@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28134"
+title: "The lab alarm digest status row id is keyed on the row bytes, not the day and queue depth"
+summary: >-
+  The alarm digest's fix-cause STATUS row request id is derived from the day and the sha256 of the row without its
+  request cell, so the same bytes the same day answer duplicate and any other bytes (another queue depth, lane, actor
+  or cause text) are a row under their own id and are never refused by the ledger's one-id-one-bytes rule.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28134-digest-row-bytes-id"
+    statement: >-
+      The digest's STATUS row request id follows the row's own bytes, so a rerun is accepted or answered duplicate.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a second digest run on the same day whose row bytes differ at the same queue depth is accepted under its own request id, and a run with identical bytes answers duplicate -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_digest_second_writer.py -q fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: the request id of the row is derived from the sha256 of the rendered row without its req cell and the day, so no two different rows share an id -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_digest_second_writer.py -q -k request_id"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28134-digest-row-bytes-id"
+    description: >-
+      The focused tests run digest writers with another lane, another actor, another queue depth and identical bytes
+      against one strict ledger. The other-bytes cases fail at the merge base, where the id ignores the lane and actor.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_digest_second_writer.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28134-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the alarm node's tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28134 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_digest_second_writer.py -q --no-cov -p no:randomly"
+        cwd: "."

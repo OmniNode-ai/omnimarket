@@ -222,6 +222,20 @@ def fake_omni_home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _no_github_usage_rows_from_tests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Keep the suite out of the real GitHub usage log (OMN-26906).
+
+    Every GitHub call the runtime's transports make appends a row to
+    ``$XDG_CACHE_HOME/omni/gh-usage``, the file the lane budget reads. A test that
+    drives a transport with a fake ``urlopen`` must not add fixture calls to it, so the
+    cache home is a temporary directory; the tests of the log itself read that directory.
+    """
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+
+
+@pytest.fixture(autouse=True)
 def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
