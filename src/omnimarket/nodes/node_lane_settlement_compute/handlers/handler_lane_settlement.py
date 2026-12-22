@@ -6,13 +6,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
-    ModelOpenClaim,
-)
-from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
+from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
     ModelLaneEnding,
     ModelLaneSettlement,
     ModelLaneSettlementRequest,
+    ModelOpenClaim,
     ModelRunEvidence,
 )
 

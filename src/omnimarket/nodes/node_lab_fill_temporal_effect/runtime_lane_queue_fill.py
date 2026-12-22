@@ -38,7 +38,7 @@ from typing import Any, NamedTuple, Protocol, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
@@ -81,6 +81,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import 
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
+    ModelOpenClaim,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
@@ -225,18 +228,6 @@ _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
 #: The layout of a kept hour; a hour kept in another layout is read again.
 _DIGEST_SHAPE = 7
-
-
-class ModelOpenClaim(BaseModel):
-    """A remote lane's newest CLAIM with no TERMINAL after it: where its run is, so the host can be asked about it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    lane: str
-    at: datetime
-    host: str
-    run: str
-    ticket: str
 
 
 class ModelLaneRows(NamedTuple):
