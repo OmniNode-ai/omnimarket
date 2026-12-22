@@ -43,6 +43,11 @@ handler:
   class: "HandlerPrLandingLabProver"
   input_model: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover.ModelLandingLabProverRequest"
   output_model: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover.ModelLandingLabProverResult"
+dependencies:
+  - name: LabProverPort
+    dependency_type: protocol
+    description: "probes, reads, kills, releases, saves and spawns the lab prover; resolved from the container. No adapter is registered yet."
+    required: true
 handler_routing:
   routing_strategy: "operation_match"
   default_handler: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover:HandlerPrLandingLabProver"
