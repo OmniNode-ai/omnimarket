@@ -77,6 +77,14 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The hourly reading-writer unit and other nodes' host units run this code as commands; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then a ledger read through the built read route on a lab host"
+    host_classes: [lab]
+
 externally_consumed_topics:
   - onex.evt.omnimarket.reading-piece-written.v1
   - onex.evt.omnimarket.reading-piece-failed.v1
