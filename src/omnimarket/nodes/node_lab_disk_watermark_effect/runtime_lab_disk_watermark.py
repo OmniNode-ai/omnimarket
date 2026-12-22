@@ -1,15 +1,17 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Command line of the watermark node: ``run`` one reading, or a ``schedule`` verb.
+"""Command line of the watermark node: ``run`` one reading, a ``schedule`` verb, or the ``drill``.
 
 ``run`` exits 0 at ``ok`` and ``warn``, 2 at ``page`` (the service fails, the journal holds a PAGE line),
 3 when the overlay or request is unusable and 4 when the host disk reading ended in its typed failure event (the
 reading file is already written, and the journal holds a READING-FAILED line naming the reason).
+``drill`` makes three disk faults on a small volume and a timer of its own, and exits 1 when the alarm missed one of them.
 """
 
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -22,6 +24,14 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
+    ChannelFromSlackApi,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_drill import (
+    DiskAlarmDrill,
+    load_drill,
+    runner,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     WatermarkRefusalError,
@@ -30,6 +40,8 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_w
     load_schedule,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
+    ModelDiskAlarm,
+    ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
     ModelLabDiskWatermarkRequest,
     ModelLabDiskWatermarkSchedule,
@@ -39,6 +51,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.watermark_schedule import (
     WatermarkScheduler,
 )
 
+EXIT_MISSED = 1
 EXIT_PAGE = 2
 EXIT_INDETERMINATE = 3
 EXIT_READING_FAILED = 4
@@ -63,6 +76,9 @@ def _parser() -> argparse.ArgumentParser:
         type=float,
         help="class scan budget in seconds (default: the contract's share of the unit start timeout, 0 disables it)",
     )
+    drill = commands.add_parser("drill")
+    drill.add_argument("--host", required=True)
+    drill.add_argument("--overlay", default="")
     verbs = commands.add_parser("schedule").add_subparsers(
         dest="verb", required=True, parser_class=_Parser
     )
@@ -85,6 +101,8 @@ def main(argv: Sequence[str]) -> int:
         args = _parser().parse_args(list(argv))
         if args.command == "run":
             return _run(args)
+        if args.command == "drill":
+            return _drill(args)
         return _schedule(args)
     except (
         NodeOverlayError,
@@ -92,10 +110,32 @@ def main(argv: Sequence[str]) -> int:
         WatermarkRefusalError,
         ValueError,
         OSError,
+        subprocess.SubprocessError,
         yaml.YAMLError,
     ) as exc:
         sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
         return EXIT_INDETERMINATE
+
+
+def _read(
+    request: ModelLabDiskWatermarkRequest,
+) -> ModelLabDiskWatermarkGrowthReading:
+    """One reading with the real alert channel, for the scheduled run and the drill."""
+    return HandlerLabDiskWatermark(open_channel=ChannelFromSlackApi).handle(request)
+
+
+def _drill(args: argparse.Namespace) -> int:
+    def alarms(host_name: str, overlay_file: str) -> tuple[ModelDiskAlarm, ...]:
+        request = ModelLabDiskWatermarkRequest(
+            host_name=host_name, overlay_file=overlay_file
+        )
+        return _read(request).disk_alarms
+
+    settings = load_drill()
+    row = host_row(load_overlay(args.overlay), args.host)
+    result = DiskAlarmDrill(settings, alarms, runner(settings)).drill(row)
+    sys.stdout.write(result.model_dump_json() + "\n")
+    return 0 if result.passed else EXIT_MISSED
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -105,7 +145,7 @@ def _run(args: argparse.Namespace) -> int:
         budget_seconds = (
             schedule.scan_budget_percent / 100 * schedule.timeout_start_seconds
         )
-    reading = HandlerLabDiskWatermark().handle(
+    reading = _read(
         ModelLabDiskWatermarkRequest(
             host_name=args.host,
             overlay_file=args.overlay,

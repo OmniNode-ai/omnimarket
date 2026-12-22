@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC4", "AC5", "AC6", "DOD1"]
+delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +26,11 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: a lab branch pin carries every dev merge up to the pin time: the deploy result and STATUS row name head, dev_tip, merge_base and dev_commits_absent, and dev_commits_absent is 0 for a head whose merge base trails the dev tip -- falsifier: uv run pytest tests/nodes/the lab node -q -k branch_deploy_dev_tip fails at the merge base"
+  - id: "req-omn27589-ac7"
+    statement: "a runtime workload outside the apply and the exceptions follows the roll and returns on rollback"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: a workload on the declared runtime image that is neither in the roll's declared apply list nor in the namespace's rollout-exceptions follows the roll to its tag and returns to its before-tag on rollback, so a dev-bus member created live needs no declaration and the roll no longer ends FAILED on it -- falsifier: uv run pytest tests/nodes/the lab node -q -k undeclared_member_follows_roll fails at the merge base"
   - id: "req-omn27589-ac8-db-readers"
     statement: "the omnimarket readers of the lab database use the declared settings, the database part of AC8 only"
     acceptance:
@@ -212,4 +217,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_retired_docker_reader_omn27589.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-follow-the-roll"
+    description: >-
+      A Deployment or CronJob on the declared runtime image that the apply leaves behind and the namespace's
+      rollout-exceptions does not name is moved to the roll's tag by an image-only set image. A rollback gives it back its
+      own before-tag and gives the applied workloads theirs, not the follower's older one. A declared exception is not
+      touched. The tests named undeclared_member_follows_roll fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follow_the_roll.py -q --no-cov -p no:randomly"
         cwd: "."

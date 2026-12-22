@@ -179,7 +179,7 @@ def test_opener_argv_of_every_command_of_a_tick_pass_parses(
             "ONEX_LEDGER_BUS_APPEND_COMMAND": command,
         },
     )
-    monkeypatch.setattr(tick, "read_ledger_rows_via_node", lambda _r, _h: (row,))
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", lambda _r, _h, **_: (row,))
     monkeypatch.setattr(append_module.socket, "gethostname", lambda: "somehost")
 
     assert tick.main(["--state-dir", str(tmp_path / "state")]) == 0

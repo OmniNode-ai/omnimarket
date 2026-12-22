@@ -82,6 +82,16 @@ class ModelVolumeGrowth(_Frozen):
     span_minutes: float
 
 
+class ModelDayVerdictSettings(_Frozen):
+    """The host that judges every host's disk day (OMN-28174): whose days it reads, and the command that prints one."""
+
+    hosts: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    #: Run without a shell; ``{host}`` and ``{file}`` are filled in. The judging host reads its own file directly.
+    read_command: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    timeout_seconds: float = Field(gt=0)
+    ticket: NonEmptyStr
+
+
 class ModelWatermarkHost(_Frozen):
     name: NonEmptyStr
     scheduler: Literal["systemd-user"]
@@ -95,6 +105,8 @@ class ModelWatermarkHost(_Frozen):
     class_roots: tuple[ModelClassRoot, ...] = ()
     docker: ModelDockerReader | None = None
     growth: ModelWatermarkGrowth | None = None
+    #: Set on the one host that writes the lab's daily disk verdict.
+    day_verdict: ModelDayVerdictSettings | None = None
 
 
 class ModelLabDiskWatermarkOverlay(_Frozen):
@@ -196,6 +208,9 @@ class ModelDiskAlarmDeclaration(_Frozen):
     ticket: NonEmptyStr
     ledger_append_command_env: NonEmptyStr
     ledger_append_timeout_seconds: int = Field(gt=0)
+    #: The alert channel people read: how long one post may take, and how soon after its end a fault is posted again.
+    post_timeout_seconds: float = Field(gt=0)
+    post_quiet_minutes: float = Field(gt=0)
 
 
 class ModelDiskAlarm(_Frozen):
@@ -206,6 +221,8 @@ class ModelDiskAlarm(_Frozen):
     row: NonEmptyStr
     written: bool
     note: str = ""
+    #: The alert channel took the message in this run (OMN-28174); a refused post is tried again on the next run.
+    posted: bool = False
 
 
 class ModelInodeReading(_Frozen):

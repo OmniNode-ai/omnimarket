@@ -21,6 +21,9 @@ from typing import NamedTuple
 
 import yaml
 
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
+    ProtocolAlarmChannel,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
     HISTORY_LIMIT,
     HistoryEntry,
@@ -42,6 +45,11 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 )
 
 _GIB = 1024**3
+#: The category the channel files a post under, and the state keys of a posted and of an ended fault.
+CATEGORY = "host-disk"
+_POSTED, _ENDED = "posted ", "ended "
+#: Filesystems a writer can fill. A snap image is squashfs, and /boot is written by the system's own updates only.
+_DATA_FILESYSTEMS = frozenset({"ext4", "xfs", "btrfs"})
 
 
 class DiskFault(NamedTuple):
@@ -144,6 +152,32 @@ def volume_faults(
     return faults
 
 
+def undeclared_volume_faults(
+    host_name: str, mounts: str, declared: Iterable[str]
+) -> list[DiskFault]:
+    """A mounted data volume that no setting declares: its writers have no mark, no reading and no cleanup (OMN-28174).
+
+    ``mounts`` is the text of ``/proc/self/mounts``. A device counts once, whatever else it is bound to, and is declared when
+    any of its mount points is.
+    """
+    known = set(declared)
+    points: dict[str, list[str]] = {}
+    for line in mounts.splitlines():
+        device, point, kind, *_ = [*line.split(" "), "", ""]
+        if device.startswith("/dev/") and kind in _DATA_FILESYSTEMS:
+            points.setdefault(device, []).append(point)
+    return [
+        DiskFault(
+            f"undeclared:{found[0]}",
+            f"{found[0]} on {host_name} is a mounted volume that no setting declares, so nothing watches or cleans what is "
+            "written there",
+        )
+        for found in (sorted(p, key=len) for p in points.values())
+        if not known.intersection(found)
+        and not (found[0] == "/boot" or found[0].startswith("/boot/"))
+    ]
+
+
 def alarm_row(
     declaration: ModelDiskAlarmDeclaration, host_name: str, fault: DiskFault, stamp: str
 ) -> str:
@@ -163,11 +197,13 @@ def raise_disk_alarms(
     appender: ProtocolReadingAppender | None,
     state_file: Path,
     persist: bool,
+    channel: ProtocolAlarmChannel | None = None,
     new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
 ) -> tuple[ModelDiskAlarm, ...]:
     """One alarm per fault; its row is appended once, and again only after the fault has cleared and the quiet hours have passed.
 
-    A row that could not be written is not remembered, so the next tick tries again, and the alarm says why."""
+    The alert channel gets one post when a fault begins and one when it ends (OMN-28174). A row or a post that did not go out is
+    not remembered, so the next tick tries again, and the alarm says why."""
     stamp = now.strftime(STAMP_FORMAT)
     known = _load_state(state_file)
     present = {fault.key for fault in faults}
@@ -176,8 +212,20 @@ def raise_disk_alarms(
     state = {
         key: at
         for key, at in known.items()
-        if key in present or now - _parse(at, now) < quiet
+        if key.startswith(_POSTED) or key in present or now - _parse(at, now) < quiet
     }
+    if persist and channel is not None:
+        for key in [k for k in state if k.startswith(_POSTED)]:
+            fault_key = key.removeprefix(_POSTED)
+            if fault_key in present:
+                continue
+            ended = channel.send(
+                category=CATEGORY,
+                text=f":white_check_mark: Lab disks, {host_name}: over: {fault_key.replace(':', ' ', 1)}",
+            )
+            if ended.delivered:
+                del state[key]
+                state[_ENDED + fault_key] = stamp
     alarms: list[ModelDiskAlarm] = []
     for fault in faults:
         row = alarm_row(declaration, host_name, fault, stamp)
@@ -195,9 +243,29 @@ def raise_disk_alarms(
                 state[fault.key] = stamp
             else:
                 note = f"append {outcome.status}: {outcome.message[:200]}"
+        posted = False
+        if persist and channel is not None and _POSTED + fault.key not in state:
+            ended_at = state.get(_ENDED + fault.key)
+            if ended_at is None or now - _parse(ended_at, now) >= timedelta(
+                minutes=declaration.post_quiet_minutes
+            ):
+                receipt = channel.send(
+                    category=CATEGORY,
+                    text=f":rotating_light: Lab disks: {fault.text}. Owner: {declaration.owner}.",
+                )
+                posted = receipt.delivered
+                if posted:
+                    state[_POSTED + fault.key] = stamp
+                else:
+                    note = f"{note}; not posted: {receipt.failure}".lstrip("; ")
         alarms.append(
             ModelDiskAlarm(
-                key=fault.key, text=fault.text, row=row, written=written, note=note
+                key=fault.key,
+                text=fault.text,
+                row=row,
+                written=written,
+                note=note,
+                posted=posted,
             )
         )
     if persist and state != known:
@@ -230,6 +298,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 __all__ = [
+    "CATEGORY",
     "DiskFault",
     "alarm_row",
     "baseline_of",
@@ -238,5 +307,6 @@ __all__ = [
     "load_history",
     "raise_disk_alarms",
     "remember",
+    "undeclared_volume_faults",
     "volume_faults",
 ]

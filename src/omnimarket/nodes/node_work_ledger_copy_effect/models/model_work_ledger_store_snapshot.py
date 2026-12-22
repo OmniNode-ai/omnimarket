@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Typed settings, manifest and results of the daily settings-store and key-store dumps (OMN-27588).
+
+The overlay names where each database runs and where its dump goes. It holds no login and no password: every
+program runs inside the database's own pod over its local socket, with the user and database name the pod's
+environment already carries.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from pathlib import PurePosixPath
+from typing import Annotated, Any
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+)
+
+_Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+#: The stores the daily run must hold a copy of. Each is a required key of the overlay, so none can be left out.
+LAB_STORES: tuple[str, ...] = ("settings_store", "key_store_dev", "key_store_stability")
+
+
+class EnumStoreOutcome(StrEnum):
+    VERIFIED = "store-verified"
+    NOT_DECLARED = "store-not-declared"
+    REFUSED_SHARED_NODE = "store-refused-shared-node"
+    REFUSED_LOW_SPACE = "store-refused-low-space"
+    UNREAD = "store-unread"
+    DUMP_FAILED = "store-dump-failed"
+    TRANSFER_MISMATCH = "store-transfer-mismatch"
+    RESTORE_FAILED = "store-restore-failed"
+    RESTORE_MISMATCH = "store-restore-mismatch"
+
+
+class ModelStoreDatabase(BaseModel):
+    """One database: the pod that runs it and, when it is not the pod's default, the database name."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pod: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
+    database: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_-]*$")
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_database(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("database") is None:
+            data.pop("database", None)
+        return data
+
+
+class ModelDailyStoreDumps(BaseModel):
+    """Where the three stores run and where their dumps go. No key names a login."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # the kubectl program and its fixed leading arguments, run on ``kubectl_ssh_target`` when one is named
+    kubectl_argv: tuple[str, ...] = Field(min_length=1)
+    kubectl_ssh_target: str | None = Field(default=None, min_length=1)
+    namespace: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    # the second lab host: it must not be the node that runs a store's pod
+    ssh_target: str = Field(min_length=1)
+    directory: str = Field(min_length=1)
+    keep: int = Field(ge=1)
+    min_free_bytes: int = Field(ge=1)
+    drill_image: str = Field(min_length=1)
+    drill_memory_limit: str = Field(pattern=r"^[0-9]+(Ki|Mi|Gi)$")
+    timeout_seconds: int = Field(ge=1)
+    settings_store: ModelStoreDatabase
+    key_store_dev: ModelStoreDatabase
+    key_store_stability: ModelStoreDatabase
+
+    @field_validator("directory")
+    @classmethod
+    def _absolute(cls, value: str) -> str:
+        if not PurePosixPath(value).is_absolute():
+            raise ValueError("store directory must be an absolute path")
+        return value
+
+    def database(self, store: str) -> ModelStoreDatabase:
+        if store not in LAB_STORES:
+            raise ValueError("not a declared store")
+        found: ModelStoreDatabase = getattr(self, store)
+        return found
+
+
+class ModelStoreTableCount(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    table: str = Field(min_length=1)
+    row_count: int = Field(ge=0)
+
+
+class ModelStoreManifest(BaseModel):
+    """What one dump must hold: row counts read in the same database snapshot the dump was cut from."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    store: str
+    run_id: str = Field(pattern=r"^[0-9]{8}T[0-9]{6}Z$")
+    tables: tuple[ModelStoreTableCount, ...] = Field(min_length=1)
+    dump_sha256: _Sha256Hex
+    dump_bytes: int = Field(ge=1)
+
+
+class ModelStoreResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    store: str
+    outcome: EnumStoreOutcome
+    detail: str
+    tables: int = Field(default=0, ge=0)
+    rows: int = Field(default=0, ge=0)
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome is EnumStoreOutcome.VERIFIED
+
+
+class ModelStoreSnapshotResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    run_id: str
+    stores: tuple[ModelStoreResult, ...]
+
+    @property
+    def ok(self) -> bool:
+        return tuple(s.store for s in self.stores) == LAB_STORES and all(
+            s.ok for s in self.stores
+        )
+
+    @property
+    def alert(self) -> bool:
+        """Every store that did not end verified raises the alert."""
+        return not self.ok
+
+
+def find_count_mismatches(
+    manifest: tuple[ModelStoreTableCount, ...],
+    restored: tuple[ModelStoreTableCount, ...],
+) -> tuple[str, ...]:
+    """Name every table whose restored row count differs from the manifest; empty means equal. Counts only."""
+    held = {t.table: t.row_count for t in restored}
+    problems = [
+        f"{t.table}: {held.get(t.table, 'absent')} rows restored, manifest {t.row_count}"
+        for t in manifest
+        if held.get(t.table) != t.row_count
+    ]
+    extra = sorted(set(held) - {t.table for t in manifest})
+    if extra:
+        problems.append(f"restored tables not in the manifest: {len(extra)}")
+    return tuple(problems)

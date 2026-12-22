@@ -50,6 +50,7 @@ def spread_rig(tmp: Path, *, enabled: bool = True) -> Rig:
     """The shared rig, its tick handler rebuilt on an overlay that declares the spread rule."""
     rig = Rig(tmp)
     rig.tick_handler = HandlerClaudeTokenRotation(
+        login_board=None,
         pool=rig.pool,
         token_file=rig.token_file,
         marks_source=rig.source,
