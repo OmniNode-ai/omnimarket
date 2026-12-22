@@ -34,7 +34,9 @@ def bind_overlay(monkeypatch: pytest.MonkeyPatch, store_path: Path) -> None:
         projection_path=str(store_path),
         case_link_template="https://code.example.invalid/{repo}/pull/{pr}/commits/{head_sha}",
     )
-    monkeypatch.setattr(shadow_store, "load_store_setting", lambda *_args: document)
+    monkeypatch.setattr(
+        shadow_store, "load_store_setting", lambda *_args, **_kw: document
+    )
 
 
 @pytest.fixture

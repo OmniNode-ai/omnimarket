@@ -8,8 +8,8 @@
 #   report:  ModelCiRedShadowReportRequest -> ModelCiRedShadowReport
 #
 # The store path and the case link template are the node's record in the injected settings store
-# (shape: overlay.example.yaml); no record is a typed refusal. The node reads no controller state: the day's
-# attempts and decisions arrive in the request.
+# (shape: overlay.example.yaml); with no record the overlay.defaults below apply. The node reads no controller
+# state: the day's attempts and decisions arrive in the request.
 name: "node_ci_red_shadow_report_effect"
 contract_name: "node_ci_red_shadow_report_effect"
 node_name: "node_ci_red_shadow_report_effect"
@@ -79,6 +79,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-report-rendered.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-projected.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-shadow-projected.v1, operation: DESCRIBE}
+overlay:
+  defaults:
+    projection_path: "~/.local/state/omni/ci-red-shadow/projection.sqlite"
+    case_link_template: "{repo}/pull/{pr}/commits/{head_sha}"
 runtime_profiles: [effects]
 descriptor:
   runtime_profiles: [effects]

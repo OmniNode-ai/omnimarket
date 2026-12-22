@@ -39,8 +39,12 @@ class ModelCiRedShadowReportRequest(BaseModel):
 class ModelCiRedShadowReportOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    projection_path: str = Field(..., min_length=1)
-    case_link_template: str = Field(..., min_length=1)
+    projection_path: str = Field(
+        default="~/.local/state/omni/ci-red-shadow/projection.sqlite", min_length=1
+    )
+    case_link_template: str = Field(
+        default="{repo}/pull/{pr}/commits/{head_sha}", min_length=1
+    )
 
 
 class ModelCiRedShadowProjected(BaseModel):

@@ -4,7 +4,7 @@
 
 The row is the terminal and nothing else (no clock of this host), so a replay of the topic rebuilds identical rows.
 The terminal's ``emitted_at`` is the order: a redelivery or an older terminal is refused in the conflict arm's WHERE.
-The settings are the injected settings store's record; no record is a typed refusal with no default path.
+The settings are the injected settings store's record; with no record they are the model's defaults, which the contract declares.
 """
 
 import sqlite3
@@ -39,12 +39,16 @@ WHERE excluded.emitted_at > ci_red_shadow_records.emitted_at
 
 
 def load_overlay() -> ModelCiRedShadowReportOverlay:
-    return load_store_setting(NODE_NAME, ModelCiRedShadowReportOverlay)
+    return load_store_setting(
+        NODE_NAME,
+        ModelCiRedShadowReportOverlay,
+        default=ModelCiRedShadowReportOverlay(),
+    )
 
 
 @contextmanager
 def _store() -> Iterator[sqlite3.Connection]:
-    path = Path(load_overlay().projection_path)
+    path = Path(load_overlay().projection_path).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     try:
