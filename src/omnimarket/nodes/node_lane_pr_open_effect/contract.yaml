@@ -42,6 +42,12 @@ handler_routing:
         module: "omnimarket.nodes.node_lane_pr_open_effect.handlers.handler_lane_pr_open"
       input_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenRequest"
       output_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenResult"
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob lane-pr-open and a lab host unit run the node's tick; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one tick pass read from its pod or unit log"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: effectful

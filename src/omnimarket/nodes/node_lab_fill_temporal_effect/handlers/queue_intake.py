@@ -749,7 +749,6 @@ PARK_REASON_TICKET_CLOSED = "ticket-closed"
 PARK_REASON_NO_LABELLED_CRITERIA = "no-labelled-criteria"
 PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
 _CLOSED_STATES = frozenset({"done", "duplicate"})
-_INTEGRATED = re.compile(r"^(?:AC\d+)[ \t]*:[ \t]*integrated:", re.IGNORECASE)
 _TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
 
 
@@ -764,14 +763,25 @@ class ProvesDecision(NamedTuple):
 
 
 def _labelled(criteria: Collection[str]) -> list[tuple[str, bool]]:
-    """``(label, integrated)`` per labelled, unticked criterion of the live ticket, in order."""
+    """``(label, showable)`` per labelled, unticked criterion, in order; showable by the door's own one-lane rule."""
     out: list[tuple[str, bool]] = []
     for raw in criteria:
         text = raw.strip()
-        match = _QUOTE_LABEL.match(_norm(text))
+        normed = _norm(text)
+        match = _QUOTE_LABEL.match(normed)
         if match and not _TICKED.match(text):
-            out.append((match[1], _INTEGRATED.match(_norm(text)) is not None))
+            out.append((match[1], not _outruns_lane(normed[match.end() :].strip())))
     return out
+
+
+def _next_label(criteria: Collection[str]) -> str:
+    """The first ``AC<n>`` above every label the ticket already carries, ticked ones included."""
+    used = [
+        int(match[1][2:])
+        for raw in criteria
+        if (match := _QUOTE_LABEL.match(_norm(raw)))
+    ]
+    return f"AC{max(used, default=0) + 1}"
 
 
 def _park_draft(pr: str, ticket: str, reason: str, contract: Mapping[str, Any]) -> str:
@@ -799,11 +809,15 @@ def declare_row_proves(
     pr_title: str,
     contract: Mapping[str, Any] | None,
 ) -> ProvesDecision:
-    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park."""
+    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park.
+
+    A label one lane cannot show is never named, because the door refuses it on a code line; a ticket with none left
+    is bind-first on a criterion the lane appends.
+    """
     del ticket_title
     data: Mapping[str, Any] = contract or {}
     labelled = _labelled(live_criteria)
-    live = [label for label, _ in labelled]
+    live = [label for label, showable in labelled if showable]
     delivers = data.get("delivers") if contract is not None else None
     reason = ""
     if ticket_state.strip().lower() in _CLOSED_STATES:
@@ -825,13 +839,22 @@ def declare_row_proves(
         return ProvesDecision(
             "proves", f"proves: {' '.join(chosen)}", "", tuple(chosen)
         )
-    open_labels = [label for label, integrated in labelled if not integrated]
-    bind = tuple(dict.fromkeys(open_labels or live))
+    bind = tuple(dict.fromkeys(live))
+    if bind:
+        step = (
+            f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
+            f"end blocked naming {ticket} if it proves none."
+        )
+        return ProvesDecision(
+            "bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind
+        )
+    added = _next_label(live_criteria)
     step = (
-        f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
-        f"end blocked naming {ticket} if it proves none."
+        f"First step: `{APPEND_VERB} {ticket} --label {added} --line-file <f>` for the criterion the diff proves, "
+        f"then name it in `delivers:` of contracts/{ticket}.yaml; end blocked naming {ticket} if it proves none.\n"
+        f"appends-criterion: {added}"
     )
-    return ProvesDecision("bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind)
+    return ProvesDecision("bind-first", step, "")
 
 
 ROW_WRITE = "write"
