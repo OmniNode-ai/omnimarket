@@ -20,6 +20,8 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
+from omnibase_core.runtime.runtime_local import RuntimeLocal
 
 from omnimarket.nodes.node_pr_landing_worker_kill_effect.handlers.handler_pr_landing_worker_kill import (
     HandlerPrLandingWorkerKill,
@@ -240,6 +242,39 @@ def test_kill_ends_a_real_tagged_process_of_this_host() -> None:
         if child.poll() is None:
             child.kill()
             child.wait()
+
+
+def test_kill_run_on_the_local_runtime_publishes_the_completed_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published: list[str] = []
+    publish = EventBusInmemory.publish
+
+    async def _record(
+        bus: EventBusInmemory, topic: str, *args: object, **kwargs: object
+    ) -> None:
+        published.append(topic)
+        await publish(bus, topic, *args, **kwargs)
+
+    monkeypatch.setattr(EventBusInmemory, "publish", _record)
+    # Another host's request: the whole chain runs and no process is signalled.
+    request = tmp_path / "request.json"
+    request.write_text(
+        ModelWorkerKillRequest(
+            correlation_id=uuid4(),
+            worker_host=f"not-{socket.gethostname()}",
+            kills=(_action(7, 100, 100),),
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    runtime = RuntimeLocal(
+        REPO / "src/omnimarket/nodes" / NODE / "contract.yaml",
+        state_root=tmp_path / "state",
+        input_path=request,
+        timeout=30,
+    )
+    runtime.run()
+    assert "onex.evt.omnimarket.pr-landing-worker-kill-completed.v1" in published
 
 
 def _yaml(relative: str) -> dict[str, object]:
