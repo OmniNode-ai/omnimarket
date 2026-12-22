@@ -64,7 +64,7 @@ def writer_wait(
                 bus="kafka",
                 lane=bus_lane,
                 kafka_bootstrap=None,
-                # The lane declaration is found from the workspace root the unit names for every tool.
+                # None: the lane declaration is found from the workspace root the unit's environment names.
                 root=None,
             ) as bus:
                 consumer = create_offset_consumer(bus.config, group)

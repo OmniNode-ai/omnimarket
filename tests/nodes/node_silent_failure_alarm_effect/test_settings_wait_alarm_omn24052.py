@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from aiokafka.structs import TopicPartition
 
 from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.handler_silent_failure_alarm import (
@@ -177,3 +179,18 @@ def test_the_group_is_the_one_the_writers_own_contract_names() -> None:
         "local.omnimarket.projection_overlay_store.consume.1.0.0.__i.runtime-main.__t."
         + topic
     )
+
+
+def test_the_host_unit_declares_the_writer_it_watches_and_where_the_lane_is_found() -> (
+    None
+):
+    """The first live tick read UNKNOWN: the unit named no workspace root, so the bus lane had no declaration."""
+    contract = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_host_installer_registry_units")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    unit = contract["units"]["silent-failure-alarm"]
+    declared = unit["config_file"]["document"]["settings_wait"]
+    assert ModelSettingsWaitOptions.model_validate(declared).bound_s == BOUND_S
+    assert unit["environment"]["OMNIBASE_PATH"] == "{registry_root}"

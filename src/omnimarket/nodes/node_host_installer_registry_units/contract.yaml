@@ -4598,6 +4598,8 @@ units:
     environment:
       ONEX_SILENT_FAILURE_ALARM_CONFIG: "{home}/.local/state/omni/silent-failure-alarm/config.json"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The settings store's queue is read on the declared bus lane, whose declaration is found from the workspace root (OMN-24052).
+      OMNIBASE_PATH: "{registry_root}"
       # The omni plugin root the lane-brief check reads; without it a filled dispatch_command ends dispatched=no
       # (REMOTE-LANE-BRIEF-UNCHECKED).
       OMNI_PLUGIN_ROOT: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni"
