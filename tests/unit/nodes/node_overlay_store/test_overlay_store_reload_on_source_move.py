@@ -8,8 +8,9 @@ snapshot. Two things held it back, and each test names the one it covers:
 
 * the loader's unit ran once an hour and published on every run, so a tick could not be made frequent without growing
   the topic, and a merge waited for the next hourly run (or a hand start);
-* a reader on a stable consumer group takes what one window delivers and reports ``fresh`` while overlays main is
-  ahead of its snapshot, so a slow link needed one tick per window to reach the record.
+* a reader on a stable consumer group took what one window delivered and reported ``fresh`` while the overlay home's
+  main was ahead of its snapshot, so a slow link needed one tick per window to reach the record. The reader now reads
+  the topic to its end offset (OMN-28081).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket.handlers.bus_record_reader_kafka import KafkaBusRecordReader
 from omnimarket.models.overlay_store import (
     EnumOverlayReadSource,
     EnumOverlayReadState,
@@ -38,7 +40,12 @@ from omnimarket.nodes.node_overlay_store_load_effect import (
 from omnimarket.nodes.node_overlay_store_read_effect import (
     runtime_overlay_store_read as read,
 )
-from tests.unit.nodes.node_overlay_store.support import TABLE, hold_keep_list
+from tests.nodes.node_gateway_batch_pull_effect.test_bus_record_reader import Broker
+from tests.unit.nodes.node_overlay_store.support import (
+    SNAPSHOT_TOPIC,
+    TABLE,
+    hold_keep_list,
+)
 from tests.unit.nodes.node_overlay_store.test_overlay_store_load_tick import (
     OVERLAY,
     fake_run,
@@ -243,6 +250,12 @@ def _read_tick(
         yield bus
 
     monkeypatch.setattr(read, "open_lane_bus", lambda **_: opened())
+    broker = Broker({(SNAPSHOT_TOPIC, 0): (0, bus.log)})
+    monkeypatch.setattr(
+        read,
+        "bind_bus_record_reader",
+        lambda _: KafkaBusRecordReader(broker.consumer),
+    )
     overlay = ModelOverlayStoreReadOverlay.model_validate(
         {
             "backend": "bus_snapshot",
@@ -264,14 +277,11 @@ def test_overlay_store_reload_on_source_move_one_tick_takes_the_record_of_main_p
     env, head = _env(tmp_path)
     bus = SlowLinkBus(head)
     snapshot = tmp_path / "snap"
-    first = _read_tick(monkeypatch, bus, snapshot, env)
-    assert first.source is EnumOverlayReadSource.STORE
-    second = _read_tick(monkeypatch, bus, snapshot, env)
-    newest = _version(VERSIONS - 1, head)
-    assert second.digest == newest.digest, (
+    reading = _read_tick(monkeypatch, bus, snapshot, env)
+    assert reading.digest == _version(VERSIONS - 1, head).digest, (
         "overlays main is ahead of the snapshot, and the tick stopped at what one window delivered"
     )
-    assert second.source is EnumOverlayReadSource.STORE
+    assert reading.source is EnumOverlayReadSource.STORE
     stamp = json.loads(
         (snapshot / "lab_hosts" / "overlay.yaml.stamp.json").read_text("utf-8")
     )
@@ -291,26 +301,23 @@ def test_overlay_store_reload_on_source_move_a_snapshot_behind_main_says_so_when
     assert "old" in reading.detail
 
 
-def test_a_snapshot_at_main_takes_one_window_and_says_nothing_of_a_move(
+def test_a_snapshot_at_main_says_nothing_of_a_move(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     env, head = _env(tmp_path)
     bus = SlowLinkBus(head)
     snapshot = tmp_path / "snap"
-    for _ in range(6):
+    for _ in range(2):
         reading = _read_tick(monkeypatch, bus, snapshot, env)
     assert reading.digest == _version(VERSIONS - 1, head).digest
     assert reading.detail == ""
-    before = len(bus.groups)
-    _read_tick(monkeypatch, bus, snapshot, env)
-    assert len(bus.groups) == before + 1
 
 
-def test_a_host_with_no_overlays_clone_reads_as_it_did(
+def test_a_host_with_no_overlays_clone_reads_the_newest_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _, head = _env(tmp_path)
     bus = SlowLinkBus(head)
     reading = _read_tick(monkeypatch, bus, tmp_path / "snap", {"HOST": "h105"})
-    assert reading.digest == _version(PER_WINDOW - 1, head).digest
+    assert reading.digest == _version(VERSIONS - 1, head).digest
     assert reading.detail == ""
