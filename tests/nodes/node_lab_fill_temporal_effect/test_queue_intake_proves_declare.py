@@ -118,7 +118,8 @@ def test_fill_line_proves_declared_label_the_title_names_when_none_delivered() -
 def test_fill_line_proves_declared_integrated_only_ticket_is_not_parked() -> None:
     got = _decide(criteria=[CRITERIA[3]])
     assert got.kind == "bind-first"
-    assert got.proves == ("AC4",)
+    assert got.proves == ()
+    assert "appends-criterion: AC5" in got.line
 
 
 def test_fill_line_proves_parked_each_case_has_its_own_typed_reason() -> None:
@@ -191,3 +192,42 @@ def test_fill_line_proves_door_parked_row_is_never_a_line() -> None:
     for decision in (_decide(state="Done"), _decide(contract=DELIVERS_NONE)):
         line, _key = declare_or_park(TICKET, PR, "brief", decision, parked={}, now=NOW)
         assert line is None
+
+
+# Criteria one lane cannot show: the door refuses a `kind: code` line that proves one.
+WHOLE_TREE = (
+    "AC5: the fill declares it -- falsifier: uv run pytest tests -q -k fill_line in pkg"
+)
+
+
+@pytest.mark.parametrize(
+    ("criteria", "pr_title", "contract", "kind", "proves"),
+    [
+        ([*CRITERIA, WHOLE_TREE], "Change", None, "bind-first", NON_INTEGRATED),
+        (CRITERIA, "Change", {"delivers": ["AC4", "AC2"]}, "proves", ("AC2",)),
+        (CRITERIA, "AC4: print less", None, "bind-first", NON_INTEGRATED),
+        ([CRITERIA[3], WHOLE_TREE], "Change", None, "bind-first", ()),
+    ],
+)
+def test_fill_line_proves_door_code_row_never_binds_an_unshowable_criterion(
+    criteria: list[str],
+    pr_title: str,
+    contract: dict[str, Any] | None,
+    kind: str,
+    proves: tuple[str, ...],
+) -> None:
+    got = _decide(criteria=criteria, pr_title=pr_title, contract=contract)
+    assert (got.kind, got.proves) == (kind, proves)
+    quote = "\n".join(["ticket-criteria: OMN-1", *(f"> {c}" for c in criteria)])
+    refusals = row_verdict(
+        TICKET,
+        "pkg",
+        PR,
+        f"kind: code\nfix-site: pkg@dev:src/pkg/app.py\n{quote}\n{got.line}\nfix it",
+        live_criteria=criteria,
+        base_tree=_tree,
+        public_repos=frozenset(),
+        parked={},
+        now=NOW,
+    )
+    assert not [r for r in refusals if r.startswith("CRITERIA-FIT")]

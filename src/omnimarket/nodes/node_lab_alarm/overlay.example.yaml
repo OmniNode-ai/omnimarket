@@ -114,6 +114,20 @@ hygiene_last_run_stale:
 dev_tag_heartbeat:
   agent_url: http://example-host:8098
   endpoint_path: /dev-tag-heartbeat
+  # A lab Kubernetes lane has no deploy agent (OMN-23937): replace agent_url, endpoint_path and unit with the
+  # block below, name the source_repository under repositories, and max_age_seconds becomes how long a built tag
+  # may go untaken. The cluster API reader needs a mounted service account token allowed to list Deployments.
+  # lab_record:
+  #   registry_url: http://example-registry:5000
+  #   image_repository: example/runtime
+  #   source_repository: examplepkg
+  #   deployments: [example-runtime]
+  #   cluster_api:
+  #     url: https://kubernetes.default.svc
+  #     namespace: example-dev
+  #     token_path: /var/run/secrets/kubernetes.io/serviceaccount/token
+  #     ca_path: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+  #   # or, on a host: workloads_command: [kubectl, -n, example-dev, get, deployments, -o, json]
   repositories: [examplepkg]
   max_age_seconds: 1800
   timeout_seconds: 10

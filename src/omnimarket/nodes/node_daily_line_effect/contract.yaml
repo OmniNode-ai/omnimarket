@@ -85,8 +85,18 @@ runtime:
   ticket: OMN-22925
   lane: node_daily_line_effect
 
-# 05:30 on the Eastern clock, as a systemd user timer: the calendar spec names its time zone, so the timer follows
-# daylight saving. `schedule install` writes the units, `schedule uninstall` removes them.
+lab_proof_surface:
+  runs_by: schedule
+  reason: node_daily_line_scheduled_effect imports its runner and starts it on the runtime tick; it subscribes to no topic.
+  substitute_proof:
+    how: The lab runs the daily line schedule tests on the head
+    host_classes:
+      - lab
+
+# 05:30 on the Eastern clock. The lab runtime starts the run: node_daily_line_scheduled_effect reads this cadence and
+# runs once a day at it, within the grace of its overlay. The same cadence renders a systemd user timer, for a host with no
+# runtime: the calendar spec names its time zone, so the timer follows daylight saving. `schedule install` writes the units,
+# `schedule uninstall` removes them. One of the two runs it on a given host, never both.
 schedule:
   unit_name: onex-daily-line
   state_directory: .onex_state/daily-line
