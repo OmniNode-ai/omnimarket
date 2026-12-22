@@ -54,6 +54,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     READ_AT_FIX,
     KeptOut,
     OpenChanges,
+    delivers_line,
     intake_problems,
     read_at,
 )
@@ -365,6 +366,8 @@ def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
 
     With ``placed`` it ends with the age of the brief's ``Read at`` time."""
     text = line.brief
+    if added := delivers_line(line.brief):
+        text += f"\n{added}"
     declared = set(_PR_DECLARED.findall(text))
     if line.pr != NO_PR and line.pr not in declared:
         text += f"\ncontinues-pr={line.pr}"
