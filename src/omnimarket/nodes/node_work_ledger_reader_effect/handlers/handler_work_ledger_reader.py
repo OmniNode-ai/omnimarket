@@ -291,6 +291,13 @@ class HandlerWorkLedgerReader:
         )
         if request.limit is not None:
             page_size = min(page_size, request.limit)
+        # One named lane is also sent as ``lane``: the query node narrows its store read by that field only, so a
+        # lane's week is read, not counted against the node's row bound with every other lane's (OMN-21959).
+        one_lane = (
+            request.lanes[0]
+            if request.query is EnumReaderQuery.ROWS and len(request.lanes) == 1
+            else None
+        )
         # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
         while len(pages) < max_pages:
             page = self._read.read(
@@ -298,7 +305,7 @@ class HandlerWorkLedgerReader:
                     query="rows" if is_rows else request.query.value,
                     lane=request.lane
                     if request.query is EnumReaderQuery.OPEN_CLAIMS
-                    else None,
+                    else one_lane,
                     lanes=(request.lane,)
                     if request.query is EnumReaderQuery.INBOX and request.lane
                     else request.lanes,
