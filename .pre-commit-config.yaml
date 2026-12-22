@@ -239,7 +239,7 @@ repos:
   # hardcoded-model-config in .github/workflows/ci.yml, whose core_ref is the commit this tag names; keep
   # them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261219161842-18a7f14ef3f6
+    rev: dev-20261221092308-c0b38edbe005
     hooks:
       - id: check-hardcoded-model-config-compute
         require_serial: true
