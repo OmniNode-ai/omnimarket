@@ -423,6 +423,36 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.node_overlays.model_lane_commit_signing_overlay:ModelLaneCommitSigningOverlay"
     first_document: {}
+  # OMN-28081: the folder a lab host's retention archive entries copy into, one row per host (the lab id). The retention readers (the file
+  # retention pass and the host retention pass) read the store's row before ONEX_RETENTION_ARCHIVE_ROOT, so an archive root is a store
+  # write and never an edit of a host's environment file. The path is absolute and normalised. A declared setting holds no secret.
+  - overlay_id: node_retention_cleanup
+    loader_asserted: false
+    key: archive_roots.{host}
+    path: archive_roots/{host}
+    document_model: "omnimarket.nodes.node_retention_cleanup.models.model_retention_cleanup_overlay:ModelRetentionCleanupOverlay"
+    first_document: {schema_version: 1, archive_roots: {}}
+  # OMN-28081: the lab disk watermark's hosts (reading file, admission floor, watched volumes with their warn and page marks, class roots,
+  # docker readers) and its reading settings. The node reads the store's copy before its pinned bootstrap file, so a volume is added to a
+  # host's alarm by a store write. The hosts list has required keys with no default, so `hosts` takes the whole list; `reading` takes the
+  # reading settings; `hosts.{name}.volumes` replaces one host's watched volumes and leaves its other rows. A first set creates the record.
+  - overlay_id: node_lab_disk_watermark_effect
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
+    first_document: {}
+  - overlay_id: node_lab_disk_watermark_effect
+    loader_asserted: false
+    key: reading
+    path: reading
+    document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
+    first_document: {}
+  - overlay_id: node_lab_disk_watermark_effect
+    loader_asserted: false
+    key: hosts.{name}.volumes
+    path: hosts/[name={name}]/volumes
+    document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
   # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
   # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.
   - overlay_id: node_host_installer_net_units

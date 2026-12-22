@@ -234,7 +234,7 @@ class FakeArchive:
         self.archived: list[tuple[Path, Path]] = []
         self.verified: list[tuple[Path, Path]] = []
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         return self._root
 
     def archive(self, source: Path, dest: Path) -> int:
