@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Runtime dispatch entrypoint for the delegation projection."""
 
+from contextvars import ContextVar
 from typing import Any
 
 from omnimarket.handlers.handler_projection_runtime_writer import (
@@ -22,6 +23,13 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
     DelegationProjectionRunner,
 )
 from omnimarket.projection.envelope import envelope_tenant_identity
+
+# True only while the base writer handles a terminal this runner filled in.
+_FILLED: ContextVar[bool] = ContextVar("cloud_run_prompt_filled", default=False)
+
+
+class _FilledTerminalRefusedError(Exception):
+    """The base writer refused a terminal this runner filled; it is replayed as it came."""
 
 
 class HandlerCloudRunPrompt(DelegationProjectionRunner):
@@ -57,18 +65,40 @@ class HandlerCloudRunPrompt(DelegationProjectionRunner):
             self._topic_delegation_failed,
         }:
             return await super().project_event(topic, data, meta)
+        own = data.get("prompt_text")
+        if isinstance(own, str) and own.strip():
+            return await super().project_event(topic, data, meta)
         raw_tenant = data.get("tenant_id")
         tenant = await hold_tenant(raw_tenant, self._resolve_write_tenant_uuid)
         held = held_prompt_for_terminal(data, tenant, raw_tenant)
         if held is None:
             return await super().project_event(topic, data, meta)
-        projected = await super().project_event(
-            topic, {**data, "prompt_text": held}, meta
-        )
+        token = _FILLED.set(True)
+        try:
+            projected = await super().project_event(
+                topic, {**data, "prompt_text": held}, meta
+            )
+        except _FilledTerminalRefusedError:
+            projected = None
+        finally:
+            _FILLED.reset(token)
+        if projected is None:
+            # Refused before any write: the base handles the terminal exactly as
+            # it came, so its dead-letter copy and reason never carry the prompt.
+            return await super().project_event(topic, data, meta)
         if projected:
             # Dropped only after an applied write, so a redelivery still finds it.
             discard_held_prompt(data, tenant, raw_tenant)
         return projected
+
+    async def _route_malformed_to_dlq(
+        self, data: dict[str, Any], reason: str, meta: MessageMeta | None = None
+    ) -> bool:
+        # MD-42: a terminal carrying a held prompt never reaches the bus; the
+        # base refuses a terminal before writing it, so it is replayed unfilled.
+        if _FILLED.get():
+            raise _FilledTerminalRefusedError
+        return await super()._route_malformed_to_dlq(data, reason, meta)
 
 
 class DelegationProjectionWriter(RuntimeProjectionWriter):

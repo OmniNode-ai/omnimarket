@@ -111,3 +111,31 @@ class TestCloudRunPromptRealPostgres:
             )
             assert row is not None
             assert row["prompt_text"] is None
+
+    async def test_r3_a_terminal_with_its_own_prompt_keeps_it(self) -> None:
+        CLOUD_RUN_PROMPTS.clear()
+        async with _provisioned_runner() as (base, admin_conn, _schema):
+            runner = HandlerCloudRunPrompt()
+            runner._db = base._db
+            cid = str(uuid4())
+            await runner.project_event(
+                runner._topic_delegation_request,
+                _request(cid, _TENANT),
+                MessageMeta(partition=0, offset=0, fallback_id=cid),
+            )
+            terminal = _real_delegation_completed_payload(
+                correlation_id=cid, tenant_id=_TENANT
+            )
+            terminal["prompt_text"] = "The prompt this terminal carried itself."
+            ok = await runner.project_event(
+                runner._topic_delegation_completed,
+                terminal,
+                MessageMeta(partition=0, offset=1, fallback_id=cid),
+            )
+            assert ok is True
+            row = await admin_conn.fetchrow(
+                "SELECT prompt_text FROM delegation_events WHERE correlation_id = $1",
+                cid,
+            )
+            assert row is not None
+            assert row["prompt_text"] == "The prompt this terminal carried itself."

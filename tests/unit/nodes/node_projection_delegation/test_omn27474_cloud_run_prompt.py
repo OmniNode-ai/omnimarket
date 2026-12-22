@@ -17,6 +17,7 @@ setting test (Q4) is gone.
 Review of omnimarket#8521 added Q11 (a slug on one side and the canonical UUID on the other
 still match), Q12 (the hold is bounded by characters too), Q13 (a terminal whose write did not
 apply keeps the hold for its redelivery) and Q14 (a resolver failure never fails the command).
+Q15: a terminal that fails validation reaches the dead-letter topic without the held prompt.
 """
 
 from __future__ import annotations
@@ -339,3 +340,27 @@ def test_q14_a_resolver_failure_never_fails_the_command(
     assert _deliver(runner, REQUEST_TOPIC, _request(TENANT_A, cid)) is False
     assert len(CLOUD_RUN_PROMPTS) == 1
     assert db.execute.await_count == 0
+
+
+def test_q15_a_malformed_terminal_goes_to_the_dlq_without_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+        CLOUD_RUN_PROMPTS,
+    )
+    from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
+        DelegationProjectionRunner,
+    )
+
+    runner, _db = _runner()
+    dlq = AsyncMock(return_value=False)
+    monkeypatch.setattr(DelegationProjectionRunner, "_route_malformed_to_dlq", dlq)
+    cid = str(uuid4())
+    _deliver(runner, REQUEST_TOPIC, _request(TENANT_A, cid))
+    assert (
+        _deliver(runner, COMPLETED_TOPIC, _terminal(TENANT_A, cid, latency_ms="slow"))
+        is False
+    )
+    assert dlq.await_count == 1
+    assert PROMPT not in repr(dlq.await_args)
+    assert len(CLOUD_RUN_PROMPTS) == 1
