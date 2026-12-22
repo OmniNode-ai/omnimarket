@@ -17,7 +17,9 @@ import click
 import pytest
 from omnibase_core.container import ModelONEXContainer
 
+from omnimarket.handlers import ledger_append_via_node as append_module
 from omnimarket.handlers.scm.scm_cli import scm_group
+from omnimarket.nodes.node_lane_pr_open_effect import runtime_lane_pr_open_tick as tick
 from omnimarket.nodes.node_lane_pr_open_effect.handlers import HandlerLanePrOpen
 from omnimarket.nodes.node_lane_pr_open_effect.models import (
     EnumLanePrOpenOutcome,
@@ -27,6 +29,7 @@ from omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick import 
     run_tick,
     scm_pr_exists,
 )
+from omnimarket.work_ledger_bus.cli import work_ledger_group
 
 pytestmark = pytest.mark.unit
 
@@ -135,3 +138,60 @@ def test_opener_argv_is_not_built_for_a_row_that_names_no_lane(
     )
     assert outcome is EnumLanePrOpenOutcome.REFUSED
     assert argvs == []
+
+
+#: A host unit's declared append command, which names ``append`` itself (OMN-24562).
+HOST_UNIT_APPEND = (
+    "/py -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path /tmp"
+)
+#: A CronJob's declared append command: one program that forwards what follows its
+#: first argument, the ``append`` subcommand, to the CLI.
+WRAPPER_APPEND = "/tmp/bin/ledger-append"
+WRAPPER_CLI = ["append", "--bus-lane", "dev", "--omnibase-path", "/tmp"]
+
+
+def cli_args_of_append(command: str, argv: list[str]) -> list[str]:
+    """The argv the append CLI receives when the unit's declared command runs ``argv``."""
+    if command == WRAPPER_APPEND:
+        assert argv[0] == WRAPPER_APPEND
+        return [*WRAPPER_CLI, *argv[2:]]
+    return argv[argv.index("append") :]
+
+
+@pytest.mark.parametrize("command", [HOST_UNIT_APPEND, WRAPPER_APPEND])
+def test_opener_argv_of_every_command_of_a_tick_pass_parses(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    argvs: list[list[str]],
+    command: str,
+) -> None:
+    body = tmp_path / "pr-body.md"
+    body.write_text("Closes OMN-27110\n")
+    row = (
+        "2026-12-16T05:00:00Z | TERMINAL | lane=q-ended-lane | ticket=OMN-27110 | "
+        f"outcome=needs-pr-open | repo={REPO} | branch={BRANCH} | body={body} | done"
+    )
+    monkeypatch.setattr(
+        tick,
+        "process_environment",
+        lambda: {
+            "ONEX_LEDGER_HOST_NAME": "somehost",
+            "ONEX_LEDGER_BUS_APPEND_COMMAND": command,
+        },
+    )
+    monkeypatch.setattr(tick, "read_ledger_rows_via_node", lambda _r, _h: (row,))
+    monkeypatch.setattr(append_module.socket, "gethostname", lambda: "somehost")
+
+    assert tick.main(["--state-dir", str(tmp_path / "state")]) == 0
+
+    scm = [argv for argv in argvs if argv[:2] == ["onex", "scm"]]
+    appends = [argv for argv in argvs if argv[:2] != ["onex", "scm"]]
+    assert [argv[2] for argv in scm] == ["pr-list", "pr-heads", "pr-list", "pr-create"]
+    for argv in scm:
+        parse(argv)
+    assert len(appends) == 1
+    cli_argv = cli_args_of_append(command, appends[0])
+    parsed = (
+        work_ledger_group.commands["append"].make_context("append", cli_argv[1:]).params
+    )
+    assert parsed["lane"] == "lane-pr-open-tick"
