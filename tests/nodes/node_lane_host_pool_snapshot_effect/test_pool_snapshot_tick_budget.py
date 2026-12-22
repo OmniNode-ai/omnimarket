@@ -16,7 +16,9 @@ reads all answer in time writes the same snapshot with no failure record; the re
 from __future__ import annotations
 
 import json
+import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -89,6 +91,16 @@ SCALE: float = FIXTURE["scale"]
 READ_SECONDS: dict[str, float] = FIXTURE["read_seconds"]
 BUDGET: float = FIXTURE["tick_budget_seconds"] * SCALE
 WALL: float = FIXTURE["unit_run_timeout_seconds"] * SCALE
+
+
+@pytest.fixture(autouse=True)
+def _join_abandoned_reads() -> Iterator[None]:
+    """Wait out the reads a pass abandoned: each writes a stderr line when it answers, into whatever test is then capturing."""
+    yield
+    for thread in threading.enumerate():
+        if thread.name.startswith("pool-snapshot-"):
+            thread.join(timeout=WALL * 20)
+            assert not thread.is_alive(), f"{thread.name} outlived its test"
 
 
 def _scaled(step: str) -> float:
