@@ -85,6 +85,7 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
+    edit_criterion,
     insert_criterion,
 )
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
@@ -1019,6 +1020,11 @@ class HandlerCreateTicket:
         if request.operation is EnumTicketOperation.APPEND_CRITERIA:
             return self._append_criteria(request)
         if request.operation in (
+            EnumTicketOperation.REPLACE_CRITERION,
+            EnumTicketOperation.REMOVE_CRITERION,
+        ):
+            return self._edit_criterion(request)
+        if request.operation in (
             EnumTicketOperation.CLEAR_PROJECT,
             EnumTicketOperation.REPAIR_PROJECT,
         ):
@@ -1194,6 +1200,72 @@ class HandlerCreateTicket:
                 "appended criterion; refusing to report status='criteria_appended'."
             )
         return result("criteria_appended", after=written, added=added)
+
+    def _edit_criterion(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Replace or remove the one criterion line named by its text (OMN-27663)."""
+        ticket_id = str(request.ticket_id)
+        operation = request.operation
+        removing = operation is EnumTicketOperation.REMOVE_CRITERION
+        replacement = None if removing else request.replacement_line
+        issue = self._read_issue(ticket_id)
+        refusal = self._assignee_refusal(request, issue)
+        if refusal is not None:
+            return refusal
+        current = str(issue.description or "")
+        before = _sha256(current)
+        status, updated = edit_criterion(current, request.criterion_line, replacement)
+
+        def result(
+            outcome: str,
+            codes: list[str] | None = None,
+            after: str | None = None,
+            added: list[str] | None = None,
+        ) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status=outcome,
+                operation=operation,
+                ticket_id=ticket_id,
+                team=request.team,
+                finding_codes=codes or [],
+                ok=outcome != "error",
+                description_sha256_before=before,
+                description_sha256_after=before if after is None else _sha256(after),
+                lines_added=added or [],
+                dry_run=request.dry_run,
+            )
+
+        if status == "missing":
+            return result("error", ["criterion_line_not_found"])
+        if status == "conflict":
+            return result("error", ["criterion_label_conflict"])
+        if status == "unchanged":
+            return result("criteria_unchanged")
+        added = _added_lines(current, updated)
+        if request.dry_run:
+            return result("dry_run", after=updated, added=added)
+        self._assert_lane_actor(operation.value)
+        tracker = self._get_tracker()
+
+        async def _write() -> Any:
+            try:
+                return await tracker.update_issue(ticket_id, {"description": updated})
+            finally:
+                await tracker.close()
+
+        written = str(getattr(_run_coroutine(_write), "description", "") or "")
+        # The named line has one copy fewer, and a replacement one copy more.
+        old, new = request.criterion_line, written.split("\n")
+        if new.count(old) != current.split("\n").count(old) - 1 or (
+            replacement is not None and replacement not in new
+        ):
+            raise RuntimeError(
+                f"node_create_ticket: Linear's readback of {ticket_id} does not show "
+                "the criterion edit; refusing to report it done."
+            )
+        outcome = "criterion_removed" if removing else "criterion_replaced"
+        return result(outcome, after=written, added=added)
 
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)

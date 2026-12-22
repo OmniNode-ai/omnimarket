@@ -46,6 +46,13 @@ operations:
       Read the ticket description and append one labelled criterion line exactly as given under
       the acceptance criteria section; unchanged when label and line are present, refused when
       the label exists with different text.
+  - name: replace_criterion
+    description: >
+      Replace one criterion line, named by its exact current text, so a label carried twice can be
+      repaired; refused when no line matches or the new label is on another line.
+  - name: remove_criterion
+    description: >
+      Remove one criterion line, named by its exact current text; of identical twins one stays.
 descriptor:
   node_archetype: effect
   purity: impure
