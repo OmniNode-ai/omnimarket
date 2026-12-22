@@ -134,3 +134,13 @@ dod_evidence:
         check_value: >-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/overlay_store/store_wiring.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "settings store: kind=" > /dev/null'
         cwd: "."
+  - id: "dod-omn27896-store-wiring-log-order"
+    description: >-
+      The store wiring log tests pass after another test file has already wired the in-memory store in the same
+      process. Without the cache clear in their fixture, the in-memory case fails in that order.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_store_wiring.py tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
