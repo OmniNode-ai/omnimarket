@@ -1689,9 +1689,13 @@ def _outbound_user_prompt(
         # OMN-19432: a class that declares ``prompt_shape: facts_first`` states
         # the facts computed from the prompt before it; the prompt follows
         # unchanged, and a class that declares nothing gets it byte-identical.
-        prompt=state_prompt_for_task_class(
-            prompt=_prompt_with_context_pack(workflow.request, prompt),
-            task_class=workflow.request.task_type,
+        # OMN-21119: the facts are the caller's prompt's alone and follow the
+        # pack, so nothing per-request precedes the pack's stable blocks.
+        prompt=_prompt_with_context_pack(
+            workflow.request,
+            state_prompt_for_task_class(
+                prompt=prompt, task_class=workflow.request.task_type
+            ),
         ),
         acceptance_directives=acceptance,
         text_shape_instruction=text_shape_instruction,

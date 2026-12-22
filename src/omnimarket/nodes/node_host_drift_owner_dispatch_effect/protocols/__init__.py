@@ -8,16 +8,13 @@ from typing import Protocol
 
 from pydantic import SecretStr
 
+from omnimarket.handlers.adapter_drift_state_file import DriftStateUnreadableError
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelDriftState,
     ModelLiveLanes,
     ModelPlaceOutcome,
 )
-
-
-class DriftStateUnreadableError(Exception):
-    """The checker's state file is absent or malformed; the message names the path."""
 
 
 class LiveLanesUnreadableError(Exception):

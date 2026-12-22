@@ -54,6 +54,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     READ_AT_FIX,
     KeptOut,
     OpenChanges,
+    delivers_line,
     intake_problems,
     read_at,
 )
@@ -210,6 +211,8 @@ class ModelLaneQueueSettings(BaseModel):
     place_flags: tuple[str, ...] = Field(min_length=1)
     secret_folder: str = Field(pattern=r"^/[\w./-]+$")
     secret_names: tuple[str, ...]
+    #: The deployment's command prefix that reads the dev cluster (reader and namespace), named by DEV-RUNTIME-DOCKER.
+    dev_runtime_read_prefix: str = ""
 
     @field_validator("place_flags")
     @classmethod
@@ -254,6 +257,7 @@ def parse_line(
     text: str,
     kept_out: KeptOut | None = None,
     open_changes: OpenChanges | None = None,
+    dev_read_prefix: str = "",
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -275,6 +279,7 @@ def parse_line(
         kept_out=kept_out,
         repo=line.repo,
         open_changes=open_changes,
+        dev_read_prefix=dev_read_prefix,
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -303,6 +308,7 @@ def split_lines(
     *,
     require_read_at: bool = False,
     open_changes: OpenChanges | None = None,
+    dev_read_prefix: str = "",
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -313,7 +319,7 @@ def split_lines(
             continue
         lane, ticket = _cells_named(raw)
         try:
-            line = parse_line(raw, kept_out, open_changes)
+            line = parse_line(raw, kept_out, open_changes, dev_read_prefix)
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
             continue
@@ -365,6 +371,8 @@ def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
 
     With ``placed`` it ends with the age of the brief's ``Read at`` time."""
     text = line.brief
+    if added := delivers_line(line.brief):
+        text += f"\n{added}"
     declared = set(_PR_DECLARED.findall(text))
     if line.pr != NO_PR and line.pr not in declared:
         text += f"\ncontinues-pr={line.pr}"

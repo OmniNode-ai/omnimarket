@@ -515,6 +515,17 @@ class ModelRetentionBounds(_Frozen):
     uv_cache_max_timeout_seconds: float = Field(
         gt=0, allow_inf_nan=False
     )  # the most a uv cache row's timeout_seconds may declare: `uv cache size` is never run without a bound
+    # How long a pass waits for busy runners to end a job, and how often it looks. Zero: it does not wait.
+    runner_gap_wait_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    runner_gap_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
+    # A job this young is still in the runner's own set-up and touches none of the folders. Zero: only no job at all counts.
+    runner_job_setup_seconds: int = Field(default=0, ge=0)
+    # The most the sizing of one entry of a busy runner's folder may take; one not sized by then counts as over the limit.
+    runner_entry_measure_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
+    # The most one removal of set-aside entries may take; no job waits for it. Unset: the row's docker timeout.
+    runner_aside_remove_seconds: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
     cold_store: ModelColdStoreBound | None = None
     uv_evictable_buckets: dict[NonEmptyStr, ModelUvBucketBound] = Field(
         default_factory=dict

@@ -10,7 +10,7 @@ import json
 import os
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,9 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.overlay_store.store_bus_snapshot import BusSnapshotOverlayStore
+from omnimarket.handlers.overlay_store.store_bus_to_end import (
+    OverlayStoreEndNotReachedError,
+)
 from omnimarket.models.overlay_store import (
     ModelOverlayStoreLoadOverlay,
     ModelOverlayWriteReply,
@@ -99,7 +102,8 @@ class _WriteBus:
 
     The handler reads the live record before it writes. A bus held open for the whole run made that read open a second
     lane bus beside it; opening at the first publish means the read has closed its own bus by then, so the command
-    holds one lane bus at a time. The reply listener rides this bus and is subscribed before the first publish.
+    holds one lane bus at a time. The reply listener rides this bus and is subscribed before the first publish. A set
+    that lost its revision reads the record again on this bus (``for_read``), because a process may bind one lane only.
     """
 
     def __init__(
@@ -114,6 +118,10 @@ class _WriteBus:
         self._replies = replies
         self._reply_topic = reply_topic
         self._bus: Any = None
+
+    def for_read(self) -> Any:
+        """The bus the live record is read on: this one once it is open, else one the read opens and closes itself."""
+        return self._open_bus() if self._bus is None else nullcontext(self._bus)
 
     async def _open(self) -> Any:
         bus = await self._stack.enter_async_context(self._open_bus())
@@ -158,26 +166,22 @@ async def _run(
             root=workspace_root(os.environ),
         )
 
-    reader = BusSnapshotOverlayStore(
-        open_bus=open_bus,
-        topic=contract["snapshot_read"]["topic"],
-        group_prefix=contract["config"]["group_prefix"],
-        window_s=read_window_s or float(contract["config"]["read_window_s"]),
-        idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
-        max_window_s=float(contract["config"]["read_max_window_s"]),
-        tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
-    )
     config = contract["config"]
     replies = _Replies()
     async with AsyncExitStack() as stack:
+        write_bus = _WriteBus(open_bus, stack, replies, contract["reply_read"]["topic"])
+        reader = BusSnapshotOverlayStore(
+            open_bus=write_bus.for_read,
+            topic=contract["snapshot_read"]["topic"],
+            group_prefix=contract["config"]["group_prefix"],
+            window_s=read_window_s or float(contract["config"]["read_window_s"]),
+            idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
+            max_window_s=float(contract["config"]["read_max_window_s"]),
+            tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
+        )
         handler = HandlerOverlaySettingSet(
             reader=reader,
-            bus=_WriteBus(
-                open_bus,
-                stack,
-                replies,
-                contract["reply_read"]["topic"],
-            ),
+            bus=write_bus,
             replies=replies,
             settings=load_settable_settings(contract),
             loaded_topic=contract["event_bus"]["publish_topics"][0],
@@ -255,7 +259,13 @@ def main(argv: list[str] | None = None) -> int:
     except SettingReplyTimeoutError as exc:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
         return 70
-    except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
+    except (
+        NodeOverlayError,
+        OverlayStoreEndNotReachedError,
+        ValidationError,
+        ValueError,
+        OSError,
+    ) as exc:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
         return 65
     sys.stdout.write(result.model_dump_json() + "\n")

@@ -77,6 +77,9 @@ from omnimarket.merge_control.hold_marker import evaluate_merge_hold
 from omnimarket.models.model_github_pr_merge_state_fact import (
     ModelGithubPrMergeStateFact,
 )
+from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
+    ModelLandingFrozenTriple,
+)
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
@@ -548,6 +551,34 @@ class HandlerPrLandingGithubEffect:
                 break
         return attempts
 
+    async def _refuse_moved_base(
+        self, exchange: _Exchange, state: ModelGithubPrMergeStateFact
+    ) -> None:
+        """Refuse an arm or enqueue whose frozen base moved since it was decided."""
+        command = exchange.command
+        if command.frozen_base_ref is None and command.frozen_base_sha is None:
+            return
+        live_sha: str | None = None
+        if command.frozen_base_sha is not None:
+            response = await exchange.send(
+                branch_request(command.repository, state.base_ref)
+            )
+            body = response.body
+            commit = body.get("commit") if isinstance(body, dict) else None
+            value = commit.get("sha") if isinstance(commit, dict) else None
+            live_sha = value if isinstance(value, str) else None
+        moved = ModelLandingFrozenTriple(
+            base_ref=command.frozen_base_ref,
+            base_sha=command.frozen_base_sha,
+            head_sha=command.required_head_sha(),
+        ).moved_members(state.base_ref, live_sha, state.head_sha)
+        if moved:
+            raise exchange.failed(
+                EnumPrLandingGithubFailureReason.BASE_MOVED,
+                f"frozen triple moved: {', '.join(moved)}",
+                pr_state=state,
+            )
+
     async def _arm_or_enqueue(
         self, exchange: _Exchange
     ) -> ModelPrLandingGithubCompleted:
@@ -566,6 +597,7 @@ class HandlerPrLandingGithubEffect:
         if refusal is not None:
             reason, detail = refusal
             raise exchange.failed(reason, detail, pr_state=state)
+        await self._refuse_moved_base(exchange, state)
         if (
             command.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
             and state.auto_merge_armed
