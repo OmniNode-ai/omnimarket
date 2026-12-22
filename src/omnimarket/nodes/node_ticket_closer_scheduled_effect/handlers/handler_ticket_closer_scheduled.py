@@ -27,6 +27,9 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.runtime_dispatch_budget import RUNTIME_DISPATCH_BUDGET_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
+from omnimarket.handlers.ticket.closer_verification import (
+    subject_refusal,
+)
 from omnimarket.models.dod_closeout_sweep import (
     EnumCloseoutAction,
     EnumCloseoutDecisionKind,
@@ -273,11 +276,19 @@ class HandlerTicketCloserScheduled:
         outcomes: list[ModelCloserTicketOutcome] = []
         batch = self._from_cursor(candidates)[: schedule.max_candidates_per_run]
         deferred = 0
-        # A candidate costs up to two bus calls (verify, then the done write), each bounded by the ticket timeout. The
-        # runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
+        # The runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
         # the overlay's optional run_budget_seconds defers the rest once spent (the next run reads them again), and the
         # runtime dispatch budget starts no candidate whose worst case would end past it (read as not run this run).
-        static_worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
+        # Reserve every call the writer may need, including final readback. A verifier
+        # without an explicit budget also needs one ticket timeout for its own read.
+        ticket_timeout = float(schedule.ticket_timeout_seconds or 0)
+        writer_seconds = ticket_timeout * getattr(writer, "dispatch_calls", 1)
+        # Reserve one gateway wait. Each subsequent repository needs room for
+        # its own wait without spending the comment, transition or readback budget.
+        gate = self._bound.open_prs if self._bound is not None else None
+        write_reserve = writer_seconds + (gate.read_timeout_s if gate else 0)
+        recheck_deadline = started_at + self._run_budget - writer_seconds
+        static_worst_case = ticket_timeout + write_reserve
         # A verify is a local process the bus timeout does not bound (OMN-25487): the slowest ticket measured this run is
         # also the cost assumed for the next one, so a slow verifier ends the tick early instead of past the deadline.
         slowest = 0.0
@@ -287,7 +298,6 @@ class HandlerTicketCloserScheduled:
         # time left and a ticket whose checks were each killed at the per-check ceiling ends unresolved at its share
         # instead of making every ticket behind it read verify_not_run.
         bounded = bool(getattr(verifier, "honours_dispatch_budget", False))
-        write_reserve = float(schedule.ticket_timeout_seconds or 0)
         for index, candidate in enumerate(batch):
             now_mono = self._monotonic()
             if previous_started is not None:
@@ -320,6 +330,18 @@ class HandlerTicketCloserScheduled:
                 )
                 continue
             self._turn_taken.add(candidate.ticket_id)
+            if (
+                candidate.runtime_proof is not None
+                and candidate.runtime_proof.ticket_id != candidate.ticket_id
+            ):
+                outcomes.append(
+                    ModelCloserTicketOutcome(
+                        ticket_id=candidate.ticket_id,
+                        action=EnumCloserAction.HELD,
+                        reason="runtime proof belongs to a different ticket",
+                    )
+                )
+                continue
             previous_started = now_mono
             try:
                 if bounded:
@@ -340,15 +362,30 @@ class HandlerTicketCloserScheduled:
                     )
                 )
                 continue
-            if not reading.ran:
+            if reading.ticket_id != candidate.ticket_id or not reading.ran:
                 outcomes.append(
                     ModelCloserTicketOutcome(
                         ticket_id=candidate.ticket_id,
                         action=EnumCloserAction.VERIFY_NOT_RUN,
-                        reason=f"{reading.error_code}: {reading.error_detail}".strip(),
+                        reason=(
+                            "verifier reading belongs to a different ticket"
+                            if reading.ticket_id != candidate.ticket_id
+                            else f"{reading.error_code}: {reading.error_detail}".strip()
+                        ),
                     )
                 )
                 continue
+            if self._bound is not None:
+                refusal = subject_refusal(candidate, reading, self._bound.repositories)
+                if refusal:
+                    outcomes.append(
+                        ModelCloserTicketOutcome(
+                            ticket_id=candidate.ticket_id,
+                            action=EnumCloserAction.HELD,
+                            reason=refusal,
+                        )
+                    )
+                    continue
             proof = self._runtime_proof(candidate, reading)
             decision = flip_decision(
                 request=ModelDodCloseoutDecisionRequest(
@@ -369,6 +406,20 @@ class HandlerTicketCloserScheduled:
                 )
             )
             if decision.action is EnumCloseoutAction.FLIPPED_DONE:
+                if gate is not None:
+                    hold = gate.hold_before_done(
+                        candidate.ticket_id,
+                        lambda: recheck_deadline - self._monotonic(),
+                    )
+                    if hold is not None:
+                        outcomes.append(
+                            ModelCloserTicketOutcome(
+                                ticket_id=candidate.ticket_id,
+                                action=EnumCloserAction.HELD,
+                                reason=hold,
+                            )
+                        )
+                        continue
                 try:
                     receipt = writer.mark_done(
                         candidate.ticket_id,

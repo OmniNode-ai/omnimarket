@@ -188,6 +188,11 @@ outputs:
 terminal_event: onex.evt.omnimarket.dod-closeout-sweep-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.dod-closeout-sweep-decide-requested.v1
+  on_demand:
+    command: >-
+      uv run --frozen python -m omnimarket.nodes.node_dod_closeout_sweep_compute.runtime_dod_closeout_sweep bundle
+      --candidates C.json --pr-state P.json --text-state T.json --max 12
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.dod-closeout-sweep-decide-requested.v1

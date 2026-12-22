@@ -25,7 +25,7 @@ from omnimarket.models.scm import ModelScmTerminal
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteRequest,
 )
-from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
+from omnimarket.protocols.protocol_ticket_write_call import (
     ProtocolTicketWriteCall,
 )
 
@@ -99,6 +99,7 @@ def bus_ticket_call(
                     request=request,
                     correlation_id=request.correlation_id,
                     timeout_s=timeout_s,
+                    require_consistent_identity=True,
                 )
 
         try:

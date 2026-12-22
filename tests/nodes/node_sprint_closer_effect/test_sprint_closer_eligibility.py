@@ -242,3 +242,21 @@ def test_seen_running_still_closes_when_no_merged_pr() -> None:
     )
     assert el.verdict is EnumCloserVerdict.CLOSE
     assert el.basis == "seen_running"
+
+
+@pytest.mark.parametrize("drafts", [["AC2"], ["ac02"], "AC2", None])
+def test_draft_or_malformed_bindings_cannot_close(drafts: object) -> None:
+    _, _, checks = map_dod_checks(
+        {
+            "checks": [
+                {
+                    "evidence_id": "a",
+                    "status": "verified",
+                    "binds_ac": ["AC1", "AC2"],
+                    "draft_binds_ac": drafts,
+                }
+            ]
+        }
+    )
+    assert decide_eligibility(_ev(checks=checks)).verdict is EnumCloserVerdict.LEAVE
+    assert checks[0].binds == (("AC1",) if isinstance(drafts, list) else ())

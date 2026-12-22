@@ -39,6 +39,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_i
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     clone_path,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import criteria_revision
 
 
 class ProtocolCloserTicketReader(Protocol):
@@ -295,6 +296,7 @@ class ContractCandidateSource:
                 ModelCloserCandidate(
                     ticket_id=ticket_id,
                     criteria=criteria,
+                    criteria_revision=criteria_revision(description),
                     all_prs_merged=True,
                     runtime_proof=ModelProofCloseRequest(
                         ticket_id=ticket_id,

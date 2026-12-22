@@ -17,7 +17,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omnimarket.handlers.scm.handler_gateway_read_client import GatewayReadError
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    DEFAULT_GATEWAY_TIMEOUT_S,
+    GatewayReadError,
+)
+from omnimarket.handlers.ticket.gateway_open_prs import (
+    GatewayOpenPullRequests,
+)
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
@@ -38,11 +44,17 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_over
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile import (
     bound_closer_parts,
 )
-from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.gateway_open_prs import (
-    GatewayOpenPullRequests,
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
+    GitCloneMergeReader,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_candidate_source import (
+    UnionCandidateSource,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_merge_index import (
+    WatcherMergeIndex,
 )
 
 pytestmark = pytest.mark.unit
@@ -104,7 +116,7 @@ def scope() -> ModelCloseoutScopeOverlay:
 
 
 def source(gateway: FakeGateway) -> GatewayOpenPullRequests:
-    return GatewayOpenPullRequests(gateway, scope())
+    return GatewayOpenPullRequests(gateway.read, scope(), DEFAULT_GATEWAY_TIMEOUT_S)
 
 
 def slug(name: str) -> str:
@@ -217,6 +229,7 @@ def test_seam_a_closer_with_no_watcher_state_file_builds_its_parts_on_the_gatewa
         lambda: scope(),
     )
     parts = bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
+    assert isinstance(parts.source, UnionCandidateSource)
     candidate_source = parts.source.sources[0]
     assert vars(candidate_source)["_open_prs"].__class__ is GatewayOpenPullRequests
 
@@ -239,19 +252,18 @@ async def test_golden_chain_the_closer_reads_candidates_through_the_gateway_doub
     gateway = FakeGateway(
         failing=frozenset() if gateway_up else frozenset({slug("omnimarket")})
     )
-    real = bound_profile.GatewayOpenPullRequests
     monkeypatch.setattr(
         bound_profile,
         "GatewayOpenPullRequests",
-        lambda *_: real(gateway, scope()),
+        lambda *_: source(gateway),
     )
     monkeypatch.setattr(
-        bound_profile.WatcherMergeIndex,
+        WatcherMergeIndex,
         "contract_ids",
         lambda *_: ["OMN-1"],
     )
     monkeypatch.setattr(
-        bound_profile.GitCloneMergeReader,
+        GitCloneMergeReader,
         "merge_many",
         lambda *_: {},
     )

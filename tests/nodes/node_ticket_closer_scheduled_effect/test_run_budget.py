@@ -2,11 +2,8 @@
 # SPDX-License-Identifier: MIT
 """A closer run returns inside the runtime's dispatch deadline (OMN-26316).
 
-Each candidate costs up to two bus calls (verify, then the done write), each bounded by the overlay's
-ticket_timeout_seconds. The deployed overlay allows 20 candidates at 60s, up to 2400s for one runtime
-tick, against the runtime's 600s dispatch deadline; the dev runtime abandoned the closer's tick
-dispatch at 600s and reported itself degraded. A run now starts no candidate whose worst case would
-end past the runtime dispatch budget, and reads the rest as not run, naming the budget.
+Reserve the writer's full sequence of calls before starting verification.
+Adapters without a declared call count still cost one ticket timeout.
 """
 
 from __future__ import annotations
@@ -24,12 +21,17 @@ from omnimarket.models.ticket_closer import (
     ModelCloserWriteReceipt,
     ModelTicketCloserScheduleOverlay,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
+    BusTicketDoneWriter,
 )
 from tests.nodes.node_ticket_closer_scheduled_effect.test_golden_chain_ticket_closer import (
     schedule as fixture_schedule,
 )
+from tests.nodes.node_ticket_closer_scheduled_effect.test_ticket_reader import Call
 
 pytestmark = pytest.mark.unit
 
@@ -57,16 +59,17 @@ class _Source:
 
 
 class _SlowVerifier:
-    def __init__(self, clock: _Clock, cost: float) -> None:
+    def __init__(self, clock: _Clock, cost: float, *, bounded: bool = False) -> None:
         self.clock = clock
         self.cost = cost
+        self.honours_dispatch_budget = bounded
         self.verified: list[str] = []
 
     def verify(
         self, ticket_id: str, execution_audience: str
     ) -> ModelCloserVerifyReading:
         self.verified.append(ticket_id)
-        self.clock.now += self.cost
+        self.clock.now += clamp_to_budget(self.cost)
         return ModelCloserVerifyReading(ticket_id=ticket_id, ran=False)
 
 
@@ -153,3 +156,37 @@ async def test_a_run_inside_the_budget_examines_every_candidate() -> None:
 
     assert result is not None
     assert verifier.verified == ["OMN-1", "OMN-2", "OMN-3"]
+
+
+@pytest.mark.parametrize(
+    ("bounded", "budget", "expected_verify_time"),
+    [
+        (True, 180, 0),
+        (True, 181, 1),
+        (False, 239, 0),
+        (False, 240, 60),
+    ],
+)
+async def test_bus_writer_reserves_comment_transition_and_fresh_read(
+    bounded: bool, budget: int, expected_verify_time: int
+) -> None:
+    """A budget-aware check needs at least one second. Others reserve one full timeout."""
+    clock = _Clock()
+    verifier = _SlowVerifier(clock, cost=60, bounded=bounded)
+    call = Call(state="Done")
+    ticket = ModelCloserCandidate(
+        ticket_id="OMN-1", criteria=("AC1",), all_prs_merged=True
+    )
+    handler = HandlerTicketCloserScheduled(
+        schedule=_schedule(max_candidates=1, ticket_timeout=60),
+        source=_Source([ticket]),
+        verifier=verifier,
+        writer=BusTicketDoneWriter(call),
+        run_budget_seconds=budget,
+        monotonic=clock,
+    )
+    result = await handler.handle(_tick())
+    assert result is not None
+    assert verifier.verified == (["OMN-1"] if expected_verify_time else [])
+    assert clock.now == expected_verify_time
+    assert call.requests == []

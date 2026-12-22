@@ -15,10 +15,13 @@ import hashlib
 import json
 from uuid import uuid4
 
+from omnimarket.handlers.ticket.ticket_reply import (
+    completed_result,
+)
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteRequest,
 )
-from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
+from omnimarket.protocols.protocol_ticket_write_call import (
     ProtocolTicketWriteCall,
 )
 
@@ -53,20 +56,15 @@ class BusTicketReader:
         except Exception as exc:
             self.last_failure = f"{type(exc).__name__}: {exc}"[:120]
             return None
-        result = terminal.payload.get("result")
-        if terminal.failed or not isinstance(result, dict):
+        result = completed_result(request, terminal)
+        if result is None:
             reason = terminal.payload.get("reason")
             self.last_failure = (
                 f"read failed: {reason}"[:120]
                 if terminal.failed and reason
                 else "read failed"
                 if terminal.failed
-                else "answer has no result"
+                else "missing or mismatched ticket read result"
             )
             return None
-        status = result.get("ticket_status")
-        if not isinstance(status, str) or not status:
-            self.last_failure = "answer has no ticket state"
-            return None
-        description = result.get("description_body")
-        return status, (description if isinstance(description, str) else "")
+        return result.ticket_status, result.description_body

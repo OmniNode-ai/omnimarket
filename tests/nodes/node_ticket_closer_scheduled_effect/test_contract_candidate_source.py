@@ -13,23 +13,30 @@ from uuid import uuid4
 
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
-from pydantic import JsonValue
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
+from omnimarket.models.model_ticket_io import (
+    EnumTicketOperation,
+    ModelCreateTicketResult,
+)
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_closer.model_ticket_closer import (
     EnumCloserAction,
     ModelCloserTicketOutcome,
 )
-from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.models.ticket_write_io import (
+    ModelTicketWriteCompleted,
+    ModelTicketWriteRequest,
+)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
     InMemoryContractIndex,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import criteria_revision
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     ContractCandidateSource,
     GitCloneMergeReader,
@@ -85,11 +92,7 @@ class RaisingTickets:
 
     def _call(self, request: ModelTicketWriteRequest) -> ModelScmTerminal:
         if request.ticket_id in self.ok:
-            return terminal(
-                payload={
-                    "result": {"ticket_status": "In Review", "description_body": BODY}
-                }
-            )
+            return terminal(request)
         raise self.raises
 
     @property
@@ -100,17 +103,35 @@ class RaisingTickets:
         return self.reader.read(ticket_id)
 
 
-def terminal(*, payload: dict[str, JsonValue]) -> ModelScmTerminal:
+def terminal(request: ModelTicketWriteRequest) -> ModelScmTerminal:
+    assert request.operation is EnumTicketOperation.READ
+    assert request.ticket_id
+    completed = ModelTicketWriteCompleted(
+        correlation_id=request.correlation_id,
+        operation=request.operation,
+        idempotency_key=request.idempotency_key,
+        requested_by_lane=request.requested_by_lane,
+        requested_by_run=request.requested_by_run,
+        result=ModelCreateTicketResult(
+            status="read",
+            operation=request.operation,
+            ticket_id=request.ticket_id,
+            team=request.team,
+            ticket_status="In Review",
+            description_body=BODY,
+        ),
+    )
     topics = load_ticket_topics()
     return ModelScmTerminal(
         receipt=ModelScmBusReceipt(
-            correlation_id=uuid4(),
+            correlation_id=request.correlation_id,
             command_topic=topics.command,
             command_envelope_id=uuid4(),
             terminal_topic=topics.success,
+            terminal_envelope_id=uuid4(),
         ),
         failed=False,
-        payload=payload,
+        payload=completed.model_dump(mode="json"),
     )
 
 
@@ -185,6 +206,7 @@ def test_golden_a_merged_eligible_ticket_is_a_candidate_with_its_merge_as_the_ch
     assert [c.ticket_id for c in found] == ["OMN-3", "OMN-2", "OMN-1"]
     first = found[2]
     assert first.criteria == ("AC1", "AC2")
+    assert first.criteria_revision == criteria_revision(BODY)
     assert first.all_prs_merged is True
     assert first.runtime_proof is not None
     assert first.runtime_proof.change_sha == "sha-OMN-1"

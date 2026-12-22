@@ -61,8 +61,9 @@ descriptor:
   timeout_ms: 600000
   side_effects:
     - reads candidate tickets through the source the schedule overlay names
-    - runs the DoD verifier
-    - moves a ticket to the overlay's done state through the ticket write node only when the flip rule passes
+    - runs the DoD verifier and checks the bound repository, covering revision and any reported criteria revision
+    - rechecks open pull requests across the bound scope after verification and holds a ticket on an open pull request or incomplete reading
+    - moves a ticket to the overlay's done state through the ticket write node only when the flip rule passes and confirms the state with a fresh ticket read
 
 input_subscriptions:
   - topic: "onex.intent.platform.runtime-tick.v1"

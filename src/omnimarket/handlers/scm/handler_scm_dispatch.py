@@ -15,7 +15,6 @@ RPC and no new transport: the bus is the one ``onex lab-work`` and
 from __future__ import annotations
 
 import asyncio
-import json
 import uuid
 from collections.abc import Awaitable, Callable
 from importlib import resources
@@ -30,12 +29,11 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
     event_type_for,
 )
-from omnimarket.handlers.scm.scm_terminal_match import terminal_payload
-from omnimarket.lab_work.bus import _bytes, _uuid_or_none
+from omnimarket.handlers.scm.scm_terminal_match import matched_terminal
+from omnimarket.lab_work.bus import _bytes
 from omnimarket.models.scm import (
     EnumScmLocalRead,
     EnumScmNode,
-    ModelScmBusReceipt,
     ModelScmTerminal,
     ModelScmTopics,
     ModelScmVerb,
@@ -255,6 +253,7 @@ class ScmBusCaller:
         correlation_id: uuid.UUID,
         timeout_s: float,
         exclude_unset: bool = False,
+        require_consistent_identity: bool = False,
     ) -> ModelScmTerminal:
         # Shared contract-topic transport for SCM and ticket commands.
         # exclude_unset sends only the caller-set fields, so a consumer built before
@@ -272,32 +271,16 @@ class ScmBusCaller:
             async def on_message(message: ProtocolBusMessage) -> None:
                 if future.done():
                     return
-                try:
-                    raw = json.loads(message.value)
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    return
-                if not isinstance(raw, dict):
-                    return
-                body = terminal_payload(raw, envelope.envelope_id, correlation_id)
-                if body is None:
-                    return
-                part = getattr(message, "partition", None)
-                off = getattr(message, "offset", None)
-                future.set_result(
-                    ModelScmTerminal(
-                        receipt=ModelScmBusReceipt(
-                            correlation_id=correlation_id,
-                            command_topic=topics.command,
-                            command_envelope_id=envelope.envelope_id,
-                            terminal_topic=topic,
-                            terminal_envelope_id=_uuid_or_none(raw.get("envelope_id")),
-                            terminal_partition=part if isinstance(part, int) else None,
-                            terminal_offset=str(off) if off is not None else None,
-                        ),
-                        failed=topic == topics.failure,
-                        payload=body,
-                    )
+                terminal = matched_terminal(
+                    message,
+                    topic=topic,
+                    topics=topics,
+                    envelope_id=envelope.envelope_id,
+                    correlation_id=correlation_id,
+                    require_consistent_identity=require_consistent_identity,
                 )
+                if terminal is not None:
+                    future.set_result(terminal)
 
             return on_message
 

@@ -19,6 +19,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     EnumCloserAction,
     ModelSprintCloserPlan,
 )
+from tests.nodes.node_ticket_closer_scheduled_effect import (
+    test_gateway_open_prs as gateway,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -77,7 +80,7 @@ class _Linear:
 
 
 class _NoContract:
-    def run(self, ticket_id: str) -> tuple[None, str, tuple[()]]:
+    def run(self, ticket_id: str, *, description: str) -> tuple[None, str, tuple[()]]:
         return None, "no contract", ()
 
 
@@ -86,6 +89,7 @@ def _run(state: dict[str, object] | None, ticket: str) -> tuple[Any, _Linear]:
     sources = LiveSprintCloserSources(
         linear=cast(Any, linear),
         dod=cast(Any, _NoContract()),
+        open_prs=gateway.source(gateway.FakeGateway()),
         pr_state=lambda: state,
         overlay=load_scope_overlay(),
     )

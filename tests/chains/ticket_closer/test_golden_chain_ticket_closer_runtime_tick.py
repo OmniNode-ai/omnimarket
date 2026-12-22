@@ -18,6 +18,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -29,7 +30,16 @@ from omnibase_infra.runtime.auto_wiring.models import ModelAutoWiringManifest
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.models.ticket_closer import ModelCloserCandidate
+from omnimarket.handlers.ticket.gateway_open_prs import (
+    GatewayOpenPullRequests,
+)
+from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.models.ticket_closer import (
+    EnumCloserAction,
+    ModelCloserCandidate,
+    ModelTicketCloserResult,
+)
+from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers import (
     handler_ticket_closer_scheduled as closer_module,
 )
@@ -40,12 +50,23 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
     HandlerTicketCloserScheduled,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
+    BusTicketDoneWriter,
+)
+from tests.nodes.node_ticket_closer_scheduled_effect import (
+    test_gateway_open_prs as gateway,
+)
+from tests.nodes.node_ticket_closer_scheduled_effect import (
+    test_golden_chain_ticket_closer as golden,
+)
 from tests.nodes.node_ticket_closer_scheduled_effect.test_golden_chain_ticket_closer import (
     Verifier,
     Writer,
 )
+from tests.nodes.node_ticket_closer_scheduled_effect.test_ticket_reader import Call
 
 pytestmark = pytest.mark.unit
+product_repo = golden.repo
 
 NODE = "node_ticket_closer_scheduled_effect"
 NODE_DIR = (
@@ -155,7 +176,13 @@ async def test_golden_chain_a_tick_waiting_on_the_source_leaves_the_loop_free(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = _BlockingSource()
-    parts = CloserParts(source=source, verifier=Verifier({}), writer=Writer())
+    parts = CloserParts(
+        source=source,
+        verifier=Verifier({}),
+        writer=Writer(),
+        open_prs=Mock(spec=GatewayOpenPullRequests, read_timeout_s=1.0),
+        repositories={},
+    )
     monkeypatch.setattr(closer_module, "bound_closer_parts", lambda *_: parts)
 
     releaser = asyncio.create_task(_release_after_a_few_turns(source))
@@ -168,11 +195,74 @@ async def test_golden_chain_a_tick_waiting_on_the_source_leaves_the_loop_free(
     assert seen[0]["examined"] == 0
 
 
+async def test_bound_tick_reports_only_the_confirmed_transition(
+    product_repo: golden.Repo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One candidate has a covering verification. The other lacks a revision."""
+    product = gateway.slug("omnimarket")
+    calls = Call()
+
+    def ticket(request: ModelTicketWriteRequest) -> ModelScmTerminal:
+        terminal = calls(request)
+        if request.operation.value == "transition":
+            calls.state = request.state
+        return terminal
+
+    parts = CloserParts(
+        source=golden.Source(
+            [
+                golden.candidate(product_repo, ticket_id=tid)
+                for tid in ("OMN-1", "OMN-2")
+            ]
+        ),
+        verifier=Verifier(
+            {
+                "OMN-1": golden.passing(product_repo, contract_repository=product),
+                "OMN-2": golden.passing(
+                    product_repo,
+                    ticket_id="OMN-2",
+                    contract_repository=product,
+                    head_revision="",
+                ),
+            }
+        ),
+        writer=BusTicketDoneWriter(ticket),
+        open_prs=gateway.source(gateway.FakeGateway()),
+        repositories={str(product_repo.path): product},
+    )
+    monkeypatch.setattr(closer_module, "bound_closer_parts", lambda *_: parts)
+
+    seen = await _drive()
+
+    assert len(seen) == 1
+    result = ModelTicketCloserResult.model_validate(seen[0])
+    assert result.examined == 2
+    assert result.flipped == 1
+    assert [(row.ticket_id, row.action) for row in result.outcomes] == [
+        ("OMN-1", EnumCloserAction.FLIPPED_DONE),
+        ("OMN-2", EnumCloserAction.HELD),
+    ]
+    assert "revision" in result.outcomes[1].reason
+    assert [(req.ticket_id, req.operation.value) for req in calls.requests] == [
+        ("OMN-1", "comment"),
+        ("OMN-1", "transition"),
+        ("OMN-1", "read"),
+    ]
+    assert calls.state == "Done"
+
+
 async def test_control_a_run_on_the_loop_thread_never_sees_the_release(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = _BlockingSource()
-    parts = CloserParts(source=source, verifier=Verifier({}), writer=Writer())
+    parts = CloserParts(
+        source=source,
+        verifier=Verifier({}),
+        writer=Writer(),
+        open_prs=Mock(spec=GatewayOpenPullRequests, read_timeout_s=1.0),
+        repositories={},
+    )
     monkeypatch.setattr(closer_module, "bound_closer_parts", lambda *_: parts)
 
     async def on_the_loop(

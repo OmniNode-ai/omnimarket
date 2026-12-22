@@ -47,6 +47,7 @@ def terminal_of(
             correlation_id=model.correlation_id,
             command_topic=topics.command,
             command_envelope_id=uuid4(),
+            terminal_envelope_id=uuid4(),
             terminal_topic=topics.failure
             if failed and topics.failure
             else topics.success,
@@ -56,43 +57,47 @@ def terminal_of(
     )
 
 
-def answer(call_result: ModelScmTerminal):
+def test_the_reader_reads_the_write_nodes_own_completed_model() -> None:
     def call(request: ModelTicketWriteRequest) -> ModelScmTerminal:
         assert request.operation is EnumTicketOperation.READ
-        return call_result
+        assert request.ticket_id
+        completed = ModelTicketWriteCompleted(
+            correlation_id=request.correlation_id,
+            operation=request.operation,
+            idempotency_key=request.idempotency_key,
+            requested_by_lane=request.requested_by_lane,
+            requested_by_run=request.requested_by_run,
+            result=ModelCreateTicketResult(
+                status="read",
+                operation=request.operation,
+                ticket_id=request.ticket_id,
+                ticket_status="In Progress",
+                description_body=BODY,
+            ),
+        )
+        return terminal_of(completed)
 
-    return call
-
-
-def test_the_reader_reads_the_write_nodes_own_completed_model() -> None:
-    completed = ModelTicketWriteCompleted(
-        correlation_id=uuid4(),
-        operation=EnumTicketOperation.READ,
-        idempotency_key="k",
-        requested_by_lane="l",
-        result=ModelCreateTicketResult(
-            status="read",
-            operation=EnumTicketOperation.READ,
-            ticket_id="OMN-1",
-            ticket_status="In Progress",
-            description_body=BODY,
-        ),
-    )
-    reader = BusTicketReader(answer(terminal_of(completed)), lane="l")
+    reader = BusTicketReader(call, lane="l")
     assert reader.read("OMN-1") == ("In Progress", BODY)
 
 
 def test_the_reader_reads_the_write_nodes_own_failed_model_as_unread() -> None:
-    failed = ModelTicketWriteFailed(
-        correlation_id=uuid4(),
-        operation=EnumTicketOperation.READ,
-        idempotency_key="k",
-        requested_by_lane="l",
-        reason="no such ticket",
-        terminal_failure_cause="not_found",
-    )
-    reader = BusTicketReader(answer(terminal_of(failed)), lane="l")
+    def call(request: ModelTicketWriteRequest) -> ModelScmTerminal:
+        assert request.operation is EnumTicketOperation.READ
+        failed = ModelTicketWriteFailed(
+            correlation_id=request.correlation_id,
+            operation=request.operation,
+            idempotency_key=request.idempotency_key,
+            requested_by_lane=request.requested_by_lane,
+            requested_by_run=request.requested_by_run,
+            reason="no such ticket",
+            terminal_failure_cause="not_found",
+        )
+        return terminal_of(failed)
+
+    reader = BusTicketReader(call, lane="l")
     assert reader.read("OMN-1") is None
+    assert reader.last_failure
 
 
 # The rows the lane bus login needs for the ticket call, as the overlays repository declares them in the scope
