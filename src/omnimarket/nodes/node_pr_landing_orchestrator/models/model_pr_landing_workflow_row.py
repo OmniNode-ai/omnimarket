@@ -33,7 +33,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.events.pr_landing_github.model_landing_frozen_triple import (
+from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (

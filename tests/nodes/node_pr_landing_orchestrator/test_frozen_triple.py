@@ -14,12 +14,12 @@ from uuid import uuid4
 
 import pytest
 
-from omnimarket.events.pr_landing_github.model_landing_frozen_triple import (
-    ModelLandingFrozenTriple,
-)
 from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
+)
+from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
+    ModelLandingFrozenTriple,
 )
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,

@@ -10,6 +10,7 @@ setting does not declare gets no writer treatment: a bot's pull request under it
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn
 from uuid import UUID
 
 import pytest
@@ -143,7 +144,7 @@ def test_writer_goal_rule_gives_an_undeclared_login_no_writer_treatment() -> Non
     assert "OmniNode-ai/omnimemory#5" in result.written.goal_held
 
 
-def _broken() -> None:
+def _broken() -> NoReturn:
     raise ValueError("carries unknown keys")
 
 
@@ -152,7 +153,7 @@ def _live(*, rule: ModelGoalTicketRule | None) -> LiveGoalAdmissionSource:
         admission=HandlerGoalScopeAdmission().handle,
         post=lambda _query, _variables: {"issues": {"nodes": []}},
         rule=lambda: rule,
-        scope=_broken,  # type: ignore[arg-type]
+        scope=_broken,
         write_logins=frozenset,
     )
 
