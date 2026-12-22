@@ -14178,6 +14178,7 @@ class OnexTui(ToastApp):
             str(cloud_runs_dir()),
         )
         code, out, err = await self._runner.capture(argv)
+        waited = time.monotonic() - started  # AC181: as a local task's card
         document = _last_json_object(out)
         failed = _style("error")
         if not document:
@@ -14233,14 +14234,13 @@ class OnexTui(ToastApp):
         model = _printable(str(document.get("model") or "")) or _say(
             "run_unknown_model"
         )
-        latency = _finite(document.get("latency_ms"))
         badge = badge_for(self._environment[0])
         record: dict[str, object] = {
             "model": model,
             "state": STATE_DONE,
             "task": title,
             "total_tokens": _whole(document.get("total_tokens")),
-            "seconds": latency / 1000 if latency and latency > 0 else None,
+            "seconds": waited,
             "cost": None,
             "where": _say(
                 "card_where_cloud",
@@ -14280,6 +14280,8 @@ class OnexTui(ToastApp):
             code, out, err = await live(argv, self._debug_hear)
         else:
             code, out, err = await self._runner.capture(argv)
+        # AC180: latency_ms is the last model call alone; the person waited this.
+        waited = time.monotonic() - started
         document = _last_json_object(out)
         self._debug_attempts(document)
         result = document.get("result") if document else None
@@ -14309,7 +14311,6 @@ class OnexTui(ToastApp):
         model = "".join(c for c in named if c.isprintable())
         model = model or _say("run_unknown_model")
         cost = _measured_cost(metrics)
-        latency = _finite(metrics.get("latency_ms"))
         savings = _finite(metrics.get("cost_savings_usd"))
         record: dict[str, object] = {
             "model": model,
@@ -14318,7 +14319,7 @@ class OnexTui(ToastApp):
             "tokens_in": _whole(metrics.get("input_tokens")),
             "tokens_out": _whole(metrics.get("output_tokens")),
             "total_tokens": _whole(metrics.get("total_tokens")),
-            "seconds": latency / 1000 if latency and latency > 0 else None,
+            "seconds": waited,
             "cost": cost,
             "where": _say("card_where_local"),
         }

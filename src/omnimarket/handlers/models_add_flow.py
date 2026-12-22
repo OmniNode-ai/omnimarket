@@ -25,6 +25,7 @@ from omnimarket.handlers.models_test_output import (
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.routing.local_byok_route import server_base
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     HandlerModelSetup,
     ModelSetupRefusedError,
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request i
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
     ModelModelStatus,
+    ModelModelTestResult,
 )
 
 
@@ -110,13 +112,49 @@ def add_hosted_key(
         sys.exit(1)
 
 
+def shown_test(row: ModelModelStatus) -> ModelModelTestResult | None:
+    """The last test ``onex models list`` shows for ``row``, or None.
+
+    A Local Model's test is stored under its backend id, which a model that
+    replaces it takes over, so a test counts only for a model still set up on the
+    server it names (OMN-26620 AC182). Without the provider's own test, a model's
+    failure is shown before another's pass. A key's stays as routing reads it.
+    """
+    if row.provider != "local":
+        return row.last_test
+
+    def counts(test: ModelModelTestResult | None) -> bool:
+        return test is not None and any(
+            test.model == m.model
+            and (
+                test.endpoint is None
+                or server_base(test.endpoint) == server_base(m.base_url)
+            )
+            for m in row.local_models
+        )
+
+    if counts(row.last_test):
+        return row.last_test
+    tests = [m.last_test for m in row.local_models if counts(m.last_test)]
+    failed = (test for test in tests if test and test.status == "failed")
+    return next(failed, tests[0] if tests else None)
+
+
+def say_untested(row: ModelModelStatus, label: str, models: str) -> None:
+    """The ``onex models list`` lines for a provider with no test to show."""
+    click.echo(f"{label} set up, not tested yet{models}")
+    if row.provider == "local":
+        click.echo("  Run: onex models test local")
+
+
 def say_failed_test(
-    row: ModelModelStatus, label: str, models: str, verbose: bool
+    row: ModelModelStatus,
+    last: ModelModelTestResult,
+    label: str,
+    models: str,
+    verbose: bool,
 ) -> None:
     """The ``onex models list`` lines for a provider whose last test failed."""
-    last = row.last_test
-    if last is None:  # the caller only asks for a row that has one
-        return
     failed_on = f" on {last.model}" if last.model else ""
     click.echo(
         f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "

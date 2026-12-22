@@ -516,7 +516,7 @@ def is_local_url_backend(backend_id: object) -> bool:
     )
 
 
-def _server_base(url: str) -> str:
+def server_base(url: str) -> str:
     """A server's base URL, from its base or its complete chat endpoint."""
     return url.rstrip("/").removesuffix("/v1/chat/completions").removesuffix("/v1")
 
@@ -538,7 +538,7 @@ def local_model_test_failed(
     record that cannot be read as the listing reads it, one that names no
     server, or one of another model or server, is no failure.
     """
-    base = _server_base(endpoint_url)
+    base = server_base(endpoint_url)
     if last_test is None:
         try:
             recorded = json.loads(
@@ -549,7 +549,7 @@ def local_model_test_failed(
                     recorded.get(f"local:{backend.get('backend_id')}")
                     for backend in load_bifrost_backends()
                     if is_local_url_backend(backend.get("backend_id"))
-                    and _server_base(str(backend.get("endpoint_url") or "")) == base
+                    and server_base(str(backend.get("endpoint_url") or "")) == base
                     and backend.get("model_name") == model_id
                 ),
                 None,
@@ -569,7 +569,7 @@ def local_model_test_failed(
         # A backend id is reused after a removal, so the record must name this
         # server; one that names none cannot be tied to it.
         and record.endpoint is not None
-        and _server_base(record.endpoint) == base
+        and server_base(record.endpoint) == base
     )
 
 
@@ -693,9 +693,7 @@ def _claim_due(
         ):
             claim = {**record, "tested_at": asked_at.isoformat()}
             _write_record(path, key, claim)
-            claimed.setdefault(_server_base(endpoint), []).append(
-                (key, model_id, claim)
-            )
+            claimed.setdefault(server_base(endpoint), []).append((key, model_id, claim))
     return claimed
 
 
