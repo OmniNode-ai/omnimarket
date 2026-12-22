@@ -27,8 +27,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
-from omnimarket.handlers.lab_dev_build_reads import HttpImageTagSource, make_fetch
 from omnimarket.handlers.lab_rollout_decision import parse_build_tag
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
@@ -107,14 +105,17 @@ class FileLedgerNewest:
 
 
 class HttpHeartbeatSource:
-    """The deploy agent's heartbeat document: one GET of the full URL, read as a JSON object.
+    """One GET of the full URL, read as a JSON object: the deploy agent's heartbeat, or a registry's tag list.
 
     Anything but an HTTP 200 carrying a JSON object is unread, never an empty document.
     """
 
-    def __init__(self, url: str, timeout_seconds: float) -> None:
+    def __init__(
+        self, url: str, timeout_seconds: float, *, source: str = "agent"
+    ) -> None:
         self._url = url
         self._timeout = timeout_seconds
+        self._source = source
 
     def read(self) -> Mapping[str, Any]:
         if not self._url.startswith("http://"):
@@ -127,7 +128,7 @@ class HttpHeartbeatSource:
             ):
                 if response.status != 200:
                     raise HeartbeatUnreadableError(
-                        f"the agent answered HTTP {response.status}"
+                        f"the {self._source} answered HTTP {response.status}"
                     )
                 payload = json.loads(response.read())
         except (
@@ -137,12 +138,16 @@ class HttpHeartbeatSource:
             http.client.HTTPException,
         ) as exc:
             raise HeartbeatUnreadableError(
-                f"no answer from the agent ({type(exc).__name__})"
+                f"no answer from the {self._source} ({type(exc).__name__})"
             ) from exc
         except ValueError as exc:
-            raise HeartbeatUnreadableError("the agent's answer is not JSON") from exc
+            raise HeartbeatUnreadableError(
+                f"the {self._source}'s answer is not JSON"
+            ) from exc
         if not isinstance(payload, dict):
-            raise HeartbeatUnreadableError("the agent's answer is not a JSON object")
+            raise HeartbeatUnreadableError(
+                f"the {self._source}'s answer is not a JSON object"
+            )
         return payload
 
 
@@ -197,19 +202,19 @@ class LabRolloutHeartbeatSource:
 
     def _built_tags(self) -> list[tuple[datetime, str]]:
         """The build's record: every ranked tag of the image, with its build time."""
-        registry = HttpImageTagSource(
-            self._settings.registry_url, make_fetch(int(self._timeout))
-        )
-        try:
-            tags = registry.tags(self._settings.image_repository)
-        except (LabDevBuildError, OSError, ValueError) as exc:
-            raise HeartbeatUnreadableError(
-                f"the lab registry could not be read ({type(exc).__name__})"
-            ) from exc
+        base = self._settings.registry_url.rstrip("/")
+        listed = HttpHeartbeatSource(
+            f"{base}/v2/{self._settings.image_repository}/tags/list",
+            self._timeout,
+            source="lab registry",
+        ).read()
+        tags = listed.get("tags")
+        if not isinstance(tags, list):
+            tags = []
         built = [
             (parsed[0], tag)
             for tag in tags
-            if (parsed := parse_build_tag(tag)) is not None
+            if (parsed := parse_build_tag(str(tag))) is not None
         ]
         if not built:
             raise HeartbeatUnreadableError("the lab registry lists no build tag")

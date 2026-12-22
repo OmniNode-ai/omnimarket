@@ -312,7 +312,7 @@ class ModelLabRolloutRecordSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The lab registry's base URL, without ``/v2``.
+    #: The lab registry's plain-HTTP base URL, without ``/v2``.
     registry_url: str = Field(min_length=1)
     #: The image the dev build pushes and the rollout applies, as the registry names it.
     image_repository: str = Field(min_length=1)
