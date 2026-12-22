@@ -146,7 +146,11 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         reader it is given, because its broker is not the environment's."""
         if self._ahead is None:
             factory = self._ahead_reader_factory
-            if factory is None and self._publish_keyed_fn is None:
+            if (
+                factory is None
+                and self._publish_keyed_fn is None
+                and self.kafka_bootstrap_servers
+            ):
                 factory = log_reader_from_environment
             self._ahead = SetsAhead(
                 factory,
@@ -216,8 +220,8 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
             except Exception as exc:
                 # The delivered load is applied. What stands behind it is applied in its own turn, as before.
                 logger.warning(
-                    "overlay-store: sets behind offset %s not applied ahead: %s: %s",
-                    meta.offset,
+                    "overlay-store: sets behind %s not applied ahead: %s: %s",
+                    meta,
                     type(exc).__name__,
                     exc,
                 )

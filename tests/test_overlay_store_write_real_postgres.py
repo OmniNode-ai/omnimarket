@@ -272,3 +272,8 @@ async def test_a_set_passes_the_loads_ahead_of_it_and_repeats_write_no_row() -> 
         assert queue.on(REPLY_TOPIC)[-1]["replayed"] is True
         assert await _count(pool, "overlay_store_write", "write_id = 'w-1'") == 1
         assert await _count(pool, "overlay_store") == 2
+        # The dropped repeats left the first record's time as it was: the table was not written for them.
+        first = await pool.fetchval(
+            "SELECT last_loaded_at FROM omninode_internal.overlay_store WHERE revision = 1"
+        )
+        assert first == LOADED_AT
