@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Integration readings and their projection (OMN-23899)."""
 
+from omnimarket.models.integration_reading.model_integration_batch_render import (
+    ModelIntegrationBatchRender,
+    render_reading_line,
+)
 from omnimarket.models.integration_reading.model_integration_reading import (
     SETTLED_STATES,
     UNINTEGRATED_STATES,
@@ -38,6 +42,7 @@ __all__ = [
     "EnumIntegrationGapClass",
     "EnumIntegrationState",
     "EnumSmokeExerciseOutcome",
+    "ModelIntegrationBatchRender",
     "ModelIntegrationCounts",
     "ModelIntegrationGroup",
     "ModelIntegrationOldest",
@@ -54,4 +59,5 @@ __all__ = [
     "ModelTriggerLine",
     "ModelTriggerNeededRequest",
     "ModelTriggerNeededResult",
+    "render_reading_line",
 ]
