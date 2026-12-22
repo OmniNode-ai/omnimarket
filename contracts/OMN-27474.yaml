@@ -13,6 +13,17 @@ requirements:
   acceptance:
   - id: AC2
     statement: 'AC2: a run on a route the routing settings declare free or local (a free_local route) with a cost of 0 or none and tokens recorded folds as one measured run with spend $0; a :free model id or a price-list entry on any other route, a positive cost on a free run and an unpriced paid model stay unknown, and a run with no tokens stays out (Jonah 2026-12-18) -- falsifier: a pytest through the projection cost step and the metering fold, failing at the merge base (4 failed, 3 passed)'
+- id: req-omn27474-cloud-run-prompt
+  statement: A cloud run's trace shows the prompt the run was given.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: a cloud run''s stored row carries the prompt from its own delegation-request command, held in
+      memory per (tenant, run) until that tenant''s terminal row is written; the request writes no row, another
+      tenant''s terminal never gets it, a terminal that carries its own prompt keeps it, and a terminal that lands
+      first stays without one (cloud dev 2026-12-22T15:41Z: prompt_text null on every cloud run while
+      response_text was present; always on, operator decision 2026-12-23) -- falsifier:
+      tests/unit/nodes/node_projection_delegation/test_omn27474_cloud_run_prompt.py, whose Q1, Q3, Q7, Q8, Q9, Q10 and
+      C1 fail at the merge base, and tests/test_omn27474_cloud_run_prompt_real_postgres.py on a real database.'
 - id: req-omn27474-delegation-latency-served
   statement: The decisions read serves a cloud run's model call time.
   acceptance:
@@ -91,6 +102,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py
+    cwd: .
+- id: dod-omn27474-ac5-cloud-run-prompt
+  description: 'AC5: a cloud run''s row keeps the prompt from its command, per tenant, and the request topic is
+    routed, subscribed and granted.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_projection_delegation/test_omn27474_cloud_run_prompt.py tests/test_omn27474_cloud_run_prompt_real_postgres.py
     cwd: .
 - id: dod-omn27474-ac4-delegation-latency-served
   description: 'AC4: a cloud canonical terminal''s delegation_latency_ms of 15636 is served by the decisions read; a local run''s latency_ms is unchanged.'
