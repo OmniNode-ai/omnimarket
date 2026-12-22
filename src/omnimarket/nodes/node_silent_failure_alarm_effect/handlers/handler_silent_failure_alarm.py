@@ -121,6 +121,7 @@ from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
 from .settings_wait import SETTINGS_WAIT, WriterWait, decide_settings_wait
+from .watcher_readers import read_merges, read_trend, read_watcher_tick
 
 LANE = "silent-failure-alarm"
 # The detached assemble-check-dispatch child the tick starts for each episode (OMN-23280).
@@ -326,10 +327,10 @@ class HandlerSilentFailureAlarm:
             if controller is None
             else now - controller.last_activity() <= CONTROLLER_LIVE
         )
-        trend_at = self._read_trend(options.trend_file)
+        trend_at = read_trend(options.trend_file)
         # A watcher snapshot with no readable refresh stamp is the results decision's finding
         # (unreadable state); liveness judges the age of a stamp it could read (OMN-19998).
-        watcher_at = self._read_watcher_tick(watcher_state_path(options))
+        watcher_at = read_watcher_tick(watcher_state_path(options))
         ticks = self._liveness.handle(
             ModelTickLivenessRequest(
                 now=now,
@@ -339,7 +340,7 @@ class HandlerSilentFailureAlarm:
                 watcher_at=watcher_at,
             )
         )
-        merges, open_prs = self._read_merges(watcher_state_path(options), now)
+        merges, open_prs = read_merges(watcher_state_path(options), now)
         placed = sum(
             1
             for stamps in host_claims.values()
@@ -1625,52 +1626,6 @@ class HandlerSilentFailureAlarm:
             if host is not None:
                 newest[host] = max(newest.get(host, at), at)
         return newest, ""
-
-    @staticmethod
-    def _read_watcher_tick(path: Path) -> datetime | None:
-        """The PR watcher's last complete refresh (OMN-19998), or None when unreadable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return _parse_stamp(str(data.get("last_tick") or ""))
-        except (OSError, ValueError, AttributeError, TypeError):
-            return None
-
-    @staticmethod
-    def _read_trend(path: Path) -> datetime | None:
-        """The newest point queue-status wrote, or None when the file says nothing usable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            points = [data.get("last") or {}, *(data.get("history") or [])]
-            stamps = [
-                _parse_stamp(str(p["ts"]))
-                for p in points
-                if isinstance(p, dict) and "ts" in p
-            ]
-        except (OSError, ValueError, AttributeError, TypeError):
-            return None
-        known = [s for s in stamps if s is not None]
-        return max(known) if known else None
-
-    @staticmethod
-    def _read_merges(path: Path, now: datetime) -> tuple[int | None, int | None]:
-        """(merges in the hour before ``now``, open non-draft PRs) from the PR watcher state, or
-        (None, None) when the state says nothing usable."""
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            merges = data["merges"].values()
-            prs = data["prs"].values()
-            stamps = [_parse_stamp(str(m.get("merged_at") or "")) for m in merges]
-            open_prs = sum(
-                1
-                for p in prs
-                if (p.get("facts") or {}).get("state") == "OPEN"
-                and not (p.get("facts") or {}).get("draft")
-            )
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
-            return None, None
-        return sum(
-            1 for at in stamps if at is not None and now - HOUR < at <= now
-        ), open_prs
 
     @staticmethod
     def _read_controller_decisions(
