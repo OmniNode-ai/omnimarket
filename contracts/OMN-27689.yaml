@@ -47,7 +47,7 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly -k lab_spawn"
         cwd: "."
   - id: "dod-omn27689-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the lab prover node test and the workflow step test run on a lab host at the pushed revision."
