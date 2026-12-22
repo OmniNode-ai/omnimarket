@@ -4598,8 +4598,6 @@ units:
     environment:
       ONEX_SILENT_FAILURE_ALARM_CONFIG: "{home}/.local/state/omni/silent-failure-alarm/config.json"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
-      # The settings store's queue is read on the declared bus lane, whose declaration is found from the workspace root (OMN-24052).
-      OMNIBASE_PATH: "{registry_root}"
       # The omni plugin root the lane-brief check reads; without it a filled dispatch_command ends dispatched=no
       # (REMOTE-LANE-BRIEF-UNCHECKED).
       OMNI_PLUGIN_ROOT: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni"
@@ -4672,7 +4670,12 @@ units:
         # How long a record may wait for the settings store's writer before the lab-wide sender posts it (OMN-24052). A set
         # waits this long for its answer and then reports a failure; a writer that is well answers in under 4 s and one that
         # restarts is back in 91 s (measured 2026-12-22).
-        settings_wait: {bound_s: 150, bus_lane: dev, environment: local, instance: runtime-main}
+        settings_wait:
+          bound_s: 150
+          bus_lane: dev
+          environment: local
+          instance: runtime-main
+          workspace_root: "{registry_root}"
         # The drainer this host watches and reinstalls; the alarm labels it by this host's own id (OMN-27826).
         drainer:
           state_dir: "{registry_root}/.onex_state"

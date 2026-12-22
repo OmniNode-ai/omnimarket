@@ -59,6 +59,7 @@ def decide_settings_wait(
         bus_lane=options.bus_lane,
         environment=options.environment,
         instance=options.instance,
+        workspace_root=options.workspace_root,
     )
     try:
         waiting, overdue = read(now, bound_s)

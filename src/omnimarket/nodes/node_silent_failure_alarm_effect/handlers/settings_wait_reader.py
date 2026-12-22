@@ -8,6 +8,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -51,7 +52,13 @@ async def records_behind(
 
 
 def writer_wait(
-    now: datetime, bound_s: int, *, bus_lane: str, environment: str, instance: str
+    now: datetime,
+    bound_s: int,
+    *,
+    bus_lane: str,
+    environment: str,
+    instance: str,
+    workspace_root: Path,
 ) -> tuple[int, int]:
     """``records_behind`` for the store's writer on a declared bus lane. Joins no group."""
     group, topic = writer_group(environment=environment, instance=instance)
@@ -64,8 +71,7 @@ def writer_wait(
                 bus="kafka",
                 lane=bus_lane,
                 kafka_bootstrap=None,
-                # None: the lane declaration is found from the workspace root the unit's environment names.
-                root=None,
+                root=workspace_root,
             ) as bus:
                 consumer = create_offset_consumer(bus.config, group)
                 try:

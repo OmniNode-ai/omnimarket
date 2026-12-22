@@ -47,7 +47,11 @@ pytestmark = pytest.mark.unit
 SENDER, *OTHERS = sorted(RECORDED)
 BOUND_S = 150
 WATCHED = ModelSettingsWaitOptions(
-    bound_s=BOUND_S, bus_lane="dev", environment="local", instance="runtime-main"
+    bound_s=BOUND_S,
+    bus_lane="dev",
+    environment="local",
+    instance="runtime-main",
+    workspace_root=Path("workspace"),
 )
 
 
@@ -184,7 +188,7 @@ def test_the_group_is_the_one_the_writers_own_contract_names() -> None:
 def test_the_host_unit_declares_the_writer_it_watches_and_where_the_lane_is_found() -> (
     None
 ):
-    """The first live tick read UNKNOWN: the unit named no workspace root, so the bus lane had no declaration."""
+    """The first live tick read UNKNOWN: the reader was given no workspace root, so the bus lane had no declaration."""
     contract = yaml.safe_load(
         resources.files("omnimarket.nodes.node_host_installer_registry_units")
         .joinpath("contract.yaml")
@@ -193,4 +197,4 @@ def test_the_host_unit_declares_the_writer_it_watches_and_where_the_lane_is_foun
     unit = contract["units"]["silent-failure-alarm"]
     declared = unit["config_file"]["document"]["settings_wait"]
     assert ModelSettingsWaitOptions.model_validate(declared).bound_s == BOUND_S
-    assert unit["environment"]["OMNIBASE_PATH"] == "{registry_root}"
+    assert declared["workspace_root"] == "{registry_root}"

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -16,6 +18,8 @@ class ModelSettingsWaitOptions(BaseModel):
     bus_lane: str = Field(min_length=1)
     environment: str = Field(min_length=1)
     instance: str = Field(min_length=1)
+    # The workspace root that holds the declaration of the bus lane.
+    workspace_root: Path
 
 
 __all__ = ["ModelSettingsWaitOptions"]
