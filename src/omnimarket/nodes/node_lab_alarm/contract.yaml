@@ -40,7 +40,12 @@ description: >
   name cannot be resolved or the bootstrap string is malformed. The verdict is handed to the alarm delivery
   when the overlay's alarm_delivery block turns it on.
 
-  The dev-tag-heartbeat condition (HandlerDevTagHeartbeat, verb dev-tag-heartbeat) reads the deploy agent's
+  The dev-tag-heartbeat condition (HandlerDevTagHeartbeat, verb dev-tag-heartbeat) reads, with the overlay's
+  lab_record block (OMN-23937), the records the lab Kubernetes dev build and rollout write: the image's tags in the
+  lab registry and the image tag of each declared dev Deployment with replicas, listed through the cluster API or
+  the overlay's workloads_command. A Deployment on an older tag than the registry's newest reads behind, its lag
+  counted from the first tag it has not taken, and breaches past max_age_seconds; otherwise it reads current. A
+  registry or Deployment list that cannot be read is INDETERMINATE. Without lab_record it reads a deploy agent's
   heartbeat document at the overlay's agent_url and endpoint_path. For every repository in the overlay's
   repositories, a beat that is missing, stale or alarmed is a breach; a repository alarms only after its
   streak of consecutive breaching runs reaches the overlay's persistence bound, before that the run is OK
@@ -97,6 +102,12 @@ description: >
   docker command). It is ALARM for each container whose count is above its own bound, OK when none is, and INDETERMINATE when a
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
+
+  The failed-jobs condition (HandlerFailedJobs, verb failed-jobs, OMN-28033) reads the Jobs of every lab Kubernetes namespace the
+  overlay lists (kubectl through the overlay's kubectl command), so a CronJob whose Job turns red (the lab projection writer restart
+  alarm, the lab database reconcile) reaches the alarm router and not only a Job list. It is ALARM for each CronJob (or bare Job)
+  with a Job whose Failed condition turned true inside the overlay's window, subject <namespace>/<owner>; OK when none did; and
+  INDETERMINATE when a namespace cannot be read or an answer is not a Job list, which dominates an alarm found in the others.
 
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
@@ -160,6 +171,10 @@ cli_handlers:
     handler:
       name: HandlerContainerRestarts
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts
+  - operation: failed_jobs
+    handler:
+      name: HandlerFailedJobs
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs
   - operation: hygiene_last_run_stale
     handler:
       name: HandlerHygieneLastRunStale
@@ -261,6 +276,10 @@ topics:
   container_restarts_run_started: onex.evt.omnimarket.lab-alarm-container-restarts-started.v1
   container_restarts_run_completed: onex.evt.omnimarket.lab-alarm-container-restarts-completed.v1
   container_restarts_run_failed: onex.evt.omnimarket.lab-alarm-container-restarts-failed.v1
+  failed_jobs_requested: onex.cmd.omnimarket.lab-alarm-failed-jobs-requested.v1
+  failed_jobs_run_started: onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
+  failed_jobs_run_completed: onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
+  failed_jobs_run_failed: onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
 
 event_bus:
   subscribe_topics: []
@@ -279,6 +298,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-container-restarts-started.v1
   - onex.evt.omnimarket.lab-alarm-container-restarts-completed.v1
   - onex.evt.omnimarket.lab-alarm-container-restarts-failed.v1
+  - onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
+  - onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
+  - onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
   - onex.evt.omnimarket.lab-alarm-broker-listener-started.v1
   - onex.evt.omnimarket.lab-alarm-broker-listener-completed.v1
   - onex.evt.omnimarket.lab-alarm-broker-listener-failed.v1
@@ -378,6 +400,9 @@ alarm_sources:
   - {condition: container_restarts, severity: fix-cause, review_name: none (a lane container restarted above its bound; the alarm carries the crash line), basis: default, posts_via: router, operation: container_restarts,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:206,
      cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z); fix the crash, the alarm names its log line"}
+  - {condition: failed_jobs, severity: fix-cause, review_name: none (a Job of a lab Kubernetes namespace ended Failed; the alarm names the CronJob and the Job's failure reason), basis: default, posts_via: router, operation: failed_jobs,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_failed_jobs.py:43,
+     cause: "a lab CronJob's Job reached its backoff limit (the lab projection writer restart alarm, the lab database reconcile); fix the cause the Job's pods name"}
   - {condition: loaded_code_sha, severity: drop, review_name: "none (a read; never an alarm and never delivered)", basis: default, posts_via: direct, operation: loaded_code_sha,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_loaded_code_sha.py:1}
   - {condition: lab_alarm_daily_digest, severity: digest, review_name: none (this node's own daily digest), basis: default, posts_via: direct, operation: alarm_digest,
@@ -450,3 +475,11 @@ alarm_sources:
      cause: "workspace reconcile FAILED DID_NOT_MOVE"}
   - {condition: always_red_digest_lines, severity: fix-cause, review_name: the always-red digest lines, basis: named, posts_via: direct, raised_at: not found,
      cause: "runtime-judge HTTP 000; the unreadable lane manifest; the scheduled workflows that have never succeeded; the dod-closeout-sweep zero-flip-over-10 condition that is ledger only"}
+
+# Where this node runs and what proves it (OMN-28118): it subscribes to no topic.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "Lab CronJobs and host units run the node's own verbs on their cadence; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one pass of the changed verb read against live lab records"
+    host_classes: [lab]

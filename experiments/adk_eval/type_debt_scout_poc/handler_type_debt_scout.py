@@ -55,7 +55,6 @@ _USER_TEMPLATE_PATH = _PROMPTS_DIR / "user_template.md"
 
 _PROVIDER_NAME = "local_openai_compatible"
 _DEFAULT_MAX_TOKENS = 4096
-_DEFAULT_TIMEOUT_SECONDS = 420.0
 _DEFAULT_TEMPERATURE = 0.1
 
 
@@ -88,9 +87,9 @@ class ModelTrackBConfig(BaseModel):
         description="Sampling temperature; low values keep output deterministic.",
     )
     timeout_seconds: float = Field(
-        default=_DEFAULT_TIMEOUT_SECONDS,
+        ...,
         gt=0.0,
-        description="Max timeout for a single HTTP call.",
+        description="Max timeout for a single HTTP call; a deployment fact with no default.",
     )
     api_key: str | None = Field(
         default=None,

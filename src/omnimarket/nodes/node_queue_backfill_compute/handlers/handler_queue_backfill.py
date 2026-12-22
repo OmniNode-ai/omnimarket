@@ -64,6 +64,7 @@ def _site_brief(
         f"ticket-criteria: {fact.id}",
         *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
         proves_line(fact.criteria),
+        *([f"ticket-state-ack={fact.id}:merged"] if fact.merged_change else []),
     ]
 
 
@@ -232,12 +233,17 @@ class HandlerQueueBackfill:
 
         for t in request.sprint_tickets:
             if admit(t):
+                text = _clean(f"open sprint ticket {t.id}: {t.title}")
+                # A ticket that declares its site and an unmet criterion gives a line the runner takes (OMN-28003).
+                declared = bool(t.fix_site.strip() and proves_line(t.criteria))
                 lines.append(
                     ModelQueueLine(
                         lane=_lane("sprint", t.id),
                         source="sprint",
                         ticket=t.id,
-                        text=_clean(f"open sprint ticket {t.id}: {t.title}"),
+                        text=text,
+                        repo=(t.repo.strip() or "-") if declared else "-",
+                        brief=_site_brief(request, text, t) if declared else [],
                     )
                 )
 

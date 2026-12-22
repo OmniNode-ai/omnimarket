@@ -63,7 +63,8 @@ def contract(node: str) -> dict[str, Any]:
     return loaded
 
 
-LOADED_TOPIC: str = contract(SET_NODE)["event_bus"]["publish_topics"][0]
+LOADED_TOPIC: str = contract(PROJECTION_NODE)["event_bus"]["subscribe_topics"][0]
+SET_TOPIC: str = contract(SET_NODE)["event_bus"]["publish_topics"][0]
 AUDIT_TOPIC: str = contract(PROJECTION_NODE)["write_topics"]["audit"]
 REPLY_TOPIC: str = contract(PROJECTION_NODE)["write_topics"]["write_reply"]
 SNAPSHOT_TOPIC: str = contract(PROJECTION_NODE)["event_bus"]["publish_topics"][0]
@@ -160,13 +161,13 @@ class Loopback:
         )
 
     async def deliver(self, payload: Mapping[str, Any]) -> bool:
-        return await self.runner.project_event(LOADED_TOPIC, dict(payload), META)
+        return await self.runner.project_event(SET_TOPIC, dict(payload), META)
 
     # The set command's bus, reader and reply waiter.
     async def publish(
         self, topic: str, key: bytes | None, value: bytes, headers: Any = None
     ) -> None:
-        assert topic == LOADED_TOPIC, topic
+        assert topic == SET_TOPIC, topic
         payload = json.loads(value)
         self.sequence.append((topic, key, value))
         self.log.append(f"publish:{topic}")
@@ -221,7 +222,7 @@ class Loopback:
             bus=self,
             replies=self,
             settings=load_settable_settings(spec),
-            loaded_topic=LOADED_TOPIC,
+            loaded_topic=SET_TOPIC,
             audit_topic=AUDIT_TOPIC,
             max_live_age_s=max_live_age_s,
             reply_timeout_s=reply_timeout_s,

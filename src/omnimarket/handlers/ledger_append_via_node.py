@@ -11,6 +11,7 @@ answers a duplicate and the row lands once.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import socket
@@ -74,7 +75,24 @@ def append_row_via_bus(
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"ledger append did not run: {exc}"
-    return (
-        done.returncode == 0,
-        f"ledger append exit {done.returncode}: {done.stderr[-200:]}",
-    )
+    detail = f"ledger append exit {done.returncode}: {done.stderr[-200:]}"
+    if done.returncode != 0:
+        # The refusal's reason is in the receipt on standard output (OMN-28072), not on standard error.
+        receipt = _receipt_message(done.stdout)
+        if receipt:
+            detail = f"{detail} receipt: {receipt}"
+    return (done.returncode == 0, detail)
+
+
+def _receipt_message(stdout: str) -> str:
+    """The ``message`` of the last JSON receipt line the append command printed, or an empty string."""
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            receipt = json.loads(line)
+        except ValueError:
+            return ""
+        message = receipt.get("message") if isinstance(receipt, dict) else None
+        return " ".join(str(message).split())[:300] if message else ""
+    return ""

@@ -48,7 +48,7 @@ def _tick(
         }
     )
     (root / "alert.sh").write_text(
-        f'alert_channel_send() {{ printf "%s|%s\\n" "$1" "$2" >> {sent}; echo 1234567890.123; }}\n'
+        f'alert_channel_alarm() {{ printf "%s|%s\\n" "$1" "$2" >> {sent}; echo 1234567890.123; }}\n'
     )
     result = HandlerSilentFailureAlarm(options).handle(
         ModelSilentFailureAlarmRequest(now=HOST_NOW, apply=True)

@@ -37,3 +37,8 @@ external_gate_hours: 1.0
 # of megabytes, a pass needs the newest tick and that tick's decisions
 controller_tail_bytes: 4194304
 controller_max_age_seconds: 900
+# OMN-28101: the controller writes its facts file when a tick starts and its tick-log row when the tick finishes; a pass that lands
+# between the two reads again every poll interval, up to the wait bound, before it ends controller_tick_open. Measured: the facts
+# file preceded the row by 33 s and by 53 s; 75 s keeps the pass inside the lab Job's 110 s limit.
+controller_tick_open_wait_seconds: 75
+controller_tick_open_poll_seconds: 5

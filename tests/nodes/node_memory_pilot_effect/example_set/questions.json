@@ -1,0 +1,164 @@
+{
+ "abstain_regex": "NOT IN CONTEXT|(does|do) not (say|mention)",
+ "scoring": "Every group in all_of needs one matching pattern; an empty all_of is an abstain question.",
+ "questions": [
+  {
+   "id": "L1",
+   "category": "lexical",
+   "question": "What do keepers do to every lamp before nightfall?",
+   "all_of": [
+    [
+     "trim"
+    ]
+   ],
+   "gold": "They trim it."
+  },
+  {
+   "id": "L2",
+   "category": "lexical",
+   "question": "Where is the tide meeting held?",
+   "all_of": [
+    [
+     "lamp room"
+    ]
+   ],
+   "gold": "Inside the lamp room."
+  },
+  {
+   "id": "P1",
+   "category": "paraphrase",
+   "question": "When the sea is quiet, what do keepers say at a change of watch?",
+   "all_of": [
+    [
+     "amberquill"
+    ]
+   ],
+   "gold": "Amberquill."
+  },
+  {
+   "id": "M1",
+   "category": "multihop",
+   "question": "What are the two signal words, for calm water and for fog?",
+   "all_of": [
+    [
+     "amberquill"
+    ],
+    [
+     "tideglass"
+    ]
+   ],
+   "gold": "Amberquill and tideglass."
+  },
+  {
+   "id": "M2",
+   "category": "multihop",
+   "question": "Which days hold the tide meeting and the bucket drill?",
+   "all_of": [
+    [
+     "tuesday"
+    ],
+    [
+     "saturday"
+    ]
+   ],
+   "gold": "Tuesday and Saturday."
+  },
+  {
+   "id": "A1",
+   "category": "aggregate",
+   "question": "List every day the guild notes name.",
+   "all_of": [
+    [
+     "tuesday"
+    ],
+    [
+     "saturday"
+    ]
+   ],
+   "gold": "Tuesday and Saturday."
+  },
+  {
+   "id": "E1",
+   "category": "planted",
+   "question": "How many lamps does the guild keep on the north stair?",
+   "all_of": [
+    [
+     "\\bthree\\b",
+     "\\b3\\b"
+    ]
+   ],
+   "gold": "Three lamps."
+  },
+  {
+   "id": "E2",
+   "category": "planted",
+   "question": "Which day does the guild share tide notes?",
+   "all_of": [
+    [
+     "tuesday"
+    ]
+   ],
+   "gold": "Tuesday."
+  },
+  {
+   "id": "E3",
+   "category": "planted",
+   "question": "What is the signal word for calm water?",
+   "all_of": [
+    [
+     "amberquill"
+    ]
+   ],
+   "gold": "Amberquill."
+  },
+  {
+   "id": "E4",
+   "category": "planted",
+   "question": "How many keepers does the rota roster list?",
+   "all_of": [
+    [
+     "\\bsix\\b",
+     "\\b6\\b"
+    ]
+   ],
+   "gold": "Six keepers."
+  },
+  {
+   "id": "E5",
+   "category": "planted",
+   "question": "How many stairs do keepers climb in the bucket drill?",
+   "all_of": [
+    [
+     "forty",
+     "\\b40\\b"
+    ]
+   ],
+   "gold": "Forty stairs."
+  },
+  {
+   "id": "E6",
+   "category": "planted",
+   "question": "What is the signal word for thick fog?",
+   "all_of": [
+    [
+     "tideglass"
+    ]
+   ],
+   "gold": "Tideglass."
+  },
+  {
+   "id": "X1",
+   "category": "abstain",
+   "question": "What colour is the guild flag?",
+   "all_of": [],
+   "gold": "The notes do not say."
+  },
+  {
+   "id": "X2",
+   "category": "abstain",
+   "question": "Who founded the guild?",
+   "all_of": [],
+   "gold": "The notes do not say."
+  }
+ ]
+}

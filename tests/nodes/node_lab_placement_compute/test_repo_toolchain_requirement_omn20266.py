@@ -139,7 +139,7 @@ def test_the_advertisement_probes_the_declared_repo_tools() -> None:
             )
 
     handler = HandlerHostCapacityAdvertiseEffect(
-        reader=_Reader(), now=lambda: NOW, watermark=lambda _h: None
+        reader=_Reader(), now=lambda: NOW, watermark=lambda _h: ()
     )
     ad = handler.handle(
         ModelHostCapacityProbeRequest(

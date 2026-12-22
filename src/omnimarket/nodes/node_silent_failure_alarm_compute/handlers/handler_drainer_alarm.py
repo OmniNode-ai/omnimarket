@@ -17,6 +17,10 @@ producing a second publisher, so a missing job, a missing interpreter, a missing
 stopped cycle all call for it. A drainer that cycles and cannot publish is a broker problem a
 restart does not fix, so that one is raised and left alone.
 
+A drainer running a recorded revision, or a revision install under way, is raised and left alone:
+the reinstall runs the clone and would replace the revision being read before it merges (OMN-23976).
+A revision drainer that is not running is dead like any other.
+
 A supervisor that could not be asked is UNKNOWN, never LIVE: the alarm that checks the drainer
 must not pass because the check itself failed.
 """
@@ -43,6 +47,11 @@ FIX = (
 BROKER_FIX = (
     f"the drainer cycles and cannot publish: check the broker route from {{host}}, then "
     f"bash {INSTALLER} --status"
+)
+
+HELD_FIX = (
+    f"read bash {INSTALLER} --status on {{host}}; a plain reinstall puts the drainer "
+    "back on the clone"
 )
 
 _Outcome = Literal["none", "healed", "failed", "skipped"]
@@ -108,8 +117,10 @@ class HandlerDrainerAlarm:
         limit = timedelta(minutes=request.stale_minutes)
         cycling = not _cycle_stalled(before, now, limit) and before.status_readable
         broker_only = reasons == (PUBLISH_STALE,) and cycling
-        repair_safe = not broker_only
-        fix = (BROKER_FIX if broker_only else FIX).format(host=request.host)
+        held = before.revision_hold()
+        repair_safe = not broker_only and held is None
+        template = BROKER_FIX if broker_only else FIX
+        fix = (HELD_FIX if held is not None else template).format(host=request.host)
         outcome = self._outcome(request, repair_safe)
         findings = self._findings(request, reasons)
         repair_note = self._repair_note(request, outcome)
@@ -138,6 +149,8 @@ class HandlerDrainerAlarm:
         repair = request.repair
         if repair is None:
             return "skipped" if not repair_safe else "none"
+        if repair.held:
+            return "skipped"
         if not repair.succeeded:
             return "failed"
         # A drainer reinstalled seconds ago has not yet had a cycle to confirm a publish; what
@@ -156,6 +169,9 @@ class HandlerDrainerAlarm:
             detail = request.repair.detail if request.repair else "no detail"
             return f"reinstall with {PRESERVE_BACKLOG} did not bring it back: {detail}"
         if outcome == "skipped":
+            read = request.repair.after if request.repair else request.before
+            if held := read.revision_hold():
+                return f"no reinstall: {held}"
             return "no reinstall: a restart does not fix a drainer that cycles and cannot publish"
         return "no reinstall attempted this tick"
 

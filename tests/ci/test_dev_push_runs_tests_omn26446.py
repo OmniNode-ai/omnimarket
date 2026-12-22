@@ -381,6 +381,90 @@ def test_dev_push_runs_test_shards_pre_image_is_red(tmp_path: Path) -> None:
     assert _detect_admitted(live, event="push", ref="refs/heads/dev", run_tests="true")
 
 
+def _expression(expression: str, context: dict[str, str]) -> Any:
+    """Value of one ``${{ }}`` expression: &&, ||, ==, format(), context lookups."""
+    for key, value in sorted(context.items(), key=lambda item: -len(item[0])):
+        expression = expression.replace(key, repr(value))
+    expression = expression.replace("&&", " and ").replace("||", " or ")
+
+    def visit(node: ast.AST) -> Any:
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.BoolOp):
+            # Actions returns the operand that decided, not a boolean.
+            value: Any = None
+            for part in node.values:
+                value = visit(part)
+                if bool(value) is isinstance(node.op, ast.Or):
+                    break
+            return value
+        if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.Eq):
+            return visit(node.left) == visit(node.comparators[0])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            assert node.func.id == "format", node.func.id
+            template, *args = [visit(arg) for arg in node.args]
+            return str(template).format(*args)
+        raise AssertionError(f"unsupported expression node: {ast.dump(node)}")
+
+    return visit(ast.parse(expression.strip(), mode="eval").body)
+
+
+def _concurrency_group(
+    *, event: str, ref: str, sha: str, pr_number: str = "", workflow: str = "CI"
+) -> str:
+    template = yaml.safe_load(CI.read_text(encoding="utf-8"))["concurrency"]["group"]
+    context = {
+        "github.event.pull_request.number": pr_number,
+        "github.event_name": event,
+        "github.workflow": workflow,
+        "github.ref": ref,
+        "github.sha": sha,
+    }
+    return re.sub(
+        r"\$\{\{(.*?)\}\}",
+        lambda match: str(_expression(" ".join(match[1].split()), context)),
+        str(template),
+        flags=re.DOTALL,
+    )
+
+
+def test_dev_push_runs_test_shards_in_a_concurrency_group_per_commit() -> None:
+    """A later dev push must not cancel or replace the run that tests an earlier one.
+
+    A ref-scoped group holds one pending run; the next push replaces it, and the merge it
+    was testing gets no verdict (run 51093886138, the push of 3d51b168e4).
+    """
+    first = _concurrency_group(event="push", ref="refs/heads/dev", sha=TREE)
+    second = _concurrency_group(event="push", ref="refs/heads/dev", sha=PUSHED)
+    assert first != second
+    assert TREE in first
+    assert PUSHED in second
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "pr_number", "expected"),
+    [
+        ("pull_request", "refs/pull/7/merge", "7", "CI-pr-7"),
+        ("push", "refs/heads/main", "", "CI-refs/heads/main"),
+        ("push", "refs/heads/hotfix/x", "", "CI-refs/heads/hotfix/x"),
+        (
+            "merge_group",
+            "refs/heads/gh-readonly-queue/dev/pr-7",
+            "",
+            "CI-refs/heads/gh-readonly-queue/dev/pr-7",
+        ),
+    ],
+)
+def test_dev_push_runs_test_shards_group_is_unchanged_elsewhere(
+    event: str, ref: str, pr_number: str, expected: str
+) -> None:
+    for sha in (TREE, PUSHED):
+        assert (
+            _concurrency_group(event=event, ref=ref, sha=sha, pr_number=pr_number)
+            == expected
+        )
+
+
 # --------------------------------------------------------------------------- AC2
 
 

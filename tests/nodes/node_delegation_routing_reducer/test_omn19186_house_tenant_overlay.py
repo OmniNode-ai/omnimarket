@@ -41,8 +41,8 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     TENANT_OVERLAY_TIER_NAME,
     delta,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
@@ -291,8 +291,8 @@ def test_handler_routing_intent_resolves_a_house_row() -> None:
         model_name="Qwen3.8-27B-MTP-IQ4_XS-GGUF",
     )
 
-    handler = HandlerRoutingIntent(tenant_overlay_db=db)
-    decision = handler.handle(
+    handler = RoutingIntentDecider(tenant_overlay_db=db)
+    decision = handler.decide(
         ModelRoutingIntent(payload=_request(tenant_id=HOUSE_TENANT_SLUG))
     )
 

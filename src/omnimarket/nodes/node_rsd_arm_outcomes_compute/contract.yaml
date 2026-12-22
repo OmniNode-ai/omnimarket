@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - RSD Arm Outcomes Compute (OMN-28005)
-# Direct invocation only: no event bus or terminal event. Pure definition-B compute:
+# No event bus or terminal event: a daily host unit or a direct command runs it. Pure definition-B compute:
 # handle(ModelRsdArmOutcomesRequest) -> ModelRsdArmOutcomesResult. The request carries the ledger rows,
 # the PR watcher's facts, the delegation receipts, the reopen reads and the config block below, each source
 # with its read time and basis; the handler reads no clock, file, network or protocol.
@@ -48,10 +48,24 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "The command python -m omnimarket.nodes.node_rsd_arm_outcomes_compute, or direct invocation of the handler. An operator or a lane reads the report by hand; it never runs on a timer."
+  external_trigger: "A daily systemd timer runs runtime_rsd_arm_outcomes_tick on a lab host; a person or a lane may also run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute."
+  # Once a day the systemd timer of node_host_installer_registry_units runs runtime_rsd_arm_outcomes_tick, which reports over the ledger
+  # rows of the comparison window and keeps the printed baseline and per-arm lines at scheduled_report.report_relpath under the registry
+  # root of the host that has the unit installed. A person or a lane may also run the command by hand.
+  host_unit:
+    unit: rsd-arm-outcomes-systemd
   on_demand:
     command: uv run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute --ledger-since STAMP
     owner: OmniNode Platform Team
+# What the daily tick keeps, relative to the registry root. The next reader reads report_relpath: its first line says when it was made,
+# then the baseline, rsd and control lines and the comparison. A failed run leaves the last report in place and records its exit code in
+# the unit's last-run.json. Receipts and reopens are not named to the daily run, so they print unread. The daily run reads the bus-fed
+# ledger store only, and the header's baseline coverage is computed from the range asked for: a span the store does not hold is not
+# detected. A run by hand may add the file ledger's rows (--history-ledger, --history-archive-glob).
+scheduled_report:
+  report_relpath: .onex_state/rsd-arm-outcomes/latest.txt
+  # The PR watcher's state file; when the host holds none, merges print unread.
+  watcher_state_relpath: .claude_scratch/pr-watcher/state.json
 descriptor:
   node_archetype: compute
   purity: pure
@@ -77,7 +91,10 @@ config:
     intake_end: "2027-01-04T00:00:00Z"
     # The instant the lane brief that writes arm= cells was running on the hosts that place lanes (the install row of its pull request), recorded here by the change that sets it.
     # Null until then: no ticket is put in an arm and the comparison states `not-installed`. Tickets first claimed between adoption_at and it were in neither the baseline nor an arm.
-    installed_at: null
+    # Recorded 2026-12-21: the true instant of the first real labelled lab start, never inferred or backdated. It is the CLAIM row of lane rsdarmproof-0320 (ticket OMN-26938,
+    # arm=rsd, run=rlane-rsdarmproof-0320-f1ea68, req=901ac886-edeb-4147-a4d0-14b84710cdd1), written to the rolling ledger at this stamp; STATUS 2026-12-21T03:50:33Z of lane
+    # orchestrator-31d9-swarm names it as first-labelled-claim. The row is kept in tests/nodes/node_rsd_arm_outcomes_compute/fixtures/recorded_install_claim_row.txt with its principal, model, host and via cells withheld, as a public repository carries no lab values.
+    installed_at: "2026-12-21T03:32:36Z"
     # The one primary reading: a report run with now at or after this instant reads the cohort as of its now; an earlier report states no verdict.
     reading_at: "2027-01-25T00:00:00Z"
     # More tickets than this share of those first claimed after the adoption with no arm cell state no verdict: missing assignment records cannot remove work from the comparison.
@@ -98,6 +115,8 @@ config:
     min_tickets_per_arm: 20
     # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
     standing_tickets: ["OMN-17427"]
+    # The rollout's own build work (this ticket and its children) is in neither arm and not in the baseline: its lanes were briefed by hand with arm= cells before the assignment rule ran. Add each child when it is minted.
+    rollout_tickets: ["OMN-28005"]
     handoff_recipient: landing-controller
     blocked_listed: 20
 

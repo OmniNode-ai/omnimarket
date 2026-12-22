@@ -30,6 +30,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
     ProtocolBranchPin,
+    ProtocolProvenBuild,
     ProtocolRollHold,
 )
 
@@ -67,6 +68,8 @@ def create_handler(
     clock: Callable[[], datetime] | None = None,
     hold: ProtocolRollHold | None = None,
     pin: ProtocolBranchPin | None = None,
+    proven: ProtocolProvenBuild | None = None,
+    follows: ProtocolProvenBuild | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -85,6 +88,8 @@ def create_handler(
         status=DeclaredStatusWriter(ctx),
         hold=hold,
         pin=pin,
+        proven=proven,
+        follows=follows,
     )
     namespace = reader.read(keys["namespace"])
     config = _contract()["config"]

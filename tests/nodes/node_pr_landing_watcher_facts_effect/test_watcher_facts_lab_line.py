@@ -45,6 +45,7 @@ def _overlay() -> ModelWatcherFactsOverlay:
 def _state(body: str) -> dict[str, object]:
     return {
         "last_tick": STAMP,
+        "branches": {"omnimarket@dev": {"sha": "b" * 40}},
         "prs": {
             "omnimarket#9": {
                 "facts": {

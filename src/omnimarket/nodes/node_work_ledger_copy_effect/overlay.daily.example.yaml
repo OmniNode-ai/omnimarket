@@ -1,15 +1,16 @@
 # Synthetic values only. The real overlay is deployment data kept in the settings store (overlay
-# node_work_ledger_copy_effect_daily, key overlay); this file only bootstraps a host that declares no store. It holds host names, a container name and paths. It holds no password:
-# the dump runs inside the database container on the database host and streams over that host's own ssh.
+# node_work_ledger_copy_effect_daily, key overlay); this file only bootstraps a host that declares no store. It holds host names,
+# the name of an environment variable and paths. It holds no login and no password: the unit's store_environment fills the
+# named variable from a settings-store key at start, and the dump streams from the database over the network to the store host.
 source:
-  ssh_target: db-host.example.invalid
-  container: example-postgres
-  database: example_database
-  db_user: example_user
+  # the database host's address (a lab Kubernetes pod published on this host); the login's own host must be this one
+  host: db-host.example.invalid
+  # the variable that carries the database URL; the unit reads it from the settings store by key, never from a file
+  dsn_env: EXAMPLE_LEDGER_DSN
   schema_name: example_schema
   timeout_seconds: 1800
 store:
-  # as the database host resolves it: the dump is streamed host to host
+  # as this host resolves it: the dump is streamed over ssh
   ssh_target: store-host.example.invalid
   directory: /srv/ledger-daily
   keep: 7
@@ -31,4 +32,31 @@ report:
 # a copy whose newest verified run is older than this raises the alert
 freshness_max_age_hours: 26
 container_engine: docker
+# The restore drill runs on the store host. Where that host has no container engine, name the engine kubectl and
+# declare the lab wrapper and namespace; the drill then runs a throwaway pod through the wrapper:
+# container_engine: kubectl
+# kubernetes:
+#   wrapper: example-kubectl-wrapper
+#   namespace: example-namespace
+# the settings store and both key stores (lab cluster Postgres pods); without this part every run raises the alert.
+# No login is named: psql and pg_dump run inside each pod over its local socket.
+stores:
+  # the kubectl that may exec into the pods, run on this ssh destination (drop kubectl_ssh_target to run it here)
+  kubectl_argv: [example-kubectl]
+  kubectl_ssh_target: control-host.example.invalid
+  namespace: example-namespace
+  # the second lab host: not the node that runs any of the three pods
+  ssh_target: store-host.example.invalid
+  directory: /srv/store-daily
+  keep: 7
+  min_free_bytes: 21474836480
+  drill_image: postgres:16-alpine
+  drill_memory_limit: 2Gi
+  timeout_seconds: 900
+  settings_store:
+    pod: example-settings-pg-0
+  key_store_dev:
+    pod: example-keys-dev-pg-0
+  key_store_stability:
+    pod: example-keys-stability-pg-0
 timeout_seconds: 900

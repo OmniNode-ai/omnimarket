@@ -16,4 +16,12 @@ class NodeOverlayNotFoundError(NodeOverlayError):
     """No overlay source was selected; a caller may discover another source."""
 
 
-__all__ = ["NodeOverlayError", "NodeOverlayNotFoundError"]
+class OverlayStoreReadOnlyError(RuntimeError):
+    """A host asked to write the store: the loader publishes and the projection stores."""
+
+
+__all__ = [
+    "NodeOverlayError",
+    "NodeOverlayNotFoundError",
+    "OverlayStoreReadOnlyError",
+]

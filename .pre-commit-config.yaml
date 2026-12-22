@@ -226,16 +226,20 @@ repos:
       - id: check-public-runner-placement
         args: [--repo, omnimarket, --visibility, public]
         require_serial: true
-  # OMN-26651: the hard-coded model guard (check-hardcoded-model-config-compute) over the
-  # staged lines, ratcheted against config/hardcoded_model_config_baseline.yaml, which only
-  # shrinks. The rev is the omnibase_core commit whose judged families are M, E, E-LAN, T, N
-  # (model ids, inference endpoints, lab-subnet and private addresses, tier aliases, engine
-  # names; D and R also read the private vocabulary); the next core commit that adds the
-  # operational-literal families O, G, F, P, S, H and B is not adopted until their findings
-  # are cleared. CI twin: job hardcoded-model-config in .github/workflows/ci.yml, whose
-  # core_ref is the commit this tag names; keep them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
+  # OMN-26651, OMN-28038: the hard-coded model and parameter guard (check-hardcoded-model-config-compute)
+  # over the staged lines, ratcheted against config/hardcoded_model_config_baseline.yaml, which only
+  # shrinks. The rev is the omnibase_core commit the repository's lock names, whose judged families are
+  # M, E, E-LAN, T and N (model ids, inference endpoints, lab-subnet and private addresses, tier aliases,
+  # engine names) and the operational-literal families O, G, F, P, S, H and B (a timeout, retry or chunk
+  # number, a first-party URL, a filesystem location, a repository list, a ruling stamp bound as a value,
+  # a lab host list, a budget or cap constant). Rulings 2026-12-21T12:03:22Z: a limit, timeout, interval,
+  # threshold, URL, host, port or model name lives only as a contract default; code reads it and holds no
+  # default of its own. Every finding of those families that the repository held when it adopted them sits
+  # in the baseline, and a move into a contract default removes its entry. CI twin: job
+  # hardcoded-model-config in .github/workflows/ci.yml, whose core_ref is the commit this tag names; keep
+  # them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261029152335-095ea7558cf0
+    rev: dev-20261221092308-c0b38edbe005
     hooks:
       - id: check-hardcoded-model-config-compute
         require_serial: true
@@ -1073,6 +1077,22 @@ repos:
           )$
         stages: [pre-commit]
 
+      # OMN-22949: a public repository's scheduled job must run on a hosted label,
+      # because the lab runner groups take no public repository and a run that
+      # names them never starts. CI runs the same test in the required pytest job.
+      - id: scheduled-public-self-hosted
+        name: Scheduled workflows of this public repository run on hosted runners
+        language: system
+        entry: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k scheduled_public_self_hosted
+        pass_filenames: false
+        files: >-
+          (?x)^(
+            \.github/workflows/.*\.ya?ml
+            |src/omnimarket/nodes/node_workflow_routing_scan_compute/.*
+            |tests/nodes/node_workflow_routing_scan_compute/.*
+          )$
+        stages: [pre-commit]
+
       # OMN-18349. The Layer-2 probe paces itself from three declarations it
       # does not own -- the corpus case count, the delegate-skill orchestrator's
       # handler execution budget, and the entry tier's declared serving
@@ -1717,6 +1737,20 @@ repos:
         language: system
         entry: uv run python scripts/validation/validate_contract_overlay_boundary.py
         files: ^src/omnimarket/nodes/[^/]+/contract\.yaml$
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+
+      # OMN-28118: a touched node's contract says where the lab can see it run (a consumer topic, no topic and no profile,
+      # or a lab_proof_surface block naming how it runs outside the runtime and what proves it). A node that declares a
+      # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
+      # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
+      # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      - id: contract-lab-surface
+        name: Contract lab surface (OMN-28118)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
+        files: ^src/omnimarket/nodes/[^/]+/
         pass_filenames: true
         require_serial: true
         stages: [pre-commit]

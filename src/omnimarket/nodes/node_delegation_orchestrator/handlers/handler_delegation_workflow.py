@@ -211,6 +211,10 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestRunResult,
     ModelNamedTestSpec,
 )
+from omnimarket.models.model_own_machine import (
+    ERROR_OFFLINE,
+)
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
@@ -289,6 +293,7 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     is_quality_accepted,
     resolve_required_bar_authority,
     with_executed_check_verdict,
+    zero_refused_score_at_bar,
 )
 from omnimarket.nodes.node_delegation_orchestrator.run_steps import (
     run_steps_for_terminal,
@@ -985,6 +990,9 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # credential through the generic marker below.
     if "provider http 503" in normalized:
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    # OMN-28107: the tenant's own machine is no longer attached.
+    if ERROR_OFFLINE in normalized:
+        return EnumDelegationFailureClass.MODEL_UNAVAILABLE
     # OMN-16419: matched first — the fail-closed model-attribution guard's
     # error text embeds this literal marker (HandlerLlmDelegationCall,
     # node_llm_delegation_call_effect) — before the generic markers below,
@@ -1315,6 +1323,9 @@ def expected_credential_source_for(
     credential is correct, and saying so positively is what distinguishes it
     from a producer that predates this field and makes no claim.
     """
+    # OMN-28107: the tenant's own machine takes no credential from the platform.
+    if decision.route == OWN_MACHINE_ROUTE:
+        return EnumCredentialSource.NONE
     # OMN-26365: the house tenant's own overlay row is not a customer route; the
     # reducer stamps its owner as ``cost_tier`` and it falls to the reference check.
     if (
@@ -4159,7 +4170,12 @@ class HandlerDelegationWorkflow:
                 completion_tokens=response.completion_tokens,
             )
 
-            error_retryable = _should_escalate_inference_error(response.error_message)
+            # OMN-28107: a request that failed on the tenant's own machine ends
+            # with the named error; no other machine, provider or tier gets it.
+            own_machine = workflow.routing_decision.route == OWN_MACHINE_ROUTE
+            error_retryable = not own_machine and _should_escalate_inference_error(
+                response.error_message
+            )
 
             lifted_intents = self._maybe_lift_output_budget(
                 workflow,
@@ -4259,6 +4275,8 @@ class HandlerDelegationWorkflow:
                 non_retryable_reason=(
                     _PROVIDER_KEY_REJECTED_REASON
                     if key_refused
+                    else response.error_message
+                    if own_machine
                     else "non_retryable_inference_response"
                 ),
                 task_type=error_task_type,
@@ -4923,6 +4941,13 @@ class HandlerDelegationWorkflow:
             required_bar_authority,
             declared_deterministic=declared_deterministic,
         )
+        # OMN-19016: applied after ``score_below_required_bar`` is read, so the
+        # recorded reason still names the refusal and not the bar.
+        result = zero_refused_score_at_bar(
+            result, required_bar_authority, accepted=quality_accepted
+        )
+        workflow.gate_result = result
+        actual_score = result.quality_score
         # OMN-16932: the same booleans, as a typed decision + reason that is
         # recorded rather than inferred. Derived here so the ACCEPT and CLIMB
         # branches below cannot disagree about what was decided.
@@ -5941,7 +5966,12 @@ class HandlerDelegationWorkflow:
             prefix = "rubric_failed"
         elif pre_filter_rejected:
             prefix = "pre_filter_rejected"
-        elif score_below_bar and bar_decides:
+        elif (
+            score_below_bar
+            and bar_decides
+            # OMN-19016: a refusal scored 0.0 was not decided by the bar.
+            and (result.passed or result.quality_score > 0.0)
+        ):
             prefix = "score_below_required_bar"
         else:
             # Score cleared the bar; the gate rejected on an acceptance

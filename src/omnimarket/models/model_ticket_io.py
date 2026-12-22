@@ -12,11 +12,14 @@ from uuid import UUID
 
 from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CRITERION_LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,15}$")
+CRITERION_LINE_RE = re.compile(
+    r"^\s*[-*] \[[ xX]\] (?P<label>[A-Za-z][A-Za-z0-9_-]{0,15}): \S[^\r\n]*\Z"
+)
 
 
 class EnumTicketOperation(StrEnum):
@@ -32,6 +35,8 @@ class EnumTicketOperation(StrEnum):
     LIST_OPEN = "list_open"
     APPEND_CRITERIA = "append_criteria"
     SEARCH = "search"
+    REPLACE_CRITERION = "replace_criterion"
+    REMOVE_CRITERION = "remove_criterion"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -66,6 +71,37 @@ class ModelTicketBatchEntry(BaseModel):
     unread_reason: str = Field(
         default="", description="Exception type name or timeout when read is False."
     )
+    chain_read: bool = Field(
+        default=False,
+        description=(
+            "True when parent_id, project_id and project_name were read: an empty "
+            "parent_id then means the ticket has no parent. False means they are "
+            "unknown, never empty (OMN-28009)."
+        ),
+    )
+    chain_unread_reason: str = Field(
+        default="",
+        description="Exception type name when read is True and chain_read is False.",
+    )
+    parent_id: str = Field(
+        default="", description="The parent's identifier, empty when none."
+    )
+    project_id: str = Field(default="", description="Empty when in no project.")
+    project_name: str = Field(default="", description="Empty when in no project.")
+
+
+class ModelTicketStateTransition(BaseModel):
+    """One move of a ticket from one workflow state to another (OMN-28010)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    from_state: str
+    from_type: str = Field(
+        description="Linear's state type: triage, backlog, unstarted, started, completed or canceled."
+    )
+    to_state: str
+    to_type: str = Field(description="As from_type.")
+    at: AwareDatetime
 
 
 class ModelTicketSearchEntry(BaseModel):
@@ -94,7 +130,7 @@ class ModelCreateTicketRequest(BaseModel):
 
     operation: EnumTicketOperation = Field(
         default=EnumTicketOperation.CREATE,
-        description="create (the default), read, read_batch, comment, transition, list_open, append_criteria or search.",
+        description="create (the default), read, read_batch, comment, transition, list_open, append_criteria, replace_criterion, remove_criterion or search.",
     )
     title: str = Field(default="", description="Ticket title (create).")
     description: str = Field(
@@ -188,8 +224,13 @@ class ModelCreateTicketRequest(BaseModel):
         default="",
         description=(
             "One criterion line, appended exactly as given, e.g. "
-            "'- [ ] AC3: text -- falsifier: text' (append_criteria)."
+            "'- [ ] AC3: text -- falsifier: text' (append_criteria); or the exact "
+            "current text of the line to change (replace_criterion, remove_criterion)."
         ),
+    )
+    replacement_line: str = Field(
+        default="",
+        description="The criterion line that takes the named line's place (replace_criterion).",
     )
 
     requesting_principal: str = Field(
@@ -214,12 +255,24 @@ class ModelCreateTicketRequest(BaseModel):
                 raise ValueError("draft repository must be non-blank")
         elif self.draft_id is not None:
             raise ValueError("draft_id requires a draft")
-        if (self.criterion_label or self.criterion_line) and (
-            op is not EnumTicketOperation.APPEND_CRITERIA
+        edits_line = op in (
+            EnumTicketOperation.REPLACE_CRITERION,
+            EnumTicketOperation.REMOVE_CRITERION,
+        )
+        if self.criterion_label and op is not EnumTicketOperation.APPEND_CRITERIA:
+            raise ValueError(
+                "criterion_label is only valid with operation=append_criteria"
+            )
+        if self.criterion_line and not (
+            edits_line or op is EnumTicketOperation.APPEND_CRITERIA
         ):
             raise ValueError(
-                "criterion_label and criterion_line are only valid with "
-                "operation=append_criteria"
+                "criterion_line is only valid with operation=append_criteria, "
+                "replace_criterion or remove_criterion"
+            )
+        if self.replacement_line and op is not EnumTicketOperation.REPLACE_CRITERION:
+            raise ValueError(
+                "replacement_line is only valid with operation=replace_criterion"
             )
         if self.state.strip() and op not in (
             EnumTicketOperation.TRANSITION,
@@ -284,6 +337,18 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("operation=transition requires a non-empty state")
         if op is EnumTicketOperation.APPEND_CRITERIA:
             self._check_criterion()
+        if edits_line and not CRITERION_LINE_RE.match(self.criterion_line):
+            raise ValueError(
+                f"operation={op.value} requires criterion_line as the one criterion "
+                "line to change, e.g. '- [ ] AC3: text'"
+            )
+        if op is EnumTicketOperation.REPLACE_CRITERION and not CRITERION_LINE_RE.match(
+            self.replacement_line
+        ):
+            raise ValueError(
+                "operation=replace_criterion requires replacement_line as one "
+                "criterion line, e.g. '- [ ] AC3: text'"
+            )
         return self
 
     def _check_criterion(self) -> None:
@@ -325,6 +390,30 @@ class ModelCreateTicketResult(BaseModel):
     ticket_status: str = Field(default="", description="Workflow state name (read).")
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
+    )
+    chain_read: bool = Field(
+        default=False,
+        description="read: True when parent_id and the project fields were read (OMN-28009).",
+    )
+    parent_id: str = Field(
+        default="", description="read: the parent's identifier, empty when none."
+    )
+    project_id: str = Field(default="", description="read: empty when in no project.")
+    project_name: str = Field(default="", description="read: empty when in no project.")
+    state_history_read: bool = Field(
+        default=False,
+        description="read: True when the ticket's whole state history was read (OMN-28010).",
+    )
+    state_history: list[ModelTicketStateTransition] | None = Field(
+        default=None,
+        description=(
+            "read: the ticket's state transitions, oldest first; empty when it never changed "
+            "state, None when the history was not read."
+        ),
+    )
+    state_history_unread_reason: str = Field(
+        default="",
+        description="read: exception type name when the history was not read.",
     )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(

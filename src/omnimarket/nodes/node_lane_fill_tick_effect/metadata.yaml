@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_lane_fill_tick_effect
 version: "0.1.0"
-description: "Lane fill tick effect: one pass that counts running lanes, leases queued lines up to the room under the floor and ceiling and places them (the lab fill-tick CronJob)"
+description: "Lane fill tick effect: one pass that counts running lanes, leases queued lines up to the room under the floor and ceiling and places them, derives lines when nothing is queued under the floor and alarms when the count stays under it (the lab fill-tick CronJob)"
 omnibase_core_compat: ">=0.47.31,<0.48.0"
 entry_points:
   onex.nodes:

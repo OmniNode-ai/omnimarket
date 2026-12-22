@@ -34,6 +34,9 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelRoll,
     ModelWorkloadImage,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines import (
+    failure_summary,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelDeploymentReadiness,
     ModelLabBranchPin,
@@ -118,6 +121,11 @@ class LabRolloutContext:
             raise LabRolloutConfigError(key)
         return raw.strip()
 
+    def optional(self, logical: str) -> str:
+        """The value of a key that may be unset; an unset or blank row reads as the empty string."""
+        raw = self._reader.read(self._keys[logical])
+        return "" if raw is None else raw.strip()
+
     def run(
         self,
         argv: tuple[str, ...],
@@ -127,13 +135,11 @@ class LabRolloutContext:
     ) -> str:
         result = self._runner.run(argv, env=env or {}, stdin=stdin)
         if result.returncode != 0:
-            first = next(
-                (line.strip() for line in result.stderr.splitlines() if line.strip()),
-                "",
-            )
+            # The lines that name the failure (the apply script ends on its FATAL line), from stderr, else stdout.
+            named = failure_summary(result.stderr) or failure_summary(result.stdout)
             raise LabRolloutCommandError(
                 f"{Path(argv[0]).name} exited {result.returncode}"
-                + (f": {first}" if first else "")
+                + (f": {named}" if named else "")
             )
         return result.stdout
 
@@ -273,9 +279,14 @@ class WorkloadReader:
     def read_readiness(self, namespace: str) -> tuple[ModelDeploymentReadiness, ...]:
         """The readiness of every Deployment the roll's apply would wait on.
 
-        A Deployment scaled to zero and one the overlay declares as an exception are skipped, as in ``read_images``.
+        A Deployment scaled to zero, one the overlay declares as an exception and one the settings store lists as retired
+        from the lab (``retired_deployments``, comma separated, optional) are skipped.
         """
-        exceptions = self.declared_exceptions(namespace)
+        exceptions = self.declared_exceptions(namespace) | frozenset(
+            part.strip()
+            for part in self._ctx.optional("retired_deployments").split(",")
+            if part.strip()
+        )
         out = self._ctx.run_with_kubeconfig(
             "read_kubeconfig",
             (

@@ -34,7 +34,9 @@ NO_BRANCH_ROW = (
 def _main_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run: Mock) -> int:
     monkeypatch.setattr(tick, "process_environment", lambda: HOST_ENV)
     monkeypatch.setattr(
-        tick, "read_ledger_rows_via_node", lambda _reader, _hours: (NO_BRANCH_ROW,)
+        tick,
+        "read_ledger_rows_via_node",
+        lambda _reader, _hours, **_: (NO_BRANCH_ROW,),
     )
     monkeypatch.setattr(append_module.subprocess, "run", run)
     return tick.main(["--state-dir", str(tmp_path)])
@@ -77,7 +79,13 @@ def test_pr_list_failure_isolated_to_its_repository(tmp_path: Path) -> None:
             return False
 
         def create_pr(
-            self, repo: str, branch: str, base: str | None, title: str, body: str
+            self,
+            repo: str,
+            branch: str,
+            base: str | None,
+            title: str,
+            body: str,
+            lane: str,
         ) -> tuple[int, str]:
             created.append(f"{repo}:{branch}")
             return 0, "ok"

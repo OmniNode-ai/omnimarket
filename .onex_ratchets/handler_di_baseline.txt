@@ -474,7 +474,7 @@ src/omnimarket/nodes/node_decompose_epic_orchestrator/handlers/handler_decompose
 src/omnimarket/nodes/node_deep_dive_report_effect/handlers/handler_deep_dive_report_effect.py 2
 src/omnimarket/nodes/node_delegate_fanout_effect/handlers/handler_delegate_fanout.py 2
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py 6
-src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_reaper.py 2
+src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_reaper.py 1
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegation_recovery.py 2
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_shrink_retry.py 9
 src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/probe_admission.py 1
@@ -558,7 +558,6 @@ src/omnimarket/nodes/node_delegation_routing_order_compute/__main__.py 1
 src/omnimarket/nodes/node_delegation_routing_order_compute/handlers/handler_delegation_routing_order.py 2
 src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py 3
 src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_harness_escalation_chain.py 1
-src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_routing_intent.py 9
 src/omnimarket/nodes/node_delegation_rubric_check_compute/handlers/handler_delegation_route_check.py 1
 src/omnimarket/nodes/node_delegation_scenario_alarm_effect/handlers/handler_delegation_scenario_alarm.py 1
 src/omnimarket/nodes/node_delegation_scenario_days_effect/handlers/handler_scenario_days_run.py 7
@@ -1606,7 +1605,7 @@ src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_detect_ci_red_ch
 src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_detect_dev_head_red.py 1
 src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_pr_state_emit.py 2
 src/omnimarket/nodes/node_pr_state_emit_effect/handlers/handler_record_workflow_run.py 1
-src/omnimarket/nodes/node_pr_state_read_effect/cli.py 6
+src/omnimarket/nodes/node_pr_state_read_effect/cli.py 5
 src/omnimarket/nodes/node_pr_state_read_effect/handlers/handler_pr_state_page_source.py 3
 src/omnimarket/nodes/node_pr_state_read_effect/handlers/handler_pr_state_wait.py 8
 src/omnimarket/nodes/node_pr_state_read_effect/policy.py 1
@@ -1783,7 +1782,7 @@ src/omnimarket/nodes/node_read_only_principal_effect/handlers/handler_read_only_
 src/omnimarket/nodes/node_read_only_principal_effect/node.py 1
 src/omnimarket/nodes/node_read_only_principal_effect/runtime_read_only_principal.py 2
 src/omnimarket/nodes/node_readiness_gate_orchestrator/handlers/handler_readiness_gate_orchestrator.py 1
-src/omnimarket/nodes/node_reading_writer_effect/adapters/landing_adapters.py 2
+src/omnimarket/nodes/node_reading_writer_effect/adapters/landing_adapters.py 1
 src/omnimarket/nodes/node_reading_writer_effect/handlers/handler_reading_writer.py 8
 src/omnimarket/nodes/node_reading_writer_effect/handlers/handler_relation_map_reading.py 2
 src/omnimarket/nodes/node_reading_writer_effect/handlers/schedule.py 1
@@ -2169,7 +2168,7 @@ src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5_run.py 2
 src/omnimarket/nodes/node_work_ledger_append_effect/local_serve.py 2
 src/omnimarket/nodes/node_work_ledger_copy_effect/adapters/adapters_snapshot.py 1
-src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 2
+src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_snapshot.py 4
 src/omnimarket/nodes/node_work_ledger_copy_effect/schedule.py 1

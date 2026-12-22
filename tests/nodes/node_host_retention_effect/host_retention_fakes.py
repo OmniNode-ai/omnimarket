@@ -56,6 +56,9 @@ class FakeRunnerState:
             return False
         return self.idle
 
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        return self.is_idle(container) is True
+
 
 class FakeRunnerRemove:
     """Removes the host copy of the container path it is given, as a bind mount would."""
@@ -64,14 +67,38 @@ class FakeRunnerRemove:
         self.host_root = host_root
         self.fail = fail
         self.calls: list[tuple[str, str]] = []
+        self.requests: list[tuple[str, str, tuple[str, ...], str]] = []
 
-    def remove(self, container: str, user: str, home_relative_path: str) -> None:
+    def remove(
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
+    ) -> None:
         container_path = home_relative_path
         self.calls.append((container, container_path))
         if self.fail:
             raise OSError("exec refused")
         assert self.host_root is not None
         shutil.rmtree(self.host_root / Path(container_path).name)
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:
+        if self.fail:
+            raise OSError("exec refused")
+        self.requests.append((container, container_root, tuple(names), aside))
+        assert self.host_root is not None
+        evicted = self.host_root / ".evicted"
+        evicted.mkdir()
+        for name in names:
+            (self.host_root / name).rename(evicted / name)
 
 
 class FakeUv:
@@ -234,7 +261,7 @@ class FakeArchive:
         self.archived: list[tuple[Path, Path]] = []
         self.verified: list[tuple[Path, Path]] = []
 
-    def root(self) -> Path | None:
+    def root(self, host: str) -> Path | None:
         return self._root
 
     def archive(self, source: Path, dest: Path) -> int:
