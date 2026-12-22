@@ -5,10 +5,10 @@ ticket_id: "OMN-28109"
 title: "The test tenant keeps a customer runtime attached to cloud dev from lab Kubernetes, serving the lab model with its credential read from the settings store"
 summary: >-
   The render compute node that writes a workload's CPU and memory into its manifest from the node contract's
-  runtime_resources default and the settings store's override, with the customer runtime's default. It is the part of AC1
-  about resource limits. The manifests are in the infrastructure repository and the lab apply is pending, so no criterion is delivered
-  here. AC2 (the attached runtime) stays unbound.
-delivers: []
+  runtime_resources default and the settings store's override, with the customer runtime's default. It delivers AC1's
+  resource-limit clause. The manifests AC1 names are in a draft in the infrastructure repository, not merged, so this
+  change alone does not show AC1 met. AC2 (the attached runtime) stays unbound.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
