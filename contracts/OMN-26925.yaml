@@ -112,7 +112,8 @@ dod_evidence:
     description: >-
       The pre-push installer's --prepare, started by an interpreter that cannot import the package, re-executes itself once
       under uv run --frozen python and exits 1 naming uv when uv is not on PATH. Both tests fail at the merge base, where the
-      script ends in a ModuleNotFoundError traceback.
+      script ends in a ModuleNotFoundError traceback. The criterion text is AC5, appended to the ticket by the ticketing node
+      when it accepts that operation; no ac_bindings pin is written until the live criterion exists.
     source: "manual"
     binds_ac: [AC5]
     checks:
@@ -134,7 +135,7 @@ dod_evidence:
   - id: "dod-omn26925-env-per-lock"
     description: >-
       Two prepares of two commits with one uv.lock leave one environment, the installed v1 hook imports the newer commit
-      from that commit's own directory, and the prune removes only an environment no entry links to. All three fail at the
+      from that commit's own directory, and the prune removes only an environment no entry links to. Three tests fail at the
       merge base.
     source: "manual"
     binds_ac: [AC5]
