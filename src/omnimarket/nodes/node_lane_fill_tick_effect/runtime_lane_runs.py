@@ -27,6 +27,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_settlemen
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
     ModelHostRuns,
+    ModelLaneEnding,
     ModelLaneHost,
     ModelLaneHosts,
     ModelLaneRunsSettings,
@@ -143,10 +144,14 @@ def lane_settler(
         if dry_run:
             return settled
         write = append or ledger_appender(config, env)
-        for ending in settled.endings:
+
+        def send(ending: ModelLaneEnding) -> None:
             refused = write(ending.row, str(uuid5(NAMESPACE_URL, f"onex:{ending.run}")))
             if refused:
                 sys.stderr.write(f"lane-runs ENDING-LOST {ending.lane}: {refused}\n")
+
+        with ThreadPoolExecutor(bounds.max_parallel_writes) as pool:
+            list(pool.map(send, settled.endings))
         return settled
 
     return settle

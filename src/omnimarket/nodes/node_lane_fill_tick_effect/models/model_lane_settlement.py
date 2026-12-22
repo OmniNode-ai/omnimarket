@@ -92,6 +92,8 @@ class ModelLaneSettlementBounds(BaseModel):
     connect_timeout_s: int = Field(ge=1)
     #: One git read of a lane's worktree on its host.
     git_timeout_s: int = Field(ge=1)
+    #: Endings appended at once: each append is its own process.
+    max_parallel_writes: int = Field(ge=1)
 
 
 class ModelLaneRunsSettings(BaseModel):

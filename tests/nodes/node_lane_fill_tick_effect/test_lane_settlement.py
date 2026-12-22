@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -54,6 +55,7 @@ BOUNDS = ModelLaneSettlementBounds(
     read_timeout_s=60,
     connect_timeout_s=8,
     git_timeout_s=15,
+    max_parallel_writes=6,
 )
 PROGRAM = (
     Path(__file__).resolve().parents[3]
@@ -384,6 +386,31 @@ def test_a_pass_no_host_answers_refuses_and_a_lost_ending_is_named(
     }
     _settler(answers, [], refuse="append refused: x")[0](_lanes(_claim("q-2")))
     assert "ENDING-LOST q-2: append refused: x" in capsys.readouterr().err
+
+
+def test_many_endings_are_appended_at_once() -> None:
+    """One append took about 19 s in the pod, so 27 endings one after another outlast the pass."""
+    runs = [f"q-{n}" for n in range(6)]
+    ended = [_ended(f"rlane-{r}-abc123").model_dump(mode="json") for r in runs]
+    together = threading.Barrier(6, timeout=10)
+    settle = lane_settler(
+        {},
+        load_packaged_contract_section("node_lane_fill_tick_effect", "lane_runs"),
+        {},
+        lambda: NOW,
+        read_hosts=lambda: HOSTS,
+        handler=HandlerLaneSettlement(),
+        run=lambda argv, _text, _timeout: subprocess.CompletedProcess(
+            argv,
+            0,
+            json.dumps(
+                {"live": [], "evidence": ended if argv[-2] == "a.example" else []}
+            ),
+            "",
+        ),
+        append=lambda _row, _request: str(together.wait() and ""),
+    )
+    assert len(settle(_lanes(*(_claim(r) for r in runs))).endings) == 6
 
 
 def test_the_rows_read_carry_each_open_claims_host_and_run(tmp_path: Path) -> None:
