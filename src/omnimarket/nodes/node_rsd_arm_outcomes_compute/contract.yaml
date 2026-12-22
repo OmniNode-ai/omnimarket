@@ -48,7 +48,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: "A daily systemd timer runs runtime_rsd_arm_outcomes_tick on a lab host; a person or a lane may also run python -m omnimarket.nodes.node_rsd_arm_outcomes_compute."
   # Once a day the systemd timer of node_host_installer_registry_units runs runtime_rsd_arm_outcomes_tick, which reports over the ledger
   # rows of the comparison window and keeps the printed baseline and per-arm lines at scheduled_report.report_relpath under the registry
   # root of the host that has the unit installed. A person or a lane may also run the command by hand.
