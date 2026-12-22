@@ -465,6 +465,15 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
     first_document: {}
+  # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
+  # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared
+  # setting holds no secret: an address and a port.
+  - overlay_id: node_pr_state_read_effect
+    loader_asserted: false
+    key: projection_api_url
+    path: projection_api_url
+    document_model: "omnimarket.models.node_overlays.model_node_overlays:ModelPrStateReadOverlay"
+    first_document: {}
   # OMN-28102: the per-host commit signing rows of a lab lane (the private key path the host holds and the committer address of the account
   # that registered its public half). The landing worker's signing lines read this document from the store first, so a row is set here
   # and never by an overlay file change. Each row has a required key, so the value is the whole map and a first set creates the record.

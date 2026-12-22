@@ -35,6 +35,10 @@ class ModelHostMirrorRequest(BaseModel):
     page_size: int = Field(default=200, ge=1, le=5000)
     # Ten pages of about 5 s each, for two files, fit the tick's 100 s run limit; a longer backfill resumes on the next tick.
     max_pages: int = Field(default=10, ge=1)
+    # How many timed-out reads a tick with no watermark asks again, in all. Two cover about 200 s with the read command's
+    # 60 s bound, past the 96 s the ledger reader was without a ready pod on 2026-12-22, and end inside the fill pod's
+    # 590 s deadline.
+    timeout_rereads: int = Field(default=2, ge=0)
     now: datetime | None = None
 
 

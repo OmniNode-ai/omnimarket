@@ -26,7 +26,8 @@ class ModelRerunDecideInput(BaseModel):
 
     request: ModelLandingRerunRequest
     current: ModelLandingPrFacts | None = Field(
-        description="The tick's facts for the request's pull request; None when it is not open this tick."
+        description="The tick's facts for the request's pull request; None when the tick read none: "
+        "the tick does not cover it, or it is not open."
     )
     granted: tuple[ModelRerunGrant, ...] = Field(
         default=(), description="Every re-run granted so far, any head."

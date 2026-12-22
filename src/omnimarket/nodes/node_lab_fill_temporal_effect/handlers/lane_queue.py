@@ -43,6 +43,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
+    ModelPlacementVerdict,
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
@@ -417,6 +418,30 @@ def _told(
     on_refused(lane, ticket, reason)
 
 
+def _settle_unplaced(
+    queue: HandlerFloorFillWorkQueue,
+    placer: str,
+    line: ModelLaneQueueLine,
+    verdict: ModelPlacementVerdict,
+    on_refused: RefusedHook | None,
+) -> None:
+    """Refuse a held line with the runner's words, or put it back with the repair and the wait its refusal names."""
+    if verdict.action == "refuse":
+        if queue.refuse(line.lane, placer, verdict.reason) and on_refused:
+            on_refused(line.lane, line.ticket, verdict.reason)
+        return
+    if (verdict.brief, verdict.pr) != (line.brief, line.pr):
+        repaired = {"brief": verdict.brief, "pr": verdict.pr}
+        queue.put_document(line.lane, line.model_copy(update=repaired).raw)
+    queue.release(
+        line.lane,
+        placer,
+        verdict.reason,
+        delay_seconds=verdict.delay_seconds,
+        counted=verdict.counted,
+    )
+
+
 _ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
 
@@ -456,6 +481,7 @@ def plan_tick(
     on_queue_ended: Callable[[str, str, str], None] | None = None,
     no_host: Mapping[str, str] | None = None,
     host_state: Mapping[str, tuple[datetime, str]] | None = None,
+    runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -467,6 +493,8 @@ def plan_tick(
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
     maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
     row; a never-started line with one newer than its send is reopened without spending a send, up to ``bounds.max_host_state_ends`` times. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
+    ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
+    verdict a refused placement gets.
     """
     crashed = crashed or {}
     why = why or {}
@@ -480,6 +508,26 @@ def plan_tick(
     # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
     rows = queue.rows()
     changed: list[str] = []
+    for lane, (at, code, said) in (runner_refused or {}).items():
+        row = rows.get(lane) or {}
+        age = _age(row, "placed_at", now)
+        if row.get("state") != STATE_DONE or age is None or at <= now - age:
+            continue
+        if not queue.reopen(lane, "refused-on-host") or not queue.lease(lane, placer):
+            continue
+        line = _line_of(queue, lane)
+        verdict = judge(
+            line.brief,
+            line.pr,
+            code,
+            said,
+            attempts=int(row.get("attempts", 0)),
+            max_attempts=bounds.max_attempts,
+        )
+        _settle_unplaced(queue, placer, line, verdict, on_refused)
+        rows[lane] = queue.row(lane) or {}
+        if verdict.action == "refuse":
+            gave_up.append(lane)
     for lane, row in list(rows.items()):
         age = _age(row, "placed_at", now)
         # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
@@ -729,26 +777,10 @@ def launch_tick(
         )
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
-        elif verdict.action == "refuse":
-            if queue.refuse(lane, plan.placer, verdict.reason) and on_refused:
-                on_refused(lane, line.ticket, verdict.reason)
         else:
             if verdict.stops_run:
                 stopped.set()
-            if (verdict.brief, verdict.pr) != (line.brief, line.pr):
-                queue.put_document(
-                    lane,
-                    line.model_copy(
-                        update={"brief": verdict.brief, "pr": verdict.pr}
-                    ).raw,
-                )
-            queue.release(
-                lane,
-                plan.placer,
-                verdict.reason,
-                delay_seconds=verdict.delay_seconds,
-                counted=verdict.counted,
-            )
+            _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
         return said(verdict.action, verdict.reason, code)
 
     with ThreadPoolExecutor(bounds.max_parallel) as pool:

@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26673"
+title: "A queued lane outlives the job that sent it, the running count is the hosts' live processes, and every ended lane gets its TERMINAL"
+summary: >-
+  The fill job kept each lane's supervisor in its own pod, which ends after ten minutes, so of 40 lanes 28 finished with no
+  TERMINAL and 5 never started, while the fill counted their CLAIM rows as running. The queue now requires the supervisor on a lab host. The pass asks
+  every lab host for its live runs, counts those, and writes the TERMINAL of a claimed run that ended without one: the outcome the
+  lane stated, else died with its signal, worktree and branch, which the queue sends once more. The other criteria of the
+  ticket are not claimed here.
+delivers: ["AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26673-ac6"
+    statement: "a placed lane outlives the job that sent it and the count is of live processes"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: a lane placed by the scheduled fill job stays running on its host after that job ends or is killed at its deadline, and the fill tick's running count does not include a claimed lane whose process is gone -- falsifier: a claimed lane of an ended fill job that has no process on its host and no TERMINAL, or a fill pass whose running count includes it"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26673-live-count-and-endings"
+    description: >-
+      The count is the live runs and never a CLAIM whose process is gone; a finished lane's missing TERMINAL carries its own
+      outcome, a killed one reads died with its signal, worktree and branch and is sent once more; an unread host closes nothing.
+      The placement requires the supervisor on a lab host. Red at the merge base, where the count reads CLAIM rows and the
+      placement keeps the runner in the pod.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_lane_settlement.py tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py tests/nodes/node_lab_fill_temporal_effect/test_runner_refusal_settles_line.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the fill tick node's tests run through the lab work unit. The Lab line in the pull
+      request body carries the live reading of the lanes after their pod ended.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26673 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."

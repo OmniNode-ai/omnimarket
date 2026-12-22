@@ -22,6 +22,7 @@ from omnimarket.handlers.handler_capability_start import (
 from omnimarket.handlers.routing.customer_key_terminus import (
     routing_surface_for_runtime,
 )
+from omnimarket.handlers.routing.spread_load_snapshot import read_spread_load_snapshot
 from omnimarket.inference import provider_quota_state
 from omnimarket.inference.provider_quota_state import (
     ProtocolProviderQuotaReader,
@@ -242,6 +243,20 @@ class RoutingIntentDecider:
                     for b in quota_snapshot.blocks
                 ),
             )
+        # OMN-28167: the least busy pick (OMN-26534) needs the servers' queues, and the deployed decision did not read
+        # them, so a request could queue behind bulk work while another server of its rung was idle. A pinned backend
+        # or a customer's own provider leaves nothing to pick, so nothing is read for either.
+        load_state = (
+            read_spread_load_snapshot()
+            if tenant_overlay is None and not intent.payload.backend_id
+            else None
+        )
+        if load_state is not None:
+            logger.info(
+                "RoutingIntentDecider load read: correlation_id=%s %s",
+                intent.payload.correlation_id,
+                load_state.describe(),
+            )
         decision = routing_delta(
             intent.payload,
             min_tier_name=intent.min_tier_name,
@@ -263,6 +278,7 @@ class RoutingIntentDecider:
             ),
             quota_state=quota_snapshot,
             capability_map=capability_map,
+            load_state=load_state,
         )
         logger.info(
             "RoutingIntentDecider resolved: model=%s endpoint=%s tier=%s correlation_id=%s",

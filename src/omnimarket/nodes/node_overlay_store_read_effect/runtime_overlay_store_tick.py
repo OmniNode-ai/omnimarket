@@ -3,8 +3,9 @@
 """One tick of a host's overlay store reader, the unit the host installer renders.
 
 Refreshes every overlay this host keeps, then writes the fleet record the floor reads when the overlay
-names one. The unit passes ``--omni-home`` and ``--state-dir``. A store that does not answer is a reading,
-not a failed tick: only a host with no usable snapshot exits non-zero.
+names one. The unit passes ``--omni-home`` and ``--state-dir``. The tick exits non-zero when a host has no usable
+snapshot, and when a snapshot could not be replaced: the snapshot topic was not read to its end, or the store holds a
+newer revision the tick could not take (OMN-28081).
 """
 
 from __future__ import annotations
