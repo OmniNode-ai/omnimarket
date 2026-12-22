@@ -39,6 +39,26 @@ def contract_topic(contract_path: Path, section: str, suffix: str) -> str:
     return matches[0]
 
 
+def contract_topic_of_payload(contract_path: Path, payload: type[object]) -> str:
+    """Return the one subscribed topic whose ``subscribe_topic_metadata`` names ``payload`` as its schema.
+
+    Raises ``ValueError`` unless exactly one topic carries it.
+    """
+    metadata = contract_section(contract_path, "event_bus", "subscribe_topic_metadata")
+    entries = metadata if isinstance(metadata, dict) else {}
+    matches = [
+        str(topic)
+        for topic, entry in entries.items()
+        if str(entry["schema_ref"]).rpartition(".")[2] == payload.__name__
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"{contract_path} must declare exactly one subscribed topic carrying "
+            f"{payload.__name__}, found {len(matches)}"
+        )
+    return matches[0]
+
+
 @lru_cache(maxsize=64)
 def _read_contract(contract_path: Path, mtime_ns: int, size: int) -> Any:
     """Parse the contract once per file revision (path, mtime, size); an edited file is parsed again (OMN-27598)."""
@@ -175,4 +195,5 @@ __all__ = [
     "contract_section",
     "contract_subscribe_topics",
     "contract_topic",
+    "contract_topic_of_payload",
 ]

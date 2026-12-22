@@ -211,6 +211,10 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestRunResult,
     ModelNamedTestSpec,
 )
+from omnimarket.models.model_own_machine import (
+    ERROR_OFFLINE,
+)
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
@@ -985,6 +989,9 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # credential through the generic marker below.
     if "provider http 503" in normalized:
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    # OMN-28107: the tenant's own machine is no longer attached.
+    if ERROR_OFFLINE in normalized:
+        return EnumDelegationFailureClass.MODEL_UNAVAILABLE
     # OMN-16419: matched first — the fail-closed model-attribution guard's
     # error text embeds this literal marker (HandlerLlmDelegationCall,
     # node_llm_delegation_call_effect) — before the generic markers below,
@@ -1315,6 +1322,9 @@ def expected_credential_source_for(
     credential is correct, and saying so positively is what distinguishes it
     from a producer that predates this field and makes no claim.
     """
+    # OMN-28107: the tenant's own machine takes no credential from the platform.
+    if decision.route == OWN_MACHINE_ROUTE:
+        return EnumCredentialSource.NONE
     # OMN-26365: the house tenant's own overlay row is not a customer route; the
     # reducer stamps its owner as ``cost_tier`` and it falls to the reference check.
     if (
@@ -4159,7 +4169,12 @@ class HandlerDelegationWorkflow:
                 completion_tokens=response.completion_tokens,
             )
 
-            error_retryable = _should_escalate_inference_error(response.error_message)
+            # OMN-28107: a request that failed on the tenant's own machine ends
+            # with the named error; no other machine, provider or tier gets it.
+            own_machine = workflow.routing_decision.route == OWN_MACHINE_ROUTE
+            error_retryable = not own_machine and _should_escalate_inference_error(
+                response.error_message
+            )
 
             lifted_intents = self._maybe_lift_output_budget(
                 workflow,
@@ -4259,6 +4274,8 @@ class HandlerDelegationWorkflow:
                 non_retryable_reason=(
                     _PROVIDER_KEY_REJECTED_REASON
                     if key_refused
+                    else response.error_message
+                    if own_machine
                     else "non_retryable_inference_response"
                 ),
                 task_type=error_task_type,

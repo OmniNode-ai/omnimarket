@@ -23,6 +23,9 @@ class ModelRuntimeSessionEvent(BaseModel):
     edge_instance_id: str
     emitted_at: datetime
     served_models: tuple[str, ...] = ()
+    # The tenant's topic prefix and login name; the machine refuses a request that does not name both.
+    tenant_slug: str = ""
+    principal_id: str = ""
 
 
 __all__ = ["MAX_RUNTIME_ID_CHARS", "ModelRuntimeSessionEvent"]
