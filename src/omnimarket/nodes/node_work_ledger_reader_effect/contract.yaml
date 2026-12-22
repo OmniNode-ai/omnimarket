@@ -59,6 +59,15 @@ runtime_dispatch:
     command: uv run python -m omnimarket.nodes.node_work_ledger_reader_effect --reader <moved reader name> --query <query>
     owner: OmniNode Platform Team
 
+# Where the lab sees it run (OMN-28118): no topic feeds it, so no runtime consumes or logs it.
+lab_proof_surface:
+  runs_by: command
+  reason: A caller runs it through its own command when it asks for a read; it subscribes to no topic.
+  substitute_proof:
+    how: The lab runs the reader's own unit tests on the head
+    host_classes:
+      - lab
+
 # The topics by role; the handler reads these and holds no topic string.
 topics:
   reader_answered: onex.evt.omnimarket.work-ledger-reader-answered.v1
