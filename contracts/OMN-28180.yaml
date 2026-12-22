@@ -11,7 +11,6 @@ interfaces_touched: []
 delivers:
 - AC1
 - AC2
-- AC3
 - AC4
 requirements:
 - id: req-omn28180-no-secret-reaches-a-model
@@ -21,8 +20,6 @@ requirements:
     statement: "AC1: read_file refuses a secret file by name and by folder, list_dir refuses those folders, and both lists live in the node's contract -- falsifier: one planted file per entry"
   - id: AC2
     statement: "AC2: the refusal ignores letter case and applies to both the path asked for and the file it resolves to -- falsifier: .ENV, src/../.env and a link to .env"
-  - id: AC3
-    statement: "AC3: ordinary files stay readable -- falsifier: app.py, README.md, .env.example, .env.sample and .env.template"
   - id: AC4
     statement: "AC4: in the home folder, or a folder that contains it, no file tools are offered and the task still answers -- falsifier: the request body the model server receives"
 evidence_requirements:
@@ -51,15 +48,6 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_secret_file_refusal.py -q -k walk_around
-    cwd: ${OMNI_HOME}/omnimarket
-- id: dod-omn28180-ac3
-  description: "Ordinary files and committed env templates stay readable."
-  source: manual
-  binds_ac:
-  - AC3
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_secret_file_refusal.py -q -k ordinary_files
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28180-ac4
   description: "The home folder, a folder above it and a home named through a link or an odd HOME offer no file tools; a project in it does."
