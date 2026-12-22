@@ -391,7 +391,10 @@ class HandlerWorkLedgerReader:
         return now - timedelta(hours=request.window_hours), None
 
     def _parity(self, now: datetime) -> EnumReaderParity:
-        """The window parity the query node computes from the daily parity receipts."""
+        """The window parity the query node computes from the daily parity receipts.
+
+        A closed UTC day with no receipt row reads not-exact (OMN-22728). Today has no
+        receipt yet, because a receipt is written for the previous day, so it does not."""
         settings = self._overlay.parity
         answer = self._read.read(
             ModelPointQuery(
@@ -403,6 +406,9 @@ class HandlerWorkLedgerReader:
         )
         if answer.error is not None or answer.parity is None:
             return EnumReaderParity.UNREAD
+        today = now.date().isoformat()
+        if any(day < today for day in answer.unreceipted_days):
+            return EnumReaderParity.NOT_EXACT
         return _PARITY.get(answer.parity, EnumReaderParity.UNREAD)
 
     def _finish(
