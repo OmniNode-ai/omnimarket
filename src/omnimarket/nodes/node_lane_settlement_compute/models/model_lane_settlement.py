@@ -8,10 +8,6 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
-    ModelOpenClaim,
-)
-
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 __all__ = [
@@ -23,8 +19,21 @@ __all__ = [
     "ModelLaneSettlement",
     "ModelLaneSettlementBounds",
     "ModelLaneSettlementRequest",
+    "ModelOpenClaim",
     "ModelRunEvidence",
 ]
+
+
+class ModelOpenClaim(BaseModel):
+    """A remote lane's newest CLAIM with no TERMINAL after it: where its run is, so the host can be asked about it."""
+
+    model_config = _FROZEN
+
+    lane: str
+    at: datetime
+    host: str
+    run: str
+    ticket: str
 
 
 class ModelRunEvidence(BaseModel):

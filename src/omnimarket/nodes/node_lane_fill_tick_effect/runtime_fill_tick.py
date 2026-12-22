@@ -69,19 +69,12 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_settlement import (
-    HandlerLaneSettlement,
-)
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPassBudget,
-)
-from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
-    ModelLaneHost,
-    ModelLaneHosts,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
@@ -97,6 +90,13 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_place_runner import (
     RunnerPlacementError,
     served_runner,
+)
+from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlement import (
+    HandlerLaneSettlement,
+)
+from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
+    ModelLaneHost,
+    ModelLaneHosts,
 )
 
 LAST_RUN_FILE = "last-run.json"

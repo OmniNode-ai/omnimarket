@@ -29,27 +29,8 @@ handler:
   class: HandlerLaneFillTick
   input_model: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick.ModelLaneFillTickRequest
 
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    - operation: run_lane_fill_tick
-      handler:
-        name: HandlerLaneFillTick
-        module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
-      event_model:
-        name: ModelLaneFillTickRequest
-        module: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick
-    # Pure: which lanes run and which ended with no TERMINAL, from the hosts' answers the pass read (OMN-26673).
-    - operation: settle_lanes
-      handler:
-        name: HandlerLaneSettlement
-        module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_settlement
-      event_model:
-        name: ModelLaneSettlementRequest
-        module: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement
-
 # HandlerLaneFillTick takes the queue, the lane reader, the settings reader, the placer factory and the clock as
-# constructor parameters, and the node subscribes to no topic: a pass runs through the node's own CLI (runtime_fill_tick).
+# constructor parameters, so the node runs through its own CLI (runtime_fill_tick), not handler_routing.
 
 descriptor:
   node_archetype: effect

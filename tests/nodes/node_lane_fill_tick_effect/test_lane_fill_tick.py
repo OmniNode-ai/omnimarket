@@ -35,15 +35,15 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick imp
     EnumLaneFillRefusal,
     ModelLaneFillTickRequest,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
-    ModelLaneSettlement,
-)
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import (
     LAST_RUN_FILE,
     main,
+)
+from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
+    ModelLaneSettlement,
 )
 
 pytestmark = pytest.mark.unit

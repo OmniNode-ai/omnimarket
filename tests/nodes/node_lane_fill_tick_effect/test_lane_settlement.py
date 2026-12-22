@@ -34,20 +34,20 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     lane_rows,
     load_queue_config,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_settlement import (
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
+    lane_settler,
+    read_host,
+)
+from omnimarket.nodes.node_lane_settlement_compute.handlers.handler_lane_settlement import (
     HandlerLaneSettlement,
 )
-from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_settlement import (
+from omnimarket.nodes.node_lane_settlement_compute.models.model_lane_settlement import (
     ModelHostRuns,
     ModelLaneHost,
     ModelLaneHosts,
     ModelLaneSettlementBounds,
     ModelLaneSettlementRequest,
     ModelRunEvidence,
-)
-from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
-    lane_settler,
-    read_host,
 )
 
 pytestmark = pytest.mark.unit
