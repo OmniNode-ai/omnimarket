@@ -35,6 +35,8 @@ dod_evidence:
     description: >-
       Mock-transport cases where the third status poll stalls, answers 503 or is refused: the wait ends by the bound
       with a typed error naming the bound and the failure, and no request's timeout exceeds the time left.
+      A command-level case checks that onex cloud delegate waits for the contract-declared bound. A response that
+      trickles in past the bound is not covered.
     source: "manual"
     binds_ac: ["AC4"]
     ac_bindings:
