@@ -368,7 +368,7 @@ class HandlerLabRolloutScheduled:
     ) -> bool:
         """True when the namespace, read again after the apply, still asks for the very roll just applied.
 
-        A workload the overlay does not carry keeps the oldest tag, so the decision returns the same roll on every
+        A workload the roll did not move keeps the oldest tag, so the decision returns the same roll on every
         tick. A workload that moved to its own repository's newest tag changes the roll's from-tag, so it is not this.
         An unreadable namespace is not a finding.
         """
