@@ -41,6 +41,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.workflow-routing-scanned.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.workflow-routing-scan-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_workflow_routing_scan_compute < <request.json>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.workflow-routing-scanned.v1
 metadata:
