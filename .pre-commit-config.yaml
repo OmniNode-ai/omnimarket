@@ -1077,6 +1077,22 @@ repos:
           )$
         stages: [pre-commit]
 
+      # OMN-22949: a public repository's scheduled job must run on a hosted label,
+      # because the lab runner groups take no public repository and a run that
+      # names them never starts. CI runs the same test in the required pytest job.
+      - id: scheduled-public-self-hosted
+        name: Scheduled workflows of this public repository run on hosted runners
+        language: system
+        entry: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k scheduled_public_self_hosted
+        pass_filenames: false
+        files: >-
+          (?x)^(
+            \.github/workflows/.*\.ya?ml
+            |src/omnimarket/nodes/node_workflow_routing_scan_compute/.*
+            |tests/nodes/node_workflow_routing_scan_compute/.*
+          )$
+        stages: [pre-commit]
+
       # OMN-18349. The Layer-2 probe paces itself from three declarations it
       # does not own -- the corpus case count, the delegate-skill orchestrator's
       # handler execution budget, and the entry tier's declared serving
