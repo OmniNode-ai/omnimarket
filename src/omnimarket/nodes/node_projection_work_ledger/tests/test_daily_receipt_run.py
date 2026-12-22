@@ -13,11 +13,12 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.handlers.work_ledger_daily_receipt import (
     parse_verb_cell,
     read_daily_receipt_row,
 )
-from omnimarket.handlers.work_ledger_day_rows import accepted_row
+from omnimarket.handlers.work_ledger_day_rows import LiveDayRows, accepted_row
 from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_daily_receipt import (
     ModelDailyReceiptRow,
 )
@@ -109,3 +110,42 @@ def test_daily_receipt_exact_run_reads_an_accepted_row_message() -> None:
     assert accepted_row(value, seen, "another-ledger") is None
     with pytest.raises(ValidationError):
         accepted_row(b"{}", seen, "rolling-work-ledger")
+
+
+def test_daily_receipt_exact_run_reads_the_table_through_the_shared_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    seen = datetime(2026, 11, 12, 10, 2, tzinfo=UTC)
+    record = {
+        "row_id": f"{1:064x}",
+        "ledger_seq": 1,
+        "row_ts": datetime(2026, 11, 12, 10, 1, tzinfo=UTC),
+        "projected_at": seen,
+    }
+
+    async def connect(self: AsyncpgAdapter) -> None:
+        calls.append(f"connect {self.dsn}")
+
+    async def execute(
+        self: AsyncpgAdapter, query: str, *params: object
+    ) -> list[dict[str, object]]:
+        calls.append(f"execute {params[0]}")
+        return [record]
+
+    async def close(self: AsyncpgAdapter) -> None:
+        calls.append("close")
+
+    monkeypatch.setattr(AsyncpgAdapter, "connect", connect)
+    monkeypatch.setattr(AsyncpgAdapter, "execute", execute)
+    monkeypatch.setattr(AsyncpgAdapter, "close", close)
+
+    start, end = datetime(2026, 11, 12, tzinfo=UTC), datetime(2026, 11, 13, tzinfo=UTC)
+    rows = asyncio.run(LiveDayRows("postgresql://db").table_rows(start, end))
+
+    assert [(row.ledger_seq, row.seen_at) for row in rows] == [(1, seen)]
+    assert calls == [
+        "connect postgresql://db",
+        "execute rolling-work-ledger",
+        "close",
+    ]

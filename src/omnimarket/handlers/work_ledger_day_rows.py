@@ -87,13 +87,17 @@ class LiveDayRows:
     async def table_rows(
         self, start: datetime, end: datetime
     ) -> Sequence[ModelDailyReceiptRow]:
-        import asyncpg  # lazy: only the live read needs a database driver
+        # lazy: only the live read needs a database driver
+        from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 
-        conn = await asyncpg.connect(self._dsn)
+        database = AsyncpgAdapter(self._dsn, min_size=1, max_size=1)
+        await database.connect()
         try:
-            records = await conn.fetch(_SELECT_DAY_ROWS, self._ledger_id, start, end)
+            records = await database.execute(
+                _SELECT_DAY_ROWS, self._ledger_id, start, end
+            )
         finally:
-            await conn.close()
+            await database.close()
         return [
             ModelDailyReceiptRow(
                 row_id=record["row_id"],
