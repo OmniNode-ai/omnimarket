@@ -35,6 +35,8 @@ class EnumPrLandingGithubFailureReason(StrEnum):
     DRAFT = "draft"
     HELD = "held"
     PR_NOT_OPEN = "pr_not_open"
+    # The base the command was decided on moved, or cannot be read (OMN-28008).
+    BASE_MOVED = "base_moved"
     MERGE_QUEUE_REQUIRED = "merge_queue_required"
     # Contract 1.4.0 (OMN-23777): refusals made before any request. A mutation is
     # sent only with the writer App's repository-scoped installation token. No

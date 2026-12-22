@@ -41,6 +41,10 @@ class ModelWatcherFactsWritten(BaseModel):
     prs: int = Field(ge=0, description="Open pull requests written.")
     repositories: tuple[str, ...]
     facts_path: str = Field(min_length=1)
+    goal_held: dict[str, str] = Field(
+        default_factory=dict,
+        description="Pull requests the goal-scope rule kept out of the facts, and why (OMN-28008).",
+    )
 
 
 class ModelWatcherFactsFailed(BaseModel):

@@ -2419,6 +2419,7 @@ _HELD_ORDER: tuple[tuple[EnumLandingSuspension, EnumLandingLandSkipReason], ...]
     (EnumLandingSuspension.HOLD, EnumLandingLandSkipReason.HOLD),
     (EnumLandingSuspension.DO_NOT_LAND, EnumLandingLandSkipReason.DO_NOT_LAND),
     (EnumLandingSuspension.DRAFT, EnumLandingLandSkipReason.DRAFT),
+    (EnumLandingSuspension.BASE_UNREAD, EnumLandingLandSkipReason.BASE_UNREAD),
     (EnumLandingSuspension.OWNED, EnumLandingLandSkipReason.OWNED),
     (EnumLandingSuspension.GATE, EnumLandingLandSkipReason.GATE),
 )
