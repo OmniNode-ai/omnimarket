@@ -159,16 +159,14 @@ rows:
   controller_step: perform (discard_result branch)
   effect: local_state
   recorded: 192
-  status: to_build
-  nodes: []
-  gap: the worker result files live in the controller's state directory
+  status: ported
+  nodes: [node_pr_landing_worker_release_effect]
 - kind: release
   controller_step: release step (engine limit note, worktree release, cost row, cause TERMINAL relay)
   effect: local_state
   recorded: 1025
-  status: to_build
-  nodes: []
-  gap: a released lease's worktree, cost row and relay are the controller's
+  status: ported
+  nodes: [node_pr_landing_worker_release_effect]
 - kind: lease_revoke
   controller_step: >-
     revoke_limit_exits, revoke_push_failures, retire_judge_reviews, revoke_out_of_scope, revoke_no_attempt_results,
