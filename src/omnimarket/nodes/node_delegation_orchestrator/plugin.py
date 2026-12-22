@@ -46,6 +46,7 @@ from omnibase_infra.runtime.protocol_domain_plugin import (
 )
 from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
 
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -114,6 +115,12 @@ class _TenantAddressingBus:
         model = getattr(payload, "model", None)
         destination = None
         if (
+            topic == TOPIC_ID_INFERENCE_REQUEST
+            and getattr(payload, "route", None) == OWN_MACHINE_ROUTE
+        ):
+            # OMN-28107: the routing decision already names the machine.
+            destination = getattr(payload, "provider", None)
+        elif (
             topic == TOPIC_ID_INFERENCE_REQUEST
             and tenant_id is not None
             and isinstance(model, str)

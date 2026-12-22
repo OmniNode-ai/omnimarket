@@ -74,6 +74,15 @@ class HandlerLanePrOpen:
                 branch=branch,
                 detail="the MSG names no repo, branch or body",
             )
+        # ``onex scm pr-create`` requires --lane: the lane that asked for the pull request.
+        lane = cells.get("from") or cells.get("lane", "")
+        if not lane:
+            return ModelLanePrOpenResult(
+                outcome=EnumLanePrOpenOutcome.REFUSED,
+                repo=repo,
+                branch=branch,
+                detail="the row names no lane that asked",
+            )
         if not Path(body).is_file():
             return ModelLanePrOpenResult(
                 outcome=EnumLanePrOpenOutcome.REFUSED,
@@ -95,7 +104,9 @@ class HandlerLanePrOpen:
                 detail=f"duplicate check unread: {exc}"[-300:],
             )
         title = cells.get("title") or f"{cells.get('ticket', '')}: {branch}"
-        rc, output = opener.create_pr(repo, branch, cells.get("base"), title, body)
+        rc, output = opener.create_pr(
+            repo, branch, cells.get("base"), title, body, lane
+        )
         if rc == 0:
             return ModelLanePrOpenResult(
                 outcome=EnumLanePrOpenOutcome.OPENED, repo=repo, branch=branch

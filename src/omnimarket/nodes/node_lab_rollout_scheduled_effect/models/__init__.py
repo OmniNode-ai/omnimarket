@@ -17,6 +17,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_proven_build import (
+    ModelProvenBuild,
+)
 
 __all__: list[str] = [
     "EnumBranchDeployVerdict",
@@ -26,6 +29,7 @@ __all__: list[str] = [
     "ModelLabBranchPin",
     "ModelLabBranchWorkload",
     "ModelLabRolloutSettings",
+    "ModelProvenBuild",
     "ModelRolloutCheck",
     "ModelRolloutStatusRow",
 ]

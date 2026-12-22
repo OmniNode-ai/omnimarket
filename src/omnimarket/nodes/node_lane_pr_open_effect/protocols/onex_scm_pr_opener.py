@@ -46,11 +46,18 @@ class OnexScmPrOpener:
         return any(str(pr.get("head_ref")) == branch for pr in prs)
 
     def create_pr(
-        self, repo: str, branch: str, base: str | None, title: str, body_file: str
+        self,
+        repo: str,
+        branch: str,
+        base: str | None,
+        title: str,
+        body_file: str,
+        lane: str,
     ) -> tuple[int, str]:
         argv = [
             *self._onex, "scm", "pr-create", repo, "--head", branch,
-            "--bus-lane", self._bus_lane, "--title", title, "--body-file", body_file,
+            "--lane", lane, "--bus-lane", self._bus_lane, "--title", title,
+            "--body-file", body_file,
         ]  # fmt: skip
         if base:
             argv += ["--base", base]

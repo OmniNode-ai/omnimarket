@@ -17,6 +17,7 @@ from omnibase_core.models.delegation.wire import ModelRoutingIntent
 from omnimarket.handlers.tenant_runtime_models import (
     container_tenant_runtime_models,
 )
+from omnimarket.models.model_tenant_machine_model import ModelTenantMachineModel
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -43,17 +44,21 @@ class HandlerRoutingIntent(RoutingIntentDecider):
         A session topic that cannot be read raises: the tenant may hold a machine, and deciding without knowing would
         send its request to a provider silently.
         """
-        served = await self._tenant_served_models(intent.payload.tenant_id)
+        machine = await self._tenant_machine(intent.payload.tenant_id)
         # The decision reads its overlay, quota and secret stores with blocking clients.
-        return await asyncio.to_thread(self.decide, intent, tenant_served_models=served)
+        return await asyncio.to_thread(self.decide, intent, tenant_machine=machine)
 
-    async def _tenant_served_models(self, tenant_id: str | None) -> tuple[str, ...]:
+    async def _tenant_machine(
+        self, tenant_id: str | None
+    ) -> ModelTenantMachineModel | None:
         if not tenant_id:
-            return ()
+            return None
         if self._served is None:
             self._served = await container_tenant_runtime_models(self._container)
         return (
-            () if self._served is None else await self._served.served_models(tenant_id)
+            None
+            if self._served is None
+            else await self._served.machine_model(tenant_id)
         )
 
 

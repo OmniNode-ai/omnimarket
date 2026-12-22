@@ -112,7 +112,7 @@ class HandlerRulingRecovery:
     ) -> ModelRulingRecoveryResult:
         environ = os.environ if env is None else env
         found: list[Finding] = []
-        checks = {c["ruling"]: c for c in packaged_checks()}
+        checks = {c["ruling"]: c for c in packaged_checks(environ)}
         rows: list[dict[str, str]] = []
         registry = environ.get("ONEX_REGISTRY_ROOT") or environ.get("OMNI_HOME")
         try:

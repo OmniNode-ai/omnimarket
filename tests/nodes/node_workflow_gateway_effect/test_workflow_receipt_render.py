@@ -156,6 +156,19 @@ def test_receipt_names_the_answering_model_and_the_cost_of_the_tier() -> None:
     assert dumped["cost_usd"] == expected.cash_cost_usd
 
 
+def test_receipt_names_the_tenants_own_machine_only_when_it_answered() -> None:
+    own = {"terminal_route": "own-machine", "terminal_provider": "edge-1"}
+    answered = render_workflow_receipt(_row(**own), "r").model_dump(mode="json")
+    assert answered["answering_backend"] == "customer_local"
+    assert answered["target_runtime_id"] == "edge-1"
+    failed = _row(**own, status="failed", terminal_failure_reason="own-machine-offline")
+    elsewhere = _row(terminal_route="local", terminal_provider="vllm")
+    for row in (failed, elsewhere):
+        dumped = render_workflow_receipt(row, "r").model_dump(mode="json")
+        assert "answering_backend" not in dumped
+        assert "target_runtime_id" not in dumped
+
+
 def test_receipt_cost_is_unresolved_not_zero_when_the_route_has_no_cost_model() -> None:
     receipt = render_workflow_receipt(_row(terminal_route=None), "ci-run-1")
     assert receipt.cost_usd is None

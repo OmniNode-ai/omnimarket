@@ -38,7 +38,7 @@ descriptor:
   purity: impure
   idempotent: false
   side_effects: [queue-lease, lane-placement, ledger-status-append]
-  timeout_ms: 540000
+  timeout_ms: 590000
 
 input_model:
   name: ModelLaneFillTickRequest
@@ -64,6 +64,17 @@ runtime_dispatch:
     # OMN-28006: runtime_place_claude_config (--marketplace-source <plugin repository tree> --pins <file> --pins-key <key> --plugin <name>)
     # writes the Claude configuration the runner places lanes with (settings, marketplace checkout, install record naming the
     # pinned commit) from the image's own tree, so no host's configuration is copied.
+
+# The pass's time budget (OMN-28116), in seconds. The CronJob ends the pod at its activeDeadlineSeconds, counted from the
+# job's start, so no placement starts later than deadline_s - placement_s - margin_s after that start, and a pass leases
+# only the waves of the queue's max_parallel that can still start. Measured on the lab cluster 2026-12-21: the prepare step
+# took 111 to 118 s and the plan a further 107 to 145 s; one placement took 116 to 171 s with 5 at once and up to 229 s with
+# 11 at once; the pod then waited 24 s on the runners it detached. deadline_s equals the CronJob's activeDeadlineSeconds
+# and stays under its 600 s schedule.
+pass_budget:
+  deadline_s: 590
+  placement_s: 230
+  margin_s: 30
 
 # Time bounds (RULING 2026-12-21T12:03:22Z, OMN-28038): the bound on a program this node runs is its own default, read through
 # load_packaged_contract_section; the code holds none of its own.
