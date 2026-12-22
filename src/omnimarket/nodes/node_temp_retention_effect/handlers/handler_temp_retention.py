@@ -440,6 +440,15 @@ def _remove(path: Path, uid: int) -> None:
         shutil.rmtree(path)
 
 
+def _holds_foreign(path: Path, uid: int) -> bool:
+    """True when something under ``path`` belongs to another user, so this one cannot empty it."""
+    return any(
+        os.lstat(os.path.join(folder, name)).st_uid != uid
+        for folder, folders, files in os.walk(path)
+        for name in (*folders, *files)
+    )
+
+
 # ------------------------------------------------------------------------------------------ passes
 
 
@@ -518,6 +527,10 @@ def _pass_root(
             try:
                 _remove(entry, uid)
             except OSError as exc:
+                if isinstance(exc, PermissionError) and _holds_foreign(entry, uid):
+                    # A test ran a tool as root and left its files here. They are not this user's to remove (OMN-28189).
+                    out["kept"] += 1
+                    continue
                 out["errors"].append(f"{entry}: {type(exc).__name__}"[:300])
                 if os.path.lexists(entry):
                     continue
