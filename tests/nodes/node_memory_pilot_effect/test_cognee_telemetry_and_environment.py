@@ -183,7 +183,17 @@ async def test_cognee_holds_no_more_calls_open_than_the_overlay_allows(
     assert control.most_open > cap
 
 
-def test_a_cognee_overlay_without_the_cap_is_refused(tmp_path: Path) -> None:
+async def test_a_cognee_ingest_without_the_cap_is_refused_before_any_model_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored overlay from before the cap still loads; its next ingest is refused by the setting's name."""
     values = {**_overlay(tmp_path).model_dump(), "lab_max_in_flight": None}
+    backend = BackendCognee(
+        ModelMemoryPilotOverlay.model_validate(values), system_prompt="p"
+    )
+    touched: list[str] = []
+    monkeypatch.setattr(backend, "_probe_models", lambda: touched.append("probe"))
+    monkeypatch.setattr(backend, "_load", lambda: touched.append("load"))
     with pytest.raises(ValueError, match="cognee needs lab_max_in_flight"):
-        ModelMemoryPilotOverlay.model_validate(values)
+        await backend.ingest("set", (ModelMemoryPilotDocument(doc_id="d", text="t"),))
+    assert touched == []

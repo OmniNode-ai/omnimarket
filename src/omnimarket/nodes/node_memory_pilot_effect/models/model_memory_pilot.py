@@ -159,7 +159,8 @@ class ModelBackendRequirements(BaseModel):
     ingest_batch: bool
     storage_root: bool
     answerer: bool
-    #: The backend opens model calls of its own accord, so the overlay says how many it may hold open at once.
+    #: The overlay is refused without ``lab_max_in_flight``. Cognee needs it too, but a document stored before
+    #: it did carries none, so its ingest refuses instead of the overlay's load (``cognify_batches``).
     in_flight_cap: bool = False
 
 
@@ -187,7 +188,6 @@ BACKEND_REQUIREMENTS: Final[
         ingest_batch=True,
         storage_root=True,
         answerer=False,
-        in_flight_cap=True,
     ),
     EnumMemoryPilotBackend.GRAPHITI: ModelBackendRequirements(
         chat=True,

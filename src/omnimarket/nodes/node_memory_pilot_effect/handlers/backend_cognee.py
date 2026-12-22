@@ -87,7 +87,11 @@ def cognify_batches(overlay: ModelMemoryPilotOverlay) -> tuple[int, int]:
     """
     cap = overlay.lab_max_in_flight
     documents = overlay.ingest_data_per_batch
-    if cap is None or documents is None:
+    if cap is None:
+        raise ValueError(
+            "cognee needs lab_max_in_flight (how many model calls it may hold open on the shared lab model)"
+        )
+    if documents is None:
         raise ValueError("cognee overlay incomplete")
     documents = min(documents, cap)
     return documents, cap // documents
@@ -132,8 +136,8 @@ class BackendCognee:
     async def ingest(
         self, dataset: str, documents: tuple[ModelMemoryPilotDocument, ...]
     ) -> int:
-        self._probe_models()
         data_per_batch, chunks_per_batch = cognify_batches(self._overlay)
+        self._probe_models()
         cognee = self._load()
         try:
             await cognee.add(
