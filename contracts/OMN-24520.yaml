@@ -38,6 +38,9 @@ dod_evidence:
     binds_ac: ["AC5"]
     execution_scope: "hosted_and_local"
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_p0_line_first.py -q --no-cov -p no:randomly"
+        cwd: "."
       - check_type: "command"
         check_value: "grep -q 'def is_p0' src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py && gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'def is_p0'"
         cwd: "."

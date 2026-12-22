@@ -211,7 +211,7 @@ class _Pass:
             names = frozenset(f"r{i}" for i in range(self._running))
             return ModelLaneRows(claimed=names, running=names)
 
-        def placer(settings: lane_queue.ModelLaneQueueSettings, /):  # type: ignore[no-untyped-def]
+        def placer(settings: lane_queue.ModelLaneQueueSettings, /) -> lane_queue.Placer:
             return lambda line: (0, f"PLACED lane={line.lane}")
 
         return main(
