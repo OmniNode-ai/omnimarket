@@ -18,6 +18,9 @@ import pytest
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.models.lane_settlement import (
+    ModelLaneSettlement,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -99,6 +102,10 @@ class _Lab:
         names = frozenset(f"r{i}" for i in range(self._running))
         return ModelLaneRows(claimed=names, running=names)
 
+    def _settle_lanes(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement:
+        """Every lane the rows name is alive on its host."""
+        return ModelLaneSettlement(live=len(lanes.running), running=lanes.running)
+
     def _make_placer(self, settings: lane_queue.ModelLaneQueueSettings, /) -> Placer:
         if self._no_runner:
             raise LaneQueueInputError("runner: /opt/runner.py is not on this host")
@@ -124,6 +131,7 @@ class _Lab:
             store=self.store,
             environ={},
             read_lanes=self._read_lanes,
+            settle_lanes=self._settle_lanes,
             make_placer=self._make_placer,
             now=lambda: T0,
         )
@@ -278,6 +286,7 @@ def test_a_dry_run_reads_every_input_and_leases_nothing(
         store=lab.store,
         environ={},
         read_lanes=lab._read_lanes,
+        settle_lanes=lab._settle_lanes,
         make_placer=lab._make_placer,
         now=lambda: T0,
     )
@@ -309,6 +318,7 @@ def test_a_dry_run_without_the_runner_still_refuses(
         store=lab.store,
         environ={},
         read_lanes=lab._read_lanes,
+        settle_lanes=lab._settle_lanes,
         make_placer=lab._make_placer,
         now=lambda: T0,
     )
@@ -367,6 +377,7 @@ def _budgeted(lab: _Lab, started_ago_s: int, tmp_path: Path) -> int:
         store=lab.store,
         environ={},
         read_lanes=lab._read_lanes,
+        settle_lanes=lab._settle_lanes,
         make_placer=lab._make_placer,
         now=lambda: T0,
     )
@@ -430,6 +441,7 @@ def test_an_unreadable_start_stamp_refuses_before_any_line_is_leased(
         store=lab.store,
         environ={},
         read_lanes=lab._read_lanes,
+        settle_lanes=lab._settle_lanes,
         make_placer=lab._make_placer,
         now=lambda: T0,
     )
@@ -467,6 +479,7 @@ def test_the_pass_writes_when_the_pods_wait_on_its_runners_must_end(
         store=lab.store,
         environ={},
         read_lanes=lab._read_lanes,
+        settle_lanes=lab._settle_lanes,
         make_placer=lab._make_placer,
         now=lambda: T0,
     )

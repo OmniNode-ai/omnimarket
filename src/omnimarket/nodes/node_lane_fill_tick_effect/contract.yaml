@@ -41,7 +41,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: false
-  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, alarm-delivery, state-file-write]
+  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, alarm-delivery, state-file-write]
   timeout_ms: 590000
 
 input_model:
@@ -79,6 +79,24 @@ pass_budget:
   deadline_s: 590
   placement_s: 230
   margin_s: 30
+
+# The lanes' runs on the lab hosts (OMN-26673). The pass counts the live processes the hosts report, and writes the TERMINAL of a
+# claimed run that ended without one: the outcome the lane stated, else ``died`` with its signal, worktree and branch. The queue then
+# sends a ``partial`` or ``died`` line once more. A pass closes nothing while a host is unread.
+# Measured 2026-12-21: a lane's engine started 33 to 37 s after its CLAIM. 2026-12-21T20:15Z to 2026-12-22T00:05Z, 28 of 40 lanes ended
+# with a stated result and no TERMINAL and 5 never started, while the CLAIM rows read 26 running and the hosts ran 4.
+lane_runs:
+  # Paths on each lab host, expanded there.
+  runs_dir: "$HOME/lab-run/runs"
+  transcripts_dir: "$HOME/.claude/projects"
+  bounds:
+    start_grace_s: 180
+    end_grace_s: 300
+    read_timeout_s: 60
+    connect_timeout_s: 8
+    git_timeout_s: 15
+    # One append took about 19 s in the pod (11 endings in 211 s one after another, 2026-12-22T01:14Z), and the pass has 590 s.
+    max_parallel_writes: 6
 
 # The floor step (OMN-28003 AC5). A pass under the floor with nothing queued reads the newest linear-<date>.json of each
 # --snapshot-dir (default --plans-today-dir); one older than snapshot_max_age_s is an unread source (the writer runs hourly).

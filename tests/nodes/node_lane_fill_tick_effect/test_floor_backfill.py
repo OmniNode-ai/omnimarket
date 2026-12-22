@@ -23,6 +23,7 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.lane_settlement import ModelLaneSettlement
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -135,6 +136,10 @@ class _Lab:
             extra["claimed_tickets"] = frozenset(self.claimed_tickets)
         return ModelLaneRows(claimed=names, running=names, **extra)
 
+    def _settle_lanes(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement:
+        """Every lane the rows name is alive on its host."""
+        return ModelLaneSettlement(live=len(lanes.running), running=lanes.running)
+
     def _make_placer(self, settings: lane_queue.ModelLaneQueueSettings, /) -> Placer:
         def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
             self.sent.append(line.lane)
@@ -167,6 +172,7 @@ class _Lab:
             store=self.store,
             environ={},
             read_lanes=self._read_lanes,
+            settle_lanes=self._settle_lanes,
             make_placer=self._make_placer,
             now=lambda: T0,
             **extra,

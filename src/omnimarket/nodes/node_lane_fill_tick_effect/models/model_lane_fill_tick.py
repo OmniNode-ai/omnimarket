@@ -109,6 +109,11 @@ class ModelLaneFillTickResult(BaseModel):
     #: Under the floor with nothing pending: the session must add work.
     queue_empty: bool = False
     shortfall: str = ""
+    #: The live lane processes the lab hosts reported; ``running`` adds the lanes still starting and those of an unread host.
+    live: int = Field(default=0, ge=0)
+    unread_hosts: tuple[str, ...] = ()
+    #: ``lane:outcome`` of each lane this pass wrote the missing TERMINAL of.
+    settled_lanes: tuple[str, ...] = ()
     refusal: ModelLaneFillRefusal | None = None
     #: The pass read every input it places with and leased nothing (a dry run); ``room`` is what a real pass would take.
     dry_run: bool = False
@@ -129,8 +134,13 @@ class ModelLaneFillTickResult(BaseModel):
             f"{label} running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
+        line += f" live={self.live}"
         if self.placed_lanes:
             line += " lanes=" + ",".join(self.placed_lanes)
+        if self.unread_hosts:
+            line += " unread=" + ",".join(self.unread_hosts)
+        if self.settled_lanes:
+            line += "\nSETTLED " + ",".join(self.settled_lanes)
         if self.queue_empty:
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
         if self.shortfall:
