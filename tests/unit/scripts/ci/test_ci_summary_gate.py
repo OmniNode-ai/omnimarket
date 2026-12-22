@@ -2926,6 +2926,12 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
                 check_modes_overlay=modes,
             ),
         )
+        # Positive control: the same entry in the BASE overlay is admitted.
+        as_base = write_resolved(
+            tmp_path / "as_base.json",
+            shipped_request(check_modes_contract=contract, check_modes_overlay=overlay),
+        )
+        assert "failure" in gate.load_resolved_registry(as_base)[1]["Unregistered Gate"]
         monkeypatch.setattr(gate, "REGISTRY_FILE", resolved)
         assert "Unregistered Gate" not in gate.load_resolved_registry(resolved)[1]
         rows = [

@@ -5,11 +5,11 @@ ticket_id: OMN-27674
 title: omnimarket CI Summary declares the Delegation Health Check outside_service
 summary: The check-modes contract is version 2 with an outside_service mode. The overlay declares the Delegation
   Health Check in it, so its red passes CI Summary and is printed with its service and owner. The resolver node
-  is taken from the base sha with the files it reads.
+  is taken from the base sha with the files it reads. AC3 (no sweep exclusion for the check) was already met on
+  dev by an earlier change and is not bound here.
 delivers:
 - AC1
 - AC2
-- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,12 +24,6 @@ context:
     dod-omn27674-ac2-default-deny-holds:
     - label: AC2
       criterion_hash: 3fe7450a2b05bad640f43abb7e6d54ee9b681b65be2c8c8450c98d5240814579
-      proposed_by: lane=q-lf-omn-27674
-      accepted_by: lane=q-lf-omn-27674
-      accepted_at: '2026-12-22T21:00:00Z'
-    dod-omn27674-ac3-no-exclusion:
-    - label: AC3
-      criterion_hash: 9c9dfdfb89fa8b7db5dda8cabe5cc936a10cc1b158230f1d739d123a0e65de62
       proposed_by: lane=q-lf-omn-27674
       accepted_by: lane=q-lf-omn-27674
       accepted_at: '2026-12-22T21:00:00Z'
@@ -76,16 +70,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov
       -p no:randomly -k "undeclared or head_overlay"
-    cwd: .
-- id: dod-omn27674-ac3-no-exclusion
-  description: The sweep exclusion registry holds no entry for the Delegation Health Check.
-  source: manual
-  binds_ac:
-  - AC3
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov
-      -p no:randomly -k the_context_has_no_list_entry_and_no_exclusion
     cwd: .
 - id: dod-omn27674-integration-proof
   description: 'Deploy probe: the pushed head, run on a lab host, passes the outside_service tests. Only the local
