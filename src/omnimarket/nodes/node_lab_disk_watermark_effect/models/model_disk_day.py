@@ -29,10 +29,10 @@ class ModelDiskDay(BaseModel):
     #: The highest use of each volume in percent, and the volumes that were past their mark at any reading.
     worst: dict[str, float] = Field(default_factory=dict)
     past_mark: tuple[str, ...] = ()
-    #: Cleanup units that a reading found dead, and those that ended a run well or badly.
-    dead_units: tuple[str, ...] = ()
+    #: The scheduled cleanup units, those that ended a run well, and those that a reading found dead.
+    units: tuple[str, ...] = ()
     good_units: tuple[str, ...] = ()
-    failed_units: tuple[str, ...] = ()
+    dead_units: tuple[str, ...] = ()
 
 
 class ModelDiskDays(BaseModel):

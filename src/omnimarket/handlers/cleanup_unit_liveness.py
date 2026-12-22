@@ -190,11 +190,10 @@ def _shown(runner: Runner, scope: Sequence[str], unit: str) -> dict[str, str]:
 
 
 def last_runs(history_path: Path) -> dict[str, tuple[str, str]]:
-    """The last recorded run of each cleanup unit, as (InvocationID, Result)."""
+    """The last recorded run of each scheduled cleanup unit, as (InvocationID, Result); both blank before its first run."""
     return {
-        name: (runs[-1][0], runs[-1][1])
+        name: (runs[-1][0], runs[-1][1]) if runs else ("", "")
         for name, runs in _load(history_path).items()
-        if runs and len(runs[-1]) == 2
     }
 
 
@@ -254,6 +253,10 @@ def check_cleanup_units(
         ):
             runs = [*runs, [invocation, show.get("Result", "")]][-HISTORY_KEEP:]
         history[name] = runs
+        timer = _shown(runner, scope, f"{name.removesuffix('.service')}.timer")
+        if timer.get("UnitFileState") != "enabled":
+            # Nothing starts this unit, so no run of it is due.
+            history.pop(name)
         reasons = classify_unit(
             name,
             show,
@@ -262,7 +265,7 @@ def check_cleanup_units(
             exists=present,
             mtime=mtime or _mtime,
             recent_results=[result for _, result in runs],
-            timer=_shown(runner, scope, f"{name.removesuffix('.service')}.timer"),
+            timer=timer,
         )
         if reasons:
             dead.append((name, reasons))

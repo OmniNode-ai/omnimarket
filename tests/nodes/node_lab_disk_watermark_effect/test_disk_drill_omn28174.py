@@ -264,7 +264,10 @@ def test_a_unit_that_fails_every_run_is_found_dead_by_the_scheduled_reading(
 
 RULES = disk_day.load_rules()
 GOOD = ModelDiskDay(
-    readings=288, worst={"/": 60.0}, good_units=("onex-disk-gc.service",)
+    readings=288,
+    worst={"/": 60.0},
+    units=("onex-disk-gc.service",),
+    good_units=("onex-disk-gc.service",),
 )
 
 
@@ -289,7 +292,12 @@ def test_daily_disk_verdict_is_green_only_when_every_host_was_fine() -> None:
             "/ on b was past its mark, 86% used",
         ),
         (
-            GOOD.model_copy(update={"failed_units": ("onex-temp-retention.service",)}),
+            # It ran and failed, or it did not run at all.
+            GOOD.model_copy(
+                update={
+                    "units": ("onex-disk-gc.service", "onex-temp-retention.service")
+                }
+            ),
             "onex-temp-retention.service on b had no good run",
         ),
         (
@@ -305,10 +313,6 @@ def test_daily_disk_verdict_is_red_with_the_reason(
     assert not verdict.green
     assert reason in verdict.reasons[0]
     assert verdict.days_green == 0
-
-
-def test_daily_disk_verdict_a_failed_run_followed_by_a_good_one_is_green() -> None:
-    assert _judge(a=GOOD.model_copy(update={"failed_units": GOOD.good_units})).green
 
 
 def test_daily_disk_verdict_the_week_stays_red_until_seven_days_in_a_row() -> None:
@@ -387,20 +391,16 @@ def test_the_day_keeps_its_worst_reading_and_counts_each_run_once(
     tmp_path: Path,
 ) -> None:
     file = tmp_path / "days.json"
-    first = {"u": ("a", "exit-code")}
+    first = {"u": ("a", "success")}
     # The last run at the first reading belongs to an earlier day.
-    assert (
-        disk_day.note_day(
-            file, NOW, _reading("page", 86.0), (), first, RULES
-        ).failed_units
-        == ()
-    )
+    day = disk_day.note_day(file, NOW, _reading("page", 86.0), (), first, RULES)
+    assert (day.units, day.good_units) == (("u",), ())
     later = NOW + timedelta(minutes=5)
     day = disk_day.note_day(
         file, later, _reading("ok", 70.0), (), {"u": ("b", "success")}, RULES
     )
     assert (day.readings, day.worst, day.past_mark) == (2, {"/": 86.0}, ("/",))
-    assert (day.good_units, day.failed_units) == (("u",), ())
+    assert (day.units, day.good_units) == (("u",), ("u",))
     for number in range(1, 12):
         disk_day.note_day(
             file, NOW + timedelta(days=number), _reading("ok", 1.0), (), {}, RULES

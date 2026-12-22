@@ -94,9 +94,7 @@ def note_day(
         good_units=_union(
             before.good_units, (u for u, r in new.items() if r == "success")
         ),
-        failed_units=_union(
-            before.failed_units, (u for u, r in new.items() if r != "success")
-        ),
+        units=_union(before.units, runs),
     )
     days = {**kept.days, today: after}
     file = ModelDiskDays(
@@ -127,7 +125,7 @@ def judge(
             f"{path} on {host} was past its mark, {noted.worst.get(path, 0.0):.0f}% used"
             for path in noted.past_mark
         )
-        without = set(noted.failed_units) - set(noted.good_units)
+        without = set(noted.units) - set(noted.good_units)
         reasons.extend(
             f"{unit} on {host} had no good run"
             for unit in sorted(without | set(noted.dead_units))
