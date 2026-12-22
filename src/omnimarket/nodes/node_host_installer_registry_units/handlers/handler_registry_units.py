@@ -666,7 +666,7 @@ class HandlerRegistryUnits:
         values = {"home": request.home, "registry_root": request.registry_root}
         if request.workspace_config_root:
             values["workspace_config_root"] = request.workspace_config_root
-        for key in ("plans_path", "marketplace_root"):
+        for key in ("plans_path", "marketplace_root", "host_name"):
             if getattr(request, key):
                 values[key] = getattr(request, key)
         ledger_host = request.ledger_host_name.strip()

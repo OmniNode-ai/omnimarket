@@ -547,6 +547,31 @@ def test_branch_install_returns_after_merge_replays_the_installed_inputs(
     assert with_installed_inputs(named, unit).workspace_config_root == "/mine"
 
 
+def test_branch_install_returns_after_merge_fills_the_recovered_host_name(
+    tmp_path: Path,
+) -> None:
+    """The host name read from the installed unit fills the unit's ``{host_name}`` variable."""
+    from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
+        HandlerRegistryUnits,
+    )
+    from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
+        ModelRegistryUnitsRequest,
+    )
+
+    request = ModelRegistryUnitsRequest(
+        unit="lane-pr-open",
+        home=str(tmp_path),
+        registry_root=str(tmp_path),
+        host_name="labhost",
+    )
+
+    filled = HandlerRegistryUnits().environment(
+        request, {"environment": {"HOST": "{host_name}"}}
+    )
+
+    assert filled == {"HOST": "labhost"}
+
+
 # --------------------------------------------------------------------------- #
 # Recorded state of 2026-12-16: the staged lab queue worker tree
 # --------------------------------------------------------------------------- #
