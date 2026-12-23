@@ -310,13 +310,6 @@ def test_a_store_record_without_file_changes_the_allowance_on_the_running_gatewa
     )
     transport = _recorded(JOB, OTHER)
     _wire_gateway(monkeypatch, transport)
-    setter = yaml.safe_load(
-        (NODES / "node_overlay_setting_set_effect" / "contract.yaml").read_text()
-    )
-    assert ("github_job_logs", "lane_miss_fill_max") in {
-        (row.overlay_id, row.key) for row in load_settable_settings(setter)
-    }
-
     # One record and no overlay file: the record is in force.
     store.document = {"root": str(tmp_path / "bytes"), "lane_miss_fill_max": 7}
     assert gateway.declared_cache_policy().lane_miss_fill_max == 7
@@ -339,6 +332,14 @@ def test_a_store_record_without_file_changes_the_allowance_on_the_running_gatewa
         ("charged", REPO, JOB, str(filled.correlation_id), 1),
         ("refused", REPO, OTHER, str(refused.correlation_id), 1),
     ]
+
+    # The setter node declares the key, so the record can be written.
+    setter = yaml.safe_load(
+        (NODES / "node_overlay_setting_set_effect" / "contract.yaml").read_text()
+    )
+    assert ("github_job_logs", "lane_miss_fill_max") in {
+        (row.overlay_id, row.key) for row in load_settable_settings(setter)
+    }
 
 
 def test_the_scm_verb_fills_the_miss_under_the_declared_budget(tmp_path, monkeypatch):
