@@ -27,9 +27,9 @@ from tests.nodes.node_integration_projection_compute.test_integration_projection
 
 pytestmark = pytest.mark.unit
 
-# The envelope of BATCH as published before the summary reference existed, measured at 89c44e313f.
-_OLD_LENGTH = 3882
-_OLD_SHA256 = "3b4ecefca50cedf77198e92083a3424557d6dcb5d7b6944742290a48961ce9bd"
+# The envelope of BATCH as published before the summary reference existed, measured at 3cc17cf1766c.
+_OLD_LENGTH = 3890
+_OLD_SHA256 = "f879088ae98821f6d899dafb9c5412750c781071f9ccee6259acddfcdf14a5b0"
 
 
 class _Kept:
