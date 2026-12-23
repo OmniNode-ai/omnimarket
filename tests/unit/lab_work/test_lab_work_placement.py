@@ -152,6 +152,22 @@ def test_placement_uses_the_newest_advertisement_per_host_and_is_deterministic()
     assert first.model_dump_json() == second.model_dump_json()
 
 
+def test_capacity_refusal_with_free_slots_falls_back_until_cleared() -> None:
+    fallback = _ad("worker-b", 7, 10)
+    refused = _ad("worker-a", 5, 10, age=2, max_units=2).model_copy(
+        update={"capacity_refusal": "CPU pressure 65.0% > 60%"}
+    )
+    older = _ad("worker-a", 5, 10, age=3)
+    result = _place([refused, fallback, older], evaluated_at=NOW)
+    assert result.host_name == "worker-b"
+    verdict = next(v for v in result.verdicts if v.host_name == "worker-a")
+    assert not verdict.eligible
+    assert verdict.reason == "capacity: CPU pressure 65.0% > 60%"
+
+    clear = _ad("worker-a", 5, 10, age=1)
+    assert _place([clear, fallback, refused], evaluated_at=NOW).host_name == "worker-a"
+
+
 def test_placement_threshold_override_and_only_host() -> None:
     ads = [_ad("h200", 30.0, 24), _ad("h105", 2.0, 10)]
     assert (
