@@ -78,8 +78,7 @@ class HandlerHostReconcileCompute:
             lines.append(
                 f"VERDICT: FAILED — {len(failures)} surface(s) could not be proven at target."
             )
-            if request.receipt_path:
-                lines.append(f"  receipt: {request.receipt_path}")
+            lines.append(f"  receipt: {request.receipt_path}")
             for surface in failures:
                 lines.append(
                     f"  {surface.surface}: {surface.verdict} — {surface.detail}"

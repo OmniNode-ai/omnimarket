@@ -1298,7 +1298,9 @@ class _ReconcilePass:
         for surface in self.surfaces:
             self.say(f"  {surface.surface}: {surface.verdict} ({surface.detail})")
         for line in decisions.verdict_lines:
-            self.say(line)
+            # The evaluator always emits its receipt line; with no receipt it names nothing.
+            if path or line.strip() != "receipt:":
+                self.say(line)
         if decisions.failures:
             try:
                 if self.request.alert_command:
