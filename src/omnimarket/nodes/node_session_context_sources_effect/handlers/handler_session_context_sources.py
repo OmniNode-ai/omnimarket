@@ -18,7 +18,8 @@ whose content is a boundary's compaction summary is never a prompt. Citations (`
 `covers=<start>:<end>`) and review rows (`reviewed=<first>..<last>` on a RULING row) come from the
 pinned ledger prefixes only, so a row written after the case's boundary cannot change the read.
 RULING and OPERATOR-CONSENT quotes also record words, as in live mode. The carry rule is in
-`carry_rule`.
+`carry_rule`. A review row that a later RULING or OPERATOR-CONSENT `supersedes=` within the same
+cut names nothing, so its range returns to the carry set, in both modes.
 
 REPO_STATE is `unavailable` in pinned mode where the case excludes it, and always in live mode;
 it is never filled from a cwd.
@@ -60,6 +61,8 @@ from omnibase_core.models.context.model_context_source_span import (
     ModelContextSourceSpan,
 )
 
+from omnimarket.enums.enum_work_ledger_entity_kind import EnumWorkLedgerRelation
+from omnimarket.handlers.work_ledger_fold import links_for_rows
 from omnimarket.nodes.node_session_context_sources_effect.handlers.carry_rule import (
     carry,
 )
@@ -246,36 +249,62 @@ def _ledger_rows(
     prefixes: list[bytes],
 ) -> tuple[list[ModelPromptCitation], list[ModelReviewedRange]]:
     citations: list[ModelPromptCitation] = []
-    ranges: list[ModelReviewedRange] = []
-    for prefix in prefixes:
-        for line in prefix.decode("utf-8", errors="replace").splitlines():
-            cells = [cell.strip() for cell in line.split(" | ")]
-            if len(cells) < 3 or not _ROW_STAMP.match(cells[0]):
-                continue
-            fields = dict(cell.split("=", 1) for cell in cells[2:] if "=" in cell)
-            row_ref = f"{cells[0]} {cells[1]} lane={fields.get('lane', '')}"
-            covers = _COVERS.match(fields.get("covers", ""))
-            if fields.get("prompt_id") and covers:
-                start, end = int(covers.group(1)), int(covers.group(2))
-                if end >= start:
-                    citations.append(
-                        ModelPromptCitation(
-                            prompt_id=fields["prompt_id"],
-                            start=start,
-                            end=end,
-                            row_ref=row_ref,
-                        )
+    ranges: list[tuple[str, ModelReviewedRange]] = []
+    lines = [
+        line
+        for prefix in prefixes
+        for line in prefix.decode("utf-8", errors="replace").splitlines()
+    ]
+    for line in lines:
+        cells = [cell.strip() for cell in line.split(" | ")]
+        if len(cells) < 3 or not _ROW_STAMP.match(cells[0]):
+            continue
+        fields = dict(cell.split("=", 1) for cell in cells[2:] if "=" in cell)
+        row_ref = f"{cells[0]} {cells[1]} lane={fields.get('lane', '')}"
+        covers = _COVERS.match(fields.get("covers", ""))
+        if fields.get("prompt_id") and covers:
+            start, end = int(covers.group(1)), int(covers.group(2))
+            if end >= start:
+                citations.append(
+                    ModelPromptCitation(
+                        prompt_id=fields["prompt_id"],
+                        start=start,
+                        end=end,
+                        row_ref=row_ref,
                     )
-            reviewed = _REVIEWED.match(fields.get("reviewed", ""))
-            if cells[1] == "RULING" and reviewed:
-                ranges.append(
+                )
+        reviewed = _REVIEWED.match(fields.get("reviewed", ""))
+        if cells[1] == "RULING" and reviewed:
+            ranges.append(
+                (
+                    f"ruling:{cells[0]}:{fields.get('lane', '')}",
                     ModelReviewedRange(
                         first_prompt_id=reviewed.group(1),
                         last_prompt_id=reviewed.group(2),
                         row_ref=row_ref,
-                    )
+                    ),
                 )
-    return citations, ranges
+            )
+    return citations, _standing(ranges, lines)
+
+
+def _standing(
+    ranges: list[tuple[str, ModelReviewedRange]], lines: list[str]
+) -> list[ModelReviewedRange]:
+    """The review ranges no other row `supersedes=`, by the shared ledger fold's links.
+
+    A link names its target by row timestamp, and never the linking row itself.
+    """
+    superseding: dict[str, set[str | None]] = {}
+    for link in links_for_rows(lines):
+        if link.relation is EnumWorkLedgerRelation.SUPERSEDES and link.target_stamp:
+            stamp = link.target_stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+            superseding.setdefault(stamp, set()).add(link.source_entity_key)
+    return [
+        item
+        for key, item in ranges
+        if not superseding.get(key.removeprefix("ruling:")[:20], set()) - {key}
+    ]
 
 
 class HandlerSessionContextSources:

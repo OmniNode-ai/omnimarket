@@ -3,8 +3,9 @@
 """The five production ports of the lab rollout scheduled effect (OMN-27589).
 
 Every host, address, command and credential is a settings-store row read by a key name the node contract declares; none is
-spelled here. The applier runs the declared apply command with the four image arguments and never an in-place verb
-(set image, patch). Each image gets the roll's tag, and a roll whose tag one of the four repositories does not list is
+spelled here. The applier runs the declared apply command with the four image arguments. Its one in-place verb is
+``kubectl set image``, for a workload on the runtime image that the apply left behind and no rollout exception names: it
+follows the roll, so a member created live needs no declaration, and a rollback gives it back its own before-tag. Each image gets the roll's tag, and a roll whose tag one of the four repositories does not list is
 refused before anything is applied, naming that repository and the tag: a merge build pushes all four under one tag
 (OMN-27930), and taking an older migrate bundle for a newer runtime is how the lab lost a column on 2026-12-19. A rollback is the same command with the references the namespace ran before the roll,
 read per image, never one tag applied to all four. The apply and the check run with the deploy credential, a write
@@ -23,6 +24,7 @@ import os
 import shlex
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -38,9 +40,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines i
     failure_summary,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelCronJobPin,
     ModelDeploymentReadiness,
     ModelLabBranchPin,
     ModelLabBranchWorkload,
+    ModelPinAlarm,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -200,6 +204,18 @@ def _condition_flag(condition: Mapping[str, object] | None) -> bool | None:
     return None if condition is None else str(condition.get("status")) == "True"
 
 
+class ModelRuntimeContainer(BaseModel):
+    """One container of a Deployment or CronJob that runs the declared runtime image."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: str
+    name: str
+    container: str
+    image: str
+    tag: str
+
+
 class WorkloadReader:
     """The tags the namespace's Deployments and CronJobs run, for the four declared images only.
 
@@ -241,8 +257,39 @@ class WorkloadReader:
             str(name) for name, reason in data.items() if str(reason).strip()
         )
 
+    def read_runtime_containers(
+        self, namespace: str
+    ) -> tuple[ModelRuntimeContainer, ...]:
+        """Every container on the declared runtime image, over the same workloads ``read_images`` reads."""
+        runtime = self._ctx.value("image_runtime")
+        return tuple(
+            ModelRuntimeContainer(
+                kind=kind, name=name, container=container, image=image, tag=tag
+            )
+            for kind, name, container, image, tag in self._read_containers(namespace)
+            if image == runtime
+        )
+
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]:
         declared = set(self.declared_images().values())
+        images = tuple(
+            ModelWorkloadImage(image=image, tag=tag)
+            for _, _, _, image, tag in self._read_containers(namespace)
+            if image in declared
+        )
+        if not images:
+            raise LabRolloutCommandError(
+                f"no Deployment or CronJob in {namespace} runs a declared image"
+            )
+        return images
+
+    def _read_containers(
+        self, namespace: str
+    ) -> Iterator[tuple[str, str, str, str, str]]:
+        """Kind, workload, container, image and tag of every tagged container that takes part in a roll.
+
+        A Deployment scaled to zero and a declared rollout exception take no part.
+        """
         exceptions = self.declared_exceptions(namespace)
         out = self._ctx.run_with_kubeconfig(
             "read_kubeconfig",
@@ -256,25 +303,21 @@ class WorkloadReader:
                 "json",
             ),
         )
-        images: list[ModelWorkloadImage] = []
         for item in json.loads(out).get("items", []):
+            kind = str(item.get("kind", ""))
+            name = str(item.get("metadata", {}).get("name", ""))
             spec = item.get("spec", {})
-            if item.get("kind") == "Deployment" and spec.get("replicas", 1) == 0:
+            if kind == "Deployment" and spec.get("replicas", 1) == 0:
                 continue
-            if item.get("metadata", {}).get("name") in exceptions:
+            if name in exceptions:
                 continue
             template = spec.get("template") or spec.get("jobTemplate", {}).get(
                 "spec", {}
             ).get("template", {})
             for container in template.get("spec", {}).get("containers", []):
                 image, _, tag = str(container.get("image", "")).rpartition(":")
-                if image in declared and tag:
-                    images.append(ModelWorkloadImage(image=image, tag=tag))
-        if not images:
-            raise LabRolloutCommandError(
-                f"no Deployment or CronJob in {namespace} runs a declared image"
-            )
-        return tuple(images)
+                if tag:
+                    yield kind, name, str(container.get("name", "")), image, tag
 
     def read_readiness(self, namespace: str) -> tuple[ModelDeploymentReadiness, ...]:
         """The readiness of every Deployment the roll's apply would wait on.
@@ -329,6 +372,136 @@ class WorkloadReader:
         return tuple(found)
 
 
+class CronJobPinReader:
+    """Every image each CronJob of one namespace pins, init containers included (OMN-28116)."""
+
+    def __init__(self, ctx: LabRolloutContext) -> None:
+        self._ctx = ctx
+
+    def read_pins(self, namespace: str) -> tuple[ModelCronJobPin, ...]:
+        out = self._ctx.run_with_kubeconfig(
+            "read_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "get",
+                "cronjobs",
+                "--output",
+                "json",
+            ),
+        )
+        pins: dict[ModelCronJobPin, None] = {}
+        for item in json.loads(out).get("items", []):
+            name = str(item.get("metadata", {}).get("name", ""))
+            job = item.get("spec", {}).get("jobTemplate", {}).get("spec", {})
+            pod = job.get("template", {}).get("spec", {})
+            for container in (
+                *pod.get("initContainers", []),
+                *pod.get("containers", []),
+            ):
+                reference = str(container.get("image", "")).partition("@")[0]
+                image, _, tag = reference.rpartition(":")
+                if image and tag and "/" not in tag:
+                    pin = ModelCronJobPin(
+                        namespace=namespace, cronjob=name, image=image, tag=tag
+                    )
+                    pins[pin] = None
+        return tuple(pins)
+
+
+class FactoryImageReader:
+    """The factory image of one build, only when the registry lists it and the deploy credential can place it.
+
+    The apply's ``--factory-image`` writes CronJobs in namespaces outside the lane, and it fails the whole run when its
+    credential may not. So the right is asked first: without it the image is not passed and the lane rolls as before.
+    """
+
+    def __init__(
+        self,
+        ctx: LabRolloutContext,
+        tags: ImageTagReader,
+        *,
+        repository_name: str,
+        apply_namespaces: tuple[str, ...],
+    ) -> None:
+        self._ctx = ctx
+        self._tags = tags
+        self._name = repository_name
+        self._namespaces = apply_namespaces
+
+    def _reference(self) -> str:
+        """The factory image reference without a tag: its own setting, else beside the runtime image."""
+        declared = self._ctx.optional("image_factory")
+        if declared:
+            return declared
+        parent, sep, _ = self._ctx.value("image_runtime").rpartition("/")
+        return f"{parent}{sep}{self._name}"
+
+    def _may(self, verb: str, namespace: str) -> bool:
+        try:
+            out = self._ctx.run_with_kubeconfig(
+                "deploy_kubeconfig",
+                (
+                    "kubectl",
+                    "auth",
+                    "can-i",
+                    verb,
+                    "cronjobs.batch",
+                    "--namespace",
+                    namespace,
+                ),
+            )
+        except LabRolloutCommandError:
+            return False
+        return out.strip() == "yes"
+
+    def resolve(self, tag: str) -> tuple[str | None, str]:
+        reference = self._reference()
+        repository = repository_of(reference)
+        try:
+            listed = tag in self._tags.read_repository_tags(repository)
+        except LabRolloutCommandError:
+            listed = False
+        if not listed:
+            return None, f"the registry lists no factory image {repository}:{tag}"
+        denied = [
+            namespace
+            for namespace in self._namespaces
+            if not all(self._may(verb, namespace) for verb in ("list", "patch"))
+        ]
+        if denied:
+            return None, (
+                f"the deploy credential may not patch CronJobs in {', '.join(denied)},"
+                f" so factory image {tag} was not passed"
+            )
+        return f"{reference}:{tag}", f"factory image {tag} passed to the apply"
+
+
+class FilePinAlarm:
+    """The last old-pin alarm as one JSON file; a missing or malformed file records none."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelPinAlarm | None:
+        try:
+            return ModelPinAlarm.model_validate_json(
+                self._path.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return None
+
+    def write(self, alarm: ModelPinAlarm | None) -> None:
+        if alarm is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(alarm.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
 class DeclaredApplier:
     """Runs the declared apply command with the four images; no in-place verb."""
 
@@ -341,8 +514,10 @@ class DeclaredApplier:
         self._ctx = ctx
         self._tags = tags
         self._workloads = workloads
-        self._before: dict[str, set[str]] = {}
+        self._before: dict[str, Counter[str]] = {}
         self._applied: dict[str, str] = {}
+        self._followed: list[ModelRuntimeContainer] = []
+        self._factory: str | None = None
 
     def _resolve(self, logical: str, tag: str) -> str:
         """``tag`` when the image's repository lists it; otherwise the roll is refused naming the repository."""
@@ -351,14 +526,14 @@ class DeclaredApplier:
             raise LabRolloutBundleMissingError(repository, tag)
         return tag
 
-    def _running(self, namespace: str) -> dict[str, set[str]]:
-        """Every tag each declared image runs in the namespace now."""
+    def _running(self, namespace: str) -> dict[str, Counter[str]]:
+        """Every tag each declared image runs in the namespace now, with how many containers run it."""
         declared = self._workloads.declared_images()
-        running: dict[str, set[str]] = {}
+        running: dict[str, Counter[str]] = {}
         for image in self._workloads.read_images(namespace):
             for logical, reference in declared.items():
                 if image.image == reference:
-                    running.setdefault(logical, set()).add(image.tag)
+                    running.setdefault(logical, Counter())[image.tag] += 1
         return running
 
     def resolve(self, logical: str, tag: str) -> str:
@@ -369,19 +544,64 @@ class DeclaredApplier:
         """Run the declared apply command with one tag per declared image (a branch deploy and its rollback)."""
         self._run(dict(tags))
 
-    def _run(self, tags: dict[str, str]) -> None:
+    def _run(self, tags: dict[str, str], factory_image: str | None = None) -> None:
         command = tuple(shlex.split(self._ctx.value("apply_command")))
         argv = list(command)
         for flag, logical in IMAGE_FLAGS:
             argv += [flag, f"{self._ctx.value(logical)}:{tags[logical]}"]
+        if factory_image is not None:
+            argv += ["--factory-image", factory_image]
         self._ctx.run_with_kubeconfig("deploy_kubeconfig", tuple(argv))
 
-    def apply(self, roll: ModelRoll) -> None:
+    def apply(self, roll: ModelRoll, factory_image: str | None = None) -> None:
+        self._followed = []
+        self._factory = None
         self._before = self._running(roll.namespace)
         self._applied = {
             logical: self._resolve(logical, roll.to_tag) for _, logical in IMAGE_FLAGS
         }
-        self._run(self._applied)
+        self._run(self._applied, factory_image)
+        # Kept only once the apply succeeded: a rollback after a failed apply must not depend on the step that failed.
+        self._factory = factory_image
+        self._follow(roll)
+
+    def _set_image(
+        self, namespace: str, target: ModelRuntimeContainer, tag: str
+    ) -> None:
+        """Move one container to ``tag``: the image only, never the workload's other settings."""
+        self._ctx.run_with_kubeconfig(
+            "deploy_kubeconfig",
+            (
+                "kubectl",
+                "--namespace",
+                namespace,
+                "set",
+                "image",
+                f"{target.kind.lower()}/{target.name}",
+                f"{target.container}={target.image}:{tag}",
+            ),
+        )
+
+    def _follow(self, roll: ModelRoll) -> None:
+        """Move each runtime container the apply left behind to the tag the apply gave the runtime image (OMN-27589).
+
+        A follower's tag is taken out of what the apply is measured against, so a rollback never gives the whole
+        namespace the older build one follower was left on.
+        """
+        tag = self._applied["image_runtime"]
+        behind = [
+            found
+            for found in self._workloads.read_runtime_containers(roll.namespace)
+            if found.tag != tag
+        ]
+        own = self._before.get("image_runtime", Counter()) - Counter(
+            found.tag for found in behind
+        )
+        if own:
+            self._before["image_runtime"] = own
+        for found in behind:
+            self._set_image(roll.namespace, found, tag)
+            self._followed.append(found)
 
     def _rollback_tags(self, roll: ModelRoll) -> dict[str, str]:
         """The tag each image goes back to: the one the apply replaced, never one a workload outside the overlay kept.
@@ -400,8 +620,8 @@ class DeclaredApplier:
         now = self._running(roll.namespace)
         targets: dict[str, str] = {}
         for _, logical in IMAGE_FLAGS:
-            before = self._before.get(logical, set())
-            replaced = before - now.get(logical, set())
+            before = set(self._before.get(logical, ()))
+            replaced = before - set(now.get(logical, ()))
             if replaced:
                 targets[logical] = sorted(replaced)[0]
             elif before:
@@ -411,7 +631,14 @@ class DeclaredApplier:
         return targets
 
     def roll_back(self, roll: ModelRoll) -> None:
-        self._run(self._rollback_tags(roll))
+        """The declared apply at the before-tags, then each follower back at its own, even when the apply is refused."""
+        targets = self._rollback_tags(roll)
+        followed, self._followed = self._followed, []
+        try:
+            self._run(targets, self._factory)
+        finally:
+            for found in followed:
+                self._set_image(roll.namespace, found, found.tag)
 
 
 class FileRollHold:
@@ -592,10 +819,13 @@ class DeclaredStatusWriter:
 
 __all__: list[str] = [
     "IMAGE_FLAGS",
+    "CronJobPinReader",
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "FactoryImageReader",
     "FileBranchPin",
+    "FilePinAlarm",
     "FileRollHold",
     "ImageTagReader",
     "LabRolloutBundleMissingError",

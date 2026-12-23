@@ -171,9 +171,11 @@ def _wants_pr(kind: str, cells: Mapping[str, str]) -> bool:
 
 
 def _as_msg(raw: str, kind: str, cells: Mapping[str, str]) -> str:
-    """The row as the handler reads it: a needs=pr-open MSG with the asking lane, repo, branch, body and ticket cells."""
-    if kind == "MSG":
-        return raw
+    """The row as the handler reads it: a needs=pr-open MSG with the asking lane, repo, branch, body and ticket cells.
+
+    Always built from ``cells``: the tick puts one repository, one branch and a body this host can read there, and a MSG
+    passed on as it came lost all three, so a body file of another host refused the row (OMN-27013).
+    """
     parts = ["needs=pr-open", f"from={cells.get('lane') or cells.get('from', '')}"] + [
         f"{key}={cells[key]}"
         for key in ("repo", "branch", "body", "ticket", "base", "title")

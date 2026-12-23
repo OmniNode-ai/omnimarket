@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from omnibase_infra.errors import EventTopicAuthorizationError
 from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -33,8 +34,11 @@ from omnimarket.models.overlay_store import (
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     HandlerOverlaySettingSet,
+    LiveRecordStaleError,
     ProtocolPendingReply,
+    SettingBaseRevisionStaleError,
     SettingReplyTimeoutError,
+    SettingWriteConflictError,
     load_settable_settings,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
@@ -47,6 +51,13 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setti
 NODE = "node_overlay_setting_set_effect"
 # The setter writes the store the loader writes, so it takes the loader's bus declaration (its overlay).
 LOADER_NODE = "node_overlay_store_load_effect"
+
+# Why a set did not go through, by exit code (OMN-24028). The settings command says one sentence for each.
+EXIT_REFUSED = 65
+EXIT_STORE_UNREAD = 69
+EXIT_NO_ANSWER = 70
+EXIT_REVISION_MOVED = 75
+EXIT_NO_GRANT = 77
 
 
 def _contract() -> dict[str, Any]:
@@ -195,6 +206,11 @@ async def _run(
         return await handler.handle(request)
 
 
+def _failed(exc: Exception, code: int) -> int:
+    sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=NODE, description=__doc__)
     parser.add_argument("--overlay", required=True, help="the overlay id")
@@ -256,20 +272,24 @@ def main(argv: list[str] | None = None) -> int:
                 args.max_live_age_s,
             )
         )
+    except EventTopicAuthorizationError as exc:
+        return _failed(exc, EXIT_NO_GRANT)
     except SettingReplyTimeoutError as exc:
-        sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
-        return 70
-    except (
-        NodeOverlayError,
-        OverlayStoreEndNotReachedError,
-        ValidationError,
-        ValueError,
-        OSError,
-    ) as exc:
-        sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")
-        return 65
+        return _failed(exc, EXIT_NO_ANSWER)
+    except (SettingBaseRevisionStaleError, SettingWriteConflictError) as exc:
+        return _failed(exc, EXIT_REVISION_MOVED)
+    except (OverlayStoreEndNotReachedError, LiveRecordStaleError) as exc:
+        return _failed(exc, EXIT_STORE_UNREAD)
+    except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
+        return _failed(exc, EXIT_REFUSED)
     sys.stdout.write(result.model_dump_json() + "\n")
     return 0
 
 
-__all__ = ["main"]
+__all__ = [
+    "EXIT_NO_ANSWER",
+    "EXIT_NO_GRANT",
+    "EXIT_REVISION_MOVED",
+    "EXIT_STORE_UNREAD",
+    "main",
+]
