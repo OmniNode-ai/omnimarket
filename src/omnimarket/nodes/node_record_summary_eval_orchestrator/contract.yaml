@@ -63,6 +63,9 @@ externally_consumed_topics:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.record-summary-eval-start.v1
+  on_demand:
+    command: uv run onex node node_record_summary_eval_orchestrator --input <request.json>
+    owner: OmniNode Platform Team
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
