@@ -42,6 +42,12 @@ handler_routing:
         name: ModelPrLifecycleFixCommand
         module: omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_command
 
+# The defaults of the settings. The settings document pr_polish_dispatch, in the settings store, overrides them
+# (adapter_pr_polish_dispatch.load_polish_dispatch_settings). max_live_workers bounds the detached PR polish worker
+# processes of one runtime process. 4 is a proposal, not a measured value (OMN-27589).
+config:
+  max_live_workers: 4
+
 descriptor:
   node_archetype: effect
   purity: side_effect
@@ -147,3 +153,6 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.pr-lifecycle-fix-start.v1
+  # OMN-26490: the merge sweep also runs this node's handler in its own process.
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py

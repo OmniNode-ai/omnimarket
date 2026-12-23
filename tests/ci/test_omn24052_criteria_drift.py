@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""The contract of OMN-24052 reads no criteria drift against the live ticket's six criteria."""
+"""The contract of OMN-24052 reads no criteria drift against the live ticket's seven criteria."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ LIVE = """## Acceptance criteria
 - [ ] AC4: integrated: after the merge reaches the running runtime and one loader tick, the projection's consumer group on the dev broker has a member and lag 0 -- falsifier: the group shows no member or a lag above 0 after the tick
 - [ ] AC5: integrated: after the same tick every overlay in the store on h053 has a loaded_at stamp under one hour old and the lab_hosts snapshot shows h106 available false -- falsifier: any stamp older than one hour, or h106 without available false, on h053 after the tick
 - [ ] AC14: a settings store whose oldest waiting request is older than the declared bound raises one post while it lasts, from the lab-wide sender only, a queue that could not be read is said and never posted or called well, and the episode closes when the store answers -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_settings_wait_alarm_omn24052.py -q -n 0 --no-cov fails when a second tick posts again or an unread queue reads well
+- [ ] AC9: every ledger row the silent-failure alarm appends carries a ticket cell and passes the row grammar, so the tick-liveness row is written -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_friction_row_grammar.py -q, failing at the merge base
 """
 
 
@@ -49,4 +50,4 @@ def test_the_live_criteria_are_the_declared_ones() -> None:
     declared = [
         a["id"] for r in contract["requirements"] for a in r.get("acceptance", [])
     ]
-    assert declared == ["AC1", "AC2", "AC3", "AC4", "AC5", "AC14"]
+    assert declared == ["AC1", "AC2", "AC3", "AC4", "AC5", "AC14", "AC9"]

@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Which commit hooks of a pre-commit config are ratchets that can refuse a change to the given paths (pure compute).
+
+A hook is selected when it runs at commit, its ``files`` pattern (with the config's ``exclude``) covers a path, and the
+config names it a ratchet, shrink-only or a count ceiling. The handler reads no file and runs no check: it reports what
+the config says, with the comment above each hook.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from typing import Any
+
+import yaml
+
+from omnimarket.models.model_repo_commit_checks import (
+    ModelRepoCommitCheck,
+    ModelRepoCommitChecksRequest,
+    ModelRepoCommitChecksResult,
+)
+
+_RATCHET = re.compile(
+    r"ratchet|shrink-only|only\s+shrinks|shrinks\s+only|--baseline\b|_ceiling\.yaml",
+    re.IGNORECASE,
+)
+_COMMIT_STAGES = frozenset({"pre-commit", "commit"})
+_TYPE_SUFFIXES = {
+    "python": (".py", ".pyi"),
+    "yaml": (".yaml", ".yml"),
+    "shell": (".sh",),
+    "markdown": (".md",),
+}
+
+
+def _comment_above(lines: list[str], index: int) -> tuple[str, ...]:
+    """The unbroken run of ``#`` lines directly above ``lines[index]``."""
+    found: list[str] = []
+    for line in reversed(lines[:index]):
+        if not (text := line.strip()).startswith("#"):
+            break
+        found.append(text)
+    return tuple(reversed(found))
+
+
+def _value(node: yaml.Node, key: str) -> yaml.Node | None:
+    if isinstance(node, yaml.MappingNode):
+        for name, value in node.value:
+            if name.value == key:
+                found: yaml.Node = value
+                return found
+    return None
+
+
+def _items(node: yaml.Node | None) -> list[yaml.Node]:
+    return list(node.value) if isinstance(node, yaml.SequenceNode) else []
+
+
+def _hooks(text: str) -> Iterator[tuple[dict[str, Any], tuple[str, ...]]]:
+    """Each hook mapping with its comment; a repository's first hook takes the comment above the repository."""
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    lines = text.splitlines()
+    loader = yaml.SafeLoader("")
+    for repo in _items(None if root is None else _value(root, "repos")):
+        for position, hook in enumerate(_items(_value(repo, "hooks"))):
+            comment = _comment_above(lines, hook.start_mark.line)
+            if not comment and position == 0:
+                comment = _comment_above(lines, repo.start_mark.line)
+            yield loader.construct_object(hook, deep=True), comment
+
+
+def _type_covers(hook: dict[str, Any], path: str) -> bool:
+    for name in hook.get("types") or ():
+        if name in _TYPE_SUFFIXES and not path.endswith(_TYPE_SUFFIXES[name]):
+            return False
+    either = hook.get("types_or") or ()
+    if either and all(name in _TYPE_SUFFIXES for name in either):
+        return any(path.endswith(_TYPE_SUFFIXES[name]) for name in either)
+    return True
+
+
+def _covers(config: dict[str, Any], hook: dict[str, Any], path: str) -> bool:
+    for scope in (config, hook):
+        if not re.search(str(scope.get("files") or ""), path):
+            return False
+        if (exclude := scope.get("exclude")) and re.search(str(exclude), path):
+            return False
+    return _type_covers(hook, path)
+
+
+class HandlerRepoCommitChecks:
+    """Select the commit-stage ratchet hooks of a config for the declared paths."""
+
+    def handle(
+        self, request: ModelRepoCommitChecksRequest
+    ) -> ModelRepoCommitChecksResult:
+        try:
+            config = yaml.safe_load(request.config_text)
+            if not isinstance(config, dict) or not isinstance(
+                config.get("repos"), list
+            ):
+                return ModelRepoCommitChecksResult(unreadable="it lists no repos")
+            default_stages = config.get("default_stages")
+            checks: list[ModelRepoCommitCheck] = []
+            for hook, comment in _hooks(request.config_text):
+                stages = hook.get("stages") or default_stages
+                if stages and not _COMMIT_STAGES.intersection(stages):
+                    continue
+                said = " ".join(
+                    [
+                        *(str(hook.get(k) or "") for k in ("id", "name", "entry")),
+                        *(str(arg) for arg in hook.get("args") or ()),
+                        *comment,
+                    ]
+                )
+                if not _RATCHET.search(said):
+                    continue
+                covered = tuple(
+                    path for path in request.paths if _covers(config, hook, path)
+                )
+                if covered:
+                    checks.append(
+                        ModelRepoCommitCheck(
+                            hook_id=str(hook["id"]), paths=covered, comment=comment
+                        )
+                    )
+        except (yaml.YAMLError, re.error, KeyError, TypeError, AttributeError) as exc:
+            return ModelRepoCommitChecksResult(
+                unreadable=f"it does not parse ({type(exc).__name__})"
+            )
+        return ModelRepoCommitChecksResult(checks=tuple(checks))
