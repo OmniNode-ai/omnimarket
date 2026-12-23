@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,7 +14,11 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers import schedule_gate
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.c32_scheduled_tick import ModelC32ProbeTickOutcome
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleDeclaration,
@@ -133,32 +139,27 @@ def test_a_refused_declaration_is_not_read_again_on_the_next_tick(
     assert reads == ["node_a"]
 
 
-def test_a_refused_declaration_is_read_again_after_the_retry_window(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_corrected_setting_is_picked_up_at_the_end_of_the_retry_window(
+    tmp_path: Path,
 ) -> None:
-    """A declaration added while the process runs is picked up, without a restart."""
+    """A declaration corrected while the process runs is read 60 s after the refused read, with no restart."""
     clock = [100.0]
-    stored: list[ModelScheduleDeclaration] = []
-    reads: list[float] = []
-
-    def load(overlay_id: str, *_: object) -> ModelScheduleDeclaration:
-        reads.append(clock[0])
-        if not stored:
-            raise NodeOverlayNotFoundError("no record", overlay_id=overlay_id)
-        return stored[0]
-
-    monkeypatch.setattr(schedule_gate, "load_structured_overlay", load)
-    gate = ScheduleGate("node_a", monotonic=lambda: clock[0])
-    with pytest.raises(NodeOverlayNotFoundError):
+    overlay = tmp_path / "node_a" / "overlay.yaml"
+    overlay.parent.mkdir()
+    overlay.write_text("job_id: job_a\n", encoding="utf-8")
+    gate = ScheduleGate(
+        "node_a",
+        environ={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)},
+        monotonic=lambda: clock[0],
+    )
+    with pytest.raises(NodeOverlayError, match="run_interval_seconds"):
         gate.declaration()
-    stored.append(_declaration())
-    clock[0] += schedule_gate.REFUSED_DECLARATION_RETRY_SECONDS - 1
-    with pytest.raises(NodeOverlayNotFoundError):
+    overlay.write_text(yaml.safe_dump(_declaration().model_dump()), encoding="utf-8")
+    clock[0] += 59.0
+    with pytest.raises(NodeOverlayError, match="run_interval_seconds"):
         gate.declaration()
-    clock[0] += 1
+    clock[0] += 1.0
     assert gate.declaration() == _declaration()
-    assert gate.declaration() == _declaration()
-    assert reads == [100.0, 100.0 + schedule_gate.REFUSED_DECLARATION_RETRY_SECONDS]
 
 
 def test_an_undeclared_scheduled_handler_reads_once_across_ticks(
@@ -176,3 +177,41 @@ def test_an_undeclared_scheduled_handler_reads_once_across_ticks(
     for second in range(5):
         assert handler.handle(tick(T0 + timedelta(seconds=second))) is None
     assert reads == ["node_c32_probe_scheduled_effect"]
+
+
+def test_a_corrected_setting_is_picked_up_on_the_real_clock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A real handler, a real clock and a real overlay file: the delay from the refused read to the first run.
+
+    The window is 2 s here. ``SCHEDULE_PICKUP_PROOF_SECONDS=60`` measures the shipped window at the runtime's
+    one tick a second; run with ``-s`` to read the measured line.
+    """
+    window = float(os.environ.get("SCHEDULE_PICKUP_PROOF_SECONDS", "2"))
+    interval = min(1.0, window / 20)
+    monkeypatch.setattr(schedule_gate, "REFUSED_DECLARATION_RETRY_SECONDS", window)
+    overlay = tmp_path / "node_c32_probe_scheduled_effect" / "overlay.yaml"
+    overlay.parent.mkdir()
+    handler = HandlerC32ProbeScheduled(
+        environ={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)},
+        tick=lambda **_: ModelC32ProbeTickOutcome(failed=False, detail="ran"),
+    )
+    refused_at = time.monotonic()
+    assert handler.handle(tick(T0)) is None
+    overlay.write_text(
+        yaml.safe_dump(
+            _declaration().model_dump() | {"probe_overlay_id": "node_probe"}
+        ),
+        encoding="utf-8",
+    )
+    corrected_at = time.monotonic()
+    while handler.handle(tick(T0)) is None:
+        assert time.monotonic() - refused_at < window + 10 * interval
+        time.sleep(interval)
+    ran_at = time.monotonic()
+    print(
+        f"window_seconds={window} tick_interval_seconds={interval} "
+        f"refused_read_to_run_seconds={ran_at - refused_at:.3f} "
+        f"correction_to_run_seconds={ran_at - corrected_at:.3f}"
+    )
+    assert window <= ran_at - refused_at < window + 2 * interval
