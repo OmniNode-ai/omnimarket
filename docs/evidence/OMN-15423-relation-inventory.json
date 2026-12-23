@@ -9371,6 +9371,7 @@
         "node_rsd_handover_check_effect",
         "node_runtime_bus_forward_effect",
         "node_runtime_resources_render_compute",
+        "node_secret_store_effect",
         "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
         "node_silent_failure_alarm_effect",
