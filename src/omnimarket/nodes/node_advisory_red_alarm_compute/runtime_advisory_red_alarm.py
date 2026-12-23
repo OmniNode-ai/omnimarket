@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_advisory_red_alarm_compute``: the alarm's one command.
+"""The alarm's one command, the runtime of this node.
+
+``python -m omnimarket.nodes.node_advisory_red_alarm_compute.runtime_advisory_red_alarm``
 
 ``--state-file`` is the PR watcher's snapshot: the red checks of every open pull
 request and each base branch's required contexts, for every repository it holds.

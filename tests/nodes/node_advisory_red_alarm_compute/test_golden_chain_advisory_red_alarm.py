@@ -13,19 +13,29 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
+from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
-from omnimarket.nodes.node_advisory_red_alarm_compute.__main__ import main
 from omnimarket.nodes.node_advisory_red_alarm_compute.handlers.handler_advisory_red_alarm import (
     HandlerAdvisoryRedAlarm,
 )
 from omnimarket.nodes.node_advisory_red_alarm_compute.models import (
     ModelAdvisoryRedAlarmRequest,
+    ModelAdvisoryRedAlarmResult,
     ModelAdvisoryRedRow,
+)
+from omnimarket.nodes.node_advisory_red_alarm_compute.runtime_advisory_red_alarm import (
+    main,
 )
 
 pytestmark = pytest.mark.unit
 
 CHECK = "repo-evidence / dod-verify"
+
+CONTRACT_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_advisory_red_alarm_compute/contract.yaml"
+)
 
 RECORDED = [
     (
@@ -257,3 +267,31 @@ def test_the_rules_and_threshold_default_to_the_contract() -> None:
         "unsigned_binding",
         "nothing_bound",
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_request_on_the_bus_is_answered_on_the_terminal_topic() -> None:
+    contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+    (command_topic,) = contract["event_bus"]["subscribe_topics"]
+    terminal_topic = contract["terminal_event"]
+    assert terminal_topic == "onex.evt.omnimarket.advisory-red-alarm-completed.v1"
+    assert contract["event_bus"]["publish_topics"] == [terminal_topic]
+
+    bus = EventBusInmemory()
+    await bus.start()
+
+    async def answer(message: object) -> None:
+        request = ModelAdvisoryRedAlarmRequest.model_validate_json(message.value)
+        result = HandlerAdvisoryRedAlarm().handle(request)
+        await bus.publish(terminal_topic, None, result.model_dump_json().encode())
+
+    await bus.subscribe(command_topic, on_message=answer, group_id="alarm-chain")
+    request = ModelAdvisoryRedAlarmRequest(
+        rows=tuple(_row(n, "") for n in (1, 2)), threshold=2
+    )
+    await bus.publish(command_topic, None, request.model_dump_json().encode())
+
+    (message,) = await bus.get_event_history(topic=terminal_topic)
+    result = ModelAdvisoryRedAlarmResult.model_validate_json(message.value)
+    assert [(f.cause, f.count) for f in result.findings] == [("unread", 2)]
+    await bus.close()
