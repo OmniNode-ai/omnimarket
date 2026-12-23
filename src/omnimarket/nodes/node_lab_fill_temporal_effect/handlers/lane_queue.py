@@ -241,6 +241,13 @@ class ModelLaneQueueSettings(BaseModel):
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
 
+#: The reason prefix of a line that ended done because its criteria already pass: it is never reopened and holds no label.
+ALREADY_MET_REASON_PREFIX = "already-met"
+ALREADY_MET = "already-met"
+#: Reads a line before its job is sent: why the line is already met, or None to place it. Given the last moment a
+#: placement may start, so a reading that could run past it is not begun.
+AlreadyMet = Callable[[ModelLaneQueueLine, datetime], str | None]
+
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
 REASON_CHARS = 300
@@ -667,7 +674,9 @@ def plan_tick(
             )
             or lane in claimed
             or (lane in crashed and crash_age is None)
-            or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
+            or str(row.get("reason", "")).startswith(
+                (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+            )
             or not queue.reopen(lane, reason, counted=refused_by_host is None)
         ):
             continue
@@ -896,6 +905,7 @@ def launch_tick(
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
     fill: int | None = None,
+    already_met: AlreadyMet | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
@@ -943,6 +953,10 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
+        if already_met is not None and (met := already_met(line, start_by)):
+            if not queue.complete(lane, plan.placer, met):
+                return said("lost-lease")
+            return said(ALREADY_MET, met)
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
         started.append(lane)
@@ -969,6 +983,8 @@ def launch_tick(
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
     placed = sum(1 for p in placements if p.outcome == "placed")
+    # A line that was already met waits for no placement.
+    waiting = plan.pending - sum(1 for p in placements if p.outcome == ALREADY_MET)
     stopped_by = (
         STOPPED_BY_HOST
         if stopped.is_set()
@@ -986,7 +1002,7 @@ def launch_tick(
         shortfall=placement_shortfall(
             placed=placed,
             room=plan.room if fill is None else fill,
-            pending=plan.pending,
+            pending=waiting,
             percent=bounds.shortfall_percent,
             stopped_by=stopped_by,
         ),
@@ -995,7 +1011,7 @@ def launch_tick(
         + tuple(
             ModelLaneQueueUnplaced(lane=p.lane, reason=p.reason or p.outcome)
             for p in placements
-            if p.lane in plan.p0_taken and p.outcome != "placed"
+            if p.lane in plan.p0_taken and p.outcome not in ("placed", ALREADY_MET)
         ),
     )
 
