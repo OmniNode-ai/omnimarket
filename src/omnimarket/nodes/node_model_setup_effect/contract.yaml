@@ -102,6 +102,14 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 
+# No runtime runs this node, so no runtime log can name it (OMN-28118).
+lab_proof_surface:
+  runs_by: command
+  reason: "A person runs it with the onex models commands and in the onex TUI; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests and the onex models command tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 metadata:
   transport_type: kafka
 

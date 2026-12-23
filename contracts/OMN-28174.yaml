@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28174
 title: "A daily disk check goes red by itself and a drill proves the disk alarms"
 summary: The watermark node gets a drill that makes three disk faults on a small volume and a timer of its own and asks whether each wrote its ledger row and reached the alert channel. An alarm is now posted to the channel when it begins and when it ends, a stopped upkeep timer, a unit that fails every run and a mounted volume no setting declares are faults, and one host writes a daily verdict over every host whose week stays red until seven days in a row were green.
-delivers: [AC1, AC2]
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: "AC2: a daily check over all four lab hosts reads each host's own reading file and is red when any volume passed its mark that day, when a host was not read, or when an upkeep unit had no good run -- falsifier: uv run pytest tests -k daily_disk_verdict fails when an unread host counts as good"
+  - id: req-omn28174-stopped-run
+    statement: A run the start timeout ends in the folder scan still counts in its day.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a disk watermark run stopped by its start timeout during the folder scan has already noted its reading in the host's day file and judged the day before -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_day_noted_before_scan.py fails when a scan that never returns leaves no reading in the day file"
 evidence_requirements:
   - kind: tests
     description: The drill runs with the volume and the unit commands replaced and the real reading, alarm and state; no lab host, ledger or alert channel is touched.
@@ -41,6 +46,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect -k daily_disk_verdict -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28174-day-before-scan
+    description: A scan that never returns leaves the reading in the day file and yesterday judged.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_day_noted_before_scan.py -q -n 0 --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn28174-integration-proof
     description: The drill on the host named by DRILL_HOST passes, with its posts in the alert channel. It mounts a volume and posts, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.

@@ -201,6 +201,23 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
     assert all(e.writes_performed == 0 for _, e in publisher.published)
 
 
+def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_steps() -> (
+    None
+):
+    """OMN-27680: the lease effect is a step with the command topic its own contract declares."""
+    rows = _workflow()["steps"]
+    assert isinstance(rows, list)
+    steps = {s["id"]: s for s in rows}
+    step = steps["worker_spawn"]
+    assert step["node"] == "node_pr_landing_worker_lease_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1"
+    )
+    assert "dispatch_worker" in step["role"]
+    assert "companion_rebuild" in step["role"]
+
+
 QUEUE_STEPS = {
     "queue_plan": (
         "node_pr_landing_queue_plan_compute",
@@ -209,6 +226,17 @@ QUEUE_STEPS = {
     "green_requeue": (
         "node_landing_green_requeue_compute",
         "onex.cmd.omnimarket.landing-green-requeue-requested.v1",
+    ),
+}
+
+JUDGE_STEPS = {
+    "judge_touch": (
+        "node_pr_landing_judge_touch_effect",
+        "onex.cmd.omnimarket.pr-landing-judge-touch-requested.v1",
+    ),
+    "hostile_report": (
+        "node_landing_hostile_report_effect",
+        "onex.cmd.omnimarket.landing-hostile-report-requested.v1",
     ),
 }
 
@@ -242,6 +270,21 @@ def test_the_escalation_plan_node_is_the_step_that_replaces_the_controller_escal
     assert "escalation_plan" not in {i["id"] for i in _workflow()["to_build"]}
 
 
+def test_ledger_relay_step_replaces_the_controller_ledger_writes() -> None:
+    """OMN-27687 AC2: the workflow names the node that performs the landing ledger writes; absent, this fails."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "ledger_relay" in steps
+    step = steps["ledger_relay"]
+    assert step["node"] == "node_pr_landing_ledger_relay_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1"
+    )
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+    assert "replaces" in step["role"]
+
+
 def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic() -> (
     None
 ):
@@ -255,3 +298,32 @@ def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic
         == "onex.cmd.omnimarket.pr-landing-tick-state-requested.v1"
     )
     assert "replaces" in step["role"]
+
+
+def test_the_lab_prover_step_replaces_the_controller_lab_step_with_its_own_topic() -> (
+    None
+):
+    """OMN-27689: a step names the lab prover node and the command topic its own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "lab_prover" in steps, "the landing workflow has no lab prover step"
+    step = steps["lab_prover"]
+    assert step["node"] == "node_pr_landing_lab_prover_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1"
+    )
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+
+
+@pytest.mark.parametrize("step_id", sorted(JUDGE_STEPS))
+def test_the_workflow_names_the_judge_touch_and_hostile_report_steps(
+    step_id: str,
+) -> None:
+    """OMN-27688: the node replaces the controller step, with the command topic its own contract declares."""
+    node, topic = JUDGE_STEPS[step_id]
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert step_id in steps, f"the workflow has no {step_id} step"
+    assert steps[step_id]["node"] == node
+    assert steps[step_id]["command_topic"] == topic
+    assert topic in (NODES / node / "contract.yaml").read_text(encoding="utf-8")

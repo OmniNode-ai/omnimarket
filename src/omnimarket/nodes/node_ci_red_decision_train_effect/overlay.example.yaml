@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values. The caller puts this block in the request's "overlay" field; the node reads no overlay file.
+base_model: "example-org/example-base-4b"
+base_model_revision: "0000000000000000000000000000000000000000"
+trainer_python: "/opt/example/trainer-env/bin/python"
+trainer_env:
+  PATH: "/usr/bin:/bin"
+  HOME: "/var/lib/example/trainer-home"
+artifact_root: "/var/lib/example/ci-red-decision"
+gpu_index: 0
+min_free_mib: 16384
+max_train_mib: 20000
+train_window_s: 3600
+trainer_timeout_s: 7200
+smi_timeout_s: 30
+smi_poll_s: 1
+seed: 3407
+epochs: 1
+max_seq_length: 2048

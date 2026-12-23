@@ -47,8 +47,15 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     LaneReceiptsPort,
     NotFinishedError,
     PreCommitStorePort,
+    RemovalDeniedError,
     UvCacheInUseError,
     read_references_portable,
+)
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_superseded import (
+    FolderChecks,
+    run_superseded,
+    superseded_folders,
+    superseded_refusals,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
     evict_for_free_disk,
@@ -77,6 +84,7 @@ from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention imp
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
+    ScanBudgetSpentError,
     _held_names,
     _remove,
     _scan,
@@ -357,11 +365,16 @@ def validate_declarations(
                 )
     if row.cold_store is not None and runs("cold_store"):
         refusals.extend(cold_store_refusals(row.cold_store, bounds.cold_store))
+    if runs("superseded_cache"):
+        refusals.extend(superseded_refusals(row, bounds))
     return refusals
 
 
 _GIB = 2**30
 _DAY = 86400
+# The most one entry's tree walk may take: one huge or slow tree is kept and named, and the class goes on to the entries
+# after it (a recorded 502 s walk of one lane run root spent the class budget and removed 0 entries).
+_ENTRY_SCAN_SECONDS = 60.0
 
 
 def _held_by_mount(entry: Path, sources: set[str]) -> bool:
@@ -427,6 +440,31 @@ def _finished(
 def _gone(entry: Path) -> bool:
     """True when nothing is left of an entry: its owner removed it while the pass worked on it, which is no failure."""
     return not os.path.lexists(entry)
+
+
+def _lost_inside(entry: Path, exc: OSError) -> bool:
+    """A file of the entry vanished under the pass; the entry itself is still there."""
+    return (
+        isinstance(exc, FileNotFoundError)
+        and exc.filename is not None
+        and not _gone(entry)
+        and (
+            not os.path.isabs(str(exc.filename))
+            or str(exc.filename).startswith(f"{entry}{os.sep}")
+        )
+    )
+
+
+def _remove_entry(entry: Path, uid: int) -> None:
+    """``_remove``, again when another program removed a file of the entry first (OMN-28189); the third loss is raised."""
+    for _ in range(2):
+        try:
+            _remove(entry, uid)
+            return
+        except FileNotFoundError:
+            if _gone(entry):
+                raise
+    _remove(entry, uid)
 
 
 @contextlib.contextmanager
@@ -537,7 +575,19 @@ def _age_class(
                 and age.terminal is not None
                 and age.terminal.finished_ignores_age
             ):
-                scan = _scan(entry, device, cutoff)
+                try:
+                    scan = _scan(
+                        entry,
+                        device,
+                        cutoff,
+                        spent=out.entry_spent(_ENTRY_SCAN_SECONDS),
+                    )
+                except ScanBudgetSpentError:
+                    out.keep(age.name, path, "scan_budget")
+                    out.errors.append(
+                        f"{path}: scan did not finish in {_ENTRY_SCAN_SECONDS:.0f} s; entry kept"
+                    )
+                    continue
                 if scan.special:
                     reason = "special_file"
                 elif scan.newest >= cutoff:
@@ -562,7 +612,14 @@ def _age_class(
                 if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
                     unarchived_count += 1
-                    unarchived_bytes += tree_bytes(entry)
+                    try:
+                        unarchived_bytes += tree_bytes(
+                            entry, out.entry_spent(_ENTRY_SCAN_SECONDS)
+                        )
+                    except ScanBudgetSpentError:
+                        out.errors.append(
+                            f"{path}: size read did not finish in {_ENTRY_SCAN_SECONDS:.0f} s"
+                        )
                     continue
             elif age.archive:
                 suffix = ".tar.gz" if entry.is_dir() else ".gz"
@@ -572,7 +629,14 @@ def _age_class(
                 dest = archive_root / host / age.name / f"{entry.name}.{stamp}{suffix}"
             else:
                 evidence_dir = archive_root / host / age.name / f"{entry.name}.evidence"
-        size = tree_bytes(entry)
+        try:
+            size = tree_bytes(entry, out.entry_spent(_ENTRY_SCAN_SECONDS))
+        except ScanBudgetSpentError:
+            out.keep(age.name, path, "scan_budget")
+            out.errors.append(
+                f"{path}: size read did not finish in {_ENTRY_SCAN_SECONDS:.0f} s; entry kept"
+            )
+            continue
         out.propose(
             ModelRetentionItem(
                 class_name=age.name,
@@ -603,6 +667,9 @@ def _age_class(
                 if _gone(entry):
                     out.keep(age.name, path, "already_gone")
                     continue
+                if _lost_inside(entry, exc):
+                    out.keep(age.name, path, "changed_under_pass")
+                    continue
                 out.errors.append(f"{entry}: evidence {describe_error(exc)}")
                 continue
         if age.archive and dest is not None:
@@ -616,11 +683,14 @@ def _age_class(
                 if _gone(entry):
                     out.keep(age.name, path, "already_gone")
                     continue
+                if _lost_inside(entry, exc):
+                    out.keep(age.name, path, "changed_under_pass")
+                    continue
                 out.errors.append(f"{entry}: archive {describe_error(exc)}")
                 continue
             out.archived_one(age.name)
         try:
-            _remove(entry, uid)
+            _remove_entry(entry, uid)
         except OSError as exc:
             if _gone(entry):
                 out.keep(age.name, path, "already_gone")
@@ -703,6 +773,12 @@ def _disposable_entries(
     return sorted(found, key=lambda item: (-item[1], item[0].name))
 
 
+def _leave_denied(denied: RemovalDeniedError, out: _Pass) -> None:
+    """Name what another user holds and leave it: the runner's own user cannot remove it, and nothing here runs as root."""
+    for path in denied.paths:
+        out.keep(RUNNER_WORK, path, "not_removable")
+
+
 def _clear_leftovers(
     group: ModelRunnerGroup,
     runner_id: str,
@@ -724,6 +800,8 @@ def _clear_leftovers(
                 aside,
                 bounds.runner_aside_remove_seconds,
             )
+        except RemovalDeniedError as exc:
+            _leave_denied(exc, out)
         except OSError as exc:
             out.errors.append(f"{host_root}: {describe_error(exc)}")
 
@@ -818,6 +896,9 @@ def _remove_set_aside(
             # The removal goes on in the container, and the next pass removes what is left of it.
             out.keep(RUNNER_WORK, str(one.host_root), "still_removing")
             continue
+        except RemovalDeniedError as exc:
+            _leave_denied(exc, out)
+            continue
         except OSError as exc:
             out.errors.append(f"{one.host_root}: {describe_error(exc)}")
             continue
@@ -893,6 +974,9 @@ def _runner_mount(
                 ports.runner_remove.remove(
                     container, group.container_user, container_path
                 )
+            except RemovalDeniedError as exc:
+                _leave_denied(exc, out)
+                continue
             except OSError as exc:
                 out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
@@ -1085,6 +1169,23 @@ def _uv_cache(
     )
 
 
+def _folder_checks(
+    refs: ProcessReferences, unit_refs: ProcessReferences, uid: int
+) -> FolderChecks:
+    """The reads and the removal of a superseded folder: the same ones the age classes use."""
+    return FolderChecks(
+        held=lambda folder: folder.name in _held_names(folder.parent, refs),
+        named_by_unit=lambda folder: (
+            folder.name in _held_names(folder.parent, unit_refs)
+        ),
+        special=lambda folder: (
+            _scan(folder, folder.parent.lstat().st_dev, float("inf")).special
+        ),
+        size=tree_bytes,
+        remove=partial(_remove, uid=uid),
+    )
+
+
 def _disk_readings(
     paths: Iterable[str], ports: HostRetentionPorts
 ) -> tuple[ModelDiskReading, ...]:
@@ -1108,6 +1209,8 @@ def _declared_paths(row: ModelHostRetention) -> list[str]:
     paths.extend(cache.path for cache in row.uv_caches)
     if row.cold_store is not None and row.cold_store.archive_target is not None:
         paths.append(row.cold_store.archive_target)
+    for old in row.superseded_caches:
+        paths.extend(superseded_folders(old))
     return paths
 
 
@@ -1184,7 +1287,12 @@ class HandlerHostRetention:
             cache.cap is not None or cache.free_disk is not None
             for cache in row.uv_caches
         )
-        refs = self.references() if (age_classes or wants_uv_cap) else None
+        wants_superseded = runs("superseded_cache") and bool(row.superseded_caches)
+        refs = (
+            self.references()
+            if (age_classes or wants_uv_cap or wants_superseded)
+            else None
+        )
         if age_classes:
             live = ports.lane_liveness.live_lanes(row.lane_run_roots, row.receipt_roots)
             mounts = (
@@ -1275,6 +1383,28 @@ class HandlerHostRetention:
                     ports=ports,
                     out=out,
                 )
+        if wants_superseded:
+            units_text = ports.unit_files.unit_texts(row.unit_roots)
+            run_superseded(
+                row,
+                uid=self.uid,
+                dry_run=request.dry_run,
+                checks=None
+                if refs is None or units_text is None
+                else _folder_checks(
+                    refs, ProcessReferences(blobs=units_text), self.uid
+                ),
+                unread=tuple(
+                    text
+                    for text, missing in (
+                        ("process table unreadable", refs is None),
+                        ("unit files unreadable", units_text is None),
+                    )
+                    if missing
+                ),
+                port=ports.superseded,
+                out=out,
+            )
         if (
             runs("cold_store")
             and row.cold_store is not None

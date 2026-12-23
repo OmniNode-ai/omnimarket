@@ -3,7 +3,7 @@ ticket_id: OMN-24239
 title: Each open host drift item past its limit gets one owned fix lane
 summary: A new effect node reads the host drift checker's open items, renders each as the FRICTION row the alarm owner responder reads, and starts one lane per cause that no live lane covers, through the remote-lane runner. The runner path, the bounds, the actor and the paths are the node's overlay; the unit that runs it is declared in the registry units installer, so the dispatch command is no longer set by hand.
 delivers:
-- AC22
+- AC24
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,11 @@ requirements:
   acceptance:
   - id: AC22
     statement: 'AC22: an open lab drift item reaches the lane queue as one line per cause key per window with its target declared in an overlay, and a missing overlay is refused -- falsifier: uv run pytest tests/unit/nodes/node_host_drift_check_effect/test_drift_to_lane_queue_omn24239.py -q fails at the merge base and passes on the change'
+- id: req-omn24239-owner-lane-end
+  statement: An open drift item's recorded owner lane is read on each pass, and a lane that never started or ended with the item still open is given its next step.
+  acceptance:
+  - id: AC24
+    statement: 'AC24: an open drift item whose owner lane never started, or ended while the item is still open, gets its next step on the following owner pass, not after the redispatch window: a successor for a lane that never started or ended partial or failed, at most 3 lanes per cause per window, and no further lane plus one MSG naming the decision for a lane that ended blocked -- falsifier: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_lane_end_omn24239.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
@@ -38,6 +43,14 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn24239-ac24
+  description: Over the real ledger query port, a recorded lane with no CLAIM past the bound or a partial or failed TERMINAL gets a successor, at most three per window, and a blocked one gets one message and none.
+  source: manual
+  binds_ac:
+  - AC24
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_lane_end_omn24239.py -n 0 --no-cov -q
 - id: dod-omn24239-ac22
   description: An open item becomes one line the queue's intake accepts, a second pass inside the window adds none, a dry run writes nothing, and an absent settings-store overlay record or queue target is refused.
   source: manual

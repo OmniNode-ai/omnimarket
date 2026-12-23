@@ -5,12 +5,13 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelDriftOpenItem,
     ModelDriftState,
+    ModelLaneEnd,
     ModelLiveLanes,
     ModelPlaceOutcome,
 )
@@ -35,15 +36,25 @@ class InMemoryLiveLanes:
         self.covered_lanes = covered_lanes
         self.stopped_blockers: dict[str, str] = {}
         self.unread_causes: tuple[str, ...] = ()
+        self.lane_ends: dict[str, ModelLaneEnd] = {}
         self.asked: list[tuple[str, ...]] = []
 
-    def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
+    def read(
+        self,
+        cause_keys: tuple[str, ...],
+        recorded_lanes: Mapping[str, str] | None = None,
+    ) -> ModelLiveLanes:
         self.asked.append(cause_keys)
         return ModelLiveLanes(
             covered_causes=self.covered_causes,
             covered_lanes=self.covered_lanes,
             stopped_blockers=dict(self.stopped_blockers),
             unread_causes=self.unread_causes,
+            lane_ends={
+                cause: end
+                for cause, end in self.lane_ends.items()
+                if cause in (recorded_lanes or {})
+            },
         )
 
 

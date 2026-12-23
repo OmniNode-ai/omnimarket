@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -48,6 +48,17 @@ requirements:
     statement: 'AC171: every direct Docker engine call lives in node_docker_engine_effect and cli_stack.py names no engine command; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_cli_stack_names_no_engine_command'
   - id: AC172
     statement: 'AC172: the effect-bypass scanner contract sanctions the node_docker_engine_effect paths for docker_admin; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac172_the_scanner_sanctions_the_node'
+- id: req-omn26620-real-time-and-stale-test
+  statement: 'A finished task card shows the time the person waited, and onex models list shows no test of a local model that is gone.'
+  acceptance:
+  - id: AC180
+    statement: 'AC180: a finished local task card in the onex TUI shows the time from sending the task to its answer, not the time of the last model call; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_card_time_omn26620_a29.py -k ac180'
+  - id: AC181
+    statement: 'AC181: a finished cloud task card shows the time from sending the task to its answer; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_card_time_omn26620_a29.py -k ac181'
+  - id: AC182
+    statement: 'AC182: onex models list shows a Local Provider test only when the tested model is still set up on the server it names; otherwise it says not tested yet and names onex models test local; Falsifier: tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac182'
+  - id: AC185
+    statement: 'AC185: the Models and Providers pages, and the check that keeps the last model tasks can use, count a Local Provider test only for the model and the server it was run on; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stale_local_pages_omn26620_a29.py and tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac185'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -344,3 +355,43 @@ dod_evidence:
       reason: "The live ticket no longer carries AC170 and nothing on it replaces it; the item stays and still runs."
       retired_by: "q-reaccept7504-1925cx"
       retired_at: "2026-12-09T19:57:30Z"
+
+- id: dod-omn26620-ac180
+  description: 'AC180: a finished local task card in the onex TUI shows the time from sending the task to its answer, not the time of the last model call.'
+  source: manual
+  binds_ac:
+  - AC180
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_card_time_omn26620_a29.py -k ac180 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac181
+  description: 'AC181: a finished cloud task card shows the time from sending the task to its answer.'
+  source: manual
+  binds_ac:
+  - AC181
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_card_time_omn26620_a29.py -k ac181 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac182
+  description: 'AC182: onex models list shows a Local Provider test only when the tested model is still set up on the server it names; otherwise it says not tested yet and names onex models test local.'
+  source: manual
+  binds_ac:
+  - AC182
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac182 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac185
+  description: 'AC185: the Models and Providers pages, and the check that keeps the last model tasks can use, count a Local Provider test only for the model and the server it was run on.'
+  source: manual
+  binds_ac:
+  - AC185
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stale_local_pages_omn26620_a29.py tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac185 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

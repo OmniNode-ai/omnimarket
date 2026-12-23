@@ -26,6 +26,7 @@ from omnimarket.models.broker_acl import (
     EnumBrokerAclFindingCode,
     ModelBrokerAclDeriveRequest,
     ModelBrokerAclRow,
+    ModelBrokerAclWriteMove,
 )
 from omnimarket.models.broker_acl_reconcile import (
     ModelBrokerAclReconcileRequest,
@@ -41,9 +42,11 @@ from omnimarket.nodes.node_broker_acl_overlay_render_compute.overlay import (
 from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers import driver_broker_acl
 from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers.contract_topics import (
     load_topic_uses,
+    load_write_moves,
 )
 
 _NODE = "node_broker_acl_reconcile_effect"
+_RENDER_NODE = "node_broker_acl_overlay_render_compute"
 _REPORT = re.compile(r"declared=(\d+) live=(\d+) missing=(\d+) undeclared=(\d+)")
 
 Runner = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
@@ -295,6 +298,52 @@ def managed_logins(
     )
 
 
+def declared_write_moves() -> tuple[ModelBrokerAclWriteMove, ...]:
+    """Every packaged node's declared moves; a move onto a write node's terminal topic would let a lab login forge an answer."""
+    moves = load_write_moves()
+    render = yaml.safe_load(
+        resources.files(f"omnimarket.nodes.{_RENDER_NODE}")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    terminals = set(render["config"]["scm_terminal_topics"])
+    for move in moves:
+        if move.to_topic in terminals:
+            raise ValueError(
+                f"{move.node}: a moved write onto {move.to_topic} is refused"
+            )
+    return moves
+
+
+def _with_moved_rows(
+    grants: list[driver_broker_acl.AclGrant],
+    connection: driver_broker_acl.AclConnection,
+    runner: driver_broker_acl.RemoteRunner,
+) -> tuple[list[driver_broker_acl.AclGrant], frozenset[driver_broker_acl.AclGrant]]:
+    """The grants plus the rows the declared moves owe, and the live rows on either side of a move.
+
+    The second set is what a reconcile must keep: removing the old row would forget who held the write, and removing the
+    new one would take back what the move gave. With no declared move the broker is not read.
+    """
+    moves = declared_write_moves()
+    if not moves:
+        return grants, frozenset()
+    live = driver_broker_acl.list_live(connection, runner)
+    owed = driver_broker_acl.moved_write_rows(moves, live)
+    topics = {topic for move in moves for topic in (move.from_topic, move.to_topic)}
+    kept = frozenset(
+        row
+        for row in live
+        if row.resource_type == "TOPIC"
+        and row.pattern == "LITERAL"
+        and row.name in topics
+        and row.operation in driver_broker_acl.MOVED_OPERATIONS
+        and row.principal.startswith("User:")
+        and row.principal != "User:*"
+    )
+    return sorted({*grants, *owed}), kept
+
+
 def _run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         list(argv), capture_output=True, text=True, timeout=timeout, check=False
@@ -501,6 +550,7 @@ class HandlerBrokerAclReconcile:
             connection, grants, runner, derived, uncovered = self._prepare(
                 loaded, target
             )
+            grants, _ = _with_moved_rows(grants, connection, runner)
             output = driver_broker_acl.apply(
                 grants,
                 connection,
@@ -537,6 +587,7 @@ class HandlerBrokerAclReconcile:
                 )
             )
             managed = managed_logins(loaded["broker_acl_reconcile"], self._environ)
+            grants, moved = _with_moved_rows(grants, connection, runner)
             output = driver_broker_acl.reconcile(
                 grants,
                 connection,
@@ -547,7 +598,7 @@ class HandlerBrokerAclReconcile:
                 ),
                 only_names=frozenset(request.remove_names),
                 expected_removals=request.expected_removals,
-                known=known,
+                known=known | moved,
                 managed_principals=managed,
             )
             result = self._result(

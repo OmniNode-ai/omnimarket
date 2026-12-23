@@ -25,6 +25,9 @@ Two execution models exist (OMN-13601):
 
 from __future__ import annotations
 
+import contextlib
+import os
+import sys
 from pathlib import Path
 
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
@@ -39,6 +42,67 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delega
     ProtocolDelegationEventBus,
     RuntimeDelegationDispatchPort,
 )
+
+
+def _path_on_disk(folder: Path) -> Path | None:
+    """``folder`` by its path on the disk itself, or None when it cannot be told.
+
+    macOS shows the home folders at two paths, and only the system knows the
+    longer one, which goes through the volume that holds them.
+    """
+    if sys.platform != "darwin":
+        return folder
+    import fcntl  # Windows has none
+
+    with contextlib.suppress(OSError):
+        opened = os.open(folder, os.O_RDONLY)
+        try:
+            # F_GETPATH_NOFIRMLINK in macOS's fcntl.h; Python does not name it.
+            said = fcntl.fcntl(opened, 102, bytes(1024))
+        finally:
+            os.close(opened)
+        return Path(os.fsdecode(said.rstrip(b"\0")))
+    return None
+
+
+def _holds(folder: Path, home: Path) -> bool:
+    """Whether ``home`` is ``folder``, or is reached from it by its own last names.
+
+    Comparing parents misses the macOS data volume, which holds the home folders but
+    is not one of their parents (OMN-28180)."""
+    names = home.parts[1:]
+    for start in range(len(names) + 1):
+        with contextlib.suppress(OSError):
+            if folder.joinpath(*names[start:]).samefile(home):
+                return True
+    return False
+
+
+def _file_tools_root() -> Path | None:
+    """The folder the model may read, or None in the home folder or one above it.
+
+    A terminal opens in the home folder, and a model must not be offered all of it
+    (OMN-28180). Both ``~`` and the account's own home count, for ``HOME``
+    can name another folder. ``samefile`` sees through links and letter case. With no
+    home that can be opened, nothing is offered; an empty ``HOME`` reads as ``/``.
+    """
+    here = Path.cwd()
+    named: list[Path] = []
+    with contextlib.suppress(RuntimeError):
+        named.append(Path("~").expanduser())
+    # Windows has no pwd module, and a container user may have no account entry.
+    with contextlib.suppress(ImportError, KeyError):
+        import pwd
+
+        named.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    # os.path.isdir, for Path.is_dir raises on a folder this user may not open.
+    homes = [home.resolve() for home in named if os.path.isdir(home)]
+    homes = [home for home in homes if home != Path("/")]
+    again = [path for home in homes if (path := _path_on_disk(home))]
+    # With a home whose other path is not known, any folder may be above it.
+    if not homes or len(again) < len(homes):
+        return None
+    return None if any(_holds(here, home) for home in homes + again) else here
 
 
 def select_delegation_dispatch_port(
@@ -87,7 +151,7 @@ def select_delegation_dispatch_port(
             evidence_db=resolve_local_delegation_evidence_db(),
             # OMN-19998: the in-process CLI and setup screen run from the user's
             # folder; the model may read it, read-only, and nothing outside it.
-            file_tools_root=Path.cwd(),
+            file_tools_root=_file_tools_root(),
             roi_overlay_reader=(
                 dod_overlay.dod_roi_overlay_reader(
                     dod_reader, dod_overlay.resolve_eval_line_reader()
