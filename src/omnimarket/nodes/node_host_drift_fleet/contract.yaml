@@ -77,8 +77,9 @@ retirement_step: >-
   segment; (3) a live read returns `read_ok` with a heartbeat for each required
   host and the broker shows one consumer group per reader host. Then, in that
   repository, remove the `fold_host_drift_fleet` operation from the launchd drift
-  node's contract together with its handler and callers, in one change. The drift
-  check itself stays.
+  node's contract together with its handler and callers, in one change. That
+  includes the drift check run's own fleet bus read, which is where the old path
+  mints a new consumer group on replay. The drift check itself stays.
 lab_proof_surface:
   runs_by: command
   reason: "A caller invokes the handler in process with an injected bus, clock and state store; the node subscribes to no topic and ships no scheduled caller."
