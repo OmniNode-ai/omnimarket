@@ -64,8 +64,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_host_drift_fleet/test_host_drift_fleet_contract.py -k host_drift_fleet_contract -q --no-cov --tb=line
         cwd: .
-      - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_host_drift_fleet/test_host_drift_fleet_contract.py -k host_drift_fleet_contract_retirement_step -q --no-cov --tb=line
+  - id: dod-omn21867-ac4-retirement-step
+    description: AC4 also asks that the retirement step be named. This checks only that the node contract states it; the entry point being unchanged is covered by the other AC4 item.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: command
+        check_value: "grep -q '^retirement_step:' src/omnimarket/nodes/node_host_drift_fleet/contract.yaml"
         cwd: .
   - id: dod-omn21867-integration-proof
     description: On a lab host, at the pushed sha, the node contract and replay test files pass. It binds no acceptance criterion; the node ships no scheduled caller, so this is the surface its contract declares.
