@@ -15,6 +15,13 @@ class EnumCheckStatus(StrEnum):
     NOT_RUN = "not_run"
 
 
+class EnumCheckRetryCause(StrEnum):
+    """An unrun check's cause that passes by itself, so a later read of the ticket can run the check."""
+
+    PRODUCT_CLONE_BEHIND = "product_clone_behind"
+    TICKET_READ_UNANSWERED = "ticket_read_unanswered"
+
+
 class EnumCloserVerdict(StrEnum):
     CLOSE = "close"
     LEAVE = "leave"
@@ -36,6 +43,7 @@ class ModelCheckResult(BaseModel):
     status: EnumCheckStatus
     binds: tuple[str, ...] = ()
     detail: str = ""
+    retry_cause: EnumCheckRetryCause | None = None
 
 
 class ModelTicketEvidence(BaseModel):

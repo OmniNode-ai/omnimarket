@@ -32,6 +32,9 @@ from omnimarket.handlers.overlay_store.overlay_errors import (
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayNotFoundError as NodeOverlayNotFoundError,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayStoreUnansweredError as NodeOverlayStoreUnansweredError,
+)
 from omnimarket.models.overlay_roots import ModelOverlayRootsRequest
 from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
     HandlerOverlayRootsResolve,
@@ -251,9 +254,10 @@ def _declared_store(
     except (
         Exception
     ) as exc:  # any wiring failure is one fact: the declared store did not answer
-        raise NodeOverlayError(
+        raise NodeOverlayStoreUnansweredError(
             f"{overlay_id}: the declared settings store did not answer; it could not be built "
-            f"({type(exc).__name__})"
+            f"({type(exc).__name__})",
+            overlay_id=overlay_id,
         ) from None
 
 
@@ -268,8 +272,9 @@ def _document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object
     except (
         Exception
     ) as exc:  # any backend failure is one fact: the store did not answer
-        raise NodeOverlayError(
-            f"{overlay_id}: the settings store did not answer ({type(exc).__name__})"
+        raise NodeOverlayStoreUnansweredError(
+            f"{overlay_id}: the settings store did not answer ({type(exc).__name__})",
+            overlay_id=overlay_id,
         ) from None
     if record is None:
         return None
@@ -348,7 +353,8 @@ def load_structured_overlay[ModelT: BaseModel](
                 return default
             raise NodeOverlayNotFoundError(
                 missing_message
-                or f"{overlay_id}: the settings store holds no record of it and the node has no contract default"
+                or f"{overlay_id}: the settings store holds no record of it and the node has no contract default",
+                overlay_id=overlay_id,
             )
         source = f"{OVERLAY_ROOTS_ENV} (no settings store declared): overlay {declared}"
         try:
@@ -370,7 +376,7 @@ def load_structured_overlay[ModelT: BaseModel](
         )
         if path is None:
             if missing_message is not None:
-                raise NodeOverlayNotFoundError(missing_message)
+                raise NodeOverlayNotFoundError(missing_message, overlay_id=overlay_id)
             roots = [
                 root
                 for root in env.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep)
@@ -384,7 +390,7 @@ def load_structured_overlay[ModelT: BaseModel](
             )
             if file_env:
                 message += f"; or set {file_env} to the overlay file"
-            raise NodeOverlayNotFoundError(message)
+            raise NodeOverlayNotFoundError(message, overlay_id=overlay_id)
         source = f"{file_env if pinned else OVERLAY_ROOTS_ENV}: overlay {path}"
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8"))

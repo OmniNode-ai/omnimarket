@@ -108,6 +108,24 @@ env_dependencies:
     description: >-
       Tickets one run reads at once, and the worker's activity slots; read by the worker. Measured on the Temporal worker host 2026-12-23: one ticket takes 40 s to 210 s, the unit has a
       CPUQuota of 800%.
+  ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S:
+    required: false
+    default: "200"
+    description: >-
+      Read by the worker. Seconds before a ticket is read again when every unrun check of its verdict is unrun because
+      a product clone was behind its remote or the ticket read passed its bound, and no check failed. Measured on the
+      Temporal worker host 2026-12-23 over 183 omnimarket merges in 24 h: the clone held the merge after a median 67 s,
+      p95 171 s, longest 185 s.
+  ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES:
+    required: false
+    default: "3"
+    description: >-
+      Read by the worker. Reads of one ticket's checks in all, the first included. A further read starts only when the
+      wait and a read as long as the longest so far end inside the activity limit.
+  ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S:
+    required: false
+    default: "150"
+    description: "Read by the worker. Seconds of the activity limit no further read may use, kept for the ticket's writes."
   ONEX_SPRINT_CLOSER_RUN_BUDGET_S:
     required: false
     default: "4320"
