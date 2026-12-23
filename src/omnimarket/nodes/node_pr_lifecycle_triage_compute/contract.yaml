@@ -208,6 +208,10 @@ operations:
     handler:
       name: "HandlerListPendingRequired"
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_list_pending_required"
+# The node takes no command of its own (OMN-24121): the lifecycle orchestrator imports it and calls triage in process.
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py
 lab_proof_surface:
   runs_by: command
   reason: "The landing controller's tick imports the rule handlers and calls them in process; the node subscribes to no topic."
