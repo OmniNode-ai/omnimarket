@@ -528,3 +528,58 @@ def test_falsifier_without_a_repo_command_leaves_commands_accepted(
 
 def test_falsifier_without_a_repo_command_leaves_analysis_lines_accepted() -> None:
     assert _proving(PROSE_ACS[0], head="kind: analysis") == ()
+
+
+# AC11: the refusal names the lines to put in the brief. AC1 and AC4 are provable, AC2 is not, AC3 is ticked.
+EXACT_ACS = (
+    "- [ ] AC1: the door refuses -- falsifier: uv run pytest tests/test_door.py",
+    "- [ ] AC2: integrated: the door refuses on a lab host",
+    "- [x] AC3: the door logs -- falsifier: uv run pytest tests/test_log.py",
+    "- [ ] AC4: the door exits 65 -- falsifier: uv run pytest tests/test_exit.py",
+)
+EXACT_BRIEF = f"kind: code\n{SITE}\nticket-criteria: OMN-1\n" + "\n".join(
+    f"> {item}" for item in EXACT_ACS
+)
+EXACT_APPENDS = "appends-criterion: AC5"
+EXACT_STEP = "onex ticket append-criteria OMN-1 --label AC5 --line-file <f>"
+EXACT_PROVES = "proves: AC1, AC4"
+FIVE_WHYS_CITE = "own-pr=new\nfrom five-whys-door-2026-12-22.md"
+
+
+def _exact(brief: str, live: tuple[str, ...] = EXACT_ACS) -> tuple[str, ...]:
+    return _verdict(brief, live_criteria=frozenset(live))
+
+
+@pytest.mark.parametrize("extra", ["", "\nproves: AC9", "\nproves: AC2"])
+def test_refusal_names_the_exact_line_and_each_named_line_clears_it(
+    extra: str,
+) -> None:
+    [refusal] = _exact(EXACT_BRIEF + extra)
+    assert refusal.startswith("CRITERIA-FIT ")
+    for line in (EXACT_APPENDS, EXACT_STEP, EXACT_PROVES):
+        assert f"`{line}`" in refusal
+    assert _exact(f"{EXACT_BRIEF}\n{EXACT_APPENDS}\n{EXACT_STEP}") == ()
+    assert _exact(f"{EXACT_BRIEF}\n{EXACT_PROVES}") == ()
+
+
+@pytest.mark.parametrize("extra", ["", "\nproves: AC1", "\nproves: AC2"])
+def test_five_whys_refusal_names_the_exact_line_without_proves(extra: str) -> None:
+    brief = f"{EXACT_BRIEF}\n{FIVE_WHYS_CITE}"
+    [refusal] = _exact(brief + extra)
+    assert f"`{EXACT_APPENDS}`" in refusal
+    assert f"`{EXACT_STEP}`" in refusal
+    assert "`proves: AC1" not in refusal
+    assert _exact(f"{brief}\n{EXACT_APPENDS}\n{EXACT_STEP}") == ()
+
+
+def test_refusal_names_the_exact_line_above_every_live_label() -> None:
+    unquoted = "- [ ] AC9: a later criterion -- falsifier: uv run pytest tests/a.py"
+    [refusal] = _exact(EXACT_BRIEF, (*EXACT_ACS, unquoted))
+    assert "`appends-criterion: AC10`" in refusal
+    assert f"`{EXACT_PROVES}`" in refusal
+
+
+def test_refusal_names_the_exact_line_only_when_the_labels_are_known() -> None:
+    result = _verdict(SITE + "\nkind: code", live_criteria=frozenset())
+    [refusal] = [item for item in result if item.startswith("CRITERIA-FIT ")]
+    assert "lines to put in the brief" not in refusal
