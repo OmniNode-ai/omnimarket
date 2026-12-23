@@ -26,6 +26,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.handlers.host_store_environment import host_store_environment
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
+    FilePinAlarm,
     FileRollHold,
     ModelCommandResult,
     RollLockBusyError,
@@ -127,6 +128,7 @@ def run_once(
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
         pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
+        pin_alarm=FilePinAlarm(state_dir / "pin-alarm.json"),
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         follows=(
             FileProvenBuild(state_dir.parent / followed / PROVEN_BUILD_FILE)
