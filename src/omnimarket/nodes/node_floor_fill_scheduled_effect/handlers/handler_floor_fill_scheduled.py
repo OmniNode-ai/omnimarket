@@ -29,6 +29,9 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.overlay_store.reader_store import StoreOverlayReader
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
@@ -104,9 +107,10 @@ class HandlerFloorFillScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a fill schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None
