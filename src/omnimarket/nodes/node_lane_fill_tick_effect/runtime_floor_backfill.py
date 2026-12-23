@@ -337,7 +337,7 @@ def floor_keeper(
         unread: list[str] = []
         snapshot: ModelFloorSnapshot | None = None
         queued: tuple[str, ...] = ()
-        derive = not reading.refusal and reading.pending == 0
+        derive = not reading.refusal and (reading.pending == 0 or reading.unfilled > 0)
         try:
             path = _newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
             if derive:

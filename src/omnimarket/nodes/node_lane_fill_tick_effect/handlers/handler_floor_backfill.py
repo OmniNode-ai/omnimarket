@@ -20,6 +20,9 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelTicketFact,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    outruns_lane,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.floor_site import SiteIndex
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorPlan,
@@ -78,15 +81,17 @@ class HandlerFloorBackfill:
             if str(issue.get("statusType", "")) in _CLOSED_TYPES:
                 continue
             description = str(issue.get("description") or "")
-            criteria = [
-                f"{m['label']}: {m['text'].strip()}"
-                for m in _CRITERION.finditer(description)
-                if m["mark"] not in ("x", "X") and "falsifier:" in m["text"].lower()
-            ]
-            # An "integrated" criterion is proved after the merge, so a line proves none with only those.
-            if all(
-                c.split(": ", 1)[1].lower().startswith("integrated") for c in criteria
-            ):
+            criteria: list[str] = []
+            unprovable: list[str] = []
+            for m in _CRITERION.finditer(description):
+                text = " ".join(m["text"].split())
+                if m["mark"] in ("x", "X") or "falsifier:" not in text.lower():
+                    continue
+                criteria.append(f"{m['label']}: {m['text'].strip()}")
+                # An "integrated" criterion is proved after the merge; the intake's rule covers the rest.
+                if text.lower().startswith("integrated") or outruns_lane(text):
+                    unprovable.append(m["label"])
+            if len(unprovable) == len(criteria):
                 skipped["needs-criteria"] += 1
                 continue
             ticket, title = str(issue.get("id", "")), str(issue.get("title", ""))
@@ -109,6 +114,7 @@ class HandlerFloorBackfill:
                     fix_site=site,
                     merged_change=index.merged_change(ticket),
                     criteria=criteria,
+                    unprovable=unprovable,
                 )
             )
         return (
