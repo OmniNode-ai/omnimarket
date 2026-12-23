@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Protocol
 
 from pydantic import SecretStr
@@ -15,6 +16,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelDriftState,
     ModelLiveLanes,
     ModelPlaceOutcome,
+    ModelSilentHostRead,
 )
 
 
@@ -29,6 +31,13 @@ class BriefEnvironmentAbsentError(Exception):
 class ProtocolDriftOpenItems(Protocol):
     def read(self) -> ModelDriftState:
         """The host and the open items of its checker; raises DriftStateUnreadableError."""
+        ...
+
+
+class ProtocolSilentHosts(Protocol):
+    def read(self, own_host: str, now: datetime) -> ModelSilentHostRead:
+        """The required hosts, other than ``own_host``, whose heartbeat is stale or missing; a record that cannot
+        be judged is a result with ``unread`` set, never a raise."""
         ...
 
 
@@ -94,5 +103,6 @@ __all__ = [
     "ProtocolLaneRunner",
     "ProtocolLiveLanes",
     "ProtocolParkNotice",
+    "ProtocolSilentHosts",
     "ProtocolStoreReader",
 ]
