@@ -305,6 +305,8 @@ model_table:
   # After a row's provider once its kept list (24 hours) has expired: the row's
   # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
   listing_expired: "provider list expired"
+  # A model written in the settings file, not added in onex (OMN-26620 AC189).
+  kept: "settings file"
   # A model on the user's own server: the provider, then the server that answered.
   server_label: "{provider} · {server}"
   # Shown for any value no source states (price, context, capabilities).
@@ -628,6 +630,11 @@ words:
   model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed."
   model_setup_default_unavailable: "onex CLI has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>."
   model_setup_overlay_unwritable: "onex CLI could not write {file}. Check that you can write to it, then run the command again."
+  # Local models written in the settings file, not added in onex (OMN-26620 AC189).
+  local_kept_one: "in the settings file {file}: {models} (used only while no model added in onex works)"
+  local_kept_more: "in the settings file {file}: {models} (onex picks one for each task, only while no model added in onex works)"
+  local_kept_unused: "in the settings file {file}: {models} (not used: onex asks the models added in onex)"
+  local_kept_edit: "{model} is in the settings file {file}. Change or remove it there; onex uses it only while no model added in onex works."
   # a25 words: metering, local and dashboard
   metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
   metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
@@ -926,6 +933,8 @@ words:
   model_row_failed: "Not working"
   model_row_refused: "Key refused"
   model_skipped: "SKIPPED: NOT WORKING"
+  # Above the models of the settings file while no run asks them (AC189).
+  model_not_used: "NOT USED: A MODEL IS ADDED IN ONEX"
   # A23 item 27 (AC139): what is tried when 1 fails. Verified in code: the pick,
   # then selected_model_routes' order (a model not working skipped), then
   # Claude Code.
@@ -934,6 +943,8 @@ words:
   model_line_pick_three: "1 is your pick. If it fails, 2 is tried, then 3, then Claude Code."
   model_line_pick_more: "1 is your pick. If it fails, 2 to {last} are tried in turn, then Claude Code."
   model_line_auto: "No pick yet: this is delegation's own order."
+  # Several in the settings file (AC189): the kind of task decides which is asked.
+  model_line_file: "onex picks one of these for each task. If it fails, Claude Code does the task."
   model_line_pick_skipped: "Your pick is not working: this is delegation's own order."
   # Only a Ready model can be 1st (AC74).
   model_test_first: "Test {model} first: press t. Only a Ready model can be 1st."
@@ -969,6 +980,7 @@ words:
   model_press_test: "Press t to test it again."
   model_provider: "Provider"
   model_address: "Address"
+  model_kept_in: "Kept in"
   model_never_tested: "Not tested"
   model_price_here: "$0, this computer"
   model_price_here_host: "$0, on {host}"

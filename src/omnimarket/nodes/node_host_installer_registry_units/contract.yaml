@@ -1017,7 +1017,15 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 86400
-      run_timeout_s: 600
+      run_timeout_s: 900
+      run_limit_basis:
+        longest_run_s: 535
+        finished_runs: 12
+        margin: 1.5
+        limit_cuts_runs: true
+        measured: >-
+          The unit's lab host, read 2026-12-23: 12 runs finished (the early ones read a short window), the longest in 535 s,
+          and 6 runs were ended at the 600 s limit of that day, so the need may be above the longest finished run.
       run_at_load: true
       description: once a day and at load
     registry_project: omnimarket
@@ -1038,6 +1046,8 @@ units:
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # the tick appends the version row through this command (OMN-28205)
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     environment_inputs:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
@@ -4687,6 +4697,12 @@ units:
         - /usr/bin/python3.12
         - /usr/bin/python3.13
         - /usr/local/bin/python3.13
+    # The commands this unit's module runs: the timer's tick, and the drainer operations the alarm sends to a quiet
+    # host over its declared execution command (OMN-28118 reads these as the alarm node's callers).
+    command_topics:
+      - onex.cmd.omnimarket.silent-failure-alarm-requested.v1
+      - onex.cmd.omnimarket.silent-failure-drainer-observe-requested.v1
+      - onex.cmd.omnimarket.silent-failure-drainer-repair-requested.v1
     module: omnimarket.nodes.node_silent_failure_alarm_effect.runtime_silent_failure_alarm
     entry_file: src/omnimarket/nodes/node_silent_failure_alarm_effect/runtime_silent_failure_alarm.py
     project_path_override:
