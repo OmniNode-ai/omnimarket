@@ -11,12 +11,13 @@ and freed.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import fnmatch
 import os
 import re
 import stat
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -44,7 +45,9 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     HostRetentionPorts,
     LaneLedgerState,
     LaneReceiptsPort,
+    NotFinishedError,
     PreCommitStorePort,
+    RemovalDeniedError,
     UvCacheInUseError,
     read_references_portable,
 )
@@ -422,6 +425,59 @@ def _finished(
     return "", "receipt_not_final"
 
 
+def _gone(entry: Path) -> bool:
+    """True when nothing is left of an entry: its owner removed it while the pass worked on it, which is no failure."""
+    return not os.path.lexists(entry)
+
+
+def _lost_inside(entry: Path, exc: OSError) -> bool:
+    """A file of the entry vanished under the pass; the entry itself is still there."""
+    return (
+        isinstance(exc, FileNotFoundError)
+        and exc.filename is not None
+        and not _gone(entry)
+        and (
+            not os.path.isabs(str(exc.filename))
+            or str(exc.filename).startswith(f"{entry}{os.sep}")
+        )
+    )
+
+
+def _remove_entry(entry: Path, uid: int) -> None:
+    """``_remove``, again when another program removed a file of the entry first (OMN-28189); the third loss is raised."""
+    for _ in range(2):
+        try:
+            _remove(entry, uid)
+            return
+        except FileNotFoundError:
+            if _gone(entry):
+                raise
+    _remove(entry, uid)
+
+
+@contextlib.contextmanager
+def _held_folder(root: Path, dry_run: bool) -> Iterator[bool]:
+    """Hold ``root`` for one pass: false when another pass of this host holds it (OMN-28183).
+
+    Two units both own the run folders of a host's second data volume and both start on the full hour; each lost files
+    the other had just removed. The lock is on the folder itself, so passes that name the class differently still meet,
+    and it ends with the process. A dry run removes nothing and holds nothing.
+    """
+    if dry_run or not root.is_dir():
+        yield True
+        return
+    handle = os.open(root, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(handle)
+
+
 def _age_class(
     age: ModelAgeClass,
     bounds: ModelRetentionBounds,
@@ -570,6 +626,12 @@ def _age_class(
                     entry, evidence_dir, age.evidence_globs, age.evidence_max_bytes
                 )
             except OSError as exc:
+                if _gone(entry):
+                    out.keep(age.name, path, "already_gone")
+                    continue
+                if _lost_inside(entry, exc):
+                    out.keep(age.name, path, "changed_under_pass")
+                    continue
                 out.errors.append(f"{entry}: evidence {describe_error(exc)}")
                 continue
         if age.archive and dest is not None:
@@ -580,12 +642,21 @@ def _age_class(
                     continue
                 archive.verify(entry, dest)
             except OSError as exc:
+                if _gone(entry):
+                    out.keep(age.name, path, "already_gone")
+                    continue
+                if _lost_inside(entry, exc):
+                    out.keep(age.name, path, "changed_under_pass")
+                    continue
                 out.errors.append(f"{entry}: archive {describe_error(exc)}")
                 continue
             out.archived_one(age.name)
         try:
-            _remove(entry, uid)
+            _remove_entry(entry, uid)
         except OSError as exc:
+            if _gone(entry):
+                out.keep(age.name, path, "already_gone")
+                continue
             out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
@@ -664,6 +735,12 @@ def _disposable_entries(
     return sorted(found, key=lambda item: (-item[1], item[0].name))
 
 
+def _leave_denied(denied: RemovalDeniedError, out: _Pass) -> None:
+    """Name what another user holds and leave it: the runner's own user cannot remove it, and nothing here runs as root."""
+    for path in denied.paths:
+        out.keep(RUNNER_WORK, path, "not_removable")
+
+
 def _clear_leftovers(
     group: ModelRunnerGroup,
     runner_id: str,
@@ -685,6 +762,8 @@ def _clear_leftovers(
                 aside,
                 bounds.runner_aside_remove_seconds,
             )
+        except RemovalDeniedError as exc:
+            _leave_denied(exc, out)
         except OSError as exc:
             out.errors.append(f"{host_root}: {describe_error(exc)}")
 
@@ -775,6 +854,13 @@ def _remove_set_aside(
             ports.runner_remove.remove(
                 container, user, one.aside, bounds.runner_aside_remove_seconds
             )
+        except NotFinishedError:
+            # The removal goes on in the container, and the next pass removes what is left of it.
+            out.keep(RUNNER_WORK, str(one.host_root), "still_removing")
+            continue
+        except RemovalDeniedError as exc:
+            _leave_denied(exc, out)
+            continue
         except OSError as exc:
             out.errors.append(f"{one.host_root}: {describe_error(exc)}")
             continue
@@ -850,6 +936,9 @@ def _runner_mount(
                 ports.runner_remove.remove(
                     container, group.container_user, container_path
                 )
+            except RemovalDeniedError as exc:
+                _leave_denied(exc, out)
+                continue
             except OSError as exc:
                 out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
@@ -1189,23 +1278,28 @@ class HandlerHostRetention:
                             out.begin(age.name)
                             out.errors.append(f"{age.name}: ledger unreadable")
                             continue
-                    _age_class(
-                        age,
-                        bounds,
-                        now=now,
-                        uid=self.uid,
-                        dry_run=request.dry_run,
-                        refs=refs,
-                        live=live,
-                        mounts=mounts,
-                        unit_refs=ProcessReferences(blobs=units),
-                        store=ports.pre_commit_store,
-                        states=states,
-                        receipts=ports.lane_receipts,
-                        archive=ports.archive,
-                        host=request.host_name,
-                        out=out,
-                    )
+                    with _held_folder(Path(age.root), request.dry_run) as held:
+                        if not held:
+                            out.begin(age.name)
+                            out.keep(age.name, age.root, "class_held_elsewhere")
+                            continue
+                        _age_class(
+                            age,
+                            bounds,
+                            now=now,
+                            uid=self.uid,
+                            dry_run=request.dry_run,
+                            refs=refs,
+                            live=live,
+                            mounts=mounts,
+                            unit_refs=ProcessReferences(blobs=units),
+                            store=ports.pre_commit_store,
+                            states=states,
+                            receipts=ports.lane_receipts,
+                            archive=ports.archive,
+                            host=request.host_name,
+                            out=out,
+                        )
         out.deadline = total_deadline
         if runs("runner_work"):
             for group in row.runner_groups:

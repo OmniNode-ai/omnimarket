@@ -2419,6 +2419,8 @@ _HELD_ORDER: tuple[tuple[EnumLandingSuspension, EnumLandingLandSkipReason], ...]
     (EnumLandingSuspension.HOLD, EnumLandingLandSkipReason.HOLD),
     (EnumLandingSuspension.DO_NOT_LAND, EnumLandingLandSkipReason.DO_NOT_LAND),
     (EnumLandingSuspension.DRAFT, EnumLandingLandSkipReason.DRAFT),
+    # An unread frozen base holds the row; its base_unread suspension says why (OMN-28008).
+    (EnumLandingSuspension.BASE_UNREAD, EnumLandingLandSkipReason.HOLD),
     (EnumLandingSuspension.OWNED, EnumLandingLandSkipReason.OWNED),
     (EnumLandingSuspension.GATE, EnumLandingLandSkipReason.GATE),
 )

@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 import yaml
 
+from omnimarket.models.broker_acl import ModelBrokerAclWriteMove
 from omnimarket.models.broker_acl_reconcile import validate_superuser_env_file
 
 RESOURCE_TYPES = frozenset({"TOPIC", "GROUP", "CLUSTER", "TRANSACTIONAL_ID"})
@@ -511,6 +512,53 @@ def run_remote(target: str, script: str, *, timeout: float = 120) -> str:
             f"remote ACL command failed (exit {completed.returncode}): {completed.stderr.strip()[-400:]}"
         )
     return completed.stdout
+
+
+MOVED_OPERATIONS = frozenset({"WRITE", "DESCRIBE"})
+
+
+def list_live(
+    connection: AclConnection, runner: RemoteRunner = run_remote
+) -> frozenset[AclGrant]:
+    """Every ALLOW row on the broker, of every login: a moved write's holders need not be declared anywhere."""
+    script = build_remote_script(connection, [["security", "acl", "list"]])
+    return parse_rpk_acl_list(runner(connection.ssh_target, script))
+
+
+def moved_write_rows(
+    moves: Iterable[ModelBrokerAclWriteMove], live: frozenset[AclGrant]
+) -> frozenset[AclGrant]:
+    """The WRITE and DESCRIBE rows each declared move owes on its new topic to the logins that hold them on the old one.
+
+    A login holds a row by a literal or a covering prefixed row. A row already covering the new topic owes nothing. A move
+    whose new topic a later move takes on again carries the holders through. A wildcard principal is never copied.
+    """
+
+    def covers(row: AclGrant, topic: str) -> bool:
+        if row.pattern == "PREFIXED":
+            return topic.startswith(row.name)
+        return row.name in (topic, "*")
+
+    held = {
+        row
+        for row in live
+        if row.resource_type == "TOPIC"
+        and row.operation in MOVED_OPERATIONS
+        and row.principal.startswith("User:")
+        and row.principal != "User:*"
+    }
+    owed: set[AclGrant] = set()
+    ordered = tuple(moves)
+    while True:
+        found = {
+            AclGrant(row.principal, "TOPIC", "LITERAL", move.to_topic, row.operation)
+            for move in ordered
+            for row in held | owed
+            if covers(row, move.from_topic) and not covers(row, move.to_topic)
+        }
+        if found <= owed:
+            return frozenset(owed)
+        owed |= found
 
 
 def apply(

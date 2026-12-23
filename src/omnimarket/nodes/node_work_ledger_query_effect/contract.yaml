@@ -3,8 +3,8 @@
 ---
 name: work_ledger_query_effect
 node_type: effect
-contract_version: {major: 1, minor: 4, patch: 0}
-node_version: {major: 1, minor: 4, patch: 0}
+contract_version: {major: 1, minor: 5, patch: 0}
+node_version: {major: 1, minor: 5, patch: 0}
 # The main runtime declares ONEX_RUNTIME_LANE and carries OMNINODE_INTERNAL_DB_URL;
 # effects lacks the lane, so lane-scoped discovery fails closed there (OMN-19408).
 runtime_profiles: [main]
@@ -38,6 +38,9 @@ description: >
   exactly when error is set), the page_size it was cut to and a watermark, the
   newest projected_at of the state table at the read; a page that has more
   carries next_cursor.
+  An inbox answer marks an open MSG that carries a due= cell as overdue or pending (inbox[].entries[].due and
+  .overdue) and one carrying after= or until= with no due= as conditional with that cell's text, lists overdue
+  entries first, and an ACK with re= removes the item (OMN-27483). The condition is listed, never evaluated.
   A latest-state query (OMN-23694) answers one keyset page of the newest CLAIM, TERMINAL, STATUS, MSG and HOLD
   row per lane and per ticket from omninode_internal.work_ledger_latest, which node_projection_work_ledger keeps
   from each ledger row event: a board or a lane placement reads when each lane and ticket was last claimed, closed,
@@ -225,6 +228,8 @@ golden_path:
   - "Replay the rows with the markdown read rules"
   - "Return the typed answer on terminal_event"
 dod_evidence:
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_inbox_promise_due_omn27483.py::test_inbox_overdue_promise_is_marked_and_listed_first
+    description: "An open message past its due time is answered overdue and listed first"
   - test: tests/unit/nodes/node_work_ledger_query_effect/test_point_query_lane_omn26609.py::test_a_holds_query_behind_five_window_reads_is_answered_within_its_bound
     description: "A holds query sent behind five queued window reads is answered within its bound because point queries have their own lane"
   - test: tests/unit/nodes/node_work_ledger_query_effect/test_request_expiry_omn26433.py::test_a_stale_request_gets_no_answer_and_a_live_request_does
@@ -267,7 +272,7 @@ dod_evidence:
     description: "A missing table or index answers a typed missing_state refusal, never an empty page"
 metadata:
   transport_type: kafka
-  related_tickets: [OMN-18645, OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609]
+  related_tickets: [OMN-18645, OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609, OMN-27483]
 # The broker grants the point-query lane needs (OMN-24005 coverage gate, OMN-26609): the runtime login
 # reads the topic it consumes. A caller's login is declared where that login is declared.
 broker_acl_grants:

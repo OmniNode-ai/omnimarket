@@ -7,9 +7,9 @@
 # operator instructions and silent mode) survive in the summary. The caller reads the transcript
 # or the captured session-content rows and passes the records in; the node performs no I/O.
 name: compaction_loss_compute
-contract_version: {major: 1, minor: 1, patch: 0}
+contract_version: {major: 1, minor: 2, patch: 0}
 node_type: compute
-node_version: {major: 1, minor: 1, patch: 0}
+node_version: {major: 1, minor: 2, patch: 0}
 description: >
   Pair each compaction's replaced window with its summary, extract the window's must-carry items,
   and report recall per item kind, the dropped items and an eval case with the replay eval
@@ -18,6 +18,9 @@ description: >
   unit defaults preserve the original score. Results record the applied weights. Weights
   never change extraction, survival, unweighted recall or the eval case. Absent kinds add
   no mass; an empty window has unknown recall. Invalid and unknown weights are refused.
+  A third operation measures, per compaction, what share of the ledger-recorded operator quotes
+  present in the replaced window came back in the compact item and the restored text, beside
+  the native-compaction baseline. A missing input reads INCOMPLETE and no share.
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -33,6 +36,13 @@ handler_routing:
         module: omnimarket.nodes.node_compaction_loss_compute.handlers.handler_compaction_loss
       input_model: omnimarket.nodes.node_compaction_loss_compute.models.model_compaction_loss.ModelCompactionLossRequest
       output_model: omnimarket.nodes.node_compaction_loss_compute.models.model_compaction_loss.ModelCompactionLossResult
+    - operation: measure_compaction_restore
+      topic: onex.cmd.omnimarket.compaction-restore-requested.v1
+      handler:
+        name: HandlerCompactionRestore
+        module: omnimarket.nodes.node_compaction_loss_compute.handlers.handler_compaction_restore
+      input_model: omnimarket.nodes.node_compaction_loss_compute.models.model_compaction_restore.ModelCompactionRestoreRequest
+      output_model: omnimarket.nodes.node_compaction_loss_compute.models.model_compaction_restore.ModelCompactionRestoreMeasured
 descriptor:
   node_archetype: compute
   purity: pure
@@ -44,14 +54,43 @@ terminal_event: onex.evt.omnimarket.compaction-loss-measured.v1
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.compaction-loss-requested.v1
+    - onex.cmd.omnimarket.compaction-restore-requested.v1
   publish_topics:
     - onex.evt.omnimarket.compaction-loss-measured.v1
+    - onex.evt.omnimarket.compaction-restore-measured.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.compaction-loss-requested.v1
+  on_demand:
+    command: uv run onex node node_compaction_loss_compute --input <request.json>
+    owner: OmniNode Platform Team
+
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.compaction-restore-requested.v1
+    producer: "the compaction restore measurement caller (onex run-node), not a node contract"
 
 externally_consumed_topics:
   - onex.evt.omnimarket.compaction-loss-measured.v1
+  - onex.evt.omnimarket.compaction-restore-measured.v1
+
+published_events:
+  - event_type: ModelCompactionRestoreMeasured
+    topic: onex.evt.omnimarket.compaction-restore-measured.v1
+
+# The broker rows the restore operation's two topics need.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.compaction-restore-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.compaction-restore-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.compaction-restore-measured.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.compaction-restore-measured.v1, operation: DESCRIBE}
+
+# The caller resolves these into the restore request's overlay.
+config:
+  compaction_restore:
+    candidate_window_days: 30
+    baseline_survival_share: 0.447
 
 metadata:
   ticket: OMN-21122

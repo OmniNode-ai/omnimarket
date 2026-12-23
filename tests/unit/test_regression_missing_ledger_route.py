@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -70,6 +71,11 @@ def test_a_tick_with_no_route_raises_nothing_and_logs_one_line_per_hour(
         },
     )
     monkeypatch.setattr(module, "load_settings", lambda: cfg)
+    monkeypatch.setattr(
+        module,
+        "BusRegressionPublisher",
+        lambda *_: contextlib.nullcontext(RecordingPublisher()),
+    )
     handler = module.HandlerDelegationCheckRegression()
     with caplog.at_level(logging.WARNING, logger=module.__name__):
         for minute in range(0, 60, 5):

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.models.queue_backfill import ModelQueueBackfillRequest
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -19,6 +20,8 @@ __all__ = [
     "ModelFloorPlan",
     "ModelFloorPlanRequest",
     "ModelFloorSnapshot",
+    "ModelSiteCommit",
+    "ModelSiteRepo",
 ]
 
 
@@ -31,6 +34,36 @@ class ModelFloorBackfillSettings(BaseModel):
     alarm_after_passes: int = Field(ge=1)
     #: A ticket snapshot older than this is an unread source.
     snapshot_max_age_s: int = Field(ge=1)
+    #: Directories, relative to ``OMNI_HOME``, whose child clones a site is derived in.
+    site_roots: tuple[str, ...]
+    #: Clones whose name starts with one of these hold no fix sites.
+    site_skip_prefixes: tuple[str, ...] = ()
+    #: Files listing the paths that may only shrink, read at each repository's base.
+    shrink_only_baselines: tuple[str, ...]
+    #: Commits of each base branch read for the tickets they cite.
+    commit_log_limit: int = Field(ge=1)
+
+
+class ModelSiteCommit(BaseModel):
+    """One commit of a base branch: its subject and the files it changed."""
+
+    model_config = _FROZEN
+
+    subject: str
+    paths: tuple[str, ...]
+
+
+class ModelSiteRepo(BaseModel):
+    """One repository as read at its base branch."""
+
+    model_config = _FROZEN
+
+    repo: str = Field(min_length=1)
+    base: str = Field(min_length=1)
+    tree: frozenset[str]
+    baseline: frozenset[str] = frozenset()
+    #: Newest first; only those whose subject cites a ticket.
+    commits: tuple[ModelSiteCommit, ...] = ()
 
 
 class ModelFloorBackfillRequest(BaseModel):
@@ -48,6 +81,9 @@ class ModelFloorBackfillRequest(BaseModel):
     claimed_tickets: tuple[str, ...] = ()
     #: The refusal that ended the pass after it read the count; such a pass derives nothing.
     refusal: str = ""
+    #: The newest CLAIM of each remote lane, and those whose lane still runs, for the host alarm (OMN-28116 AC15).
+    remote_claims: tuple[ModelOpenClaim, ...] = ()
+    running_claims: tuple[ModelOpenClaim, ...] = ()
 
 
 class ModelFloorSnapshot(BaseModel):
@@ -77,6 +113,8 @@ class ModelFloorPlanRequest(BaseModel):
     #: Tickets any line of the lane queue names.
     queued_tickets: tuple[str, ...] = ()
     unread: tuple[str, ...] = ()
+    #: The repositories a site is derived in; empty when no line is to be derived.
+    repos: tuple[ModelSiteRepo, ...] = ()
 
 
 class ModelFloorPlan(BaseModel):
@@ -109,6 +147,8 @@ class ModelFloorBackfillResult(BaseModel):
     unread: tuple[str, ...] = ()
     alarm: Literal["", "delivered", "undelivered"] = ""
     alarm_failure: str = ""
+    #: ``<host>: <text>`` for each host alarm this pass raised or ended.
+    host_alarms: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         """The lines the pass prints after its FILL line."""
@@ -127,4 +167,5 @@ class ModelFloorBackfillResult(BaseModel):
             )
         elif self.alarm == "undelivered":
             out.append(f"ALARM-UNDELIVERED {self.alarm_failure}")
+        out.extend(f"HOST-IDLE {each}" for each in self.host_alarms)
         return out

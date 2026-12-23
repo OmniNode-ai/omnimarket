@@ -581,6 +581,33 @@ provider_quota_reset:
     name: "HandlerProviderQuotaReset"
     module: "omnimarket.handlers.handler_provider_quota_reset"
 
+# OMN-28180: what the read-only file tools never give a model. Letter case is ignored. A name is a glob on the
+# file's own name; a folder is one or two parts, refused wherever it stands in the path. readable_names are the
+# templates people commit, which a name glob would otherwise refuse. Read by handlers/read_only_file_tools.py.
+file_tools:
+  secret_names:
+    - ".env"
+    - ".env.*"
+    - "*.env"
+    - ".envrc"
+    - "*.pem"
+    - "*.key"
+    - "*.p12"
+    - "*.pfx"
+    - "id_rsa*"
+    - "id_ed25519*"
+    - "id_ecdsa*"
+    - ".netrc"
+    - ".npmrc"
+    - ".pypirc"
+    - ".pgpass"
+    - ".git-credentials"
+    - "credentials"
+    - "credentials.json"
+    - "*.tfvars"
+  readable_names: [".env.example", ".env.sample", ".env.template"]
+  secret_folders: [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".onex", ".omninode", ".git", ".config/gcloud"]
+
 # Credential probe (OMN-21626): one Claude Code call that proves the credential in the host's environment.
 # The credential is CLAUDE_CODE_OAUTH_TOKEN, exported by the caller on the host whose pool holds it; it is
 # never a field of the request or the receipt. The probe handler is reached only by its command line on the host and

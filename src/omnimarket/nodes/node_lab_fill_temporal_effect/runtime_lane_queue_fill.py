@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import shlex
 import socket
 import subprocess
@@ -65,6 +66,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    BLOCKED_LANE_KEY,
     LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
@@ -241,8 +243,22 @@ _LANE_ERROR_TEXT = "ended status=lane-error"
 _NEVER_RAN_TEXT = "engine_rc=None"
 _NOTE_CELLS = ("blocker", "pr", "repo", "branch", "worktree", "host", "body")
 _NOTE_LIMIT = 1200
+_ROW_LIMIT = 2400
+#: What a blocked TERMINAL's blocker or closing text says when a commit hook or gate stopped the lane.
+_HOOK_OR_GATE = re.compile(r"\bhook(?:s\b|\b|=)|\bgates?\b", re.IGNORECASE)
+#: Words that leave the block with a person: such a lane is never sent again by itself.
+_PERSON_BLOCK = re.compile(
+    r"\b(?:needs?|awaits?|awaiting)[- ](?:(?:a|an|one|the)[- ])?(?:[\w']+[- ]){0,2}(?:decision|ruling|approval)\b"
+    r"|\bdecision[- ](?:needed|required)\b|\bconsent\b|\bOPERATOR-CONSENT\b|\bruling\b|\boperator\b",
+    re.IGNORECASE,
+)
+#: Words that name a patch the lane saved; a ``worktree=kept:`` cell names saved work too.
+_SAVED_PATCH = re.compile(
+    r"\.patch\b|\bpatch\b[^|;]{0,40}\b(?:saved|under|beside|at|on)\b|\b(?:saved|staged)\b[^|;]{0,20}\bpatch\b",
+    re.IGNORECASE,
+)
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 9
+_DIGEST_SHAPE = 10
 
 
 class ModelLaneRows(NamedTuple):
@@ -266,6 +282,8 @@ class ModelLaneRows(NamedTuple):
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
     #: The remote lanes whose newest CLAIM no TERMINAL has closed, with the host and run each names.
     open_claims: tuple[ModelOpenClaim, ...] = ()
+    #: The newest CLAIM of every remote lane of the lookback that names a host, closed or not.
+    remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
 
@@ -586,6 +604,11 @@ def lane_rows(
             for lane, (at, host, run, ticket) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
         ),
+        remote_claims=tuple(
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
+            for lane, (at, host, run, ticket) in newest_claim.items()
+            if host
+        ),
         claimed_tickets=claimed_tickets,
     )
 
@@ -625,8 +648,8 @@ def _cells(row: Mapping[str, Any]) -> dict[str, str]:
 
 def _end_why(row: Mapping[str, Any]) -> str:
     """Why a TERMINAL reopens its lane's line: ``crashed`` (the runner's crash text, no finished outcome),
-    ``ended-partial`` / ``ended-needs-pr-open`` (a lane that left its work unmerged) or ``ended-failed`` (the runner's lane
-    error); empty for every other TERMINAL.
+    ``ended-partial`` / ``ended-needs-pr-open`` (a lane that left its work unmerged), ``ended-failed`` (the runner's lane
+    error) or ``ended-blocked`` (a hook or gate stopped it and it saved its work); empty for every other TERMINAL.
 
     The ledger rows the fill reads carry ``row_type``, ``row_lane`` and ``raw_row`` (and sometimes ``row_timestamp``),
     not parsed cells, so the outcome is read from the row text the way the lane result sweep reads its cells.
@@ -639,7 +662,26 @@ def _end_why(row: Mapping[str, Any]) -> str:
         return f"ended-{outcome}"
     if outcome == "failed" and (_LANE_ERROR_TEXT in raw or _NEVER_RAN_TEXT in raw):
         return "ended-failed"
+    if outcome == "blocked" and _gate_blocked_with_saved_work(raw):
+        return "ended-blocked"
     return ""
+
+
+def _block_text(raw: str) -> str:
+    """What stopped the lane: its ``blocker=`` cell and the row's closing free text."""
+    cells = _cells({"raw_row": raw})
+    last = raw.rsplit(" | ", 1)[-1]
+    closing = "" if re.match(r"[\w-]+=", last) else last
+    return " ".join(part for part in (cells.get("blocker", ""), closing) if part)
+
+
+def _gate_blocked_with_saved_work(raw: str) -> bool:
+    """A hook or gate block, not one waiting on a person, that names a saved patch or a kept worktree."""
+    said = _block_text(raw)
+    if not _HOOK_OR_GATE.search(said) or _PERSON_BLOCK.search(said):
+        return False
+    kept = _cells({"raw_row": raw}).get("worktree", "").startswith("kept:")
+    return kept or bool(_SAVED_PATCH.search(raw))
 
 
 def _crashed(row: Mapping[str, Any]) -> bool:
@@ -648,8 +690,22 @@ def _crashed(row: Mapping[str, Any]) -> bool:
 
 
 def _end_note(row: Mapping[str, Any]) -> Mapping[str, str]:
-    """What the re-sent brief takes from a TERMINAL row: its blocker, pr, repo, branch and body cells, else the row text."""
+    """What the re-sent brief takes from a TERMINAL row: its blocker, pr, repo, branch and body cells, else the row text.
+
+    A blocked row gives the lane it names, what stopped it and the whole row, without the writer's ``principal=`` cell.
+    """
     cells = _cells(row)
+    if _end_why(row) == "ended-blocked":
+        raw = str(row["raw_row"])
+        kept = " | ".join(c for c in raw.split(" | ") if not c.startswith("principal="))
+        note = {
+            BLOCKED_LANE_KEY: cells.get("lane", ""),
+            "blocker": _block_text(raw)[:_NOTE_LIMIT],
+            "TERMINAL": kept[:_ROW_LIMIT],
+        }
+        if cells.get("pr"):
+            note["pr"] = cells["pr"]
+        return note
     named = {key: cells[key] for key in _NOTE_CELLS if cells.get(key)}
     if named:
         return {key: value[:_NOTE_LIMIT] for key, value in named.items()}
@@ -914,12 +970,16 @@ def ticket_scope(
     }
 
 
-def _dev_read_prefix(queue: HandlerFloorFillWorkQueue) -> str:
-    """The settings row's dev cluster read prefix; empty when the store holds no settings, so a load still refuses."""
+def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
+    """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
-        return placement_settings(queue).dev_runtime_read_prefix
+        settings = placement_settings(queue)
     except LaneQueueInputError:
-        return ""
+        return {}
+    return {
+        "dev_read_prefix": settings.dev_runtime_read_prefix,
+        "frozen_repos": settings.frozen_repos,
+    }
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -1013,7 +1073,7 @@ def _answer(
             controller_kept_out_reader(env),
             require_read_at=True,
             open_changes=watcher_open_changes_reader(env),
-            dev_read_prefix=_dev_read_prefix(queue),
+            **_load_settings(queue),
         )
         lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
         added = queue.enqueue_documents(lines, held=args.held)

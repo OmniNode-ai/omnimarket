@@ -122,14 +122,15 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "make it current. Bring the branch up to date with its base and push."
     ),
     EnumLandingBriefClass.CONFLICT_MECHANICAL: (
-        "This head conflicts with its base. Rebase onto the base, resolving only "
-        "mechanical conflicts (imports, lockfiles, adjacent edits), and push with "
-        "force-with-lease naming the head you rebased."
+        "This head conflicts with its base. Merge the base into the head, never "
+        "rebase, resolving only mechanical conflicts (imports, lockfiles, adjacent "
+        "edits), commit the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.CONFLICT_SUBSTANTIVE: (
         "This head conflicts with its base and an earlier mechanical attempt did not "
-        "resolve it. Resolve the conflict preserving both sides' behaviour, run the "
-        "focused tests, and push with force-with-lease naming the head you rebased."
+        "resolve it. Merge the base into the head, never rebase, resolve the "
+        "conflict preserving both sides' behaviour, run the focused tests, commit "
+        "the merge, and push a plain fast-forward."
     ),
     EnumLandingBriefClass.COMPANION_RED: (
         "This change-control companion is red while every member is eligible and at "

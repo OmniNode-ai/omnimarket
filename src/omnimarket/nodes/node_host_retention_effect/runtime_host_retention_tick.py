@@ -28,6 +28,9 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
     HandlerHostRetention,
     RefusalError,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    use_idle_io,
+)
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetentionRequest,
 )
@@ -144,6 +147,7 @@ def run_once(
     status = "ok"
     refusals: list[str] = []
     errors: list[str] = []
+    left: list[str] = []
     removed = 0
     kept = 0
     host = host_name
@@ -164,6 +168,7 @@ def run_once(
         if dry_run:
             for item in result.items:
                 _log_would_remove(item.class_name, item.path, item.bytes, item.action)
+        left.extend(k.path for k in result.kept if k.reason == "not_removable")
         class_errors = [str(error) for error in result.errors]
         class_removed = sum(totals.removed_count for totals in result.totals)
         removed += class_removed
@@ -205,6 +210,8 @@ def run_once(
         "kept": kept,
         "refusals": refusals,
         "errors": errors,
+        # What another user holds: the pass could not remove it and left it (OMN-28189).
+        "left": sorted(set(left)),
     }
     if status == "refused":
         code = EXIT_REFUSED
@@ -231,6 +238,8 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
         write_tick_heartbeat(args.state_dir, code=EXIT_INDETERMINATE, line=line)
         sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
         return EXIT_INDETERMINATE
+    if handler is None:
+        use_idle_io()
     classes = tuple(args.classes) if args.classes else _DEFAULT_CLASSES
     lane_run_roots_only = not args.classes
     try:

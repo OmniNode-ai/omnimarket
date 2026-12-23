@@ -76,6 +76,10 @@ steps:
     node: node_landing_green_requeue_compute
     command_topic: onex.cmd.omnimarket.landing-green-requeue-requested.v1
     role: replaces the controller's green requeue wiring; a green head the merge queue dropped is re-admitted with no fix worker (OMN-27679)
+  - id: worker_kill
+    node: node_pr_landing_worker_kill_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-kill-requested.v1
+    role: replaces the controller's kill_worker action and kill_stray release step; kills the worker's group and attributable processes, and stray tagged processes, on the host that started them (OMN-27681)
   - id: engine
     node: node_landing_worker_engine_compute
     role: the engine of a fix worker at placement
@@ -83,6 +87,10 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: worker_spawn
+    node: node_pr_landing_worker_lease_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+    role: replaces the controller's dispatch_worker and companion_rebuild steps (spawn_worker, _spawn_lease, preflight_resume); refuses a deferred, claim-refused or head-moved start, writes the brief and the lease through the lease store and starts the worker detached on a pool host; the companion rebuild request and its acknowledgement as a typed operation
   - id: escalation_plan
     node: node_pr_landing_escalation_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1
@@ -104,6 +112,22 @@ steps:
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
     role: a case code cannot resolve, as one typed row
+  - id: judge_touch
+    node: node_pr_landing_judge_touch_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-judge-touch-requested.v1
+    role: replaces the landing controller script's judge touch step (judge_touches_read, judge_touch_notes, OMN-27688); records a worker's change to what judges its pull request and writes the friction note, observation only
+  - id: hostile_verdict
+    node: node_landing_hostile_verdict_effect
+    command_topic: onex.cmd.omnimarket.landing-hostile-verdict-requested.v1
+    role: the verdict of one Hostile Reviewer job, read once per job (moved from the private nodes, OMN-27688)
+  - id: hostile_review
+    node: node_landing_hostile_review_compute
+    command_topic: onex.cmd.omnimarket.landing-hostile-review-requested.v1
+    role: what a spent Hostile Reviewer red gets (worker, fresh run, wait or escalate; moved from the private nodes, OMN-27688)
+  - id: hostile_report
+    node: node_landing_hostile_report_effect
+    command_topic: onex.cmd.omnimarket.landing-hostile-report-requested.v1
+    role: replaces the landing controller script's hostile report step; one ledger MSG per escalated head (OMN-27688)
   - id: ledger_mirror
     node: node_work_ledger_landing_mirror
     role: the decision's STATUS row on the bus ledger
@@ -124,8 +148,8 @@ steps:
     role: runs the chain for one tick and emits the compared or failed event
 to_build:
   - id: worker_lease
-    node: node_pr_landing_worker_lease_effect
-    what: spawn, probe, kill and revoke detached fix workers under leases keyed repo#pr
+    host_node: node_pr_landing_worker_lease_effect
+    what: probe and revoke detached fix workers under leases keyed repo#pr (the spawn half is the worker_spawn step, the kill is the worker_kill step)
   - id: heal
     node: node_pr_landing_heal_effect
     what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute
@@ -133,9 +157,6 @@ private_nodes_to_move:
   - node_landing_shared_base_effect
   - node_landing_contract_heal_effect
   - node_clean_green_merge_effect
-  - node_landing_hostile_review_compute
-  - node_landing_hostile_verdict_effect
-  - node_landing_hostile_report_effect
   - node_landing_watcher_read_compute
   - node_ledger_verb_error_compute
   - node_cause_result_read_effect
