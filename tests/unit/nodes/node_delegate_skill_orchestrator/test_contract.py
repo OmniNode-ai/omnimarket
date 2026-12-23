@@ -165,6 +165,9 @@ def test_contract_declares_allowed_task_types() -> None:
         "tail_summary",
         "context_selection",
         "context_compaction",
+        "record_summary_structured",
+        "record_summary_workflow",
+        "record_summary_report",
     }
 
 

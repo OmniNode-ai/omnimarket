@@ -83,6 +83,22 @@ SYSTEM_PROMPTS: dict[str, str] = {
         "summary of the provided context, preserving its identifiers and "
         "grounding every claim in that content."
     ),
+    # OMN-27664: record summary classes.
+    "record_summary_structured": (
+        "You are a record summarization assistant. Produce a concise, accurate "
+        "summary of the provided structured record, preserving its identifiers "
+        "and numbers and grounding every claim in that content."
+    ),
+    "record_summary_workflow": (
+        "You are a record summarization assistant. Produce a concise, accurate "
+        "summary of the provided workflow record, preserving its identifiers "
+        "and numbers and grounding every claim in that content."
+    ),
+    "record_summary_report": (
+        "You are a record summarization assistant. Produce a concise, accurate "
+        "summary of the provided report record, preserving its identifiers "
+        "and numbers and grounding every claim in that content."
+    ),
     "simple_tasks": (
         "You are a helpful assistant. Complete the requested task accurately."
     ),

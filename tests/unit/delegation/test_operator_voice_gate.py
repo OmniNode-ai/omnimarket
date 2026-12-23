@@ -63,7 +63,15 @@ _CHECK = "operator_voice"
 
 # The classes that draft replies. The contract is the authority; this list is
 # the test's own statement of what the contract must declare.
-_REPLY_CLASSES = ("document", "summarization", "reasoning", "planning")
+_REPLY_CLASSES = (
+    "document",
+    "summarization",
+    "reasoning",
+    "planning",
+    "record_summary_structured",
+    "record_summary_workflow",
+    "record_summary_report",
+)
 
 
 def _text(name: str) -> str:
@@ -278,7 +286,9 @@ def test_operator_voice_marker_arms_the_gate_on_each_reply_class(
 def test_operator_voice_marker_leaves_every_other_class_alone() -> None:
     contract = yaml.safe_load(_CONTRACTS.read_text())
     others = sorted(set(contract["task_classes"]) - set(_REPLY_CLASSES))
-    assert others, "positive control: the contract declares classes beyond the four"
+    assert others, (
+        "positive control: the contract declares classes beyond the reply set"
+    )
 
     for task_type in others:
         _, heuristic = resolve_task_class_dod_checks(task_type, None)

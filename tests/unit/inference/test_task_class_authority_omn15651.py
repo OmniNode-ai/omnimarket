@@ -52,6 +52,9 @@ _EXPECTED_INTERNAL = frozenset(
         "brief_drafting",
         "code_review",
         "context_compaction",
+        "record_summary_report",
+        "record_summary_structured",
+        "record_summary_workflow",
         "context_selection",
         "documentation",
         "escalation",
@@ -80,7 +83,7 @@ def _required_task_type_enum(path: Path) -> frozenset[str]:
 def test_committed_authority_has_accepted_total_exposure_partition() -> None:
     authority = load_task_class_authority()
 
-    assert len(authority.universe) == 21
+    assert len(authority.universe) == 24
     assert authority.public_task_classes == _EXPECTED_PUBLIC
     assert authority.internal_task_classes == _EXPECTED_INTERNAL
     assert (

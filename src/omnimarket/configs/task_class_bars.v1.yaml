@@ -141,6 +141,33 @@ task_class_bars:
       pricing_ceiling_per_1k_tokens: 0.002
       latency_sla_p99_ms: 10000
     bar_hash: b4d2fb3a0516b0d1307071a9cd904c73480d8607b1082e318c7f955374b3096f
+  record_summary_structured:
+    bar:
+      required_bar: 0.8
+      request_override_bounds:
+        min: 0.6
+        max: 1.0
+      pricing_ceiling_per_1k_tokens: 0.002
+      latency_sla_p99_ms: 10000
+    bar_hash: e9aed6a7c09936e095516ba9fd4067fa73fdfdd1e6bafc9c425c782e69dd685a
+  record_summary_workflow:
+    bar:
+      required_bar: 0.8
+      request_override_bounds:
+        min: 0.6
+        max: 1.0
+      pricing_ceiling_per_1k_tokens: 0.002
+      latency_sla_p99_ms: 10000
+    bar_hash: 9497effe755a41ce1f5cbae515da4cbbfeef358047b1899675ac5baea685e129
+  record_summary_report:
+    bar:
+      required_bar: 0.8
+      request_override_bounds:
+        min: 0.6
+        max: 1.0
+      pricing_ceiling_per_1k_tokens: 0.002
+      latency_sla_p99_ms: 10000
+    bar_hash: c56daa9f019f846f2b33e2f945132d6a6b954cc2ab1977a51aaa09cb3c3b954b
   agent_delegation:
     bar:
       required_bar: 0.8
