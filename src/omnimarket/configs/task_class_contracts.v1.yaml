@@ -953,9 +953,6 @@ execution_budgets:
   review: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   code_review: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   summarization: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
-  record_summary_structured: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
-  record_summary_workflow: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
-  record_summary_report: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   agent_delegation: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   escalation: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
   brief_drafting: {task_class_timeout_ceiling_seconds: 240, terminal_delivery_margin_seconds: 60, requested_timeout_grace_seconds: 15, next_rung_reserve_seconds: 60, rung_floor_seconds: 45}
@@ -2649,6 +2646,7 @@ task_classes:
         - cheap_cloud
   record_summary_structured:
     transitions: *transitions_default
+    execution_budget_class: summarization
     # OMN-27664: internal class, never resolved from a prompt (empty phrases); no measurement yet, so lab first.
     lab_rubric:
       verdict: unmeasured
@@ -2693,6 +2691,7 @@ task_classes:
         - local
   record_summary_workflow:
     transitions: *transitions_default
+    execution_budget_class: summarization
     # OMN-27664: internal class, never resolved from a prompt (empty phrases); no measurement yet, so lab first.
     lab_rubric:
       verdict: unmeasured
@@ -2737,6 +2736,7 @@ task_classes:
         - local
   record_summary_report:
     transitions: *transitions_default
+    execution_budget_class: summarization
     # OMN-27664: internal class, never resolved from a prompt (empty phrases); no measurement yet, so lab first.
     lab_rubric:
       verdict: unmeasured

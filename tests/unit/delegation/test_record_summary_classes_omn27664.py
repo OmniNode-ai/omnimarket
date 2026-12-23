@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.handlers.execution_budget_overlay import resolve_execution_budget
 from omnimarket.inference.task_class_authority import (
     EnumGatewayExposure,
     TaskClassSelectionError,
@@ -124,8 +125,14 @@ def _load(path: Path) -> dict[str, object]:
 
 @pytest.mark.parametrize("name", NEW_CLASSES)
 def test_execution_budget_and_tier_listing_declared(name: str) -> None:
-    contract = _load(_CONFIGS / "task_class_contracts.v1.yaml")
-    assert name in contract["execution_budgets"]
+    authority = load_task_class_authority()
+    assert (
+        authority.execution_budgets[name]
+        == authority.execution_budgets["summarization"]
+    )
+    assert resolve_execution_budget(name, {}).source.endswith(
+        "#execution_budgets.summarization"
+    )
     tiers = _load(_CONFIGS / "routing_tiers.yaml")["tiers"]
     served = [
         model["backend_id"]

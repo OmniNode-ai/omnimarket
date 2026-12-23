@@ -900,6 +900,13 @@ class ModelTaskClassAuthorityEntry(BaseModel):
         ),
     )
     size_band_thresholds: ModelSizeBandThresholds | None = None
+    execution_budget_class: str | None = Field(
+        default=None,
+        description=(
+            "The class whose ``execution_budgets`` entry this class runs under. "
+            "Absent means the class declares its own."
+        ),
+    )
     routing_availability: ModelRoutingAvailability | None = Field(
         default=None,
         description=(
@@ -1017,6 +1024,42 @@ class ModelTaskClassAuthority(BaseModel):
                 f"has no facts_first_prompt policy: {', '.join(wanting)}"
             )
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _inherit_execution_budgets(cls, data: object) -> object:
+        """Give a class naming ``execution_budget_class`` that class's budget.
+
+        The numbers are declared once, under the named class. A name with no
+        declared budget, or a class that also declares its own, is refused.
+        """
+        if not isinstance(data, dict):
+            return data
+        entries = data.get("task_classes")
+        if not isinstance(entries, dict):
+            return data
+        declared = data.get("execution_budgets") or {}
+        inherited: dict[str, object] = {}
+        for name, entry in entries.items():
+            if not isinstance(entry, dict):
+                continue
+            source = entry.get("execution_budget_class")
+            if source is None:
+                continue
+            if name in declared:
+                raise ValueError(
+                    f"task class {name} declares both execution_budget_class and "
+                    "its own execution_budgets entry"
+                )
+            if source not in declared:
+                raise ValueError(
+                    f"task class {name} takes its execution budget from {source!r}, "
+                    "which declares none"
+                )
+            inherited[name] = declared[source]
+        if not inherited:
+            return data
+        return {**data, "execution_budgets": {**declared, **inherited}}
 
     @model_validator(mode="after")
     def _validate_selection_fallback(self) -> ModelTaskClassAuthority:

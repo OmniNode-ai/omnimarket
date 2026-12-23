@@ -82,11 +82,13 @@ def _resolve(
         raise ValueError(
             f"no declared execution budget for task class: {task_class}"
         ) from exc
+    entry = authority.task_classes.get(task_class)
+    declared_under = (entry and entry.execution_budget_class) or task_class
     override = None if loaded is None else loaded[1].execution_budgets.get(task_class)
     if loaded is None or override is None:
         return ModelResolvedExecutionBudget(
             budget=base,
-            source=f"{_CONTRACT_SOURCE}#execution_budgets.{task_class}",
+            source=f"{_CONTRACT_SOURCE}#execution_budgets.{declared_under}",
         )
     merged = {**base.model_dump(), **override.model_dump(exclude_none=True)}
     try:

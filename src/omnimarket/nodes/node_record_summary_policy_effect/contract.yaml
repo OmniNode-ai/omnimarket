@@ -54,6 +54,14 @@ runtime_dispatch:
     command: uv run onex node node_record_summary_policy_effect --input <request.json> --output receipt
     owner: OmniNode Platform Team
 
+# Where the lab can see this node run (OMN-28118).
+lab_proof_surface:
+  runs_by: command
+  reason: "A caller runs it in process through onex node; it declares no topic yet, so no runtime container consumes or logs it."
+  substitute_proof:
+    how: "The node's own tests and the record-summary class tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 # No command, terminal or DLQ topic and no handler_routing are declared yet: a
 # topic use added to a node contract needs a broker permission row, and those
 # rows live in private deployment settings. The bus wiring (topics, grants and
