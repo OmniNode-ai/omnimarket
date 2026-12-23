@@ -332,6 +332,7 @@ def split_lines(
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
+    placement_check: Callable[[ModelLaneQueueLine], tuple[str, ...]] | None = None,
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -354,6 +355,13 @@ def split_lines(
                     lane=lane,
                     ticket=ticket,
                     reason=f"{line.lane} has no Read at line; fix: {READ_AT_FIX}",
+                )
+            )
+            continue
+        if placement_check is not None and (problems := placement_check(line)):
+            refused.append(
+                ModelLineRefusal(
+                    lane=line.lane, ticket=line.ticket, reason="; ".join(problems)
                 )
             )
             continue

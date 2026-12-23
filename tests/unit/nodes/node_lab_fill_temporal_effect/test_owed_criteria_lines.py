@@ -29,6 +29,10 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_brief import (
+    PlacementCheck,
+    PlacementInputError,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -99,6 +103,7 @@ def _read(
     state: str = "In Progress",
     criteria: tuple[str, ...] = CRITERIA,
     env: dict[str, str] | None = None,
+    placement_check: PlacementCheck | None = lambda _line: (),
 ) -> dict[str, Any]:
     config = fill.load_queue_config(str(root))
     return fill.queue_owed_criteria(
@@ -109,7 +114,56 @@ def _read(
             **(env or {}),
         },
         lambda: datetime.now(UTC),
+        placement_check=placement_check,
     )
+
+
+def test_intake_placement_parity_unavailable_does_not_settle_owed_work(
+    tmp_path: Path,
+) -> None:
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    store = InMemoryFloorStateStore()
+    with pytest.raises(PlacementInputError, match="placement check unavailable"):
+        _read(tmp_path, store, placement_check=None)
+    assert _queue(store).document("owed-omnimarket-7") is None
+    assert _read(tmp_path, store)["stored_names"] == ["owed-omnimarket-7"]
+
+
+def test_intake_placement_parity_missing_facts_retry_owed_work(tmp_path: Path) -> None:
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    store = InMemoryFloorStateStore()
+    watcher = tmp_path / "watcher.json"
+    watcher.write_text(
+        json.dumps(
+            {
+                "operator": "op",
+                "last_tick": datetime.now(UTC).isoformat(),
+                "repos": {"omnimarket": {"default_branch": "dev"}},
+                "branches": {"omnimarket@dev": {"sha": "a" * 40}},
+                "prs": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    provider = tmp_path / "placement.py"
+    unknown = {
+        "verdict": "unknown",
+        "refusals": [],
+        "unknowns": [{"check": "open-pr", "missing": "holders"}],
+    }
+    provider.write_text(
+        f"print({json.dumps(json.dumps(unknown))})\nraise SystemExit(3)\n",
+        encoding="utf-8",
+    )
+    config = fill.load_queue_config(str(tmp_path))
+    env = {
+        "ONEX_PR_WATCHER_STATE": str(watcher),
+        config["placement_check"]["command_env"]: f"{sys.executable} {provider}",
+    }
+    with pytest.raises(PlacementInputError, match="holders"):
+        _read(tmp_path, store, env=env, placement_check=None)
+    assert _queue(store).pending() == ()
+    assert _read(tmp_path, store)["stored_names"] == ["owed-omnimarket-7"]
 
 
 def test_a_merge_that_leaves_criteria_out_queues_one_line_naming_them(
@@ -175,7 +229,11 @@ def test_an_unreadable_ticket_is_read_again_next_pass(tmp_path: Path) -> None:
     failing = {"ONEX_TICKET_READ_COMMAND": f"{sys.executable} -c raise(SystemExit(69))"}
 
     first = fill.queue_owed_criteria(
-        config, _queue(store), failing, lambda: datetime.now(UTC)
+        config,
+        _queue(store),
+        failing,
+        lambda: datetime.now(UTC),
+        placement_check=lambda _line: (),
     )
 
     assert first["unread"] == [TICKET]
@@ -250,14 +308,17 @@ def test_a_ticket_with_an_open_change_is_read_after_it_closes(tmp_path: Path) ->
     assert _read(tmp_path, store)["stored_names"] == ["owed-omnimarket-7"]
 
 
+@pytest.mark.parametrize("unavailable", [False, True])
 def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: bool
 ) -> None:
     """The wiring: the schedule's plan step runs the read before it leases, so the line can be taken in the same pass."""
     calls: list[str] = []
 
     def read(*_args: object) -> dict[str, object]:
         calls.append("owed")
+        if unavailable:
+            raise PlacementInputError("reader unavailable")
         return {"stored_names": [], "unread": []}
 
     class _StopError(Exception):

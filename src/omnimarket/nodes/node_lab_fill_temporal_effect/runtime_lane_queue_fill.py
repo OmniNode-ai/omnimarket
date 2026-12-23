@@ -106,8 +106,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     merged_deliveries,
     owed_criteria_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_brief import (
+    PlacementCheck,
+    PlacementInputError,
+    queue_load_readers,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
+    OpenChanges,
     base_config_reader,
     controller_kept_out_reader,
     delivers_of,
@@ -1115,6 +1121,8 @@ def load_text(
     now: Callable[[], datetime],
     text: str,
     *,
+    open_changes: OpenChanges,
+    placement_check: PlacementCheck,
     held: bool = False,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
@@ -1122,7 +1130,8 @@ def load_text(
         text,
         controller_kept_out_reader(env),
         require_read_at=True,
-        open_changes=watcher_open_changes_reader(env),
+        open_changes=open_changes,
+        placement_check=placement_check,
         **_load_settings(queue),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
@@ -1174,6 +1183,7 @@ def queue_owed_criteria(
     queue: HandlerFloorFillWorkQueue,
     env: Mapping[str, str],
     now: Callable[[], datetime],
+    placement_check: PlacementCheck | None = None,
 ) -> dict[str, Any]:
     """Load one follow-up line for each merged change that left a criterion of its ticket out, once (OMN-26961)."""
     owed = config["owed_criteria"]
@@ -1204,16 +1214,27 @@ def queue_owed_criteria(
         budget_seconds=float(owed["budget_seconds"]),
         line_host=str(owed["line_host"]),
     )
+    changes, check = (
+        queue_load_readers(config, env, now, defer_unknown=True)
+        if placement_check is None
+        else (watcher_open_changes_reader(env), placement_check)
+    )
     result = owed_criteria_lines(
         request,
         reader,
         held=lambda ticket: _held_labels(queue, ticket),
-        open_changes=watcher_open_changes_reader(env),
+        open_changes=changes,
     )
     answer: dict[str, Any] = {"stored_names": [], "refused_names": []}
     if result.lines:
         answer, refused = load_text(
-            config, queue, env, now, "".join(f"{each.raw}\n" for each in result.lines)
+            config,
+            queue,
+            env,
+            now,
+            "".join(f"{each.raw}\n" for each in result.lines),
+            open_changes=changes,
+            placement_check=check,
         )
         for each_refused in refused:
             sys.stderr.write(f"lane-queue OWED-REFUSED {each_refused.reason}\n")
@@ -1256,6 +1277,7 @@ def _answer(
     queue: HandlerFloorFillWorkQueue,
     env: Mapping[str, str],
     now: Callable[[], datetime],
+    placement_check: PlacementCheck | None = None,
 ) -> str:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
     if args.verb == "queue-plan":
@@ -1265,9 +1287,10 @@ def _answer(
         settings = placement_settings(queue)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
-            queue_owed_criteria(config, queue, env, now)
+            queue_owed_criteria(config, queue, env, now, placement_check)
         except (
             LaneQueueError,
+            PlacementInputError,
             NodeOverlayError,
             OSError,
             RuntimeError,
@@ -1329,8 +1352,20 @@ def _answer(
             sys.stderr.write(f"lane-queue P0-UNPLACED {left.lane}: {left.reason}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
+        changes, check = (
+            queue_load_readers(config, env, now)
+            if placement_check is None
+            else (watcher_open_changes_reader(env), placement_check)
+        )
         loaded_answer, refused = load_text(
-            config, queue, env, now, _file_text(args.file), held=args.held
+            config,
+            queue,
+            env,
+            now,
+            _file_text(args.file),
+            open_changes=changes,
+            placement_check=check,
+            held=args.held,
         )
         if refused:
             raise LoadRefusedError(json.dumps(loaded_answer), refused)
@@ -1379,6 +1414,7 @@ def run_verb(
     *,
     store: ProtocolFloorStateStore | None = None,
     environ: Mapping[str, str] | None = None,
+    placement_check: PlacementCheck | None = None,
 ) -> int:
     config = load_queue_config(args.registry_root)
 
@@ -1401,13 +1437,14 @@ def run_verb(
             queue,
             process_environment() if environ is None else environ,
             now,
+            placement_check,
         )
     except LoadRefusedError as exc:
         sys.stdout.write(exc.answer + "\n")
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError) as exc:
+    except (LaneQueueInputError, NodeOverlayError, PlacementInputError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:

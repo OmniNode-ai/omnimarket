@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -87,7 +88,14 @@ def _queue_load(
     for name in fill.VERBS:
         fill.add_arguments(sub.add_parser(name), name)
     argv = [verb, "--file", str(source), "--registry-root", str(tmp_path)]
-    return fill.run_verb(parser.parse_args(argv), store=store, environ={})
+    return fill.run_verb(
+        parser.parse_args(argv),
+        store=store,
+        environ={},
+        placement_check=lambda _line: pytest.fail(
+            "The queue must reject a Docker dev read before calling placement"
+        ),
+    )
 
 
 def test_dev_runtime_refusal_names_fix_from_the_queue_settings(
@@ -100,10 +108,15 @@ def test_dev_runtime_refusal_names_fix_from_the_queue_settings(
     )
     assert _queue_load(tmp_path, store, "queue-settings", settings) == 0
     capsys.readouterr()
-    assert (
-        _queue_load(tmp_path, store, "queue-load", _line(RECORDED_STEP))
-        == fill.EXIT_LINE_REFUSED
-    )
+    with patch.object(fill, "refusal_appender") as appender:
+        assert (
+            _queue_load(tmp_path, store, "queue-load", _line(RECORDED_STEP))
+            == fill.EXIT_LINE_REFUSED
+        )
+    appender.return_value.assert_called_once()
+    lane, ticket, reason = appender.return_value.call_args.args
+    assert (lane, ticket) == ("q-read", "OMN-12345")
+    assert READER in reason
     said = capsys.readouterr()
     assert f"`{READER} logs deploy/omninode-runtime --since=<window>`" in (
         said.out + said.err

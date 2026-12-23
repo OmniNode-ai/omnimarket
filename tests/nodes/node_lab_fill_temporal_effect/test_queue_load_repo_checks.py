@@ -75,7 +75,12 @@ def _load(root: Path, store: InMemoryFloorStateStore, *lines: str) -> int:
     for verb in fill.VERBS:
         fill.add_arguments(sub.add_parser(verb), verb)
     argv = ["queue-load", "--file", str(source), "--registry-root", str(root)]
-    return fill.run_verb(parser.parse_args(argv), store=store, environ={})
+    return fill.run_verb(
+        parser.parse_args(argv),
+        store=store,
+        environ={},
+        placement_check=lambda _line: (),
+    )
 
 
 def _queue(store: InMemoryFloorStateStore) -> HandlerFloorFillWorkQueue:
