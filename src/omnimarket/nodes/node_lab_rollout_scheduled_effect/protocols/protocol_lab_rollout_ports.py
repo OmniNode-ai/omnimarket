@@ -8,7 +8,19 @@ Every address, host and credential behind a port comes from the settings store; 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+    from uuid import UUID
+
+    from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_branch_image import (
+        BranchImageBuilder,
+    )
+    from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_build_evidence import (
+        BuildEvidence,
+    )
 
 from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelRoll,
@@ -167,3 +179,33 @@ __all__: list[str] = [
     "ProtocolStatusWriter",
     "ProtocolWorkloadReader",
 ]
+
+
+class ProtocolBuildRegistry(Protocol):
+    """The registry reads of a branch build; the transport is bound by the container."""
+
+    def tags(self, repository: str) -> tuple[str, ...]: ...
+
+    def manifest_digest(
+        self,
+        repository: str,
+        ref: str,
+        *,
+        expected_head: str | None = None,
+        require_base: bool = False,
+    ) -> str: ...
+
+
+@dataclass(frozen=True)
+class LabBranchBuildPorts:
+    """Only the ports needed for an image build, with no cluster writer."""
+
+    builder: BranchImageBuilder
+    registry: ProtocolBuildRegistry
+    newest_base_tag: Callable[[], str]
+    lock: Callable[[], AbstractContextManager[None]]
+    evidence: Callable[[UUID], BuildEvidence]
+    destination: str
+    repository: str
+    prefix: str
+    timeout: int

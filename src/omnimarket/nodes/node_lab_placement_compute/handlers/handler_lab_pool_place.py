@@ -236,6 +236,8 @@ class HandlerLabPoolPlace:
                             f"hot: CPU {temp:.1f} C is over this host's "
                             f"{table.max_cpu_c:.1f} C hold bar (host table max_cpu_c)"
                         )
+                    elif ad.capacity_refusal:
+                        reason = f"capacity: {ad.capacity_refusal}"
                     elif ad.load_per_core > request.max_load_per_core:
                         reason = (
                             f"over the {request.max_load_per_core:.2f} load/core bar"
