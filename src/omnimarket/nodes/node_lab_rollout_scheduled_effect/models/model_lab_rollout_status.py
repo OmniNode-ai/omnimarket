@@ -16,6 +16,7 @@ class EnumRolloutVerdict(StrEnum):
     ROLLED = "rolled"
     ROLLED_BACK = "rolled_back"
     FAILED = "failed"
+    STALE_PINS = "stale_pins"
 
 
 class ModelRolloutCheck(BaseModel):

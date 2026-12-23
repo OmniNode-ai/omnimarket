@@ -4,8 +4,9 @@
 
 Pure. The facts come from the hourly Linear snapshot and go to the queue backfill compute, which skips a collaborator's
 ticket, a ticket with children and one a live CLAIM or a queued line names. A ticket becomes a fact only when it is open
-and its description declares a ``fix-site:`` and an unmet criterion: the runner refuses a code line without them, and
-neither is invented here. The alarm is due once for each run of passes under the floor.
+and has an unmet criterion with a falsifier and a site: the ``fix-site:`` its description declares, else one derived from
+the files at the base branch (``floor_site``), else it is skipped as needs-site. A ticket a merged change already cites is
+marked so the line acknowledges it (OMN-28116 AC8). The alarm is due once for each run of passes under the floor.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
     ModelTicketFact,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.floor_site import SiteIndex
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorPlan,
     ModelFloorPlanRequest,
@@ -66,6 +68,12 @@ class HandlerFloorBackfill:
     ) -> tuple[ModelQueueBackfillRequest, dict[str, int]]:
         skipped: Counter[str] = Counter()
         facts: list[ModelTicketFact] = []
+        index = SiteIndex(request.repos)
+        shrink_only = {
+            f"{repo.repo}@{repo.base}:{path}"
+            for repo in request.repos
+            for path in repo.baseline
+        }
         for issue in sorted(snapshot.issues, key=_order, reverse=True):
             if str(issue.get("statusType", "")) in _CLOSED_TYPES:
                 continue
@@ -73,7 +81,7 @@ class HandlerFloorBackfill:
             criteria = [
                 f"{m['label']}: {m['text'].strip()}"
                 for m in _CRITERION.finditer(description)
-                if m["mark"] not in ("x", "X")
+                if m["mark"] not in ("x", "X") and "falsifier:" in m["text"].lower()
             ]
             # An "integrated" criterion is proved after the merge, so a line proves none with only those.
             if all(
@@ -81,20 +89,25 @@ class HandlerFloorBackfill:
             ):
                 skipped["needs-criteria"] += 1
                 continue
-            site = _FIX_SITE.search(description)
-            if site is None:
+            ticket, title = str(issue.get("id", "")), str(issue.get("title", ""))
+            declared = [m["site"] for m in _FIX_SITE.finditer(description)]
+            # Of several declared sites, one outside every shrink-only baseline is taken first.
+            declared.sort(key=lambda each: each in shrink_only)
+            site = declared[0] if declared else index.site(ticket, title, description)
+            if not site:
                 skipped["needs-site"] += 1
                 continue
             assignee = str(issue.get("assignee") or "")
             facts.append(
                 ModelTicketFact(
-                    id=str(issue.get("id", "")),
-                    title=str(issue.get("title", "")),
+                    id=ticket,
+                    title=title,
                     state=str(issue.get("status", "")),
                     collaborator=assignee not in ("", snapshot.operator),
                     umbrella=bool(issue.get("children")),
-                    repo=site["site"].partition("@")[0],
-                    fix_site=site["site"],
+                    repo=site.partition("@")[0],
+                    fix_site=site,
+                    merged_change=index.merged_change(ticket),
                     criteria=criteria,
                 )
             )

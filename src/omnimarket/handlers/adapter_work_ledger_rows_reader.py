@@ -3,8 +3,9 @@
 """The production ProtocolLedgerRowsReader: the ledger reader module, run as a subprocess (OMN-20547).
 
 The interpreter is the first executable file among ``ONEX_LEDGER_READER_PYTHON``, the first word of
-``ONEX_LEDGER_BUS_APPEND_COMMAND`` and ``$OMNI_HOME/.onex-dispatch-venv/bin/python``; a missing or non-executable
-candidate is skipped, and none usable is a ``LedgerReadError`` naming each. The reader module answers from the bus-fed projection and prints one row per
+``ONEX_LEDGER_BUS_READ_COMMAND``, the first word of ``ONEX_LEDGER_BUS_APPEND_COMMAND`` and
+``$OMNI_HOME/.onex-dispatch-venv/bin/python``; a missing or non-executable candidate is skipped, and none usable is a
+``LedgerReadError`` naming each. The reader module answers from the bus-fed projection and prints one row per
 line; exit 0 is a fresh answer, exit 1 a stale one (printed, and the reader's own line is kept on stderr),
 every other exit (3 not-moved, 69 unreadable, and an exit 1 whose stderr carries no ``status=stale`` reader line, such as an
 interpreter that cannot import the module) is a ``LedgerReadError``. No ledger file is opened.
@@ -25,6 +26,7 @@ from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 __all__ = ["READER_MODULE", "SubprocessLedgerRowsReader"]
 
 READER_MODULE = "omnimarket.nodes.node_work_ledger_reader_effect"
+READ_COMMAND_ENV = "ONEX_LEDGER_BUS_READ_COMMAND"
 INTERPRETER_ENV = "ONEX_LEDGER_BUS_APPEND_COMMAND"
 READER_PYTHON_ENV = "ONEX_LEDGER_READER_PYTHON"
 DISPATCH_VENV_PYTHON = ".onex-dispatch-venv/bin/python"
@@ -65,17 +67,17 @@ class SubprocessLedgerRowsReader:
             skipped.append(f"{READER_PYTHON_ENV} is not set")
         elif _usable(READER_PYTHON_ENV, override, skipped):
             return override
-        raw = self._environ.get(INTERPRETER_ENV, "").strip()
-        try:
-            words = shlex.split(raw)
-        except ValueError as exc:
-            words = []
-            skipped.append(f"{INTERPRETER_ENV} does not split into a command ({exc})")
-        else:
+        for name in (READ_COMMAND_ENV, INTERPRETER_ENV):
+            raw = self._environ.get(name, "").strip()
+            try:
+                words = shlex.split(raw)
+            except ValueError as exc:
+                skipped.append(f"{name} does not split into a command ({exc})")
+                continue
             if not words:
-                skipped.append(f"{INTERPRETER_ENV} is not set")
-        if words and _usable(INTERPRETER_ENV, words[0], skipped):
-            return words[0]
+                skipped.append(f"{name} is not set")
+            elif _usable(name, words[0], skipped):
+                return words[0]
         home = self._environ.get("OMNI_HOME", "").strip()
         label = f"$OMNI_HOME/{DISPATCH_VENV_PYTHON}"
         if not home:

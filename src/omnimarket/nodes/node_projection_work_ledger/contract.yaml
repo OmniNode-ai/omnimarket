@@ -156,6 +156,10 @@ daily_receipt:
   cutoff_utc: "00:00"
   close_minutes: 10
   lane: work-ledger-daily-receipt
+  # The topic read: one poll's wait, the whole read's deadline, and how far before the day the search starts.
+  poll_timeout_ms: 5000
+  read_deadline_seconds: 600
+  clock_slack_minutes: 60
 
 db_io:
   db_tables:

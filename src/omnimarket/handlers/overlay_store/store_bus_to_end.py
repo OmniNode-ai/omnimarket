@@ -7,12 +7,17 @@ reaches the host, and nothing says so. This store reads by offset, with no consu
 when the read opened. It keeps what it has folded (the newest record of each overlay) and the offsets it folded it from
 in one cursor file, so the next read takes only the records published since, and a read that runs out of budget part way
 continues where it stopped. A read that does not reach the end raises: what the topic holds beyond it is unknown.
+
+Readers of one host that share a cursor file take turns at it (``host_read_turn``), and a reader whose question was already
+answered by the read before it takes the copy as it stands.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -20,14 +25,14 @@ from typing import Any, cast
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.host_read_turn import host_read_turn
+from omnimarket.handlers.overlay_store.overlay_errors import OverlayStoreReadOnlyError
 from omnimarket.handlers.overlay_store.snapshot_root import write_atomic
-from omnimarket.handlers.overlay_store.store_bus_snapshot import (
-    OpenBus,
-    OverlayStoreReadOnlyError,
-)
 from omnimarket.models.model_bus_record import ModelBusPosition, ModelBusRecord
 from omnimarket.models.overlay_store import ModelOverlayTopicCursor
 from omnimarket.protocols.protocol_bus_record_reader import ProtocolBusRecordReader
+
+OpenBus = Callable[[], Any]
 
 # A poll that fails drops what it had gathered, so progress is kept at this grain.
 _POLL_RECORDS = 100
@@ -63,6 +68,7 @@ class BusEndOffsetOverlayStore:
         self._records: dict[str, dict[str, JsonType]] = {}
         self._read = False
         self._failure: str | None = None
+        self.delivered = 0
 
     async def write_version(self, record: Mapping[str, JsonType]) -> bool:
         raise OverlayStoreReadOnlyError(
@@ -83,34 +89,51 @@ class BusEndOffsetOverlayStore:
         """The next read takes the records published since."""
         self._read = False
 
+    async def read_all(self) -> Mapping[str, dict[str, JsonType]]:
+        """The newest record of every overlay the topic holds."""
+        await self.read_current("")
+        return self._records
+
     async def _read_to_end(self) -> None:
         self._failure = None
-        cursor = self._load()
-        self._records = cast("dict[str, dict[str, JsonType]]", dict(cursor.records))
-        positions = {(p.topic, p.partition): p.offset for p in cursor.positions}
+        asked_at = time.time()
         try:
             async with asyncio.timeout(self._budget_s):
-                async with self._open_bus() as bus:
-                    start = tuple(
-                        ModelBusPosition(topic=t, partition=n, offset=at)
-                        for (t, n), at in positions.items()
-                    )
-                    async with self._reader_of(bus).open(
-                        (self._topic,), start
-                    ) as session:
-                        while records := await session.poll(
-                            max_records=_POLL_RECORDS, wait_s=0
-                        ):
-                            for item in records:
-                                self._fold(item)
-                                positions[(item.topic, item.partition)] = (
-                                    item.offset + 1
-                                )
+                async with host_read_turn(self._cursor_path, self._source) as turn:
+                    if turn.answers(asked_at) and self._take_copy():
+                        return
+                    opened_at = time.time()
+                    await self._read_log()
+                    turn.completed(opened_at)
         except Exception as exc:  # any failure to reach the end is one fact
             self._failure = (
                 f"{self._topic} was not read to its end within {self._budget_s:g}s: "
                 f"{type(exc).__name__}: {exc}"
             )
+
+    def _take_copy(self) -> bool:
+        cursor = self._load()
+        self._records = cast("dict[str, dict[str, JsonType]]", dict(cursor.records))
+        return bool(cursor.positions)
+
+    async def _read_log(self) -> None:
+        cursor = self._load()
+        self._records = cast("dict[str, dict[str, JsonType]]", dict(cursor.records))
+        positions = {(p.topic, p.partition): p.offset for p in cursor.positions}
+        try:
+            async with self._open_bus() as bus:
+                start = tuple(
+                    ModelBusPosition(topic=t, partition=n, offset=at)
+                    for (t, n), at in positions.items()
+                )
+                async with self._reader_of(bus).open((self._topic,), start) as session:
+                    while records := await session.poll(
+                        max_records=_POLL_RECORDS, wait_s=0
+                    ):
+                        for item in records:
+                            self._fold(item)
+                            positions[(item.topic, item.partition)] = item.offset + 1
+                            self.delivered += 1
         finally:
             self._save(positions)
 
@@ -149,7 +172,9 @@ class BusEndOffsetOverlayStore:
             ),
             records=self._records,
         )
-        write_atomic(self._cursor_path, cursor.model_dump_json().encode("utf-8"))
+        # A host that can keep no copy has still read the log: its next read takes the whole of it again.
+        with contextlib.suppress(OSError):
+            write_atomic(self._cursor_path, cursor.model_dump_json().encode("utf-8"))
 
 
 def _revision(record: Mapping[str, Any]) -> int:
@@ -157,4 +182,4 @@ def _revision(record: Mapping[str, Any]) -> int:
     return value if isinstance(value, int) else 0
 
 
-__all__ = ["BusEndOffsetOverlayStore", "OverlayStoreEndNotReachedError"]
+__all__ = ["BusEndOffsetOverlayStore", "OpenBus", "OverlayStoreEndNotReachedError"]

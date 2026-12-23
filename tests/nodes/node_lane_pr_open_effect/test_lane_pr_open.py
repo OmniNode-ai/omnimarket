@@ -86,7 +86,7 @@ def test_a_needs_pr_open_row_opens_its_pull_request(tmp_path: Path) -> None:
         (
             "OmniNode-ai/omnibase_infra",
             "omn-27110-retire-legacy-member",
-            None,
+            "dev",
             "OMN-27110: omn-27110-retire-legacy-member",
             str(body),
             "q-5wmemberretire-0520c",

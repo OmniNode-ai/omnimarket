@@ -473,3 +473,58 @@ def test_unprovable_in_lane_batch_load_refuses_the_stored_form() -> None:
     rows = [["q-1", "OMN-1", "pkg", "-", "-", brief.replace("\n", "\\n"), "sonnet"]]
     [(_, refusals)] = batch_verdicts(rows, **_kw(live_criteria={WHOLE_TREE_AC}))
     assert [r.split()[0] for r in refusals] == ["CRITERIA-FIT"]
+
+
+# Criteria as tickets wrote them: the falsifier is a log line to read, a count or a comparison of times.
+PROSE_ACS = [
+    "AC1: the writer writes rows -- falsifier: the integration test asserts N rows after N workflows and no "
+    '"Projection handler wrote zero rows" log line',
+    "AC1: one reaper run line per run names the flagged and deletable counts, and REAPER_POLICY_MISSING when the "
+    "overlay holds no policy -- falsifier: the dev runtime log read after the build holds zero lines for the node",
+    "AC1: one observed automatic update: a newer omnidash commit is picked up and served with no manual action "
+    "-- falsifier: the status file sha before and after differ and the later sha equals the omnidash origin tip "
+    "of that branch read through the canonical clone sync, with the switch time later than the commit time",
+]
+
+
+@pytest.mark.parametrize("criterion", PROSE_ACS)
+def test_falsifier_without_a_repo_command_alone_is_refused(criterion: str) -> None:
+    [refusal] = _proving(criterion)
+    assert refusal.startswith("CRITERIA-FIT OMN-1")
+    for text in ("names AC1,", "no command a lane can run", "append one"):
+        assert text in refusal
+
+
+def test_falsifier_without_a_repo_command_is_split_from_a_runnable_one() -> None:
+    other = PROSE_ACS[1].replace("AC1", "AC2")
+    brief = (
+        f"kind: code\n{SITE}\nticket-criteria: OMN-1\n> {FILE_AC}\n> {other}\n"
+        "proves: AC1, AC2"
+    )
+    [refusal] = _verdict(brief, live_criteria=frozenset({FILE_AC, other}))
+    assert "one code line with `proves: AC1`" in refusal
+    assert "one proving line with `proves: AC2`" in refusal
+
+
+@pytest.mark.parametrize(
+    "falsifier",
+    [
+        "uv run pytest tests/test_a.py -q",
+        "`uv run pytest tests/test_a.py -q`, failing at the merge base",
+        "pytest tests/test_a.py",
+        "env -u PYTHONPATH uv run --frozen pytest tests/test_a.py -q",
+        "ONEX_STATE_DIR=/tmp/state uv run pytest tests/test_a.py",
+        "python3 -m pytest tests/test_a.py -q",
+        "grep -c 'ticket-criteria' src/pkg/mod.py prints 0",
+        "`git diff --name-only origin/dev -- .github` prints a line",
+        "bash scripts/check.sh exits non-zero",
+    ],
+)
+def test_falsifier_without_a_repo_command_leaves_commands_accepted(
+    falsifier: str,
+) -> None:
+    assert _proving(f"AC1: the door refuses -- falsifier: {falsifier}") == ()
+
+
+def test_falsifier_without_a_repo_command_leaves_analysis_lines_accepted() -> None:
+    assert _proving(PROSE_ACS[0], head="kind: analysis") == ()

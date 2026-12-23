@@ -54,6 +54,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     READ_AT_FIX,
     KeptOut,
     OpenChanges,
+    delivers_line,
     intake_problems,
     read_at,
 )
@@ -210,6 +211,8 @@ class ModelLaneQueueSettings(BaseModel):
     place_flags: tuple[str, ...] = Field(min_length=1)
     secret_folder: str = Field(pattern=r"^/[\w./-]+$")
     secret_names: tuple[str, ...]
+    #: The deployment's command prefix that reads the dev cluster (reader and namespace), named by DEV-RUNTIME-DOCKER.
+    dev_runtime_read_prefix: str = ""
 
     @field_validator("place_flags")
     @classmethod
@@ -254,6 +257,7 @@ def parse_line(
     text: str,
     kept_out: KeptOut | None = None,
     open_changes: OpenChanges | None = None,
+    dev_read_prefix: str = "",
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -275,6 +279,7 @@ def parse_line(
         kept_out=kept_out,
         repo=line.repo,
         open_changes=open_changes,
+        dev_read_prefix=dev_read_prefix,
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -303,6 +308,7 @@ def split_lines(
     *,
     require_read_at: bool = False,
     open_changes: OpenChanges | None = None,
+    dev_read_prefix: str = "",
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -313,7 +319,7 @@ def split_lines(
             continue
         lane, ticket = _cells_named(raw)
         try:
-            line = parse_line(raw, kept_out, open_changes)
+            line = parse_line(raw, kept_out, open_changes, dev_read_prefix)
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
             continue
@@ -365,6 +371,8 @@ def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
 
     With ``placed`` it ends with the age of the brief's ``Read at`` time."""
     text = line.brief
+    if added := delivers_line(line.brief):
+        text += f"\n{added}"
     declared = set(_PR_DECLARED.findall(text))
     if line.pr != NO_PR and line.pr not in declared:
         text += f"\ncontinues-pr={line.pr}"
@@ -464,25 +472,51 @@ def _settle_unplaced(
 
 _ANALYSIS_KIND = re.compile(r"^[ \t]*kind:[ \t]*analysis[ \t]*$", re.MULTILINE)
 _PR_CELL = re.compile(r"^[\w.-]+#\d+$")
+#: The note key naming the lane whose block a re-sent brief answers; also the brief line the resend check reads.
+BLOCKED_LANE_KEY = "addresses-block"
+
+
+def end_brief(brief: str, note: Mapping[str, str]) -> str:
+    """The line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
+
+    An earlier paragraph is replaced, not stacked. A note of a blocked lane names it on an ``addresses-block=`` line,
+    which the resend check reads; a brief that already has that line gets no second one. Its blocker and TERMINAL are
+    quoted: they are the earlier lane's words, and the saved patch they name is not an input this brief requires.
+    """
+    base = brief.partition("\n\n" + END_MARK)[0]
+    blocked = note.get(BLOCKED_LANE_KEY, "")
+    if not blocked:
+        paragraph = "; ".join(f"{key}: {value}" for key, value in note.items())
+        return (
+            f"{base}\n\n{END_MARK}: {paragraph}\n"
+            "Continue, do not redo: read the pull request head and its open refusal first, then continue that pull request."
+        )
+    quoted = "\n".join(
+        f"> {key}: {value}" for key, value in note.items() if key != BLOCKED_LANE_KEY
+    )
+    order = (
+        "First step: remove the blocker quoted above before anything else. Resume from the saved patch or kept "
+        "worktree the TERMINAL names when this host can read it; otherwise rebuild the change from the TERMINAL and say so."
+    )
+    if not re.search(
+        rf"^{BLOCKED_LANE_KEY}={re.escape(blocked)}[ \t]*$", base, re.MULTILINE
+    ):
+        order = f"{BLOCKED_LANE_KEY}={blocked}\n{order}"
+    return f"{base}\n\n{END_MARK}: blocked\n{quoted}\n{order}"
+
+
+def end_line(line: ModelLaneQueueLine, note: Mapping[str, str]) -> ModelLaneQueueLine:
+    """The line with its end paragraph; the pull request the row names becomes the line's continued one."""
+    named = note.get("pr", "")
+    pr = named if _PR_CELL.match(named) else line.pr
+    return line.model_copy(update={"brief": end_brief(line.brief, note), "pr": pr})
 
 
 def _carry_end(
     queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]
 ) -> None:
-    """Re-send brief: the line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
-
-    The pull request the row names becomes the line's continued one. An earlier paragraph is replaced, not stacked.
-    """
-    line = _line_of(queue, lane)
-    paragraph = "; ".join(f"{key}: {value}" for key, value in note.items())
-    base = line.brief.partition("\n\n" + END_MARK)[0]
-    brief = (
-        f"{base}\n\n{END_MARK}: {paragraph}\n"
-        "Continue, do not redo: read the pull request head and its open refusal first, then continue that pull request."
-    )
-    named = note.get("pr", "")
-    pr = named if _PR_CELL.match(named) else line.pr
-    queue.put_document(lane, line.model_copy(update={"brief": brief, "pr": pr}).raw)
+    """Re-send brief: ``end_line`` on the stored line."""
+    queue.put_document(lane, end_line(_line_of(queue, lane), note).raw)
 
 
 def _not_taken(
@@ -529,8 +563,8 @@ def plan_tick(
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
-    ``crashed`` maps a lane whose newest TERMINAL ended it unfinished (a crash, or an outcome of partial, needs-pr-open or a
-    lane error), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
+    ``crashed`` maps a lane whose newest TERMINAL ended it unfinished (a crash, an outcome of partial, needs-pr-open or a
+    lane error, or a block by a hook or gate that saved its work), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
     never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
     and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.

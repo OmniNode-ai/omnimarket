@@ -46,7 +46,12 @@ event_bus:
   publish_topics:
     # The write: node_projection_overlay_store stores it as the overlay's current version, with its audit row, when the
     # revision it names is the current one.
-    - onex.evt.omnimarket.overlay-store-loaded.v1
+    # OMN-26635: a set is a command to the store, so the store attaches at boot and is there to answer it.
+    - onex.cmd.omnimarket.overlay-store-write-requested.v1
+# OMN-24005: the write moved topics (OMN-26635). The coverage check refuses a moved publish topic with no entry here, and the
+# broker reconcile gives every login holding WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.evt.omnimarket.overlay-store-loaded.v1, to: onex.cmd.omnimarket.overlay-store-write-requested.v1}
 # OMN-18013 sink declaration: no node contract subscribes to the audit row, which node_projection_overlay_store publishes
 # from the table row of the committed write; it is read from the topic by operators and audit tooling.
 externally_consumed_topics:
@@ -56,8 +61,8 @@ externally_consumed_topics:
 broker_acl_grants:
   - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
     grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-loaded.v1, operation: WRITE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-loaded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: DESCRIBE}
       - {resource_type: GROUP, pattern: PREFIXED, name: node_overlay_setting_set_effect.reply, operation: READ}
@@ -144,6 +149,20 @@ settable_settings:
     key: scenarios.{scenario}.source.repo
     path: "scenarios/[id={scenario}]/source/repo"
     document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
+  # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
+  - overlay_id: node_lab_alarm
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_alarm.overlay:ModelLabAlarmOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_alarm
+    loader_asserted: false
+    key: delegation_chain_canary.repository
+    path: delegation_chain_canary/repository
+    document_model: "omnimarket.nodes.node_lab_alarm.overlay:ModelLabAlarmOverlay"
   # OMN-24028: ``loader_asserted: false`` marks an overlay node_overlay_store_load_effect does not list (its overlay_ids), so only a set
   # writes it and its record is as old as the last set; the live-record age bound below applies to the listed settings only. List an
   # overlay with the loader and drop the line, and the bound applies to it.

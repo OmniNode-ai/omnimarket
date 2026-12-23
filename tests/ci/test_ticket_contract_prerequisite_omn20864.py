@@ -278,6 +278,14 @@ async def test_present_but_invalid_contract_does_not_create(damage: str) -> None
     if damage == "duplicate":
         text += f"ticket_id: {TICKET}\n"
     handler, request, transport = _setup("omnimarket", text)
+    if damage == "unbound":  # an unbound item is judged against the base contract
+        path = f"/repos/{request.repo}/contents/contracts/{TICKET}.yaml?ref=dev"
+        transport.exchanges.append(
+            (
+                ModelGithubHttpRequest(method="GET", path=path),
+                _response({"message": "Not Found"}, 404),
+            )
+        )
     result = await handler.handle(request)
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.reason is EnumRepoWriteRefusal.CONTRACT_REQUIRED

@@ -1,0 +1,47 @@
+schema_version: 1.0.0
+ticket_id: OMN-24955
+title: host-drift unit-failed alarms, the ledger read command that names the removed onex script
+summary: omnibase-core stopped declaring the onex console script, and host read commands still name <venv>/bin/onex, so the commitment check, the host reading's ledger-durability probe and the overlay drift route cannot read the ledger. The shared read route now runs omnibase-core's CLI module with that venv's interpreter when the script is absent. The other failing units of the ticket are not changed here.
+is_seam_ticket: false
+delivers:
+- AC4
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn24955-no-routing-change
+  statement: The change touches no alarm routing or muting file and records its lab observation in the pull request.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: a draft PR carries a Lab: line when code changes, and no alarm routing or muting file is changed -- falsifier: git diff --stat of the PR against its base lists a file under the alarm routing paths owned by alarmroute-1820'
+evidence_requirements:
+- kind: tests
+  description: The read route test, red at the merge base and green at the head.
+  command: uv run pytest tests/nodes/node_reading_writer_effect/test_read_command_removed_onex_script_omn24955.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn24955-ac4-no-alarm-file
+  description: The pull request body carries a Lab line, and no changed file of the pull request has alarm, routing or muting in its path. The read route test also runs, so the verifier executes
+    the changed code; it does not prove AC2.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: command
+    check_value: "gh pr view omn-24955-ledger-read-command --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq '^Lab: '"
+  - check_type: command
+    check_value: git diff --name-only origin/dev...HEAD > /tmp/omn24955-files.txt && test -s /tmp/omn24955-files.txt && ! grep -Eiq 'alarm|routing|mut(e|ing)' /tmp/omn24955-files.txt
+    cwd: .
+  - check_type: test_passes
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_reading_writer_effect/test_read_command_removed_onex_script_omn24955.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24955-integration-proof
+  description: Run the read route test through lab placement at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24955 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_read_command_removed_onex_script_omn24955.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

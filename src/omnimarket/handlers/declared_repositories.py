@@ -62,3 +62,17 @@ def owner_repo(repo: str) -> str:
             f"{repo!r} is not in the declared repository list; name it as OWNER/REPO"
         )
     return f"{declared.github_owner}/{repo}"
+
+
+def landing_branch(repo: str) -> str:
+    """The branch ``repo`` lands on, as the declared list says; ``repo`` is a bare name or OWNER/REPO.
+
+    Raises :class:`UndeclaredRepositoryError` for a repository the list does not carry.
+    """
+    name = repo.rpartition("/")[2]
+    branch = load_scope_overlay().default_branches().get(name)
+    if branch is None:
+        raise UndeclaredRepositoryError(
+            f"{repo!r} is not in the declared repository list, so its landing branch is unknown; name base="
+        )
+    return branch
