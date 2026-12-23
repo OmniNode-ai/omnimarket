@@ -66,7 +66,8 @@ def test_missing_policy_reads_policy_absent_and_makes_no_client_call() -> None:
 
 def test_present_policy_dispatches_one_call_so_the_zero_is_not_vacuous() -> None:
     h, _ = handler()
-    assert write(h, document()).outcome is EnumPolicyOutcome.WRITTEN
+    seeded = write(h, document())
+    assert seeded.outcome is EnumPolicyOutcome.WRITTEN
     client = FakeClient()
     result = _resolve(h, client=client)
     assert result.outcome is EnumPolicyOutcome.DISPATCHED
@@ -113,9 +114,8 @@ def test_write_then_read_round_trip_keeps_revision_and_behavior_hash() -> None:
 
 def test_stale_expected_revision_is_refused_with_zero_rows_changed() -> None:
     h, store = handler()
-    assert (
-        write(h, document(), expected_revision=0).outcome is EnumPolicyOutcome.WRITTEN
-    )
+    first = write(h, document(), expected_revision=0)
+    assert first.outcome is EnumPolicyOutcome.WRITTEN
     before = [r.model_copy() for r in store.rows]
     stale = write(h, document(stage="advisory"), expected_revision=0)
     assert stale.outcome is EnumPolicyOutcome.REFUSED_STALE_REVISION
@@ -142,7 +142,8 @@ def test_concurrent_insert_of_the_same_revision_is_refused_by_the_store_key() ->
 
 def test_operator_writes_a_non_production_document_and_never_a_production_one() -> None:
     h, store = handler()
-    assert write(h, document(), principal=OPERATOR).outcome is EnumPolicyOutcome.WRITTEN
+    accepted = write(h, document(), principal=OPERATOR)
+    assert accepted.outcome is EnumPolicyOutcome.WRITTEN
     refused = write(
         h, document(environment="prod"), principal=OPERATOR, expected_revision=1
     )
@@ -152,10 +153,8 @@ def test_operator_writes_a_non_production_document_and_never_a_production_one() 
 
 def test_unlisted_principal_is_refused() -> None:
     h, store = handler()
-    assert (
-        write(h, document(), principal="stranger").outcome
-        is EnumPolicyOutcome.REFUSED_UNAUTHORIZED
-    )
+    refused = write(h, document(), principal="stranger")
+    assert refused.outcome is EnumPolicyOutcome.REFUSED_UNAUTHORIZED
     assert store.rows == []
 
 
@@ -173,10 +172,8 @@ def _hash_ref(doc: ModelRecordSummaryPolicyDocument, **over: str) -> dict[str, s
 def test_promotion_path_needs_a_matching_verdict_reference() -> None:
     h, store = handler()
     doc = document()
-    assert (
-        write(h, doc, principal=PROMOTION).outcome
-        is EnumPolicyOutcome.REFUSED_VERDICT_REF
-    )
+    unreferenced = write(h, doc, principal=PROMOTION)
+    assert unreferenced.outcome is EnumPolicyOutcome.REFUSED_VERDICT_REF
     for bad in (
         _hash_ref(doc, behavior_hash="0" * 64),
         _hash_ref(doc, kind="zz-other"),
@@ -238,12 +235,11 @@ def test_writer_refuses_a_cloud_first_document_while_the_rubric_is_unmeasured() 
 
 def test_writer_accepts_cloud_first_only_when_the_rubric_is_fail() -> None:
     h, _ = handler(verdict="fail")
-    assert write(h, document(rung=CLOUD_BACKEND)).outcome is EnumPolicyOutcome.WRITTEN
+    accepted = write(h, document(rung=CLOUD_BACKEND))
+    assert accepted.outcome is EnumPolicyOutcome.WRITTEN
     h2, _ = handler(verdict="pass")
-    assert (
-        write(h2, document(rung=CLOUD_BACKEND)).outcome
-        is EnumPolicyOutcome.REFUSED_LAB_FIRST
-    )
+    refused = write(h2, document(rung=CLOUD_BACKEND))
+    assert refused.outcome is EnumPolicyOutcome.REFUSED_LAB_FIRST
 
 
 def test_resolver_refuses_the_same_row_injected_past_the_writer_with_zero_calls() -> (
