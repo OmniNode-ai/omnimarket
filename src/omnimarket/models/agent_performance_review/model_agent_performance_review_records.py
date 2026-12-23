@@ -16,6 +16,9 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.agent_performance_review.model_agent_performance_review_receipt_ref import (
+    ModelAgentPerformanceReviewReceiptRef,
+)
 from omnimarket.models.agent_performance_review.model_agent_performance_review_requests import (
     AgentPerformanceReviewSuccessCriterion,
     AgentPerformanceReviewTaskId,
@@ -63,6 +66,19 @@ class ModelAgentPerformanceReviewTask(
     task_id: AgentPerformanceReviewTaskId
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    delegation_receipt: ModelAgentPerformanceReviewReceiptRef | None = None
+
+    @model_validator(mode="after")
+    def _receipt_belongs_to_a_saved_review(self) -> Self:
+        receipt = self.delegation_receipt
+        if receipt is not None and (
+            self.review is None
+            or receipt.correlation_id != self.delegation_correlation_id
+        ):
+            raise ValueError(
+                "A receipt attaches only to the saved review of its own delegation."
+            )
+        return self
 
 
 class ModelAgentPerformanceReviewCard(_ReviewState):

@@ -114,14 +114,32 @@ def _run[T](action: Callable[[], T]) -> T:
 
 @performance_review_group.command("init")
 @click.option("--data-dir", type=click.Path(path_type=Path), default=None)
+@click.option(
+    "--delegation-state-root",
+    type=click.Path(path_type=Path, resolve_path=True),
+    default=None,
+    help="State root onex delegate writes receipts under.",
+)
 @click.pass_context
-def init_command(ctx: click.Context, data_dir: Path | None) -> None:
+def init_command(
+    ctx: click.Context,
+    data_dir: Path | None,
+    delegation_state_root: Path | None,
+) -> None:
     """Initialize private settings and local data directory."""
     from omnimarket.nodes.node_agent_performance_review_form_effect.runtime_agent_performance_review_local import (
         initialize,
     )
 
-    click.echo(_run(lambda: initialize(ctx.obj["settings_path"], data_dir=data_dir)))
+    click.echo(
+        _run(
+            lambda: initialize(
+                ctx.obj["settings_path"],
+                data_dir=data_dir,
+                delegation_state_root=delegation_state_root,
+            )
+        )
+    )
 
 
 @performance_review_group.command("start")
