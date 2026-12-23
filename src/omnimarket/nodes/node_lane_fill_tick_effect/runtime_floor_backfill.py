@@ -294,6 +294,10 @@ def send_alarm(
                 outcome=outcome,
                 alarms=alarms,
                 evidence=detail,
+                # The delivery sends it once, for an episode it posted, before it clears it (OMN-26619).
+                recovery_detail=f"{condition}: {detail}"
+                if outcome is EnumDeliveryCondition.OK
+                else "",
             )
         )
     except (OSError, ValueError, RuntimeError, NodeOverlayError) as exc:

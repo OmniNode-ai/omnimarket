@@ -116,6 +116,13 @@ from .closer_record_reader import (
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
+from .host_conditions import (
+    DAILY_BACKUP,
+    FAILED_UNITS,
+    decide_daily_backup,
+    decide_failed_units,
+    read_failed_units,
+)
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
@@ -147,7 +154,7 @@ RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
-LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT})
+LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, DAILY_BACKUP})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -439,6 +446,29 @@ class HandlerSilentFailureAlarm:
                 f"silent_failure_alarm: the settings store's queue could not be read: {settings.problem}"
             )
 
+        failed_units = f"{FAILED_UNITS}-{options.host_id or 'unnamed'}"
+        units, units_problem = read_failed_units(
+            options.failed_units_command, options.hook_events_timeout_seconds
+        )
+        if units_problem:
+            warnings.append(
+                f"silent_failure_alarm: failed units could not be read: {units_problem}"
+            )
+        units_alarm = decide_failed_units(
+            options.host_id or "unnamed",
+            units,
+            options.alarm_class_tickets.get(FAILED_UNITS),
+        )
+        backup_alarm = (
+            decide_daily_backup(
+                text,
+                self._window_hours(),
+                options.alarm_class_tickets.get(DAILY_BACKUP),
+            )
+            if options.watch_daily_backup
+            else None
+        )
+
         alarms: list[str] = []
         rows: list[str] = []
         friction = "not-needed"
@@ -451,6 +481,10 @@ class HandlerSilentFailureAlarm:
             DRAINER: drainer_state,
             CLOSER: closer.state,
             SETTINGS_WAIT: settings.state,
+            failed_units: units_alarm.state,
+            DAILY_BACKUP: "UNCONFIGURED"
+            if backup_alarm is None
+            else backup_alarm.state,
         }
         raising = (
             (
@@ -503,6 +537,20 @@ class HandlerSilentFailureAlarm:
                 settings.alert_text,
                 "settings_store_wait",
             ),
+            (
+                failed_units,
+                units_alarm.alarm,
+                units_alarm.friction_cells,
+                units_alarm.alert_text,
+                "failed_units",
+            ),
+            (
+                DAILY_BACKUP,
+                backup_alarm is not None and backup_alarm.alarm,
+                "" if backup_alarm is None else backup_alarm.friction_cells,
+                "" if backup_alarm is None else backup_alarm.alert_text,
+                "daily_backup",
+            ),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -516,6 +564,8 @@ class HandlerSilentFailureAlarm:
             DRAINER: drainer_state == "LIVE",
             CLOSER: closer.state == "LIVE",
             SETTINGS_WAIT: settings.state == "ANSWERING",
+            failed_units: units_alarm.state == "LIVE",
+            DAILY_BACKUP: backup_alarm is not None and backup_alarm.state == "BACKED",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
@@ -560,6 +610,10 @@ class HandlerSilentFailureAlarm:
                     appended, detail = self._ledger.append(row)
                     if appended:
                         del opened[name]
+                        self._say_recovered(
+                            name, category, current, minutes, delivered_log, warnings
+                        )
+                        pending.pop(name, None)
                     else:
                         warnings.append(
                             f"silent_failure_alarm: {name} resolved row append failed: {detail}"
@@ -609,6 +663,8 @@ class HandlerSilentFailureAlarm:
                 DRAINER: "DEAD",
                 CLOSER: "STALE",
                 SETTINGS_WAIT: settings.state,
+                failed_units: units_alarm.state,
+                DAILY_BACKUP: verdicts[DAILY_BACKUP],
             }[name]
             row = f"{_stamp(now)} | {cells}"
             alarms.append(name)
@@ -903,6 +959,12 @@ class HandlerSilentFailureAlarm:
             f"resolved={','.join(resolved) or 'none'} friction={friction} "
             f"retried={','.join(retried) or 'none'} "
             f"undelivered={','.join(sorted(pending)) or 'none'}"
+            + (
+                f" failed_units={units_alarm.state}"
+                if options.failed_units_command
+                else ""
+            )
+            + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
         )
         return ModelSilentFailureAlarmResult(
             request_id=request.request_id,
@@ -1084,6 +1146,34 @@ class HandlerSilentFailureAlarm:
                 )
             )
         return tuple(readings), True, False, ""
+
+    def _say_recovered(
+        self,
+        name: str,
+        category: str,
+        entry: dict[str, object],
+        minutes: int,
+        delivered_log: dict[str, dict[str, object]],
+        warnings: list[str],
+    ) -> None:
+        """One message when a condition that was posted ends (OMN-26619).
+
+        An episode whose alert never reached the channel, or one another host posted, sends nothing.
+        """
+        sent = delivered_log.get(name)
+        if sent is None or str(sent.get("at") or "") < str(entry.get("started") or ""):
+            return
+        host = self._options.host_id or "unnamed"
+        delivered, detail, _ = self._deliver(
+            f"{category}_alarm",
+            f"RECOVERED {name} (read by {host}): the condition ended after {minutes} minutes",
+        )
+        if delivered:
+            del delivered_log[name]
+        else:
+            warnings.append(
+                f"silent_failure_alarm: {name} recovery message not delivered: {detail}"
+            )
 
     def _retry_pending(
         self,
@@ -1446,7 +1536,9 @@ class HandlerSilentFailureAlarm:
                         DRAINER,
                         CLOSER,
                         SETTINGS_WAIT,
+                        DAILY_BACKUP,
                     )
+                    or (kind or "").startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)
