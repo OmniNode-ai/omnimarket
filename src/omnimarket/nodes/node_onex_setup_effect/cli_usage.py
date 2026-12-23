@@ -39,6 +39,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     registered_local_byok_providers,
     resolve_local_byok_credential_plan,
 )
+from omnimarket.inference.provider_response_error import IN_BODY_ERROR_MESSAGE_PREFIX
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,
@@ -126,10 +127,14 @@ def _no_model_asked(cause: object, tries: object) -> bool:
     if not made:
         return cause == _GIVEN_BACK
     tried = [one if isinstance(one, dict) else {} for one in made]
-    # A try with an HTTP status was answered: what its text says is the server's own.
+    # A try was answered when it has an HTTP status, or when the provider's error came
+    # inside a normal reply: what the text says then is the server's own.
     return all(
         one.get("http_status") is None
-        and any(words in str(one.get("error_message")) for words in NOT_ASKED)
+        and not (said := str(one.get("error_message"))).startswith(
+            IN_BODY_ERROR_MESSAGE_PREFIX
+        )
+        and any(words in said for words in NOT_ASKED)
         for one in tried
     )
 

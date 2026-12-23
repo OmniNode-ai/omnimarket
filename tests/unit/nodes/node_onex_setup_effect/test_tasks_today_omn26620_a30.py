@@ -21,8 +21,9 @@ Failure modes:
       is missing, its server does not have the model, no model was chosen for its
       key, its key has no model that onex uses, or it is larger than the model may
       take. One whose key was refused by the provider it was sent to is left out.
-  T8  a task that a server answered with an error is left out, because the server's
-      own text holds words that delegation uses for a try that was never sent.
+  T8  a task that a server answered with an error, with an error status or inside a
+      normal reply, is left out, because the server's own text holds words that
+      delegation uses for a try that was never sent.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from omnimarket.handlers.routing.byok_model_discovery import (
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
+from omnimarket.inference.provider_response_error import ModelProviderResponseError
 from omnimarket.local_deployment.tenant_identity import mint_local_tenant_identity
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
@@ -343,14 +345,19 @@ def test_ac188_a_key_whose_models_could_not_be_read_is_no_task_of_today(
 
 
 @pytest.mark.parametrize("words", NOT_ASKED)
+@pytest.mark.parametrize("status", [500, None], ids=["error status", "normal reply"])
 def test_ac188_a_servers_own_words_do_not_hide_its_task(
-    tmp_path: Path, words: str
+    tmp_path: Path, status: int | None, words: str
 ) -> None:
     """T8."""
-    said = f"Server error '500 Internal Server Error' | provider response: {words}"
+    said = (
+        ModelProviderResponseError(message=words, code=502).as_error_message()
+        if status is None
+        else f"Server error '500 Internal Server Error' | provider response: {words}"
+    )
     answered = {
         "failure_class": "model_unavailable",
-        "http_status": 500,
+        "http_status": status,
         "error_message": said,
     }
     got = _read(tmp_path, [("every_rung_failed", TYPED)], [[answered]])
