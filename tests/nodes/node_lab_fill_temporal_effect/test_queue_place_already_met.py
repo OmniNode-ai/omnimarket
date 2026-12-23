@@ -66,6 +66,7 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
     claim_lookback_seconds=10800,
     max_restarts=1,
     max_stop_answers_in_a_row=3,
+    pool_host="lab",
 )
 
 
