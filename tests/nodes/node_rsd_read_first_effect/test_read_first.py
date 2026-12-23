@@ -363,6 +363,7 @@ def test_already_met_plain_falsifier_command_is_cut_before_the_prose(
     ) -> ModelReadFirstReading:
         ran.append(argv)
         report.write_text('<testsuites><testsuite tests="1"/></testsuites>')
+        report.with_suffix(".standins").write_text("armed\n")
         return ModelReadFirstReading(
             label=label, command=text, exit_code=0, output_tail=""
         )
@@ -422,3 +423,122 @@ def test_proceed_plain_falsifier_in_doubt(
     tmp_path: Path, falsifier: str, needle: str
 ) -> None:
     _assert_proceed(_run(tmp_path, _line("AC1", falsifier)), "AC1", needle)
+
+
+# OMN-28221: the recorded case. The component calls a handler it holds; the test hands it its own handler, which
+# raises an error the real handler never raises (it returns a failed outcome instead), so the defect stays live.
+_REAL_HANDLER = """
+class Handler:
+    def handle(self, request):
+        return {"published": False}
+"""
+_COMPONENT = """
+def drain(handler, record):
+    try:
+        result = handler.handle(record)
+    except TimeoutError:
+        return "kept"
+    return "sent" if result["published"] else "dropped"
+"""
+_STAND_IN_TEST = """
+from product.component import drain
+
+
+class _ScriptedHandler:
+    def handle(self, request):
+        raise TimeoutError
+
+
+def test_timeout_keeps_the_record():
+    assert drain(_ScriptedHandler(), 1) == "kept"
+"""
+# Fakes that must stay NOTHING-CHANGED: an outside service's client, a test calling its own fake, a socket server's
+# argument-less handle, and the real handler over a faked broker.
+_OUTSIDE_FAKE_TEST = """
+from product.component import drain
+from product.real import Handler
+
+
+class _Broker:
+    def publish(self, request):
+        return {"published": True}
+
+
+class _Client:
+    def handle(self, request):
+        return {"published": True}
+
+
+class _Server:
+    def handle(self):
+        return None
+
+
+def test_real_handler_over_a_faked_broker():
+    assert drain(Handler(), 1) == "dropped"
+    assert _Broker().publish(1)["published"]
+
+
+def test_the_test_calls_its_own_fake():
+    assert _Client().handle(1)["published"]
+    _Server().handle()
+"""
+
+
+def _component_repo(tmp_path: Path, test_source: str) -> Path:
+    repo = _worktree(tmp_path)
+    (repo / "pytest.ini").write_text("[pytest]\npythonpath = .\n")
+    (repo / "product").mkdir()
+    (repo / "product" / "__init__.py").write_text("")
+    (repo / "product" / "real.py").write_text(_REAL_HANDLER)
+    (repo / "product" / "component.py").write_text(_COMPONENT)
+    (repo / "tests" / "test_component.py").write_text(test_source)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "component")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return repo
+
+
+_COMPONENT_COMMAND = "`python -m pytest tests/test_component.py -q` passes"
+
+
+def test_stand_in_handler_in_a_passing_falsifier_answers_proceed(
+    tmp_path: Path,
+) -> None:
+    repo = _component_repo(tmp_path, _STAND_IN_TEST)
+    result = _run(tmp_path, _line("AC1", _COMPONENT_COMMAND), repo=repo)
+
+    _assert_proceed(
+        result,
+        "AC1",
+        "tests/test_component.py:_ScriptedHandler.handle",
+        "add that failing test",
+    )
+    assert [r.exit_code for r in result.readings] == [0]
+
+
+def test_outside_fake_answers_nothing_changed(tmp_path: Path) -> None:
+    repo = _component_repo(tmp_path, _OUTSIDE_FAKE_TEST)
+    result = _run(tmp_path, _line("AC1", _COMPONENT_COMMAND), repo=repo)
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+
+
+def test_watch_not_loaded_answers_proceed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that writes no watch file is one whose stand-ins are unread."""
+    monkeypatch.setattr(handler_rsd_read_first, "_WATCH_SUFFIX", ".unwritten")
+    real = handler_rsd_read_first._run
+
+    def without_watch_file(*args: object) -> ModelReadFirstReading:
+        reading = real(*args)  # type: ignore[arg-type]
+        report = args[4]
+        assert isinstance(report, Path)
+        report.with_suffix(".unwritten").unlink()
+        return reading
+
+    monkeypatch.setattr(handler_rsd_read_first, "_run", without_watch_file)
+    result = _run(tmp_path, _line("AC1", _command("built")))
+
+    _assert_proceed(result, "AC1", "watch did not load")
