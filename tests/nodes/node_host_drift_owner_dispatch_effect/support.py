@@ -42,6 +42,11 @@ def overlay() -> ModelDriftOwnerOverlay:
     )
 
 
+def causes(record: dict[str, str]) -> set[str]:
+    """The cause keys a dispatch record stamps, without the values kept beside them (``<cause>#...``)."""
+    return {key for key in record if "#" not in key}
+
+
 def item(
     key: str = "env-file:host-env",
     *,

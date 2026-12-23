@@ -33,6 +33,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelDriftOwnerRequest,
     ModelDriftOwnerResult,
     ModelDriftParked,
+    ModelLaneEnd,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.overlay import (
     ModelAlarmCells,
@@ -54,6 +55,20 @@ BLOCKER_SUFFIX = "#blocker"
 PARKED_SUFFIX = "#parked"
 #: A reopen that started a lane stamps ``<cause>#reopened``; a second reopen inside the redispatch window is refused.
 REOPENED_SUFFIX = "#reopened"
+#: The lane the cause's stamp dispatched, and the stamps of the lanes it got inside the window (comma-joined).
+LANE_SUFFIX = "#lane"
+ATTEMPTS_SUFFIX = "#attempts"
+_RECORD_SUFFIXES = (
+    BLOCKER_SUFFIX,
+    PARKED_SUFFIX,
+    REOPENED_SUFFIX,
+    LANE_SUFFIX,
+    ATTEMPTS_SUFFIX,
+)
+#: A recorded lane in one of these states is judged by its own rows, never by another stopped lane's blocker.
+#: The empty outcome is a lane with no TERMINAL row.
+_FOLLOWED_OUTCOMES = ("", "partial", "failed", "blocked")
+_SUCCESSOR_OUTCOMES = ("partial", "failed")
 #: The park notice reason of a reopen refused inside the window.
 REOPEN_CAPPED_REASON = "blocker changed again inside the window"
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
@@ -103,6 +118,13 @@ def _inside_window(stamp: str | None, now: str, window: timedelta) -> bool:
     except ValueError:
         return False
     return current - then < window
+
+
+def _recent_attempts(
+    record: dict[str, str], cause: str, now: str, window: timedelta
+) -> list[str]:
+    stamps = record.get(f"{cause}{ATTEMPTS_SUFFIX}", "").split(",")
+    return [stamp for stamp in stamps if _inside_window(stamp, now, window)]
 
 
 def names_missing_consent(text: str) -> bool:
@@ -156,6 +178,7 @@ def render_brief(
     lane: str,
     now: str,
     sections: ModelBriefSections,
+    previous: ModelLaneEnd | None = None,
 ) -> str:
     """The task part of a fix lane's brief: the cause, the host, the item, what the checker read and the overlay's lines.
 
@@ -171,11 +194,24 @@ def render_brief(
         f"Declared: {item.declared}\n"
         f"Observed: {item.observed}\n"
         f"First seen: {item.first_seen_at}; read at {now}\n\n"
+        f"{_previous_lane(previous)}"
         "Find why the item drifted and fix the cause through a pull request in the repository that owns the "
         "declaration or the installer, then show the host drift check clear the item on that host. Cite "
         f"cause={cause_key} in your CLAIM. A cause that lives only on that host (uncommitted work, a login) is "
         "reported in your final message with the observed text as evidence, never worked around.\n\n"
         f"{sections.exemplars}\n{sections.seams}\n{sections.runtime}\n{sections.delegation}\n"
+    )
+
+
+def _previous_lane(previous: ModelLaneEnd | None) -> str:
+    """The brief's lines on the lane this one follows; empty for a first dispatch."""
+    if previous is None:
+        return ""
+    if not previous.outcome:
+        return f"Previous owner lane: {previous.lane} wrote no CLAIM, so it never started.\n\n"
+    return (
+        f"Previous owner lane: {previous.lane} ended {previous.outcome} and the item is still open. Start from what "
+        f"it left. Its TERMINAL row:\n> {previous.terminal[:2000]}\n\n"
     )
 
 
@@ -221,8 +257,48 @@ class HandlerHostDriftOwnerDispatch:
             if item.kind not in excluded_kinds and item.key not in excluded_keys
         )
         by_cause = {cause_key_of(item, overlay.alarm): item for item in kept}
-        live = self._live.read(tuple(by_cause))
         recorded_all = self._record.load()
+        window = timedelta(hours=overlay.policy.redispatch_after_hours)
+        follow = overlay.lane_follow_up
+        # Only a lane whose stamp is inside the window is read: past it the responder dispatches the cause anyway.
+        recorded_lanes = (
+            {
+                cause: recorded_all[f"{cause}{LANE_SUFFIX}"]
+                for cause in by_cause
+                if f"{cause}{LANE_SUFFIX}" in recorded_all
+                and _inside_window(recorded_all.get(cause), now, window)
+            }
+            if follow
+            else {}
+        )
+        live = self._live.read(tuple(by_cause), recorded_lanes)
+        followed = {
+            cause: end
+            for cause, end in live.lane_ends.items()
+            if end.outcome in _FOLLOWED_OUTCOMES
+        }
+        successors = {
+            cause: end
+            for cause, end in followed.items()
+            if end.outcome in _SUCCESSOR_OUTCOMES
+            or (
+                follow is not None
+                and not end.claimed
+                and not _inside_window(
+                    recorded_all[cause],
+                    now,
+                    timedelta(seconds=follow.claim_bound_seconds),
+                )
+            )
+        }
+        full = frozenset(
+            cause
+            for cause in by_cause
+            if follow is not None
+            and len(_recent_attempts(recorded_all, cause, now, window))
+            >= follow.max_lanes_per_window
+        )
+        successors = {c: end for c, end in successors.items() if c not in full}
         # A stopped fix episode whose blocker text the record has not answered is reopened (OMN-27384): its
         # dispatch stamp is withheld from the responder, so the window no longer holds it back. A live covering
         # lane still does.
@@ -232,14 +308,14 @@ class HandlerHostDriftOwnerDispatch:
         parked = frozenset(
             cause
             for cause, text in live.stopped_blockers.items()
-            if text and names_missing_consent(text)
+            if text and names_missing_consent(text) and cause not in successors
         )
-        window = timedelta(hours=overlay.policy.redispatch_after_hours)
         changed = frozenset(
             cause
             for cause, text in live.stopped_blockers.items()
             if text
             and cause not in parked
+            and cause not in followed
             and _blocker_changed(
                 cause, recorded_all.get(f"{cause}{BLOCKER_SUFFIX}"), text
             )
@@ -277,15 +353,40 @@ class HandlerHostDriftOwnerDispatch:
             if not request.dry_run:
                 self._notices.send(cause, names, REOPEN_CAPPED_REASON)
                 recorded_parked[f"{cause}{PARKED_SUFFIX}"] = marker
+        # A blocked lane gets no successor inside the window: one message names its blocker cell.
+        for cause, end in sorted(followed.items()):
+            marker = f"lane-blocked|{end.lane}"
+            if (
+                end.outcome != "blocked"
+                or cause in parked
+                or recorded_all.get(f"{cause}{PARKED_SUFFIX}") == marker
+            ):
+                continue
+            names = blocker_names(end.blocker)
+            notices.append(ModelDriftParked(cause_key=cause, names=names))
+            if not request.dry_run:
+                said = (
+                    f"blocker={end.blocker}"
+                    if end.blocker
+                    else "it has no blocker= cell"
+                )
+                self._notices.send(
+                    cause, names, f"lane {end.lane} ended blocked, {said}"
+                )
+                recorded_parked[f"{cause}{PARKED_SUFFIX}"] = marker
         dispatched = {
             cause: stamp
             for cause, stamp in recorded_all.items()
-            if not cause.endswith((BLOCKER_SUFFIX, PARKED_SUFFIX, REOPENED_SUFFIX))
+            if not cause.endswith(_RECORD_SUFFIXES)
             and cause not in reopened
+            and cause not in successors
         }
         # A parked cause waits for the consent, never for a lane: it keeps (or is given) a stamp inside the window.
         for cause in parked:
             dispatched.setdefault(cause, now)
+        # A cause that had its lanes for this window gets no further one, whatever withheld its stamp.
+        for cause in full:
+            dispatched[cause] = now
         answer = HandlerAlarmOwnerResponder().handle(
             ModelAlarmOwnerRequest(
                 rows=tuple(render_drift_row(item, overlay.alarm) for item in kept),
@@ -310,7 +411,12 @@ class HandlerHostDriftOwnerDispatch:
                 lane=dispatch.lane,
                 name=f"{dispatch.lane}-brief.md",
                 text=render_brief(
-                    item, dispatch.cause_key, dispatch.lane, now, overlay.brief.sections
+                    item,
+                    dispatch.cause_key,
+                    dispatch.lane,
+                    now,
+                    overlay.brief.sections,
+                    successors.get(dispatch.cause_key),
                 ),
                 budget_seconds=left,
             )
@@ -351,6 +457,15 @@ class HandlerHostDriftOwnerDispatch:
             outcome = self._runner.place(argv)
             if outcome.started:
                 recorded[dispatch.cause_key] = now
+                recorded[f"{dispatch.cause_key}{LANE_SUFFIX}"] = dispatch.lane
+                recorded[f"{dispatch.cause_key}{ATTEMPTS_SUFFIX}"] = ",".join(
+                    [
+                        *_recent_attempts(
+                            recorded_all, dispatch.cause_key, now, window
+                        ),
+                        now,
+                    ]
+                )
                 if dispatch.cause_key in reopened:
                     recorded[f"{dispatch.cause_key}{REOPENED_SUFFIX}"] = now
                     recorded[f"{dispatch.cause_key}{BLOCKER_SUFFIX}"] = (
@@ -434,7 +549,9 @@ class HandlerHostDriftOwnerDispatch:
 
 
 __all__ = [
+    "ATTEMPTS_SUFFIX",
     "BLOCKER_SUFFIX",
+    "LANE_SUFFIX",
     "PARKED_SUFFIX",
     "REOPENED_SUFFIX",
     "REOPEN_CAPPED_REASON",
