@@ -31,6 +31,7 @@ from omnimarket.handlers.adapter_work_ledger_rows_reader import (
 )
 from omnimarket.handlers.rules_lab_fill_closer import (
     built_reports_from_ledger,
+    ended_lanes_from_ledger,
     terminal_rows_from_ledger,
 )
 from omnimarket.models.lab_fill.model_lab_fill_closer import (
@@ -527,6 +528,17 @@ class LocalMergedWork:
             if row.ticket == ticket
         )
 
+    def ended_lanes(self, ticket: str) -> Sequence[str]:
+        try:
+            rows = self._rows.rows(
+                reader=LAB_FILL_PORTS_READER,
+                window_hours=LAB_FILL_PORTS_WINDOW_HOURS,
+                kinds=("CLAIM", "TERMINAL"),
+            )
+        except LedgerReadError as exc:
+            raise LabFillPortError(f"ledger unreadable: {exc}") from exc
+        return ended_lanes_from_ledger(rows, ticket)
+
     def repo_hook_ids(self, repo: str) -> Sequence[str]:
         if self._history is None:
             self._history = LocalMergedHistory()
@@ -888,7 +900,7 @@ class LocalOwnerReader:
         return {t: sorted(names) for t, names in merged.items()}
 
     def ended_lanes(self, ticket: str) -> Sequence[str]:
-        return sorted({t.lane for t in LocalMergedWork().terminal_rows(ticket)})
+        return LocalMergedWork().ended_lanes(ticket)
 
     def ticket_state(self, ticket: str) -> str:
         return NodeTicketFactsReader().read(ticket).state_type
