@@ -26,7 +26,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -49,7 +48,6 @@ from omnimarket.models.silent_failure_alarm import (
     ModelJobExitAlarmRequest,
     ModelJobExitEpisode,
     ModelJobExitReading,
-    ModelJobExitStreak,
     ModelLaneRefusal,
     ModelPlacementRun,
     ModelPlacementShareRequest,
@@ -93,6 +91,10 @@ from .alarm_io import (
     lab_wide_sends,
     one_line,
     read_controller,
+    read_deliveries,
+    read_job_state,
+    write_deliveries,
+    write_job_state,
 )
 from .alarm_io import (
     covered_hosts as _covered_hosts,
@@ -321,7 +323,9 @@ class HandlerSilentFailureAlarm:
             newest_row_hosts,
             resolved_episodes,
         ) = self._read_ledger(text, now)
-        pending, delivered_log, opened, delivery_problem = self._read_deliveries()
+        pending, delivered_log, opened, delivery_problem = read_deliveries(
+            self._options.delivery_state_file
+        )
         host_stamps = self._read_host_lane_stamps(text, now)
         host_claims = self._read_host_lane_stamps(text, now, kinds=("CLAIM",))
 
@@ -716,7 +720,7 @@ class HandlerSilentFailureAlarm:
             warnings.append(
                 f"silent_failure_alarm: job table could not be read: {job_problem}"
             )
-        previous, state_problem = self._read_job_state()
+        previous, state_problem = read_job_state(self._options.job_state_file)
         if state_problem:
             warnings.append(
                 f"silent_failure_alarm: job-exit state could not be read: {state_problem}"
@@ -749,7 +753,9 @@ class HandlerSilentFailureAlarm:
         job_streaks = {item.label: item for item in jobs.streaks}
         if request.apply and not unconfigured:
             # The episodes the fold opened are recorded before any bus read or dispatch can kill the tick.
-            state_problem = self._write_job_state(tuple(job_streaks.values()))
+            state_problem = write_job_state(
+                self._options.job_state_file, tuple(job_streaks.values())
+            )
             if state_problem:
                 warnings.append(
                     f"silent_failure_alarm: job-exit state could not be written: {state_problem}"
@@ -886,13 +892,17 @@ class HandlerSilentFailureAlarm:
                         f"silent_failure_alarm: job-exit alert not delivered: {detail}"
                     )
             if not unconfigured:
-                state_problem = self._write_job_state(tuple(job_streaks.values()))
+                state_problem = write_job_state(
+                    self._options.job_state_file, tuple(job_streaks.values())
+                )
                 if state_problem:
                     warnings.append(
                         "silent_failure_alarm: job-exit state could not be written: "
                         f"{state_problem}"
                     )
-            delivery_problem = self._write_deliveries(pending, delivered_log, opened)
+            delivery_problem = write_deliveries(
+                self._options.delivery_state_file, pending, delivered_log, opened
+            )
             if delivery_problem:
                 warnings.append(
                     f"silent_failure_alarm: delivery state could not be written: {delivery_problem}"
@@ -1220,100 +1230,6 @@ class HandlerSilentFailureAlarm:
                 f"silent_failure_alarm: {name} alert still undelivered: {detail}"
             )
         return tuple(retried)
-
-    def _read_deliveries(
-        self,
-    ) -> tuple[
-        dict[str, dict[str, object]],
-        dict[str, dict[str, object]],
-        dict[str, dict[str, object]],
-        str,
-    ]:
-        """(pending alerts, delivery receipts, open alarms, why the file could not be read)."""
-        try:
-            data = json.loads(
-                self._options.delivery_state_file.read_text(encoding="utf-8")
-            )
-            pending, delivered = data["pending"], data["delivered"]
-            opened = data.get("open", {})
-            if not all(isinstance(item, dict) for item in (pending, delivered, opened)):
-                raise ValueError("pending, delivered and open must be objects")
-            return dict(pending), dict(delivered), dict(opened), ""
-        except FileNotFoundError:
-            return {}, {}, {}, ""
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            return {}, {}, {}, one_line(exc, "invalid delivery state")
-
-    def _write_deliveries(
-        self,
-        pending: dict[str, dict[str, object]],
-        delivered: dict[str, dict[str, object]],
-        opened: dict[str, dict[str, object]],
-    ) -> str:
-        path = self._options.delivery_state_file
-        temporary: Path | None = None
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                delete=False,
-            ) as handle:
-                temporary = Path(handle.name)
-                json.dump(
-                    {"pending": pending, "delivered": delivered, "open": opened},
-                    handle,
-                    sort_keys=True,
-                )
-                handle.write("\n")
-            temporary.replace(path)
-        except OSError as exc:
-            return one_line(exc, "delivery state write failed")
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        return ""
-
-    def _read_job_state(self) -> tuple[tuple[ModelJobExitStreak, ...], str]:
-        try:
-            data = json.loads(self._options.job_state_file.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or not isinstance(data.get("streaks"), list):
-                raise ValueError("expected an object with a streaks list")
-            return tuple(
-                ModelJobExitStreak.model_validate(item) for item in data["streaks"]
-            ), ""
-        except FileNotFoundError:
-            return (), ""
-        except (OSError, ValueError) as exc:
-            return (), one_line(exc, "invalid job-exit state")
-
-    def _write_job_state(self, streaks: tuple[ModelJobExitStreak, ...]) -> str:
-        path = self._options.job_state_file
-        temporary: Path | None = None
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                delete=False,
-            ) as handle:
-                temporary = Path(handle.name)
-                json.dump(
-                    {"streaks": [item.model_dump(mode="json") for item in streaks]},
-                    handle,
-                )
-                handle.write("\n")
-            temporary.replace(path)
-        except OSError as exc:
-            return one_line(exc, "job-exit state write failed")
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        return ""
 
     def _unconfigured_row(self, now: datetime, waiting: int, apply: bool) -> str | None:
         """The alarm's own FRICTION row for an unset dispatch_command: one a day, never one per job (OMN-18603)."""

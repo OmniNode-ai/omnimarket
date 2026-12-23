@@ -11,8 +11,9 @@ import threading
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -67,8 +68,14 @@ class FakeLinear:
 class FakeDod:
     """Records the order of reads and the most that ran at once; each read takes ``seconds``."""
 
-    def __init__(self, seconds: float = 0.3, fail: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        seconds: float = 0.3,
+        fail: set[str] | None = None,
+        on_read: Callable[[], None] | None = None,
+    ) -> None:
         self.seconds = seconds
+        self.on_read = on_read
         self.fail = fail or set()
         self.order: list[str] = []
         self.calls: Counter[str] = Counter()
@@ -86,6 +93,8 @@ class FakeDod:
             self.peak = max(self.peak, self.running)
         try:
             time.sleep(self.seconds)
+            if self.on_read:
+                self.on_read()
             if ticket_id in self.fail:
                 raise RuntimeError(f"{ticket_id} unreadable")
             return "r@abc:contracts/x.yaml", None, PASS
@@ -167,22 +176,31 @@ async def test_tickets_are_read_in_batches_of_the_width(
 async def test_no_batch_starts_after_the_budget_and_the_rest_are_read_first_next_run(
     env: WorkflowEnvironment, tmp_path: Path
 ) -> None:
-    dod = FakeDod(seconds=1.5)
+    # The budget is spent on the test server's clock, which each read moves past it,
+    # so a slow runner cannot use it up before the first batch starts.
+    loop = asyncio.get_running_loop()
+
+    def outlast_budget() -> None:
+        asyncio.run_coroutine_threadsafe(
+            env.sleep(timedelta(seconds=601)), loop
+        ).result(timeout=30)
+
+    dod = FakeDod(on_read=outlast_budget)
     plan = _plan()
-    first = await _run(env, _sources(dod, tmp_path, 2, budget=1), plan)
+    first = await _run(env, _sources(dod, tmp_path, 2, budget=600), plan)
     assert [o.ticket_id for o in first.outcomes] == IDS[0:2]
     assert first.not_reached == tuple(IDS[2:])
     assert sorted(dod.order) == IDS[0:2]
 
     dod.order.clear()
-    second = await _run(env, _sources(dod, tmp_path, 2, budget=1), plan)
+    second = await _run(env, _sources(dod, tmp_path, 2, budget=600), plan)
     assert [o.ticket_id for o in second.outcomes] == IDS[2:4]
     assert second.not_reached[:2] == tuple(IDS[4:])
     # One batch read these two at once, so either may have been marked first.
     assert sorted(second.not_reached[2:]) == IDS[0:2]
 
     dod.order.clear()
-    third = await _run(env, _sources(dod, tmp_path, 2, budget=1), plan)
+    third = await _run(env, _sources(dod, tmp_path, 2, budget=600), plan)
     assert [o.ticket_id for o in third.outcomes] == IDS[4:]
 
 
