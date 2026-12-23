@@ -6,7 +6,7 @@
     "minor": 0,
     "patch": 0
   },
-  "description": "Refuse a remote lane before placement for mint, rules-only, driver, umbrella, gate and WIP problems, and for authored code destinations in repositories frozen by the deployment overlay. Destination policy and the context pack check are available independently to the brief checker over the same declared bus route.",
+  "description": "Refuse a remote lane before placement for mint, rules-only, driver, umbrella, gate and WIP problems, and for authored code destinations in repositories frozen by the deployment overlay. A repository check refuses a brief for a frozen repository that declares none of its exceptions. Destination policy, the repository check and the context pack check are available independently to the brief checker over the same declared bus route.",
   "input_model": {
     "name": "ModelDispatchBriefShapeRequest",
     "module": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_dispatch_brief_shape"
@@ -31,6 +31,16 @@
         "operation": "check_destinations",
         "handler": {
           "name": "HandlerBriefDestinations",
+          "module": "omnimarket.nodes.node_dispatch_brief_shape_compute.handlers.handler_dispatch_brief_shape"
+        },
+        "input_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_dispatch_brief_shape.ModelBriefDestinationRequest",
+        "output_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_dispatch_brief_shape.ModelBriefDestinationResult",
+        "topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1"
+      },
+      {
+        "operation": "check_repository",
+        "handler": {
+          "name": "HandlerBriefRepository",
           "module": "omnimarket.nodes.node_dispatch_brief_shape_compute.handlers.handler_dispatch_brief_shape"
         },
         "input_model": "omnimarket.nodes.node_dispatch_brief_shape_compute.models.model_dispatch_brief_shape.ModelBriefDestinationRequest",
@@ -83,7 +93,11 @@
     ]
   },
   "runtime_dispatch": {
-    "command_topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1"
+    "command_topic": "onex.cmd.omnimarket.dispatch-brief-shape-requested.v1",
+    "on_demand": {
+      "command": "uv run onex node node_dispatch_brief_shape_compute --input <request.json>",
+      "owner": "OmniNode Platform Team"
+    }
   },
   "descriptor": {
     "node_archetype": "compute",
@@ -102,6 +116,10 @@
   "terminal_event": "onex.evt.omnimarket.dispatch-brief-shape-completed.v1",
   "metadata": {
     "transport_type": "inmemory"
+  },
+  "caller_owed": {
+    "ticket": "OMN-23383",
+    "criterion": "AC1"
   },
   "externally_consumed_topics": [
     "onex.evt.omnimarket.dispatch-brief-shape-completed.v1"

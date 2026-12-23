@@ -383,6 +383,51 @@ class HandlerBriefDestinations:
         return ModelBriefDestinationResult(refusals=tuple(refusals))
 
 
+# A frozen repository takes three kinds of brief, each declared on a line of its own. A mention inside a sentence,
+# a quoted line or a `<n>` placeholder declares nothing.
+_EXCEPTION = re.compile(
+    r"^[ \t]*(?:[-*][ \t]+)?(?:moves-out=OMN-\d+|shim-over=node_[a-z0-9_]+|patch-only=OMN-\d+)[ \t]*$",
+    re.MULTILINE,
+)
+
+
+class HandlerBriefRepository:
+    """Refuse a brief for a frozen repository that is not a move-and-delete, a thin shim or a named emergency fix."""
+
+    def handle(
+        self, request: ModelBriefDestinationRequest
+    ) -> ModelBriefDestinationResult:
+        repository = request.repository.split("/")[-1]
+        if not repository:
+            return ModelBriefDestinationResult(refusals=())
+        try:
+            policy = load_structured_overlay(OVERLAY_ID, ModelBriefDestinationPolicy)
+        except NodeOverlayError as exc:
+            return ModelBriefDestinationResult(
+                refusals=(
+                    (
+                        "destination-policy-unavailable",
+                        f"REMOTE-LANE-DESTINATION-POLICY-UNAVAILABLE {exc}",
+                    ),
+                )
+            )
+        if repository not in policy.frozen_repositories or _EXCEPTION.search(
+            request.authored_prose
+        ):
+            return ModelBriefDestinationResult(refusals=())
+        return ModelBriefDestinationResult(
+            refusals=(
+                (
+                    "frozen-repository-refused",
+                    f"REMOTE-LANE-FROZEN-REPOSITORY-REFUSED {repository} takes no new work; "
+                    f"build it in {policy.migration_repository}, or declare on its own line "
+                    "moves-out=OMN-<n> (move the code and delete it here), shim-over=node_<name> "
+                    "(a thin skill shim) or patch-only=OMN-<n> (a named emergency fix)",
+                ),
+            )
+        )
+
+
 class HandlerDispatchBriefShape:
     def handle(
         self, request: ModelDispatchBriefShapeRequest
