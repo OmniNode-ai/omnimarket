@@ -1,0 +1,49 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28197
+title: "A CI job cut by its time limit is recorded, sized from durations and classed as load, not as a wrong change"
+summary: The landing red classifier reads a head red only on aggregate jobs, with a cancelled job and no failed one, as load. The job limit record and sizing criteria of the ticket are delivered separately.
+delivers: [AC3, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28197-aggregate
+    statement: An aggregate job that is red because a sibling was cancelled is not a wrong change.
+    acceptance:
+      - id: AC3
+        statement: "AC3: the landing red classifier classes a head whose only reds are aggregate jobs of a run with a cancelled sibling and no failed one as runner_saturation, and still classes a head with one failed job as product -- falsifier: uv run pytest tests/nodes/node_pr_lifecycle_triage_compute -q -k cancelled_sibling"
+      - id: AC6
+        statement: "AC6: the recorded head of pull request 2738 of the private plugin repository, red on validate-plugin only because plugin-serial-tests was cancelled at its 40 minute limit (run 51177012861), classes runner_saturation and not product -- falsifier: uv run pytest tests/nodes/node_pr_lifecycle_triage_compute -q -k recorded_2738 fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The classifier is asked through its typed request about the recorded head and about counterexamples; no lab host is touched.
+    command: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_lifecycle_triage_compute -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn28197-cancelled-sibling
+    description: "AC3: a cancelled sibling with no failed job classes runner_saturation, and one failed job classes product. Fails at the merge base."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_lifecycle_triage_compute -k cancelled_sibling -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28197-recorded-2738
+    description: "AC6: the recorded head classes runner_saturation. Fails at the merge base."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_lifecycle_triage_compute -k recorded_2738 -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28197-integration-proof
+    description: On a lab host, at the pushed sha, the classifier tests run through the lab work unit. It needs the lab bus, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28197 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_lifecycle_triage_compute -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
