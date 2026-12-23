@@ -68,7 +68,3 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/delegation/test_omn19437_terminal_accepts_command_id.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
-    ac_bindings:
-      - label: "AC5"
-        criterion_hash: "9e18f6212e248665381163bd025fec0b8f5787640a5529ce37db8a9d83b87202"
-        proposed_by: "q-sprint-omn-19437"
