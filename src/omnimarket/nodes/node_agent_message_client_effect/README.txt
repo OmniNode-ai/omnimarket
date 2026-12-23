@@ -270,6 +270,9 @@ state_file: <dir>/concord-relay-state.json
   information and not an operator instruction, and whether the sender verified as the read reports
   it; every line is quoted; a text over `max_message_chars` is refused.
 - An empty `recipient_allowlist` sends nothing either way.
+- Each direction carries at most `max_messages_per_hour` (30) in any hour, counted in `state_file`.
+  A bus message over the limit is refused (`rate_limited`) and never posted later; a Concord message
+  over it stays in Concord and is sent when the hour frees a place (`held_to_bus` in the pass line).
 - Exactly once: the dedup key is the Concord message id toward the topic (bus `message_id`
   `concord-relay:<id>`) and the bus message id toward Concord (Concord `idempotency_key`
   `concord-relay:<id>`). The position and the keys are kept in `state_file`, mode 0600, which holds

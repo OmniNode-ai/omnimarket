@@ -38,6 +38,7 @@ class ModelConcordRelayConfig(BaseModel):
     interval_seconds: float = Field(gt=0, lt=CONCORD_PULL_LEASE_SECONDS)
     command_timeout_seconds: float = Field(gt=0)
     max_message_chars: int = Field(ge=1, le=MAX_POSTED_TEXT_CHARS)
+    max_messages_per_hour: int = Field(ge=1)
     lookback_seconds: int = Field(ge=0)
     inbox_window: int = Field(ge=1)
     state_file: str
@@ -60,6 +61,7 @@ class EnumConcordRelayRefusal(StrEnum):
     NO_RECIPIENT = "no_recipient"
     OFF_ALLOWLIST = "off_allowlist"
     TOO_LONG = "too_long"
+    RATE_LIMITED = "rate_limited"
 
 
 class EnumConcordRelayDirection(StrEnum):
@@ -91,6 +93,8 @@ class ModelConcordRelayState(BaseModel):
     bus_since: datetime | None = None
     handled_bus: dict[str, datetime] = Field(default_factory=dict)
     sent_to_bus: tuple[str, ...] = ()
+    sent_to_bus_at: tuple[datetime, ...] = ()
+    posted_at: tuple[datetime, ...] = ()
     refused_total: int = Field(default=0, ge=0)
 
 
@@ -115,6 +119,10 @@ class ModelConcordRelayReport(BaseModel):
     )
     skipped_senders: int = Field(
         default=0, description="Topic messages from anyone but the bus recipient."
+    )
+    held_to_bus: int = Field(
+        default=0,
+        description="Concord messages the hourly limit holds in Concord; sent by a later pass.",
     )
     unverified: int = 0
     rejections: int = 0

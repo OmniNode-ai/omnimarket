@@ -409,6 +409,69 @@ def test_an_unfinished_node_read_does_not_move_the_read_position(mode: str) -> N
     assert relay.saved == before
 
 
+def _run_at(relay: Relay, offset: timedelta) -> ModelConcordRelayReport:
+    report = HandlerConcordRelay().handle(
+        ModelConcordRelayRequest(
+            config=relay.config,
+            state=ModelConcordRelayState.model_validate_json(relay.saved),
+        ),
+        inbox=relay.concord,
+        runtime=make_runtime(relay.node),
+        clock=lambda: FIXED_NOW + offset,
+        checkpoint=relay._save,
+    )
+    relay._save(report.state)
+    return report
+
+
+def test_bus_messages_over_the_hourly_limit_are_refused_for_good() -> None:
+    relay = Relay(max_messages_per_hour=2)
+    relay.run()
+    for number in range(4):
+        relay.node.hear(f"@{SESSION} n{number}", f"evt-{number}", at=5 + number)
+    report = relay.run()
+    assert report.to_concord == ("evt-0", "evt-1")
+    assert [(r.message_id, r.reason) for r in report.refused] == [
+        ("evt-2", EnumConcordRelayRefusal.RATE_LIMITED),
+        ("evt-3", EnumConcordRelayRefusal.RATE_LIMITED),
+    ]
+    assert report.refused_total == 2
+    later = _run_at(relay, timedelta(hours=2))
+    assert later.to_concord == ()
+    assert len(relay.concord.posted) == 2
+
+
+def test_the_hourly_limit_frees_after_an_hour_and_survives_a_restart() -> None:
+    relay = Relay(max_messages_per_hour=1)
+    relay.run()
+    relay.node.hear(f"@{SESSION} first", "evt-a")
+    assert relay.run().to_concord == ("evt-a",)
+    relay.node.hear(f"@{SESSION} too soon", "evt-b", at=6)
+    assert _run_at(relay, timedelta(minutes=59)).to_concord == ()
+    relay.node.hear(f"@{SESSION} next hour", "evt-c", at=3700)
+    assert _run_at(relay, timedelta(seconds=3701)).to_concord == ("evt-c",)
+
+
+def test_concord_messages_over_the_hourly_limit_wait_in_concord() -> None:
+    relay = Relay(max_messages_per_hour=2)
+    for number in range(3):
+        relay.concord.say(SESSION, f"n{number}")
+    report = relay.run()
+    assert len(report.to_bus) == 2
+    assert report.held_to_bus == 1
+    assert report.refused == ()
+    assert _run_at(relay, timedelta(minutes=30)).held_to_bus == 1
+    assert len(relay.node.from_relay()) == 2
+    later = _run_at(relay, timedelta(hours=1, seconds=1))
+    assert len(later.to_bus) == 1
+    assert later.held_to_bus == 0
+    assert relay.node.from_relay()[-1].stable_id == "concord-relay:msg-3"
+
+
+def test_the_shipped_contract_limits_messages_per_hour() -> None:
+    assert load_concord_relay_config(None).max_messages_per_hour == 30
+
+
 def test_an_empty_allowlist_sends_nothing_either_way() -> None:
     relay = Relay(recipient_allowlist=())
     relay.concord.say(SESSION, "hello")

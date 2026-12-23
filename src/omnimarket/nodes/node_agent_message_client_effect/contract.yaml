@@ -123,6 +123,7 @@ concord_relay:
   interval_seconds: 15              # under Concord's 90 second pull lease
   command_timeout_seconds: 60
   max_message_chars: 4000           # a longer bus message is refused
+  max_messages_per_hour: 30         # per direction; over it a bus message is refused, a Concord message waits
   lookback_seconds: 3600            # how late a topic message may arrive and still be read
   inbox_window: 1000                # the newest Concord messages of the agent that one pass lists
   state_file: ""                    # the durable position and dedup keys, written mode 0600

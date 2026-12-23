@@ -12,6 +12,9 @@ none, is refused and counted, never redirected. What is posted is marked as peer
 whether the sender verified as the read reports it, and quotes every line. The Concord idempotency
 key is the bus message id, so a repeat posts nothing.
 
+Each direction carries at most ``max_messages_per_hour`` in any hour, counted in the saved state: a
+bus message over it is refused and counted, a Concord message over it waits in Concord.
+
 An empty allowlist sends nothing either way. The first pass replays no bus history.
 """
 
@@ -51,6 +54,7 @@ _KEY_PREFIX = "concord-relay:"
 _READ_LIMIT = 1000
 #: The agent message's text bound; a Concord message over it with its header cannot go to the bus.
 _BUS_TEXT_CHARS = 8000
+_RATE_WINDOW = timedelta(hours=1)
 _RECIPIENT = re.compile(r"^\s*@(\S+)")
 _PEER_MARKER = re.compile(r"\[(?=\s*concord\s+from\b)", re.IGNORECASE)
 
@@ -78,6 +82,10 @@ def _check_settings(config: ModelConcordRelayConfig) -> None:
         raise ConcordRelayRefusalError(
             "recipient_allowlist names the relay's own Concord agent"
         )
+
+
+def _within_window(times: tuple[datetime, ...], now: datetime) -> tuple[datetime, ...]:
+    return tuple(at for at in times if now - at < _RATE_WINDOW)
 
 
 def _clean(text: str) -> list[str]:
@@ -156,11 +164,18 @@ class HandlerConcordRelay:
             checkpoint(state)
         inbox.register()
         refused: list[ModelConcordRelayRefusal] = []
-        state, to_bus = self._concord_to_bus(
-            config, state, refused, inbox, runtime, checkpoint
+        now = clock()
+        state = state.model_copy(
+            update={
+                "sent_to_bus_at": _within_window(state.sent_to_bus_at, now),
+                "posted_at": _within_window(state.posted_at, now),
+            }
+        )
+        state, to_bus, held = self._concord_to_bus(
+            config, state, refused, inbox, runtime, checkpoint, now
         )
         return self._bus_to_concord(
-            config, state, refused, to_bus, inbox, runtime, checkpoint
+            config, state, refused, to_bus, held, inbox, runtime, checkpoint, now
         )
 
     def _concord_to_bus(
@@ -171,7 +186,8 @@ class HandlerConcordRelay:
         inbox: ProtocolConcordInbox,
         runtime: AgentMessageRuntime,
         checkpoint: Callable[[ModelConcordRelayState], None],
-    ) -> tuple[ModelConcordRelayState, list[str]]:
+        now: datetime,
+    ) -> tuple[ModelConcordRelayState, list[str], int]:
         # Drained first: a delivered message does not expire while the bus is down, and it stays
         # listed until it is in ``sent_to_bus``.
         inbox.drain()
@@ -179,6 +195,7 @@ class HandlerConcordRelay:
         listed = {row.message_id for row in rows}
         done = [i for i in state.sent_to_bus if i in listed]
         sent: list[str] = []
+        held = 0
         for row in rows:
             if (
                 row.recipient_agent_id != config.concord_agent_id
@@ -197,6 +214,10 @@ class HandlerConcordRelay:
                         reason=EnumConcordRelayRefusal.TOO_LONG,
                     )
                 )
+            elif len(state.sent_to_bus_at) >= config.max_messages_per_hour:
+                # Not marked sent: it stays in Concord's store until the hour frees a place.
+                held += 1
+                continue
             else:
                 result = runtime.send(
                     ModelAgentMessageSendRequest(
@@ -210,12 +231,15 @@ class HandlerConcordRelay:
                     )
                 )
                 sent.append(result.message.message_id)
+                state = state.model_copy(
+                    update={"sent_to_bus_at": (*state.sent_to_bus_at, now)}
+                )
             done.append(row.message_id)
             state = state.model_copy(
                 update={"sent_to_bus": tuple(done), "refused_total": total}
             )
             checkpoint(state)
-        return state.model_copy(update={"sent_to_bus": tuple(done)}), sent
+        return state.model_copy(update={"sent_to_bus": tuple(done)}), sent, held
 
     def _bus_to_concord(
         self,
@@ -223,9 +247,11 @@ class HandlerConcordRelay:
         state: ModelConcordRelayState,
         refused: list[ModelConcordRelayRefusal],
         to_bus: list[str],
+        held_to_bus: int,
         inbox: ProtocolConcordInbox,
         runtime: AgentMessageRuntime,
         checkpoint: Callable[[ModelConcordRelayState], None],
+        now: datetime,
     ) -> ModelConcordRelayReport:
         since = state.bus_since
         if since is None:
@@ -252,6 +278,11 @@ class HandlerConcordRelay:
                 skipped += 1
             else:
                 recipient, reason = _refusal(config, message.text)
+                if (
+                    reason is None
+                    and len(state.posted_at) >= config.max_messages_per_hour
+                ):
+                    reason = EnumConcordRelayRefusal.RATE_LIMITED
                 if reason is not None:
                     total += 1
                     refused.append(
@@ -272,6 +303,9 @@ class HandlerConcordRelay:
                         waiting[message.message_id] = message.sent_at
                         continue
                     posted.append(message.message_id)
+                    state = state.model_copy(
+                        update={"posted_at": (*state.posted_at, now)}
+                    )
             handled[message.message_id] = message.sent_at
             state = state.model_copy(
                 update={"handled_bus": dict(handled), "refused_total": total}
@@ -297,6 +331,7 @@ class HandlerConcordRelay:
             refused=tuple(refused),
             waiting_recipients=tuple(waiting),
             skipped_senders=skipped,
+            held_to_bus=held_to_bus,
             unverified=result.unverified,
             rejections=len(result.rejections),
             refused_total=total,
