@@ -42,6 +42,7 @@ from omnimarket.models.agent_message.model_agent_message_result import (
 from omnimarket.nodes.node_agent_message_effect.handlers.agent_message_verifier import (
     AgentMessageVerificationError,
     AgentMessageVerifier,
+    PerReadSenderRegistry,
     classify_validation_error,
     validation_detail,
 )
@@ -370,7 +371,9 @@ class HandlerAgentMessage:
         self, request: ModelAgentMessageRequest, records: list[bytes]
     ) -> ModelAgentMessageResult:
         """Decode every record, keep those for the recipient, and return only the ones whose sender verifies."""
-        verifier = AgentMessageVerifier(self._resolve_directory())
+        verifier = AgentMessageVerifier(
+            PerReadSenderRegistry(self._resolve_directory())
+        )
         matched: dict[str, ModelAgentMessage] = {}
         rejections: list[ModelAgentMessageRejection] = []
         skipped = 0
