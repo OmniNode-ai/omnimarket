@@ -3,7 +3,7 @@ ticket_id: OMN-25487
 title: 'Finished sprint tickets are closed: a Temporal schedule on h051 reads each open ticket against its checks and sets Done only on a pass'
 summary: 'node_sprint_closer_effect: a Temporal workflow with one activity per sprint ticket and a 2 hour schedule; every Linear read and write is a request to node_linear_ticket_write_effect through the
   node''s declared CLI, which gains list_open and an assignee on read; node_worktree_prune_temporal_effect runs the worktree prune per host on the same pattern.'
-delivers: [AC3]
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -27,6 +27,8 @@ requirements:
   - id: AC5
     statement: 'AC5: the effect node is installed from the branch on the lab and its run is read there -- falsifier: the install receipt names the host and revision and one run line of the node is read
       on that host'
+  - id: AC6
+    statement: 'AC6: a refused or failed read of the integration-rows snapshot topic leaves the ticket''s verdict to its checks and is named in the outcome instead of failing the ticket, and the closer gives dod_verify a per-check time limit declared in the node''s contract -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_rows_unreadable.py -q, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The closer, linear-node and prune workflow tests pass at the pushed head.
@@ -136,4 +138,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/scripts/ci/test_sprint_closer_temporal_wiring.py -q --no-cov -m unit -p no:randomly
+    cwd: .
+- id: dod-omn25487-ac6
+  description: 'AC6: a refused integration-rows read leaves the verdict to the checks and is named in the outcome, and dod_verify receives the per-check limit the node contract declares.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_rows_unreadable.py -q --no-cov -m unit -p no:randomly
     cwd: .
