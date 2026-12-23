@@ -20,6 +20,7 @@ class ModelLabRolloutSettings(ModelScheduleDeclaration):
     max_age_hours: int = Field(default=24, ge=1)
     pin_namespaces: tuple[str, ...] = ()
     pin_alarm_repeat_seconds: int = Field(default=3600, ge=1)
+    merged_not_running_max_age_hours: int = Field(default=6, ge=1)
 
 
 __all__: list[str] = ["ModelLabRolloutSettings"]
