@@ -152,3 +152,4 @@ timeouts:
   occ_git_timeout_seconds: 15.0  # Bounds the git ls-tree and git show reads of the OCC receipt probe.
   dod_verify_timeout_seconds: 300.0  # Bounds a dod_verify subprocess run, which executes the contract's checks.
   local_git_timeout_seconds: 60.0  # Bounds each git read against a canonical clone for local PR state.
+  run_timeout_seconds: 300.0  # Wall-clock bound of one CLI triage run; --timeout overrides it.

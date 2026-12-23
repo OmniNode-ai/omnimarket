@@ -2,8 +2,9 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-21801"
 title: "omnimarket contracts_and_di literal_timeout burn-down, slice rf1550-c3: node_linear_triage declares its timeouts in its contract"
-summary: "node_linear_triage held 9 timeout literals in code (5 in handler_linear_triage, 1 in each git-automation guard, 1 in done_write_receipt_gate, 1 in local_github_pr_reads). Each value is now declared in the node's contract.yaml under timeouts with the value it held before, read through the shared omnimarket.handlers.node_timeouts_reader adapter, and every networked or subprocess class takes an injected timeout that wins over the declared one. The contracts_and_di check over src/omnimarket reports 580 literal_timeout findings before the slice and 571 after, with no baseline entry or suppression added."
+summary: "node_linear_triage held 9 timeout literals in code (5 in handler_linear_triage, 1 in each git-automation guard, 1 in done_write_receipt_gate, 1 in local_github_pr_reads). Each value is now declared in the node's contract.yaml under timeouts with the value it held before, read through the shared omnimarket.handlers.node_timeouts_reader adapter, and every networked or subprocess class takes an injected timeout that wins over the declared one. The contracts_and_di check over src/omnimarket reports 580 literal_timeout findings before the slice and 571 after, with no baseline entry or suppression added. A follow-up declares the CLI run bound run_timeout_seconds, a hard-coded default of 300 that the checker does not report."
 is_seam_ticket: false
+delivers: ["AC2", "AC3"]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -65,10 +66,24 @@ dod_evidence:
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_omn21801_linear_triage_timeouts.py tests/nodes/node_linear_triage/test_omn_16536_demotion_ratchet.py tests/test_omn_15373_no_ungated_linear_done_policy.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn21801-hosted-timeout-deploy-readback"
-    description: "Hosted source readback of the owning node contract at the checked-out commit, reachable from the hosted runner without credentials or a lab network. All six former timeout values must be present; the pre-change contract has none. This verifies the published source, not a service rollout."
+    description: "Hosted source readback of the owning node contract at the checked-out commit, reachable from the hosted runner without credentials or a lab network. All seven former timeout values must be present; the pre-change contract has none. This verifies the published source, not a service rollout."
     source: "manual"
+    binds_ac: ["AC2"]
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/test_omn21801_linear_triage_timeouts.py -k declares -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
       - check_type: "command"
         check_value: |-
-          bash -o pipefail -c 'curl --fail --silent --show-error --max-time 20 "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_linear_triage/contract.yaml" | uv run --frozen python -c "import sys, yaml; actual = yaml.safe_load(sys.stdin).get(\"timeouts\"); expected = dict(linear_graphql_timeout_seconds=30.0, github_rest_timeout_seconds=30.0, github_graphql_timeout_seconds=30.0, occ_git_timeout_seconds=15.0, dod_verify_timeout_seconds=300.0, local_git_timeout_seconds=60.0); print(actual); assert actual == expected, (actual, expected)"'
+          bash -o pipefail -c 'curl --fail --silent --show-error --max-time 20 "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_linear_triage/contract.yaml" | uv run --frozen python -c "import sys, yaml; actual = yaml.safe_load(sys.stdin).get(\"timeouts\"); expected = dict(linear_graphql_timeout_seconds=30.0, github_rest_timeout_seconds=30.0, github_graphql_timeout_seconds=30.0, occ_git_timeout_seconds=15.0, dod_verify_timeout_seconds=300.0, local_git_timeout_seconds=60.0, run_timeout_seconds=300.0); print(actual); assert actual == expected, (actual, expected)"'
+        cwd: "."
+  - id: "dod-omn21801-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the CLI run-bound tests and the node_linear_triage tests pass. It binds no acceptance
+      criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21801 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_omn21801_linear_triage_timeouts.py tests/nodes/node_linear_triage -q --no-cov -p no:randomly"
         cwd: "."
