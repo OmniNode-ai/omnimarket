@@ -383,6 +383,7 @@ node_adr_extraction_grader_llm_effect = "omnimarket.nodes.node_adr_extraction_gr
 node_adr_segmentation_llm_effect = "omnimarket.nodes.node_adr_segmentation_llm_effect"
 node_advanced_features_resolve_compute = "omnimarket.nodes.node_advanced_features_resolve_compute"
 node_adversarial_pipeline_orchestrator = "omnimarket.nodes.node_adversarial_pipeline_orchestrator"
+node_advisory_red_alarm_compute = "omnimarket.nodes.node_advisory_red_alarm_compute"
 node_agent_coordinator_orchestrator = "omnimarket.nodes.node_agent_coordinator_orchestrator"
 node_agent_inbox_spool = "omnimarket.nodes.node_agent_inbox_spool"
 node_agent_learning_retrieval_effect = "omnimarket.nodes.node_agent_learning_retrieval_effect"
