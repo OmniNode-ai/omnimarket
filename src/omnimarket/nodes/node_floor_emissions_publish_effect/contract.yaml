@@ -39,6 +39,8 @@ output_model:
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_floor_emissions_publish_effect, as a step of the factory floor publish or from a unit the overlays repository declares.
+  callers:
+    - path: src/omnimarket/nodes/node_factory_floor_publish_effect/contract.yaml
 
 lab_proof_surface:
   runs_by: host_unit
