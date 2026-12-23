@@ -189,6 +189,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     resolve_delegation_backend as _resolve_delegation_backend_uncustomized,
 )
+from omnimarket.handlers.routing.hand_written_models import local_models_in_order
 from omnimarket.handlers.routing.input_token_bound import clamp_max_tokens
 from omnimarket.handlers.routing.local_byok_route import (
     LocalModelRecheck,
@@ -2538,7 +2539,7 @@ class LocalDelegationDispatchPort:
                 tenant_id=resolved_tenant_id,
                 backend=backend,
                 house_refs=shipped_house_credential_refs(),
-                is_local_rung=_is_local_ladder_rung,
+                local_models=local_models_in_order,
             )
             # OMN-17373: a customer key for a provider the platform has no rung
             # on (OpenAI) is not reached by the house-rung substitution. When
