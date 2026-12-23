@@ -293,3 +293,94 @@ def test_entry_point_with_an_unreadable_base_exits_2(
     root = _repo(tmp_path)
     assert entry_point.main(["--base-ref", "nope", "--repo-root", str(root)]) == 2
     assert "git ls-tree" in capsys.readouterr().err
+
+
+_MOVER = "node_mover_effect"
+_OLD_TOPIC = "onex.evt.omnimarket.alpha-loaded.v1"
+_NEW_TOPIC = "onex.cmd.omnimarket.alpha-write-requested.v1"
+
+
+def _write_mover_contract(
+    root: Path,
+    publish: list[str],
+    *,
+    moves: list[dict[str, str]] | None = None,
+) -> None:
+    target = root / NODES_DIR / _MOVER
+    target.mkdir(parents=True, exist_ok=True)
+    document: dict[str, Any] = {
+        "name": _MOVER,
+        "event_bus": {"subscribe_topics": [], "publish_topics": publish},
+        "broker_acl_grants": [
+            {
+                "principal": "User:test",
+                "grants": [
+                    {
+                        "resource_type": "TOPIC",
+                        "pattern": "LITERAL",
+                        "name": _NEW_TOPIC,
+                        "operation": "WRITE",
+                    },
+                    {
+                        "resource_type": "TOPIC",
+                        "pattern": "LITERAL",
+                        "name": _NEW_TOPIC,
+                        "operation": "DESCRIBE",
+                    },
+                ],
+            }
+        ],
+    }
+    if moves is not None:
+        document["broker_acl_write_moves"] = moves
+    (target / "contract.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
+def test_moved_write_without_a_declared_move_refuses_naming_node_and_both_topics(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node that stops publishing one topic and starts another without a declared move refuses."""
+    root = _repo(tmp_path)
+    _write_mover_contract(root, [_OLD_TOPIC])
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "add mover")
+    _write_mover_contract(root, [_NEW_TOPIC])
+    code = entry_point.main(["--base-ref", "base", "--repo-root", str(root)])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "moved_write_undeclared" in out
+    assert f"{_MOVER} publish moved: {_OLD_TOPIC} -> {_NEW_TOPIC}" in out
+
+
+def test_moved_write_with_a_declared_move_is_covered(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node that moves a topic and declares the move in broker_acl_write_moves exits 0."""
+    root = _repo(tmp_path)
+    _write_mover_contract(root, [_OLD_TOPIC])
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "add mover")
+    _write_mover_contract(
+        root,
+        [_NEW_TOPIC],
+        moves=[{"from": _OLD_TOPIC, "to": _NEW_TOPIC}],
+    )
+    code = entry_point.main(["--base-ref", "base", "--repo-root", str(root)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "moved_write_undeclared" not in out
+
+
+def test_moved_write_is_not_reported_when_a_node_only_adds_a_topic(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node that keeps its old topic and adds a new one is not flagged as a move."""
+    root = _repo(tmp_path)
+    _write_mover_contract(root, [_OLD_TOPIC])
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "add mover")
+    _write_mover_contract(root, [_OLD_TOPIC, _NEW_TOPIC])
+    code = entry_point.main(["--base-ref", "base", "--repo-root", str(root)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "moved_write_undeclared" not in out

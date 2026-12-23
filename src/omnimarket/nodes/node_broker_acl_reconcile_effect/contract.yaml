@@ -125,5 +125,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.broker-acl-reconcile-effect-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.broker-acl-reconcile-effect-requested.v1
+  # OMN-26490: a person or a lane runs the reconcile when broker rows change, dry run first.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_broker_acl_reconcile_effect --mode dry_run
+    owner: OmniNode Platform Team
 externally_consumed_topics:
   - onex.evt.omnimarket.broker-acl-reconcile-effect-completed.v1
