@@ -125,3 +125,23 @@ async def test_golden_chain_over_the_inmemory_bus_and_real_broker(
     )
     assert results == [direct]
     assert direct.drain_labels == ("bravo-drain",)
+
+
+def test_hosted_ci_runs_both_chains_on_redpanda_and_refuses_skips() -> None:
+    """The chains pass in memory without a broker; this fails if the real one is unused."""
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    steps = [
+        step
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("env", {}).get("ONEX_POOL_USAGE_VERDICT_TEST_PROFILE") == "redpanda"
+    ]
+
+    assert len(steps) == 1
+    arguments = steps[0]["run"].split()
+    chains = {
+        f"tests/nodes/node_pool_usage_verdict_compute/test_{kind}_chain_pool_usage_verdict_compute.py"
+        for kind in ("golden", "error")
+    }
+    assert chains <= set(arguments)
+    assert "--refuse-skips" in arguments
