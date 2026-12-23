@@ -849,7 +849,7 @@ class HandlerNetUnits:
         if wake:
             lines.append(f"would start {plan.service}")
         changed = changed or wake
-        outside = self.outside_slice(plan.service) if plan.service else None
+        outside = self.outside_slice(plan) if plan.service else None
         if outside:
             lines.append(
                 f"would stop, move the left processes and start: {outside.describe()}"
@@ -903,7 +903,7 @@ class HandlerNetUnits:
             active = self.is_active(service)
             out += f"{service} {'active' if active else 'NOT RUNNING: inactive'}\n"
             failed |= not active
-            outside = self.outside_slice(service) if plan.service else None
+            outside = self.outside_slice(plan) if plan.service else None
             if outside:
                 out += f"{outside.describe()}\n"
                 failed = True
@@ -937,11 +937,7 @@ class HandlerNetUnits:
         self, request: ModelNetUnitsRequest, plan: UnitPlan, todo: list[FilePlan]
     ) -> ModelNetUnitsResult:
         out = ""
-        if (
-            not todo
-            and self.is_active(plan.service)
-            and not self.outside_slice(plan.service)
-        ):
+        if not todo and self.is_active(plan.service) and not self.outside_slice(plan):
             return self.result(
                 request,
                 0,
@@ -958,7 +954,7 @@ class HandlerNetUnits:
         if any(item.is_unit_file for item in todo):
             self.systemctl("daemon-reload")
         self.systemctl("enable", plan.service)
-        outside = self.outside_slice(plan.service)
+        outside = self.outside_slice(plan)
         if outside:
             out += self.move_into_slice(outside)
         else:
@@ -973,7 +969,7 @@ class HandlerNetUnits:
                 plan=plan,
                 changed=True,
             )
-        still = self.outside_slice(plan.service) if outside else None
+        still = self.outside_slice(plan) if outside else None
         if still:
             return self.result(
                 request,
@@ -998,8 +994,18 @@ class HandlerNetUnits:
             request, 0, out=out + f"{plan.service} active\n", plan=plan, changed=True
         )
 
-    def outside_slice(self, service: str) -> OutsideSlice | None:
-        """Where ``service`` holds processes, when that is not under the slice systemd reads for it."""
+    def outside_slice(self, plan: UnitPlan) -> OutsideSlice | None:
+        """Where the plan's service holds processes, when that is not under the slice systemd reads for it.
+
+        Only a unit whose declared files name a ``Slice=`` is read; any other is left to a plain restart.
+        """
+        if not any(
+            line.startswith(b"Slice=")
+            for item in plan.files
+            for line in item.data.splitlines()
+        ):
+            return None
+        service = plan.service
         readings = self.slice_properties(service, ["Slice", "ControlGroup"])
         slice_name = readings.get("Slice", "")
         cgroup = readings.get("ControlGroup", "")
