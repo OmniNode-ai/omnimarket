@@ -77,6 +77,7 @@ def read_over_bus(
     request: ModelGithubGatewayRequest,
     *,
     timeout_s: float = DEFAULT_GATEWAY_TIMEOUT_S,
+    lane: str | None = None,
 ) -> GithubGatewayResult:
     """Publish the request to the deployed gateway and validate its answer."""
     # Imported here: an in-process read must not need a bus client.
@@ -90,7 +91,7 @@ def read_over_bus(
     from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 
     workspace = os.environ.get("OMNIBASE_PATH") or os.environ.get("OMNI_HOME")
-    lane = os.environ.get(GATEWAY_BUS_LANE_ENV) or DEFAULT_GATEWAY_BUS_LANE
+    lane = lane or os.environ.get(GATEWAY_BUS_LANE_ENV) or DEFAULT_GATEWAY_BUS_LANE
     # The opener's fourth keyword (the workspace root) carries the private
     # registry clone's name, which the public-repo hygiene gate refuses; its
     # parameters are bound from its signature in declared order, as
@@ -119,9 +120,6 @@ def read_over_bus(
             raise failure_error(request.operation.value, terminal.payload)
         return terminal.payload
 
-    def run_call() -> dict[str, JsonValue]:
-        return asyncio.run(call())
-
     try:
         # A caller under a running event loop (dod_verify inside the runtime)
         # cannot start a second loop on its own thread; the bus call runs on one
@@ -129,10 +127,10 @@ def read_over_bus(
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            payload = run_call()
+            payload = asyncio.run(call())
         else:
             with ThreadPoolExecutor(max_workers=1) as executor:
-                payload = executor.submit(run_call).result()
+                payload = executor.submit(asyncio.run, call()).result()
     except TimeoutError as exc:
         raise GatewayReadError(
             f"gateway {request.operation.value}: no answer on lane {lane!r} "
