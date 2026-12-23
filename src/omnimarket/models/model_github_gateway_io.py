@@ -890,14 +890,17 @@ class ModelCodeScanningAlertsResult(_ModelBoundedList):
 
     A repository with no analysis for the ref, with scanning off, or whose token
     cannot read alerts is an ``available=False`` answer that names the reason; it
-    is not an error and it carries no alerts.
+    is not an error and it carries no alerts. Any other failed GitHub answer, or
+    no answer, is an ``available=False`` answer with reason ``transport_failure``.
     """
 
     operation: Literal["code_scanning_alerts"] = "code_scanning_alerts"
     repo: str
     ref: str
     available: bool
-    unavailable_reason: Literal["no_analysis", "not_enabled", "forbidden"] | None = None
+    unavailable_reason: (
+        Literal["no_analysis", "not_enabled", "forbidden", "transport_failure"] | None
+    ) = None
     alerts: list[ModelCodeScanningAlert] = Field(default_factory=list)
 
     @model_validator(mode="after")

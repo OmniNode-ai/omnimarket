@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -19,6 +20,10 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_range_via_node,
     read_ledger_rows_via_node,
 )
+from omnimarket.models.silent_failure_alarm import (
+    ModelJobExitEpisode,
+    ModelJobExitStreak,
+)
 from omnimarket.nodes.node_silent_failure_alarm_compute import host_id
 
 CONTROLLER_STALE = timedelta(minutes=20)
@@ -26,6 +31,7 @@ CONTROLLER_STALE = timedelta(minutes=20)
 READER = "silent-failure-alarm"
 ALARM_LANE = "silent-failure-alarm"
 LEDGER_COMMAND_ENV = "ONEX_WORK_LEDGER_COMMAND"
+_LOG_TAIL_LINES = 60
 APPEND_NAMESPACE = uuid.UUID("3b0f5a52-6a53-4d3b-9d0e-5f7f4a0c9e21")
 
 
@@ -33,6 +39,32 @@ def one_line(value: object, fallback: str) -> str:
     return (
         " ".join(str(value).replace("\r", " ").replace("\n", " ").split()) or fallback
     )
+
+
+def log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
+    """The last lines of the job's stdout and stderr logs, quoted for a lane on another host."""
+    parts: list[str] = []
+    for name, raw in (("stdout", episode.stdout_path), ("stderr", episode.stderr_path)):
+        if not raw:
+            continue
+        path = Path(raw)
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            parts.append(
+                f"{name} ({path}) could not be read: {one_line(exc, 'unreadable')}\n"
+            )
+            continue
+        tail = "\n".join(lines[-_LOG_TAIL_LINES:])
+        parts.append(
+            f"{name} ({path}), last {_LOG_TAIL_LINES} lines:\n\n```text\n{tail}\n```\n"
+        )
+    if not parts:
+        return (
+            f"launchd names no stdout or stderr path; read `launchctl print "
+            f"gui/{uid}/{episode.label}` for the job's paths.\n"
+        )
+    return "\n".join(parts)
 
 
 @dataclass(frozen=True)
@@ -182,3 +214,89 @@ def lab_wide_sends(
     if host is None or len(available) < 2:
         return True
     return host == available[0]
+
+
+def read_deliveries(
+    path: Path,
+) -> tuple[
+    dict[str, dict[str, object]],
+    dict[str, dict[str, object]],
+    dict[str, dict[str, object]],
+    str,
+]:
+    """(pending alerts, delivery receipts, open alarms, why the file could not be read)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        pending, delivered = data["pending"], data["delivered"]
+        opened = data.get("open", {})
+        if not all(isinstance(item, dict) for item in (pending, delivered, opened)):
+            raise ValueError("pending, delivered and open must be objects")
+        return dict(pending), dict(delivered), dict(opened), ""
+    except FileNotFoundError:
+        return {}, {}, {}, ""
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {}, {}, {}, one_line(exc, "invalid delivery state")
+
+
+def write_deliveries(
+    path: Path,
+    pending: dict[str, dict[str, object]],
+    delivered: dict[str, dict[str, object]],
+    opened: dict[str, dict[str, object]],
+) -> str:
+    """Replace the delivery state file whole; '' when written, else why not."""
+    return _replace_json(
+        path,
+        {"pending": pending, "delivered": delivered, "open": opened},
+        "delivery state write failed",
+        sort_keys=True,
+    )
+
+
+def read_job_state(path: Path) -> tuple[tuple[ModelJobExitStreak, ...], str]:
+    """(job-exit streaks, why the file could not be read)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("streaks"), list):
+            raise ValueError("expected an object with a streaks list")
+        return tuple(
+            ModelJobExitStreak.model_validate(item) for item in data["streaks"]
+        ), ""
+    except FileNotFoundError:
+        return (), ""
+    except (OSError, ValueError) as exc:
+        return (), one_line(exc, "invalid job-exit state")
+
+
+def write_job_state(path: Path, streaks: tuple[ModelJobExitStreak, ...]) -> str:
+    """Replace the job-exit state file whole; '' when written, else why not."""
+    return _replace_json(
+        path,
+        {"streaks": [item.model_dump(mode="json") for item in streaks]},
+        "job-exit state write failed",
+    )
+
+
+def _replace_json(
+    path: Path, payload: object, failure: str, *, sort_keys: bool = False
+) -> str:
+    temporary: Path | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            json.dump(payload, handle, sort_keys=sort_keys)
+            handle.write("\n")
+        temporary.replace(path)
+    except OSError as exc:
+        return one_line(exc, failure)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return ""
