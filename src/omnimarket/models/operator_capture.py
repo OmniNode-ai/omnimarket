@@ -136,11 +136,15 @@ class ModelDriftMatch(BaseModel):
 
 
 class ModelRulingDrift(BaseModel):
-    """The earlier rulings a decision re-rules; empty when the subject is new."""
+    """The earlier rulings a decision re-rules; empty when the subject is new or the rulings were unread."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     matches: tuple[ModelDriftMatch, ...] = ()
+    unread: bool = Field(
+        default=False,
+        description="the earlier rulings were not read, so a re-ruling is unknown",
+    )
 
     @property
     def contradicts(self) -> bool:

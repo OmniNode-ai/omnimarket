@@ -106,7 +106,7 @@ class HandlerCaptureProcess:
         root = request.store_dir
         processed = rows_appended = machine = 0
         errors: list[str] = []
-        prior_cache: list[tuple[str, ...]] = []
+        prior_cache: list[tuple[str, ...] | None] = []
         for path in capture_store.pending(root)[: request.max_captures]:
             try:
                 record = capture_store.read_pending(path)
@@ -202,7 +202,7 @@ class HandlerCaptureProcess:
         self,
         request: ModelCaptureProcessRequest,
         utterance: ModelUtterance,
-        prior_cache: list[tuple[str, ...]],
+        prior_cache: list[tuple[str, ...] | None],
         prompt_id: str,
     ) -> tuple[ModelUtteranceClassification, tuple[str, ...]]:
         answer = (
@@ -222,14 +222,20 @@ class HandlerCaptureProcess:
         if any(i.kind in _DRIFT_KINDS for i in classification.items):
             if not prior_cache:
                 prior_cache.append(prior_rows(request.ledger_path, self._reader))
-            prior = prior_rulings_from_rows(prior_cache[0])
+            read = prior_cache[0]
+            prior = None if read is None else prior_rulings_from_rows(read)
             for item in classification.items:
-                if item.kind in _DRIFT_KINDS:
-                    drift[item.item_id] = HandlerRulingDrift().handle(
+                if item.kind not in _DRIFT_KINDS:
+                    continue
+                drift[item.item_id] = (
+                    ModelRulingDrift(unread=True)
+                    if prior is None
+                    else HandlerRulingDrift().handle(
                         ModelRulingDriftRequest(
                             item=item, prior=prior, said_at=utterance.captured_at
                         )
                     )
+                )
         stamp = self._now or datetime.now(UTC)
         raw = capture_store.raw_rows(request, utterance, prompt_id, stamp)
         classified = (
