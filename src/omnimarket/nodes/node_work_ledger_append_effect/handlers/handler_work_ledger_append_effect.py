@@ -51,6 +51,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store 
     ProtocolBusAcceptedSink,
     ProtocolBusLedgerJudge,
     ProtocolBusLedgerStore,
+    RowEventUnacknowledgedError,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.writer_principals import (
     WriterPrincipals,
@@ -694,6 +695,11 @@ class HandlerWorkLedgerAppendEffect:
             return
         try:
             self._bus_accepted.accepted(landed)
+        except RowEventUnacknowledgedError:
+            # OMN-20539: no receipt without the acknowledgement; the handover can still drain the row.
+            self._forget_unpublished(landed)
+            self._unpublished.append(landed)
+            raise
         except (
             Exception
         ):  # the database holds the row; the handover drains it through fence_seq
@@ -701,6 +707,13 @@ class HandlerWorkLedgerAppendEffect:
             logger.exception(
                 "work-ledger request %s: accepted rows not handed on", landed.request_id
             )
+        else:
+            self._forget_unpublished(landed)
+
+    def _forget_unpublished(self, landed: ModelBusAppend) -> None:
+        self._unpublished = [
+            u for u in self._unpublished if u.request_id != landed.request_id
+        ]
 
     def _record_bus_acceptance(
         self,
