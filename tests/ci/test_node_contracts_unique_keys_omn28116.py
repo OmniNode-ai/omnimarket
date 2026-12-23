@@ -39,6 +39,15 @@ def test_no_node_contract_gives_a_key_twice() -> None:
     assert duplicate_keys(NODES) == []
 
 
+def test_the_host_hygiene_run_command_owes_its_caller_once() -> None:
+    """Two merges each added a ``caller_owed`` block here, in different places, on 2026-12-23."""
+    node = NODES / "node_host_hygiene_orchestrator"
+    document = load_yaml_mapping_no_duplicates(
+        (node / "contract.yaml").read_text(encoding="utf-8"), source=node.name
+    )
+    assert document["caller_owed"] == {"ticket": "OMN-28213", "criterion": "AC3"}
+
+
 def test_a_planted_second_block_is_found(tmp_path: Path) -> None:
     node = tmp_path / "node_planted"
     node.mkdir()
