@@ -61,7 +61,10 @@ class ModelNetUnitDeclaration(BaseModel):
     # The budget's numbers are checked by the handler, which refuses each defect with its own typed reason
     # (gpu-budget-incomplete, gpu-budget-no-room, gpu-budget-kv-floor); this document model only requires a mapping.
     gpu_budget: dict[str, float | int] | None = None
-    files: list[ModelNetUnitFile]
+    # A `server-package` unit names one package and the binaries it must provide; it declares no files.
+    package: str = ""
+    binaries: list[str] = Field(default_factory=list)
+    files: list[ModelNetUnitFile] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check_serving_has_files(self) -> ModelNetUnitDeclaration:

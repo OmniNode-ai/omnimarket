@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_rsd_handover_check_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  RSD hand-over check. Refuses a worktree that is dirty or whose HEAD is on no remote branch,
+  then runs the contract's static checks, the tests the repository's own CI selector picks for
+  the files changed against the base, and the dod_evidence commands of contracts/<ticket>.yaml.
+  A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
+input_model:
+  name: ModelRsdHandoverCheckRequest
+  module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
+output_model:
+  name: ModelRsdHandoverCheckResult
+  module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
+handler:
+  module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check
+  class: HandlerRsdHandoverCheck
+  input_model: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check.ModelRsdHandoverCheckRequest
+  output_model: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check.ModelRsdHandoverCheckResult
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - operation: check_rsd_handover
+      handler:
+        name: HandlerRsdHandoverCheck
+        module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check
+      event_model:
+        name: ModelRsdHandoverCheckRequest
+        module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
+# The job runs this check in its own worktree on its own host: direct invocation, no bus topics.
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 3600000
+  runtime_profiles: []
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_rsd_handover_check_effect, run by the job in its own worktree."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_rsd_handover_check_effect --ticket OMN-n --worktree DIR --base origin/BASE
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: local
+# The time limit of one whole check. A settings-store row `time_limit_s` of this node's overlay,
+# read from the process's declared settings store, replaces the default.
+handover_check:
+  time_limit_s: 1800
+  overlay_id: node_rsd_handover_check_effect
+  output_tail_lines: 30

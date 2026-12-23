@@ -75,8 +75,10 @@ class ModelFloorBackfillRequest(BaseModel):
     count: int = Field(ge=0)
     #: The count the pass fills to: the floor, or the settings' ceiling when that is lower.
     floor: int = Field(ge=0)
-    #: Lines still queued after the pass took its own.
+    #: Lines still queued and unplaced when the pass ended.
     pending: int = Field(ge=0)
+    #: Slots of the pass's room the queue did not fill.
+    unfilled: int = Field(default=0, ge=0)
     #: Tickets a CLAIM with no TERMINAL after it names.
     claimed_tickets: tuple[str, ...] = ()
     #: The refusal that ended the pass after it read the count; such a pass derives nothing.

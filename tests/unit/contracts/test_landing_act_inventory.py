@@ -224,3 +224,20 @@ def test_the_ledger_write_rows_are_ported_with_the_ledger_relay_node() -> None:
         assert rows[kind]["status"] == "ported", kind
         assert rows[kind]["nodes"] == ["node_pr_landing_ledger_relay_effect"], kind
     assert rows["parent_msg"]["recorded"] == 196
+
+
+PORTED_BY_STRICT_UNIT = {
+    "update_branch": "node_pr_landing_strict_slot_effect",
+    "rerun": "node_pr_landing_rerun_request_compute",
+    "cascade_rerun": "node_pr_landing_cascade_rerun_plan_compute",
+}
+
+
+def test_landing_act_inventory_strict_unit_rows_read_ported_with_their_node() -> None:
+    """OMN-27678 AC3: each covered action reads ported and names a node that exists in the node tree."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind, node in PORTED_BY_STRICT_UNIT.items():
+        row = rows[kind]
+        assert row["status"] == "ported", kind
+        assert node in row["nodes"], f"{kind} does not name {node}"
+        assert (NODES / node / "contract.yaml").is_file(), f"{node} does not exist"
