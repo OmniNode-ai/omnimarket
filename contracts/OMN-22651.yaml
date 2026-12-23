@@ -46,6 +46,7 @@ emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+# The node these checks exercise merged earlier in ae05304149 (#5187).
 dod_evidence:
   - id: dod-omn22651-ac1-golden-and-error-chain
     description: The golden chain receives every event in order under one correlation id, and the unreadable-repository error chain ends in run-failed with a NOT_WORKING ledger row.
