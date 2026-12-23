@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
@@ -103,7 +104,9 @@ def _p0(lab: _Lab, lane: str, waited_s: int) -> None:
 
 
 def _no_host(lab: _Lab, monkeypatch: pytest.MonkeyPatch) -> None:
-    def make(settings: lane_queue.ModelLaneQueueSettings, /):  # type: ignore[no-untyped-def]
+    def make(
+        settings: lane_queue.ModelLaneQueueSettings, /
+    ) -> Callable[[lane_queue.ModelLaneQueueLine], tuple[int, str]]:
         def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
             return 75, f"status=no-host exit=75 lane={line.lane}"
 
