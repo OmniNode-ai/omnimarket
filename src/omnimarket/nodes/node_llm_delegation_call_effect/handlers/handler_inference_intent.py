@@ -95,7 +95,9 @@ from omnimarket.nodes.contract_topics import (
     contract_topic_of_payload,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
-    is_self_hosted_endpoint,
+    is_self_hosted_endpoint as _is_self_hosted_endpoint,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     with_reserved_slot,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
@@ -1175,7 +1177,7 @@ class HandlerInferenceIntent:
         )
 
         params: dict[str, str] | None = None
-        if is_self_hosted_endpoint(intent.base_url):
+        if _is_self_hosted_endpoint(intent.base_url):
             correlation_id = str(intent.correlation_id)
             params = {SELF_HOSTED_CORRELATION_QUERY_PARAM: correlation_id}
             headers[SELF_HOSTED_CORRELATION_HEADER] = correlation_id
