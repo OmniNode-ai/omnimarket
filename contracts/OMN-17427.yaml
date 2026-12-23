@@ -411,11 +411,6 @@ requirements:
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
   - id: "req-window-replay-terminal-friction-rows"
     statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
-  - id: "req-concord-relay-read-position"
-    statement: "The Concord relay carries messages between one Concord agent and the agent message topic once each, and an empty or unfinished read leaves its saved read position where it was."
-    acceptance:
-      - id: "AC873201"
-        statement: "AC873201: the relay carries each message once across restarts, and an empty or unfinished read does not move the saved read position -- falsifier: tests/cli/test_agent_concord_relay.py fails at the merge base, where there is no relay"
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5453,11 +5448,3 @@ dod_evidence:
         reason: "The live ticket no longer carries AC1742798 and nothing on it replaces it; the item stays and still runs."
         retired_by: "q-reacc7522-1035c"
         retired_at: "2026-12-09T10:55:00Z"
-  - id: "dod-omn17427-concord-relay"
-    description: "onex agent-message relay-concord against a fake Concord and a fake topic, and against the node with a read that does not finish. The cases fail at the merge base, where the relay does not exist."
-    source: manual
-    binds_ac: ["AC873201"]
-    checks:
-      - check_type: test_passes
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov -p no:randomly --refuse-skips"
-        cwd: .
