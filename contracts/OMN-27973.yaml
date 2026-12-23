@@ -8,9 +8,9 @@ summary: >-
   the binaries it must provide and the hosts that carry it. The installer refuses a host the declaration does not list,
   a package the contract does not allow and any host that is not Linux, installs the package through the package
   manager with no default database cluster, links each packaged binary into /usr/local/bin, and reads each binary back
-  as one typed record that names the missing ones. The running-host proof is not
-  part of this change.
-delivers: ["AC1", "AC2"]
+  as one typed record that names the missing ones. The declaration that names the
+  lab hosts (AC1) and the proof on every listed host (AC3) are not part of this change.
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,14 +29,6 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-omn27973-ac1-host-not-listed-refused"
-    description: "The installer refuses a host the declaration does not list, a package the contract does not allow and a non-Linux host."
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes -q -p no:cacheprovider --no-cov -k host_installer_postgres_capability"
-        cwd: "."
   - id: "dod-omn27973-ac2-typed-readback-names-missing"
     description: "A declared host without the binaries reads missing with the binary named in one typed record; a host with both reads present."
     source: "manual"
