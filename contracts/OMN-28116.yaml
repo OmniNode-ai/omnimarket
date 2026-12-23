@@ -71,6 +71,11 @@ requirements:
     acceptance:
       - id: "AC18"
         statement: "AC18: every fill pass that leaves a P0 line unplaced for longer than one pass, closes a line that no job will send again (refused, queue-ended or given up after its sends), or places nothing with room and lines waiting appends one ledger MSG to the pass's parent lane naming each such line, its age and its reason, once per line and reason, with the seconds the pass spent before its first placement -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_waiting_report_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac20"
+    statement: "one no-host or host-fault answer does not stop a fill pass"
+    acceptance:
+      - id: "AC20"
+        statement: "AC20: one placement that finds no host or a host fault does not stop the fill pass: the pass goes on to its next lines and stops only after three such answers in a row -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -212,4 +217,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_waiting_report_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac20-no-host-run"
+    description: >-
+      One no-host or host-fault answer leaves the pass placing its next lines, the contract's count of them in a row stops it,
+      a placed line starts the count again, a line's own refusal does not, and released lines spend no attempt. All five
+      cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC20"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

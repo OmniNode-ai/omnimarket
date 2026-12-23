@@ -10,7 +10,7 @@ summary: >-
   its answer inside the call's time limit. An offline, silent or failing machine ends the workflow with a named error and
   no other machine, provider or tier is asked. The receipt names customer_local, the machine, the model and the tokens.
   Delivers AC1 and AC2; AC3 (integrated) stays unbound.
-delivers: ["AC1", "AC2"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,12 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: an answer published for that workflow by a machine of another tenant, or by a machine it was not addressed to, never ends the workflow, and the workflow ends with the named own-machine error inside its time limit -- falsifier: uv run pytest tests -q -k foreign_machine_answer_ignored fails at the merge base and passes on the change"
+  - id: "req-omn28107-own-machine-test-isolation"
+    statement: >-
+      The own-machine endpoint test is judged on its own endpoint, not on what an earlier server on the port served.
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: the own-machine endpoint test answers from its own endpoint when an earlier server on the same port left a served-model listing in the process -- falsifier: uv run pytest tests/unit/delegation/test_own_machine_answers_own_request.py -q -k stale_listing fails when the endpoint leaves the earlier listing in place"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -66,6 +72,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: 'uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_inference_response_topics_omn28107.py tests/unit/delegation/test_own_machine_answer_ends_workflow.py -q --no-cov -p no:randomly -k "inference_response or own_machine_answer_ends_workflow"'
+        cwd: "."
+  - id: "dod-omn28107-own-machine-test-isolation"
+    description: >-
+      A listing left for the port by an earlier server does not refuse the answer of the endpoint now serving it.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_own_machine_answers_own_request.py -q --no-cov -p no:randomly -k stale_listing"
         cwd: "."
   - id: "dod-omn28107-integration-proof"
     description: >-

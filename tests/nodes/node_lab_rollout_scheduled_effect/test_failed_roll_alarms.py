@@ -134,7 +134,8 @@ def test_failed_roll_alarms_resolve_with_one_row_on_the_next_rolled_run(
     _run(later, T0 + timedelta(minutes=20))
     assert "alarm_resolved" not in [r.verdict.value for r in later.status.rows]
     _run(_rig(tmp_path, channel, apply_raises=_refused()), T0 + timedelta(minutes=30))
-    assert len(channel.sent) == 2
+    assert [("did not roll" in text) for text in channel.sent] == [True, False, True]
+    assert "Lab rollout recovered in namespace lab-dev" in channel.sent[1]
 
 
 def test_failed_roll_alarms_a_rolled_run_with_nothing_raised_writes_no_row(
