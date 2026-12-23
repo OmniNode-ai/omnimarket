@@ -17,7 +17,9 @@ from omnibase_infra.errors import InfraConnectionError
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.config.state_root import resolve_onex_state_root
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
@@ -87,7 +89,7 @@ class HandlerJobLogProbe:
         if self._settings is None:
             try:
                 self._settings = load_job_log_probe_settings()
-            except NodeOverlayNotFoundError as exc:
+            except SETTINGS_UNLOADABLE_ERRORS as exc:
                 self._refusals.refuse(exc)
                 return None
             self._refusals.recovered()
