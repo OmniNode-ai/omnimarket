@@ -50,6 +50,7 @@ pytestmark = pytest.mark.unit
 NOW = datetime(2026, 12, 23, 5, 0, tzinfo=UTC)
 HEAD = "a" * 40
 TICKET = "OMN-16"  # last digit 6: version 2 with the split on
+NO_DEADLINE = datetime.max.replace(tzinfo=UTC)
 FALSIFIER = "uv run pytest tests/test_a.py -q"
 BRIEF = (
     f"## Task\nfix a\nticket-criteria: {TICKET}\n"
@@ -149,6 +150,9 @@ class _Run:
         refusal: str = "",
         meanwhile: Callable[[_Run], None] | None = None,
         while_writing: Callable[[_Run], None] | None = None,
+        start_by: datetime = NO_DEADLINE,
+        append_command: str = "",
+        append_timeout: int = 0,
     ) -> None:
         self.placed: list[lane_queue.ModelLaneQueueLine] = []
         self.rows: list[str] = []
@@ -172,11 +176,12 @@ class _Run:
         monkeypatch.setattr(fill, "placement_settings", lambda _queue: None)
         monkeypatch.setattr(fill, "store_secrets", lambda *_: {})
         monkeypatch.setattr(fill, "runner_placer", lambda *_: self._place)
-        monkeypatch.setattr(fill, "ledger_appender", lambda *_: self._append)
-        monkeypatch.setattr(
-            fill, "start_until", lambda *_, **__: datetime.max.replace(tzinfo=UTC)
-        )
+        if not append_command:
+            monkeypatch.setattr(fill, "ledger_appender", lambda *_: self._append)
+        monkeypatch.setattr(fill, "start_until", lambda *_, **__: start_by)
         config = fill.load_queue_config(str(tmp_path))
+        if append_timeout:
+            config["ledger_append"]["timeout_seconds"] = append_timeout
         plan = lane_queue.plan_tick(
             self.queue,
             placer="run-1",
@@ -187,8 +192,13 @@ class _Run:
         )
         monkeypatch.setattr(sys, "stdin", io.StringIO(plan.model_dump_json()))
         args = argparse.Namespace(verb="queue-place", registry_root=str(tmp_path))
+        environ = (
+            {config["ledger_append"]["command_env"]: append_command}
+            if append_command
+            else {}
+        )
         self.answer = json.loads(
-            fill._answer(args, config, self.queue, {}, lambda: NOW)
+            fill._answer(args, config, self.queue, environ, lambda: self.clock[0])
         )
 
     def _place(self, line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
@@ -587,3 +597,56 @@ def test_receipt_first_a_renewed_lease_outlasts_the_ledger_write(
     assert int(config["ledger_append"]["timeout_seconds"]) < int(
         config["lease_ttl_seconds"]
     )
+
+
+def test_receipt_first_no_placement_starts_after_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def advance_meanwhile(run: _Run) -> None:
+        run.clock[0] = NOW + timedelta(seconds=150)
+
+    def advance_while_writing(run: _Run) -> None:
+        run.clock[0] = NOW + timedelta(seconds=210)
+
+    run = _Run(
+        monkeypatch,
+        tmp_path,
+        _Unit((0, NOTHING_CHANGED)),
+        refusal="append refused: bus timeout",
+        start_by=NOW + timedelta(seconds=200),
+        meanwhile=advance_meanwhile,
+        while_writing=advance_while_writing,
+    )
+    assert run.placed == []
+    assert run.outcome == "release"
+    row = run.queue.row("q-a") or {}
+    assert row["state"] == "released"
+    assert int(row.get("attempts", 0)) == 0
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import sys; sys.exit(75)",
+        "import time; time.sleep(10)",
+    ],
+    ids=["exit-75", "timeout"],
+)
+def test_receipt_first_an_unknown_ledger_outcome_places_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    code: str,
+) -> None:
+    append_cmd = shlex.join([sys.executable, "-c", code])
+    timeout = 1 if "sleep" in code else 0
+    run = _Run(
+        monkeypatch,
+        tmp_path,
+        _Unit((0, NOTHING_CHANGED)),
+        append_command=append_cmd,
+        append_timeout=timeout,
+    )
+    assert [line.lane for line in run.placed] == ["q-a"]
+    assert run.outcome == "placed"
+    row = run.queue.row("q-a") or {}
+    assert "reason" not in row

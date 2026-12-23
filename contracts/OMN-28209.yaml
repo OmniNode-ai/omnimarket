@@ -66,7 +66,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k presend_only_version_2 --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28209-receipt-first"
-    description: "A refused already-met row places the job, a lease lost during the reading writes no row, and a renewed lease keeps the line through the row write. Three of the four cases fail at the merge base."
+    description: "A refused already-met row places the job, a lease lost during the reading writes no row, a renewed lease keeps the line through the row write, an unknown ledger outcome (exit 75 or timeout) places the job, and no placement starts after the deadline. Six of the seven cases fail at the merge base."
     source: "manual"
     binds_ac: ["AC6"]
     execution_scope: "hosted_and_local"
