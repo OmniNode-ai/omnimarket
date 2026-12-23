@@ -31,6 +31,15 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.handlers.rsd_version import (
+    VERSION_LINE_PREFIX,
+    decide_rsd_version,
+    load_rsd_settings,
+)
+from omnimarket.models.rsd_version.model_rsd_version import (
+    ModelRsdSettings,
+    ModelRsdVersionRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     END_MARK,
     STATE_DONE,
@@ -56,6 +65,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     OpenChanges,
     delivers_line,
     intake_problems,
+    is_read_only,
     read_at,
 )
 
@@ -366,11 +376,17 @@ def queue_age(brief: str, placed: datetime) -> str | None:
     )
 
 
-def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
+def task_text(
+    line: ModelLaneQueueLine,
+    placed: datetime | None = None,
+    rsd: ModelRsdSettings | None = None,
+) -> str:
     """The brief, with the line's own pull request continued and every other one it names cited.
 
-    With ``placed`` it ends with the age of the brief's ``Read at`` time."""
-    text = line.brief
+    A job with an OMN ticket then carries one ``rsd-version:`` line, which the runner copies onto its CLAIM and TERMINAL,
+    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). With ``placed`` it ends
+    with the age of the brief's ``Read at`` time."""
+    text = re.sub(rf"(?m)^{VERSION_LINE_PREFIX.strip()}.*(?:\n|$)", "", line.brief)
     if added := delivers_line(line.brief):
         text += f"\n{added}"
     declared = set(_PR_DECLARED.findall(text))
@@ -381,6 +397,15 @@ def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
         if named not in declared:
             text += f"\ncites-pr={named}"
             declared.add(named)
+    if re.fullmatch(r"OMN-\d+", line.ticket):
+        decided = decide_rsd_version(
+            ModelRsdVersionRequest(
+                ticket=line.ticket,
+                settings=rsd or load_rsd_settings(),
+                code_job=not is_read_only(line.brief),
+            )
+        )
+        text += "".join(f"\n{each}" for each in decided.launch_lines)
     age = None if placed is None else queue_age(line.brief, placed)
     return text + "\n" + (age + "\n" if age else "")
 
