@@ -67,6 +67,12 @@ event_bus:
 # One terminal carries the pass's typed result; its `status` field says completed,
 # partial or failed (a pass that cannot start, or whose every read failed).
 terminal_event: onex.evt.omnimarket.job-log-filler-completed.v1
+# OMN-28118: `onex job-log-fill run` (handlers/adapter_job_log_filler_cli.py) sends this request under its redpanda
+# profile and reads the topic name from this file, so no other file names it. The host timer units run the tick module
+# and do not publish the command. The ticket and criterion below are the ones this node and that sender serve.
+caller_owed:
+  ticket: OMN-23032
+  criterion: AC2
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.job-log-filler-requested.v1
 externally_produced_topics:
