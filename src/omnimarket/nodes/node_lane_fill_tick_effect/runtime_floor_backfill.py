@@ -274,20 +274,23 @@ def _save_state(path: Path, passes: int, *, attempted: bool, delivered: bool) ->
     scratch.replace(path)
 
 
-def _send(deliver: Deliver, outcome: EnumDeliveryCondition, detail: str) -> str:
+def send_alarm(
+    deliver: Deliver,
+    outcome: EnumDeliveryCondition,
+    detail: str,
+    *,
+    condition: str = ALARM_CONDITION,
+    subject: str = ALARM_SUBJECT,
+) -> str:
     """Hand one reading to the delivery node; answers why it was not delivered, else empty."""
     alarms: tuple[ModelLabAlarm, ...] = ()
     if outcome is EnumDeliveryCondition.ALARM:
-        alarms = (
-            ModelLabAlarm(
-                condition=ALARM_CONDITION, subject=ALARM_SUBJECT, detail=detail
-            ),
-        )
+        alarms = (ModelLabAlarm(condition=condition, subject=subject, detail=detail),)
     try:
         result = deliver(
             ModelLabAlarmDeliveryRequest(
                 correlation_id=str(uuid.uuid4()),
-                condition=ALARM_CONDITION,
+                condition=condition,
                 outcome=outcome,
                 alarms=alarms,
                 evidence=detail,
@@ -322,7 +325,7 @@ def floor_keeper(
         delivered = bool(state.get("delivered"))
         if reading.count >= reading.floor:
             # End the delivery's episode; when that cannot be said the state is kept, so a later pass says it.
-            if attempted and _send(
+            if attempted and send_alarm(
                 deliver,
                 EnumDeliveryCondition.OK,
                 f"the lab fill is at its floor: count={reading.count} floor={reading.floor}",
@@ -402,7 +405,9 @@ def floor_keeper(
         alarm, failure = "", ""
         if plan.alarm_detail:
             attempted = True
-            failure = _send(deliver, EnumDeliveryCondition.ALARM, plan.alarm_detail)
+            failure = send_alarm(
+                deliver, EnumDeliveryCondition.ALARM, plan.alarm_detail
+            )
             delivered = not failure
             alarm = "undelivered" if failure else "delivered"
         _save_state(
@@ -422,4 +427,4 @@ def floor_keeper(
     return keep
 
 
-__all__ = ["ALARM_CONDITION", "STATE_FILE", "Deliver", "floor_keeper"]
+__all__ = ["ALARM_CONDITION", "STATE_FILE", "Deliver", "floor_keeper", "send_alarm"]
