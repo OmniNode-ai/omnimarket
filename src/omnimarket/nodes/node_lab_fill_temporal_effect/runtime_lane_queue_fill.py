@@ -282,6 +282,8 @@ class ModelLaneRows(NamedTuple):
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
     #: The remote lanes whose newest CLAIM no TERMINAL has closed, with the host and run each names.
     open_claims: tuple[ModelOpenClaim, ...] = ()
+    #: The newest CLAIM of every remote lane of the lookback that names a host, closed or not.
+    remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
 
@@ -601,6 +603,11 @@ def lane_rows(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
             for lane, (at, host, run, ticket) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
+        ),
+        remote_claims=tuple(
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
+            for lane, (at, host, run, ticket) in newest_claim.items()
+            if host
         ),
         claimed_tickets=claimed_tickets,
     )
@@ -963,12 +970,16 @@ def ticket_scope(
     }
 
 
-def _dev_read_prefix(queue: HandlerFloorFillWorkQueue) -> str:
-    """The settings row's dev cluster read prefix; empty when the store holds no settings, so a load still refuses."""
+def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
+    """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
-        return placement_settings(queue).dev_runtime_read_prefix
+        settings = placement_settings(queue)
     except LaneQueueInputError:
-        return ""
+        return {}
+    return {
+        "dev_read_prefix": settings.dev_runtime_read_prefix,
+        "frozen_repos": settings.frozen_repos,
+    }
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -1062,7 +1073,7 @@ def _answer(
             controller_kept_out_reader(env),
             require_read_at=True,
             open_changes=watcher_open_changes_reader(env),
-            dev_read_prefix=_dev_read_prefix(queue),
+            **_load_settings(queue),
         )
         lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
         added = queue.enqueue_documents(lines, held=args.held)

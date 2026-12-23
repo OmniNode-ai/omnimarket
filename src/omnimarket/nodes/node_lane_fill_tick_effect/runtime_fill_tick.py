@@ -12,7 +12,7 @@ lanes, this host's runner and the runner's secrets, then prints ``FILL DRY-RUN .
 line is leased and nothing is placed, so a pod proves its inputs without sending a lane.
 
 A pass under the floor with nothing queued stores lines derived from the ticket snapshot, and a count under the floor for
-two passes raises one delivered alarm (``--dry-run`` does neither).
+two passes raises one delivered alarm, as a host that takes no lane while lines wait does (``--dry-run`` does none of it).
 
 Exit 0: the pass ran. Exit 65: the queue refused the pass's own lines. Exit 69: an input was unavailable and no line was
 leased. Exit 78: the arguments or a directory are wrong. The result of every pass is written to ``last-run.json`` under
@@ -78,6 +78,9 @@ from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement 
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill import (
     HandlerFloorBackfill,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle import (
+    HandlerHostIdle,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick import (
     RUNNER_ABSENT_PREFIX,
     HandlerLaneFillTick,
@@ -101,6 +104,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.runtime_host_idle import host_watch
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_lane_runs import (
     lane_settler,
 )
@@ -333,6 +337,7 @@ def main(
     make_placer: ProtocolPlacerFactory | None = None,
     now: Callable[[], datetime] | None = None,
     deliver_alarm: Deliver | None = None,
+    read_hosts: Callable[[], ModelLaneHosts] | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -437,6 +442,8 @@ def main(
         args.wait_until_file.write_text(f"{ends}\n", encoding="utf-8")
 
     config = load_queue_config(str(state_dir))
+    hosts = read_hosts or (lambda: lane_hosts(env))
+    deliver = deliver_alarm or HandlerLabAlarmDeliverRoute().handle
     placer_id = f"fill-tick-{clock():%Y-%m-%dT%H:%M:%SZ}"
     try:
         if store is None:
@@ -459,7 +466,7 @@ def main(
                 ),
                 env,
                 clock,
-                read_hosts=lambda: lane_hosts(env),
+                read_hosts=hosts,
                 handler=HandlerLaneSettlement(),
                 dry_run=args.dry_run,
             ),
@@ -479,15 +486,22 @@ def main(
             ).claim_lookback_seconds,
             clock=clock,
             last_start=last_start,
-            keep_floor=floor_keeper(
-                queue,
-                env,
+            keep_floor=host_watch(
+                floor_keeper(
+                    queue,
+                    env,
+                    clock,
+                    state_dir,
+                    tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
+                    deliver,
+                    decision=HandlerFloorBackfill(),
+                    backfill=HandlerQueueBackfill(),
+                ),
+                hosts,
                 clock,
                 state_dir,
-                tuple(args.snapshot_dir) or (Path(args.plans_today_dir),),
-                deliver_alarm or HandlerLabAlarmDeliverRoute().handle,
-                decision=HandlerFloorBackfill(),
-                backfill=HandlerQueueBackfill(),
+                deliver,
+                decision=HandlerHostIdle(),
             ),
             wave_size=ModelLaneQueueBounds.model_validate(
                 config["bounds"]

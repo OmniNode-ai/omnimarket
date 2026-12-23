@@ -44,6 +44,15 @@ runtime_dispatch:
   on_demand:
     command: uv run onex node node_agent_message_effect --input <request.json> --output receipt
     owner: OmniNode Platform Team
+  callers:
+    - path: src/omnimarket/nodes/node_agent_message_client_effect/adapter_bus_node.py
+
+lab_proof_surface:
+  runs_by: command
+  reason: "A person, a lane or the agent message client runs one send or read; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the send and read roundtrip on a shared bus"
+    host_classes: [lab]
 
 # The one agent message topic. send publishes it through the emit effect's durable spool
 # (registries/topics.yaml, event type agent.message, duty_critical); read subscribes to it below.

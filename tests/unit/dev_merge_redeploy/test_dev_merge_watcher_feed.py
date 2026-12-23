@@ -82,7 +82,7 @@ async def test_merged_head_published_from_the_lab_once(tmp_path: Path) -> None:
             pr_merged_payloads.append(json.loads(message.value)["payload"])
 
         await rig.bus.subscribe(
-            rig.topics.pr_merged, on_pr_merged, "recorder-pr-merged"
+            rig.topics.pr_merged, on_message=on_pr_merged, group_id="recorder-pr-merged"
         )
 
         feed = HandlerDevMergeWatcherFeed(
@@ -129,7 +129,7 @@ async def test_merged_head_published_from_the_lab_a_restart_repeats_none(
             pr_merged_payloads.append(json.loads(message.value)["payload"])
 
         await rig.bus.subscribe(
-            rig.topics.pr_merged, on_pr_merged, "recorder-pr-merged"
+            rig.topics.pr_merged, on_message=on_pr_merged, group_id="recorder-pr-merged"
         )
 
         feed = HandlerDevMergeWatcherFeed(
@@ -149,7 +149,9 @@ async def test_merged_head_published_from_the_lab_a_restart_repeats_none(
             pr_merged_payloads2.append(json.loads(message.value)["payload"])
 
         await rig2.bus.subscribe(
-            rig2.topics.pr_merged, on_pr_merged2, "recorder-pr-merged-2"
+            rig2.topics.pr_merged,
+            on_message=on_pr_merged2,
+            group_id="recorder-pr-merged-2",
         )
 
         feed2 = HandlerDevMergeWatcherFeed(
@@ -193,7 +195,7 @@ async def test_merged_head_published_from_the_lab_a_merge_of_any_repo_gets_pr_me
             pr_merged_payloads.append(json.loads(message.value)["payload"])
 
         await rig.bus.subscribe(
-            rig.topics.pr_merged, on_pr_merged, "recorder-pr-merged"
+            rig.topics.pr_merged, on_message=on_pr_merged, group_id="recorder-pr-merged"
         )
 
         feed = HandlerDevMergeWatcherFeed(
@@ -228,7 +230,7 @@ async def test_merged_head_published_from_the_lab_a_failed_publish_is_retried(
             pr_merged_payloads.append(json.loads(message.value)["payload"])
 
         await rig.bus.subscribe(
-            rig.topics.pr_merged, on_pr_merged, "recorder-pr-merged"
+            rig.topics.pr_merged, on_message=on_pr_merged, group_id="recorder-pr-merged"
         )
 
         feed = HandlerDevMergeWatcherFeed(
