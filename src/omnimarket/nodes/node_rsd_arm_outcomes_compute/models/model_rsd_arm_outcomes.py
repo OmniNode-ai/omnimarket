@@ -61,6 +61,8 @@ class ModelRsdArmOutcomesConfig(BaseModel):
     max_rsd_undelivered_share: float = Field(ge=0, le=1)
     history_margin_days: int = Field(ge=0)
     history_min_rows_per_day: int = Field(ge=1)
+    # A day of a --ledger-since read is kept on the host once it ended this many days before the read (adapters.history_cache).
+    history_cache_settle_days: int = Field(default=2, ge=1)
     min_tickets_per_arm: int = Field(ge=1)
     standing_tickets: tuple[str, ...] = ()
     rollout_tickets: tuple[str, ...] = ()

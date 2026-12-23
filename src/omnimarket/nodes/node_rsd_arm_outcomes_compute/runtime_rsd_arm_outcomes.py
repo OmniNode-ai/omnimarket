@@ -11,6 +11,7 @@
 the primary reading needs them from that margin before the intake);
 ``--history-ledger`` (the live ledger file) and ``--history-archive-glob`` (its archive splits) add the file's rows of that range to a ``--ledger-since`` read, because the bus-fed store
 holds a ticket's first CLAIM only from 2026-12-17: a read that stops at the store reports the baseline as covered and finds no ticket in it (OMN-28005);
+``--history-cache`` (a directory) keeps the closed days of a ``--ledger-since`` read and asks the store only for the days after them (adapters.history_cache);
 ``--covers-from`` is the earliest instant that read covers (required with ``--rows``; the loader options set it themselves). ``--watcher-state`` is the PR watcher's
 state file: its merged and open pull requests are joined to their tickets by title; it holds no check-run facts of a merged pull
 request, so ``required_green_at_merge`` and ``reds_after_handoff`` stay unread unless ``--pr-facts`` (a ModelPrSource JSON) names them.
@@ -42,6 +43,10 @@ from omnimarket.nodes.node_ledger_rows_loader_effect.runtime_rows_loader import 
 )
 from omnimarket.nodes.node_ledger_rows_loader_effect.runtime_rows_loader import (
     main as rows_loader_main,
+)
+from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.history_cache import (
+    keep_closed_days,
+    kept_rows,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.readers import (
     load_rsd_arm_outcomes_config,
@@ -170,9 +175,20 @@ def _history_lines(
 def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime, str]:
     """The rows of the window through the loader's own command: its stdout is the rows and its exit says which source answered."""
     argv = ["--reader", args.reader]
+    kept: list[str] = []
+    kept_days = 0
+    read_from = args.ledger_since
+    config = load_rsd_arm_outcomes_config(CONTRACT_PATH)
+    if args.history_cache and args.ledger_since:
+        kept, read_from, kept_days = kept_rows(
+            args.history_cache,
+            args.ledger_since,
+            now,
+            config.history_cache_settle_days,
+        )
     argv += (
-        ["--since", args.ledger_since.strftime(_STAMP_FORMAT)]
-        if args.ledger_since
+        ["--since", read_from.strftime(_STAMP_FORMAT)]
+        if read_from
         else ["--window-hours", str(args.ledger_window_hours)]
     )
     if args.file_ledger and not args.ledger_since:
@@ -192,6 +208,22 @@ def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime
     )
     basis = f"ledger rows through node_ledger_rows_loader_effect reader {args.reader}, {span}, source {source}"
     text = captured.getvalue()
+    if args.history_cache and args.ledger_since:
+        fresh = text.splitlines()
+        keep_closed_days(
+            args.history_cache,
+            args.ledger_since,
+            read_from,
+            fresh,
+            now,
+            config.history_cache_settle_days,
+            config.history_min_rows_per_day,
+        )
+        text = "".join(f"{line}\n" for line in [*kept, *fresh])
+        basis += (
+            f", {kept_days} closed days kept on this host and the store read from"
+            f" {read_from.strftime(_STAMP_FORMAT)}"
+        )
     if args.history_ledger or args.history_archive_glob:
         # the store's rows and the file's are the same lines where they overlap: the union keeps one of each, so no CLAIM is counted twice
         history = _history_lines(
@@ -218,6 +250,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--history-ledger")
     parser.add_argument("--history-archive-glob")
     parser.add_argument("--covers-from", type=_stamp)
+    parser.add_argument(
+        "--history-cache",
+        type=Path,
+        help="a directory of the closed days of --ledger-since reads: a read asks the store only for the days it lacks",
+    )
     parser.add_argument("--watcher-state", type=Path)
     parser.add_argument("--pr-facts", type=Path)
     parser.add_argument("--receipts", type=Path)
@@ -244,6 +281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(
             "--history-ledger and --history-archive-glob add to a --ledger-since read"
         )
+    if args.history_cache and args.ledger_since is None:
+        parser.error("--history-cache keeps the days of a --ledger-since read")
     if args.rows is not None and args.covers_from is None:
         parser.error(
             "--rows needs --covers-from: the node never guesses how far back the rows read"
