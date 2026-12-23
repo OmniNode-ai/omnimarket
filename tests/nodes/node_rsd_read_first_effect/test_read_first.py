@@ -523,6 +523,15 @@ def test_outside_fake_answers_nothing_changed(tmp_path: Path) -> None:
 
     assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
 
+    # The same repository with the stand-in: the pass above was read with the watch on, not left unread.
+    (repo / "tests" / "test_component.py").write_text(_STAND_IN_TEST)
+    _git(repo, "commit", "-q", "-am", "stand-in")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _assert_proceed(
+        _run(tmp_path, _line("AC1", _COMPONENT_COMMAND), repo=repo),
+        "_ScriptedHandler.handle",
+    )
+
 
 def test_watch_not_loaded_answers_proceed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
