@@ -76,6 +76,8 @@ _CANONICAL_TOPICS = [
     # OMN-28107: a tenant machine's answer to an addressed inference request.
     "onex.evt.omnibase-infra.inference-response.v1",
     "onex.evt.omnibase-infra.inference-response-failed.v1",
+    # OMN-28206: the liveness event the same machine sends first.
+    "onex.evt.omnibase-infra.gateway-heartbeat.v1",
 ]
 
 
