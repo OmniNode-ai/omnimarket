@@ -19,7 +19,10 @@ from omnimarket.models.silent_failure_alarm.model_decision_pin_alarm import (
 )
 from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
 
-from ..models.model_silent_failure_alarm_options import ModelDecisionPinDeclaration
+from ..models.model_silent_failure_alarm_options import (
+    ModelDecisionPinDeclaration,
+    ModelSilentFailureAlarmOptions,
+)
 from .alarm_io import one_line
 
 DECISION_PIN = "decision-pin"
@@ -95,3 +98,41 @@ def decide_decision_pin(
         friction_cells=cells,
         alert_text=f"DECISION PIN {finding}; fix: {_FIX}",
     )
+
+
+def read_decision_pin(
+    options: ModelSilentFailureAlarmOptions, warnings: list[str]
+) -> ModelDecisionPinResult:
+    """This tick's decision on the installed pin; a pin that cannot be read adds a warning."""
+    missing, problem = read_missing_changes(
+        options.decision_pin_file,
+        options.registry_root,
+        options.hook_events_timeout_seconds,
+    )
+    if problem:
+        warnings.append(
+            f"silent_failure_alarm: the landing decision pin could not be read: {problem}"
+        )
+    return decide_decision_pin(
+        options.host_id or "unnamed",
+        missing,
+        options.alarm_class_tickets.get(DECISION_PIN),
+    )
+
+
+def pin_row(result: ModelDecisionPinResult) -> tuple[str, bool, str, str, str]:
+    """The pin's row in the handler's table of conditions that can raise."""
+    return (
+        DECISION_PIN,
+        result.alarm,
+        result.friction_cells,
+        result.alert_text,
+        "decision_pin",
+    )
+
+
+def pin_summary(
+    options: ModelSilentFailureAlarmOptions, result: ModelDecisionPinResult
+) -> str:
+    """The summary cell; a host with no installed pin reports none."""
+    return "" if options.decision_pin_file is None else f" decision_pin={result.state}"

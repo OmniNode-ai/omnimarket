@@ -118,7 +118,7 @@ from .closer_record_reader import (
     receipt_record_at,
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
-from .decision_pin import DECISION_PIN, decide_decision_pin, read_missing_changes
+from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
 from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
 from .host_conditions import (
@@ -450,20 +450,7 @@ class HandlerSilentFailureAlarm:
             if options.watch_daily_backup
             else None
         )
-        missing, pin_problem = read_missing_changes(
-            options.decision_pin_file,
-            options.registry_root,
-            options.hook_events_timeout_seconds,
-        )
-        if pin_problem:
-            warnings.append(
-                f"silent_failure_alarm: the landing decision pin could not be read: {pin_problem}"
-            )
-        pin_alarm = decide_decision_pin(
-            options.host_id or "unnamed",
-            missing,
-            options.alarm_class_tickets.get(DECISION_PIN),
-        )
+        pin_alarm = read_decision_pin(options, warnings)
 
         alarms: list[str] = []
         rows: list[str] = []
@@ -548,13 +535,7 @@ class HandlerSilentFailureAlarm:
                 "" if backup_alarm is None else backup_alarm.alert_text,
                 "daily_backup",
             ),
-            (
-                DECISION_PIN,
-                pin_alarm.alarm,
-                pin_alarm.friction_cells,
-                pin_alarm.alert_text,
-                "decision_pin",
-            ),
+            pin_row(pin_alarm),
         )
         alarm_hosts = {QUIET: set(quiet.quiet_hosts), DRAINER: {self._drainer_host()}}
         # A condition that ended is resolved only when its own decision reads it healthy; an
@@ -995,11 +976,7 @@ class HandlerSilentFailureAlarm:
                 else ""
             )
             + ("" if backup_alarm is None else f" daily_backup={backup_alarm.state}")
-            + (
-                f" decision_pin={pin_alarm.state}"
-                if options.decision_pin_file is not None
-                else ""
-            )
+            + pin_summary(options, pin_alarm)
         )
         return ModelSilentFailureAlarmResult(
             request_id=request.request_id,
