@@ -101,15 +101,19 @@ class ModelWorkLedgerAppendReceipt(BaseModel):
     # OMN-23154: after the flip the row lands on the bus, not in the file; this is the sequence of the
     # request's first row (its other rows take the next numbers) and ledger_lines stays empty.
     ledger_seq: int | None = Field(default=None, ge=1)
+    # OMN-20275: set by the publisher when a retry was sent under an earlier unanswered attempt's id. request_id
+    # is then the id the caller asked with, and the landed rows carry req=<reused_request_id>.
+    reused_request_id: UUID | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_unset_ledger_seq(
+    def _omit_unset_optionals(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        """A receipt from the file path is byte-for-byte what a reader older than ledger_seq accepts."""
+        """A receipt from the file path is byte-for-byte what a reader older than these fields accepts."""
         data: dict[str, Any] = handler(self)
-        if data.get("ledger_seq") is None:
-            data.pop("ledger_seq", None)
+        for name in ("ledger_seq", "reused_request_id"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 

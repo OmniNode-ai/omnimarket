@@ -48,6 +48,7 @@ from omnimarket.models.pr_handoff import (
 )
 from omnimarket.nodes.node_work_ledger_append_effect import (
     EnumWorkLedgerAppendStatus,
+    ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
@@ -198,8 +199,25 @@ def append_command(
 
     state_dir = default_state_dir()
     # OMN-20275: a retry of a row whose first attempt got no answer keeps that attempt's request id and rows,
-    # so the serve answers duplicate and the acknowledgement does not repeat.
+    # so the serve answers duplicate and the acknowledgement does not repeat. The caller refuses a receipt for
+    # an id it did not ask with, so every receipt names the asked id, and the sent one as reused_request_id.
     request = outbox.first_attempt(state_dir, request)
+    reused = request.request_id if request.request_id != request_id else None
+
+    def echo_receipt(receipt: dict[str, object]) -> None:
+        if reused is not None:
+            receipt |= {
+                "request_id": str(request_id),
+                "reused_request_id": str(reused),
+            }
+        click.echo(json.dumps(receipt, sort_keys=True))
+
+    def echo_answer(sent: ModelWorkLedgerAppendReceipt) -> None:
+        if reused is not None:
+            sent = sent.model_copy(
+                update={"request_id": request_id, "reused_request_id": reused}
+            )
+        click.echo(sent.model_dump_json())
 
     async def main() -> int:
         # OMN-20275: the lane overlay orders the bindings. A durable bus that fails its health read puts this
@@ -216,11 +234,7 @@ def append_command(
         ) as bound:
             if bound.decision.degraded:
                 queued = outbox.queue_request(state_dir, request)
-                click.echo(
-                    json.dumps(
-                        outbox.queued_receipt(queued, bound.decision), sort_keys=True
-                    )
-                )
+                echo_receipt(outbox.queued_receipt(queued, bound.decision))
                 return 0
             caller = WorkLedgerAppendCaller(
                 bound.bus,
@@ -236,16 +250,27 @@ def append_command(
                     caller.append,
                     timeout_s,
                     guard=local_guard_ports(state_dir),
-                    answer=lambda sent: click.echo(sent.model_dump_json()),
+                    answer=echo_answer,
                     note=lambda line: click.echo(line, err=True),
                 )
             except TimeoutError:
-                click.echo(
-                    json.dumps(
+                if reused is None:
+                    echo_receipt(
                         {"status": "pending", "request_id": str(request.request_id)}
                     )
+                    return 75
+                # The caller would queue its own copy under the asked id, which appends a second time once
+                # the first attempt settles. Keep the first attempt here and replay it under its own id.
+                queued = outbox.queue_request(state_dir, request)
+                echo_receipt(
+                    {
+                        "status": "spooled",
+                        "exit_code": 0,
+                        "outbox": queued.name,
+                        "message": "no receipt yet; the first attempt is spooled for replay under its request id",
+                    }
                 )
-                return 75
+                return 0
             finally:
                 await caller.stop()
         if receipt.status is EnumWorkLedgerAppendStatus.ERROR:
