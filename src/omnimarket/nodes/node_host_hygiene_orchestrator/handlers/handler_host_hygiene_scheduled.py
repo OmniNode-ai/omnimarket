@@ -21,7 +21,9 @@ from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutpu
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.models.model_host_hygiene_orchestrator import (
     EnumHostHygieneBackend,
     EnumHostHygieneRunOutcome,
@@ -75,7 +77,7 @@ class HandlerHostHygieneScheduled(HostHygieneRunBase):
         )
         try:
             overlay = self._overlay()
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return self._output(correlation_id, ())
         self._refusals.recovered()

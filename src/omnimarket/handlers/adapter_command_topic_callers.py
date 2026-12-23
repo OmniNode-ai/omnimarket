@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Read the source tree for the command topics something outside a node names (OMN-28118).
 
-The contract-surface check is pure; this is the file reading it needs, over the working directory.
+The contract-surface check is pure; this is the file reading it needs, from the same snapshot as the consumer.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import yaml
@@ -46,26 +46,65 @@ def _sent_strings(value: object, sending: bool = False) -> Iterator[str]:
         yield value
 
 
+def _is_caller(path: Path) -> bool:
+    if len(path.parts) == 1:
+        return path.match("*.y*ml")
+    return (
+        path.parts[0] in _CALLER_ROOTS
+        and path.suffix in _CALLER_SUFFIXES
+        and not _NOT_CALLER_DIRS.intersection(path.parent.parts)
+        and not any(path.is_relative_to(tree) for tree in _NOT_CALLER_TREES)
+        and not any(part in path.name for part in _NOT_CALLER_NAMES)
+    )
+
+
 def _caller_files() -> Iterator[Path]:
-    """The tracked-source files that may name a caller: root workflow files and the source roots."""
     yield from Path().glob("*.y*ml")
     for root in _CALLER_ROOTS:
-        for directory, subdirs, names in os.walk(root):
-            subdirs[:] = [
-                d
-                for d in subdirs
-                if d not in _NOT_CALLER_DIRS
-                and (Path(directory) / d).as_posix() not in _NOT_CALLER_TREES
-            ]
+        for directory, _, names in os.walk(root):
             for name in names:
                 path = Path(directory) / name
-                if path.suffix in _CALLER_SUFFIXES and not any(
-                    part in name for part in _NOT_CALLER_NAMES
-                ):
+                if _is_caller(path):
                     yield path
 
 
-def named_topics(wanted: Mapping[str, tuple[str, ...]]) -> dict[str, frozenset[str]]:
+def _sources(
+    topics: set[str], git: Callable[..., str] | None, staged: bool
+) -> Iterator[tuple[Path, str]]:
+    """Search all eligible publishers, including those outside this change batch."""
+    if git is None:
+        for path in _caller_files():
+            yield path, path.read_text(encoding="utf-8", errors="replace")
+        return
+    patterns = [arg for topic in sorted(topics) for arg in ("-e", topic)]
+    revision = [] if staged else ["HEAD"]
+    flags = ["--cached"] if staged else []
+    paths = git(
+        "grep",
+        "-F",
+        "-l",
+        "-z",
+        *flags,
+        *patterns,
+        *revision,
+        "--",
+        *_CALLER_ROOTS,
+        ":(top,glob)*.y*ml",
+    )
+    for raw_path in paths.split("\0"):
+        if not raw_path:
+            continue
+        path = Path(raw_path if staged else raw_path.removeprefix("HEAD:"))
+        if _is_caller(path):
+            yield path, git("show", f"{'' if staged else 'HEAD'}:{path}")
+
+
+def named_topics(
+    wanted: Mapping[str, tuple[str, ...]],
+    *,
+    git: Callable[..., str] | None = None,
+    staged: bool = False,
+) -> dict[str, frozenset[str]]:
     """For each node, which of its command topics something outside its own directory names (OMN-28118)."""
     found: dict[str, set[str]] = {node: set() for node in wanted}
     topics = {t for own in wanted.values() for t in own}
@@ -74,8 +113,7 @@ def named_topics(wanted: Mapping[str, tuple[str, ...]]) -> dict[str, frozenset[s
     any_topic = re.compile(
         rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(topics)))})(?![\w-])"
     )
-    for path in _caller_files():
-        text = path.read_text(encoding="utf-8", errors="replace")
+    for path, text in _sources(topics, git, staged):
         named = set(any_topic.findall(text))
         if not named:
             continue
