@@ -26,6 +26,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.routing.local_byok_route import server_of
 from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_CREDENTIAL_MODEL_TABLE,
     LOCAL_CREDENTIAL_TABLE,
@@ -238,8 +239,7 @@ def _tests(
             providers[provider] = when
         if record.get("model"):
             name = f"{provider}\t{record['model']}"
-            endpoint = str(record.get("endpoint") or "")
-            server = endpoint.removesuffix("/v1/chat/completions") or None
+            server = server_of(str(record.get("endpoint") or "")) or None
             for key in (name, f"{name}\t{server}") if server else (name,):
                 duration = record.get("duration_ms")
                 earlier = models.get(key)

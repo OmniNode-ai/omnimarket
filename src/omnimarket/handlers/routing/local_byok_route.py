@@ -516,9 +516,14 @@ def is_local_url_backend(backend_id: object) -> bool:
     )
 
 
+def server_of(endpoint_url: str) -> str:
+    """The base URL that a complete chat endpoint was made from."""
+    return endpoint_url.removesuffix("/v1/chat/completions")
+
+
 def _server_base(url: str) -> str:
     """A server's base URL, from its base or its complete chat endpoint."""
-    return url.rstrip("/").removesuffix("/v1/chat/completions").removesuffix("/v1")
+    return server_of(url.rstrip("/")).removesuffix("/v1")
 
 
 def own_local_test(

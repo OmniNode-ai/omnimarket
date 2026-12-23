@@ -74,6 +74,7 @@ from omnimarket.handlers.routing.local_byok_route import (
     local_model_test_failed,
     local_url_backend_id,
     own_local_test,
+    server_of,
 )
 from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
 from omnimarket.inference.delegation_config_provenance import (
@@ -322,7 +323,7 @@ def _own_test(entry: dict[str, Any], recorded: object) -> ModelModelTestResult |
 
 def _entry_base(entry: dict[str, Any]) -> str:
     """The base URL of the server a local model entry runs on."""
-    return str(entry.get("endpoint_url") or "").removesuffix("/v1/chat/completions")
+    return server_of(str(entry.get("endpoint_url") or ""))
 
 
 def spelled_local_models(entries: Sequence[dict[str, Any]]) -> list[str]:
@@ -2002,7 +2003,7 @@ class HandlerModelSetup:
                     e
                     for e in self._local_url_entries()
                     if e.get("model_name") == model
-                    and str(e.get("endpoint_url") or "").startswith(wanted)
+                    and (not wanted or _entry_base(e) == wanted)
                 ),
                 None,
             )
