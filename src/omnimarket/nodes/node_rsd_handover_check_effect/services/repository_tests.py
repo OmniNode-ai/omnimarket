@@ -33,9 +33,10 @@ _NOT_NAMED = ("tests/", "contracts/", "config/test_file_durations")
 
 
 class ChosenTests(NamedTuple):
-    """``first`` runs in one process, ``direct`` in another; ``left`` is what the limits left to CI."""
+    """``every`` runs for every change, ``changed`` and ``direct`` for this one; ``left`` is left to CI."""
 
-    first: tuple[str, ...]
+    every: tuple[str, ...]
+    changed: tuple[str, ...]
     direct: tuple[str, ...]
     left: tuple[str, ...]
 
@@ -138,15 +139,16 @@ def plan_tests(
     """The tests of one change, without a file over ``heavy_seconds`` and within ``direct_seconds``."""
     root = runner.root
     seconds = recorded_seconds(root)
-    first = _files(root, always_run(root, changed) | set(changed) | set(declared))
+    every = _files(root, always_run(root, changed) | set(declared))
+    edited = _files(root, set(changed)) - every
     named = {
         path
-        for path in tests_naming(runner, changed) - first
+        for path in tests_naming(runner, changed) - every - edited
         if not path.startswith("tests/integration/")
     }
     left = {
         path
-        for path in first | named
+        for path in every | edited | named
         if (seconds.get(path, _UNTIMED_S) > heavy_seconds and path not in declared)
         or path.startswith("tests/integration/")
     }
@@ -159,7 +161,8 @@ def plan_tests(
         else:
             direct.append(path)
     return ChosenTests(
-        first=tuple(sorted(first - left)),
+        every=tuple(sorted(every - left)),
+        changed=tuple(sorted(edited - left)),
         direct=tuple(sorted(direct)),
         left=tuple(sorted(left)),
     )

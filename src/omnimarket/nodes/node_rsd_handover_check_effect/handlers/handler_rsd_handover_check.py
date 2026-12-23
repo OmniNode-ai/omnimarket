@@ -153,14 +153,18 @@ class HandlerRsdHandoverCheck:
             (name, partial(parts.command, name, argv))
             for name, argv in checks.commands.items()
         ]
-        # Two processes for the tests every change runs: they hold the slowest single files.
-        for number, files in enumerate(
-            (plan.first[::2], plan.first[1::2], plan.direct)
-        ):
-            if files:
-                found.append(
-                    (f"tests {number + 1} ({len(files)})", partial(parts.tests, files))
-                )
+        # The tests every change runs hold the slowest files, so they take two processes.
+        groups = {
+            "tests of every change, 1": plan.every[::2],
+            "tests of every change, 2": plan.every[1::2],
+            "changed tests": plan.changed,
+            "tests naming a changed file": plan.direct,
+        }
+        found += [
+            (f"{name} ({len(files)})", partial(parts.tests, files))
+            for name, files in groups.items()
+            if files
+        ]
         found += [(f"hook {h}", partial(parts.hook, h)) for h in checks.hooks]
         found += [
             (f"evidence {item} {value}", partial(parts.evidence, item, value))

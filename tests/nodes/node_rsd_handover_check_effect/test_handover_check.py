@@ -170,10 +170,10 @@ def test_selects_the_always_run_triggered_and_changed_tests(tmp_path: Path) -> N
 
     assert result.line == "RSD-HANDOVER READY", result
     ran = _ran(result)
-    # tests/gates/test_gate.py, tests/test_selected.py and tests/test_triggered.py, in two
-    # processes; the red tests/test_not_triggered.py belongs to another path and did not run.
-    assert "tests 1 (2): 0 red" in ran
-    assert "tests 2 (1): 0 red" in ran
+    assert "tests of every change, 1 (1): 0 red" in ran
+    assert "tests of every change, 2 (1): 0 red" in ran
+    assert "changed tests (1): 0 red" in ran
+    # tests/test_not_triggered.py is red and belongs to another path, so it did not run.
 
 
 def test_selects_the_tests_that_name_a_changed_file(tmp_path: Path) -> None:
