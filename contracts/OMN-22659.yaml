@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-22659
 title: 'Rebuild piece 5: the secret reading node probes each store consumer and writes its reading row'
 summary: node_secret_reading_effect resolves every declared consumer key through the secret store effect by handle, scans declared ledger and log surfaces for each resolved value beside a planted dummy, counts exposures awaiting rotation, and writes one piece 5 reading row. Values stay in process.
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
