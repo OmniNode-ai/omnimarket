@@ -4,7 +4,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -104,6 +104,14 @@ class ModelWorkLedgerAppendReceipt(BaseModel):
     # OMN-20275: set by the publisher when a retry was sent under an earlier unanswered attempt's id. request_id
     # is then the id the caller asked with, and the landed rows carry req=<reused_request_id>.
     reused_request_id: UUID | None = None
+
+    def answering(self, asked_id: UUID) -> Self:
+        """This receipt under the id the caller asked with; an earlier attempt's id is kept beside it."""
+        if self.request_id == asked_id:
+            return self
+        return self.model_copy(
+            update={"request_id": asked_id, "reused_request_id": self.request_id}
+        )
 
     @model_serializer(mode="wrap")
     def _omit_unset_optionals(
