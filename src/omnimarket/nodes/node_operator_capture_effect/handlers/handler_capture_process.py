@@ -28,13 +28,11 @@ import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
-from omnimarket.handlers.operator_capture_raw_rows import build_raw_rows
 from omnimarket.models.operator_capture import (
     EnumUtteranceKind,
     ModelCaptureProcessRequest,
     ModelCaptureProcessResult,
     ModelCaptureRowsRequest,
-    ModelRawRowsRequest,
     ModelRulingDrift,
     ModelRulingDriftRequest,
     ModelUtterance,
@@ -235,14 +233,7 @@ class HandlerCaptureProcess:
                         )
                     )
         stamp = self._now or datetime.now(UTC)
-        raw = build_raw_rows(
-            ModelRawRowsRequest(
-                utterance=utterance,
-                prompt_id=prompt_id or utterance.capture_id,
-                stamp=stamp,
-                row_cap_chars=request.row_cap_chars,
-            )
-        ).rows
+        raw = capture_store.raw_rows(request, utterance, prompt_id, stamp)
         classified = (
             HandlerCaptureRows()
             .handle(

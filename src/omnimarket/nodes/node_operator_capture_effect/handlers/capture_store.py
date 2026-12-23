@@ -37,9 +37,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from omnimarket.handlers.operator_capture_raw_rows import read_captures
+from omnimarket.handlers.operator_capture_raw_rows import (
+    build_raw_rows,
+    read_captures,
+)
 from omnimarket.models.operator_capture import (
+    ModelCaptureProcessRequest,
     ModelCapturesReadRequest,
+    ModelRawRowsRequest,
+    ModelUtterance,
     ModelUtteranceClassification,
 )
 from omnimarket.nodes.node_operator_capture_effect.handlers.capture_ports import (
@@ -309,6 +315,23 @@ def record_capture(root: Path, rows: tuple[str, ...]) -> None:
     _atomic_write(path, "".join(f"{line}\n" for line in lines))
 
 
+def raw_rows(
+    request: ModelCaptureProcessRequest,
+    utterance: ModelUtterance,
+    prompt_id: str,
+    stamp: datetime,
+) -> tuple[str, ...]:
+    """The raw ledger rows of one prompt; a record with no prompt id uses its capture id."""
+    return build_raw_rows(
+        ModelRawRowsRequest(
+            utterance=utterance,
+            prompt_id=prompt_id or utterance.capture_id,
+            stamp=stamp,
+            row_cap_chars=request.row_cap_chars,
+        )
+    ).rows
+
+
 def restamp(row: str, stamp: str) -> str:
     """The planned row stamped now; a message's id carries its stamp, so it moves with it."""
     old = row[:20]
@@ -399,6 +422,7 @@ __all__ = [
     "derive_captures",
     "ingest",
     "pending",
+    "raw_rows",
     "read_pending",
     "read_pushed",
     "rebuild_captures",
