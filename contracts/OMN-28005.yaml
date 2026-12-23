@@ -177,7 +177,7 @@ dod_evidence:
   - AC13
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_later_until_omn28005.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_history_floor.py -q --no-cov -p no:randomly
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_later_until_omn28005.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_history_floor.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_window_slices_and_out_omn27273.py -q --no-cov -p no:randomly
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28005-history-read-deploy-probe
   description: 'Deploy probe, runnable on the hosted runner with no lab route: the pushed head carries the history floor, which the merge base does not.'
