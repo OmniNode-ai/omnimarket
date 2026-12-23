@@ -25,31 +25,39 @@ value from a file and names no host. One deploy:
 ``release`` takes the lock, applies the newest merge build's tags, checks, and removes the pin. Each run writes one
 STATUS row through the declared status command and prints one ``ModelLabBranchDeployResult`` as JSON. Exit 0 is a
 deploy or a release that held, 1 a deploy that was rolled back or failed, 2 a refusal.
+
+``build-only --build-request FILE`` returns an independently observed image receipt without pinning or
+applying. Reconcile an uncertain push using the same request ID. A verified build does not authorize installation.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
-import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import Any
-from urllib.parse import urlparse
 
 from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.handlers.lab_dev_build_reads import (
+    Fetch,
+    HttpImageTagSource,
+    make_fetch,
+)
 from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.models.docker_engine import (
-    EnumDockerEngineOperation,
     ModelDockerEngineRequest,
     ModelDockerEngineResult,
 )
 from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
     HandlerDockerEngine,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_branch_image import (
+    BranchImageBuilder,
+    DevMergeConflictError,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     IMAGE_FLAGS,
@@ -66,9 +74,15 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     repository_of,
     roll_lock,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_branch_build import (
+    create_build_handler,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
     load_lab_branch_deploy_settings,
     load_lab_rollout_keys,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_branch_build import (
+    UnconfirmedPushError,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumBranchDeployVerdict,
@@ -77,6 +91,10 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabBranchPin,
     ModelLabBranchWorkload,
     ModelRolloutStatusRow,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build import (
+    ModelLabBuildReceipt,
+    ModelLabBuildRequest,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick import (
     BRANCH_PIN_FILE,
@@ -88,41 +106,6 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_REFUSED = 2
-
-_GIT_IDENTITY = (
-    "-c",
-    "user.name=lab-branch-deploy",
-    "-c",
-    "user.email=lab@example.invalid",
-)
-
-
-class DevMergeConflictError(RuntimeError):
-    """The head does not merge with the dev tip; ``files`` are the paths in conflict."""
-
-    def __init__(self, files: tuple[str, ...], dev_tip: str, merge_base: str) -> None:
-        self.files = files
-        self.dev_tip = dev_tip
-        self.merge_base = merge_base
-        super().__init__(
-            f"the head conflicts with the dev tip {dev_tip[:12]} in: {', '.join(files) or 'unknown files'}"
-        )
-
-
-@dataclass(frozen=True)
-class DevMerge:
-    """What the build context holds: the head, the dev tip, their merge base and the dev commits the context lacks."""
-
-    head: str
-    dev_tip: str
-    merge_base: str
-    dev_commits_absent: int
-
-    def facts(self) -> str:
-        return (
-            f"head={self.head[:12]} dev_tip={self.dev_tip[:12]} merge_base={self.merge_base[:12]} "
-            f"dev_commits_absent={self.dev_commits_absent}"
-        )
 
 
 def branch_tag(base_tag: str, sha: str, infix: str) -> str:
@@ -152,14 +135,18 @@ class BranchDeploy:
         docker: Callable[[ModelDockerEngineRequest], ModelDockerEngineResult]
         | None = None,
     ) -> None:
-        self._docker_call = docker or HandlerDockerEngine().handle
+        self._builder = BranchImageBuilder(
+            ctx,
+            runner,
+            settings=settings,
+            registry_root=registry_root,
+            scratch_root=scratch_root,
+            docker=docker or HandlerDockerEngine().handle,
+        )
         self._ctx = ctx
-        self._runner = runner
         self._settings = settings
-        self._registry_root = registry_root
         self._state_dir = state_dir
         self._clock = clock
-        self._scratch_root = scratch_root
         self._tags = ImageTagReader(ctx)
         self._workloads = WorkloadReader(ctx)
         self._applier = DeclaredApplier(ctx, self._tags, self._workloads)
@@ -170,13 +157,6 @@ class BranchDeploy:
 
     # -- the steps -------------------------------------------------------------------------------------------------
 
-    def _docker(self, request: ModelDockerEngineRequest) -> None:
-        result = self._docker_call(request)
-        if result.code != 0:
-            raise RuntimeError(
-                f"docker {request.operation.value} failed with exit {result.code}: {result.detail}"
-            )
-
     def _namespace(self) -> str:
         return self._ctx.value("namespace")
 
@@ -186,114 +166,6 @@ class BranchDeploy:
             logical: self._applier.resolve(logical, base_tag)
             for _, logical in IMAGE_FLAGS
         }
-
-    def _push_reference(self, tag: str) -> str:
-        host = urlparse(self._ctx.value("registry_url")).netloc
-        repository = repository_of(self._ctx.value("image_runtime"))
-        return f"{host}/{repository}:{tag}"
-
-    def _require_commit(self, source: Path, sha: str) -> None:
-        present = self._runner.run(
-            ("git", "-C", str(source), "cat-file", "-e", f"{sha}^{{commit}}"), env={}
-        )
-        if present.returncode != 0:
-            raise RuntimeError(
-                f"the registry clone at {source} does not hold {sha}; refresh it before deploying the branch"
-            )
-
-    def _merge_dev(self, source: Path, sha: str, work: Path) -> tuple[Path, DevMerge]:
-        """Merge the head with the registry's dev tip in a throwaway clone of the registry clone; nothing is pushed."""
-        dev_ref = str(self._settings["dev_ref"])
-        dev_tip = self._ctx.run(
-            ("git", "-C", str(source), "rev-parse", "--verify", f"{dev_ref}^{{commit}}")
-        ).strip()
-        if not dev_tip:
-            raise RuntimeError(f"the registry clone at {source} holds no {dev_ref}")
-        clone = work / "merge"
-        # --shared reads the registry clone's objects by alternates, so the head and the tip are present by sha.
-        self._ctx.run(
-            (
-                "git",
-                "clone",
-                "--quiet",
-                "--shared",
-                "--no-checkout",
-                str(source),
-                str(clone),
-            )
-        )
-        git = ("git", "-C", str(clone), *_GIT_IDENTITY)
-        self._ctx.run((*git, "checkout", "--quiet", "--detach", sha))
-        merge_base = self._ctx.run((*git, "merge-base", sha, dev_tip)).strip()
-        merged = self._runner.run(
-            (*git, "merge", "--quiet", "--no-edit", "--no-ff", dev_tip), env={}
-        )
-        if merged.returncode != 0:
-            listed = self._runner.run(
-                (*git, "diff", "--name-only", "--diff-filter=U"), env={}
-            )
-            files = tuple(line for line in listed.stdout.splitlines() if line.strip())
-            raise DevMergeConflictError(files, dev_tip, merge_base)
-        commit = self._ctx.run((*git, "rev-parse", "HEAD")).strip()
-        absent = int(
-            self._ctx.run((*git, "rev-list", "--count", dev_tip, f"^{commit}")).strip()
-            or "0"
-        )
-        return clone, DevMerge(sha, dev_tip, merge_base, absent)
-
-    def build_and_push(self, sha: str, base_tag: str, tag: str) -> DevMerge:
-        """Build the head merged with the dev tip on the merge build's image and push it under the branch tag."""
-        source = self._registry_root / "omnimarket"
-        self._require_commit(source, sha)
-        root = Path(
-            tempfile.mkdtemp(prefix="lab-branch-build-", dir=self._scratch_root)
-        )
-        try:
-            tree = root / "ctx"
-            tree.mkdir()
-            tarball = root / "head.tar"
-            clone, merge = self._merge_dev(source, sha, root)
-            self._ctx.run(
-                (
-                    "git",
-                    "-C",
-                    str(clone),
-                    "archive",
-                    "--format=tar",
-                    f"--output={tarball}",
-                    "HEAD",
-                )
-            )
-            self._ctx.run(("tar", "-x", "-f", str(tarball), "-C", str(tree)))
-            target = self._push_reference(tag)
-            self._docker(
-                ModelDockerEngineRequest(
-                    operation=EnumDockerEngineOperation.BUILD_IMAGE,
-                    reference=target,
-                    dockerfile=str(tree / str(self._settings["dockerfile"])),
-                    context=str(tree),
-                    build_args=(
-                        f"{self._settings['base_image_build_arg']}={self._push_reference(base_tag)}",
-                        f"{self._settings['revision_build_arg']}={sha}",
-                    ),
-                    timeout_s=3600,
-                )
-            )
-            self._docker(
-                ModelDockerEngineRequest(
-                    operation=EnumDockerEngineOperation.PUSH_IMAGE,
-                    reference=target,
-                    timeout_s=3600,
-                )
-            )
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
-        listed = self._tags.read_repository_tags(
-            repository_of(self._ctx.value("image_runtime"))
-        )
-        if tag not in listed:
-            raise RuntimeError(f"the registry does not list {tag} after the push")
-        return merge
 
     def _read_back(
         self, namespace: str, tag: str
@@ -370,7 +242,7 @@ class BranchDeploy:
         tag = branch_tag(base_tag, sha, str(self._settings["tag_infix"]))
         before = self._merge_tags(base_tag)
         try:
-            merge = self.build_and_push(sha, base_tag, tag)
+            merge = self._builder.build_and_push(sha, base_tag, tag)
         except DevMergeConflictError as exc:
             return ModelLabBranchDeployResult(
                 verdict=EnumBranchDeployVerdict.REFUSED,
@@ -521,6 +393,8 @@ class BranchDeploy:
 def run(
     verb: str,
     *,
+    build_request: ModelLabBuildRequest | None = None,
+    fetch: Fetch | None = None,
     environ: Mapping[str, str],
     registry_root: Path,
     state_dir: Path,
@@ -529,8 +403,12 @@ def run(
     runner: ProtocolCommandRunner | None = None,
     scratch_root: Path | None = None,
     docker: Callable[[ModelDockerEngineRequest], ModelDockerEngineResult] | None = None,
-) -> tuple[int, ModelLabBranchDeployResult | str]:
+) -> tuple[int, ModelLabBranchDeployResult | ModelLabBuildReceipt | str]:
     """One verb under the roll lock: the exit code and the result (or the refusal's reason)."""
+    if verb not in {"deploy", "release", "build-only"}:
+        return EXIT_REFUSED, "unknown lab branch operation"
+    if (verb == "build-only") != (build_request is not None):
+        return EXIT_REFUSED, "only build-only requires a build request"
     settings = load_lab_branch_deploy_settings()
     keys = load_lab_rollout_keys()
     values = {key: environ[key] for key in keys.values() if key in environ}
@@ -539,6 +417,49 @@ def run(
         {k: v for k, v in environ.items() if k not in set(keys.values())},
     )
     ctx = LabRolloutContext(StoreSettingsReader(values), keys, port)
+    if build_request is not None:
+        if sha is not None or hold_hours is not None:
+            return (
+                EXIT_REFUSED,
+                "a build-only request cannot change a hold or override a head",
+            )
+        try:
+            cfg = settings["build_only"]
+            registry_url = ctx.value("registry_url")
+            handler = create_build_handler(
+                BranchImageBuilder(
+                    ctx,
+                    port,
+                    settings=settings,
+                    registry_root=registry_root,
+                    scratch_root=scratch_root,
+                    docker=docker or HandlerDockerEngine().handle,
+                ),
+                HttpImageTagSource(
+                    registry_url,
+                    fetch or make_fetch(int(cfg["registry_timeout_seconds"])),
+                ),
+                registry_url=registry_url,
+                repository=repository_of(ctx.value("image_runtime")),
+                state_dir=state_dir,
+                settings=cfg,
+            )
+            return EXIT_OK, handler.handle(build_request)
+        except UnconfirmedPushError:
+            return (
+                EXIT_FAILED,
+                "push uncertain, reconcile by request ID before any further action",
+            )
+        except (
+            OSError,
+            TimeoutExpired,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            return EXIT_REFUSED, f"build-only refused ({type(exc).__name__})"
     deploy = BranchDeploy(
         ctx,
         port,
@@ -578,15 +499,25 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("verb", choices=("deploy", "release"))
+    parser.add_argument("verb", choices=("deploy", "release", "build-only"))
+    parser.add_argument("--build-request", type=Path)
     parser.add_argument("--sha")
     parser.add_argument("--hold-hours", type=int)
     parser.add_argument("--registry-root", required=True, type=Path)
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--scratch-root", type=Path)
     args = parser.parse_args(argv)
+    try:
+        request = (
+            ModelLabBuildRequest.model_validate_json(args.build_request.read_bytes())
+            if args.build_request is not None
+            else None
+        )
+    except (OSError, ValueError):
+        parser.error("build request unavailable or invalid")
     code, result = run(
         args.verb,
+        build_request=request,
         environ=host_store_environment(),
         registry_root=args.registry_root,
         state_dir=args.state_dir,
@@ -595,7 +526,15 @@ def main(argv: list[str] | None = None) -> int:
         scratch_root=args.scratch_root,
     )
     if isinstance(result, str):
-        sys.stdout.write(json.dumps({"verdict": "refused", "detail": result}) + "\n")
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "verdict": "uncertain" if code == EXIT_FAILED else "refused",
+                    "detail": result,
+                }
+            )
+            + "\n"
+        )
     else:
         sys.stdout.write(result.model_dump_json() + "\n")
     return code
@@ -607,8 +546,6 @@ if __name__ == "__main__":
 
 __all__: list[str] = [
     "BranchDeploy",
-    "DevMerge",
-    "DevMergeConflictError",
     "branch_tag",
     "main",
     "newest_stamped",
