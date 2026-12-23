@@ -6961,6 +6961,22 @@ def _tests_stamp() -> tuple[int, int, int] | None:
     return found.st_mtime_ns, found.st_size, found.st_ino
 
 
+class _ModelDetailsWords(Static):
+    """The Model page's Details words. The screen folds them to this widget's
+    width, which the layout may apply after the fold (OMN-26905: a 54 column
+    panel holding words folded for a 39 column one), so a new width folds them
+    again."""
+
+    #: The width the words were last folded to.
+    folded_to: int = 0
+
+    def on_resize(self) -> None:
+        screen = self.screen
+        width = self.content_size.width
+        if isinstance(screen, ModelPickScreen) and width != self.folded_to:
+            screen.fold_details()
+
+
 class ModelPickScreen(_TabbedScreen[None]):
     """/model (OMN-26620 AC73-AC75): your models in the order delegation tries
     them, the failing ones skipped, and the Details of the one under the cursor.
@@ -7065,7 +7081,7 @@ class ModelPickScreen(_TabbedScreen[None]):
                 Panel("", id="model-details"),
                 VerticalScroll(id="model-scroll", can_focus=False),
             ):
-                yield Static("", id="model-text")
+                yield _ModelDetailsWords("", id="model-text")
 
     def _pick(self) -> ModelCatalogEntry | None:
         """The entry chosen to be tried first; a choice kept without its
@@ -7196,6 +7212,10 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def has_rows(self) -> bool:
         return bool(self._selection.entries)
+
+    def fold_details(self) -> None:
+        """Fold the Details words again, to the width they have now."""
+        self._show_details()
 
     def hint_key(self) -> str:
         """No keys that act on rows while there are none (screen review R1-13)."""
@@ -7401,7 +7421,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         if not self.query("#model-text"):
             return
         table = self.query_one("#models", ModelTable)
-        shown = self.query_one("#model-text", Static)
+        shown = self.query_one("#model-text", _ModelDetailsWords)
         entry = table.current() if table.query("#mt-rows") else None
         if entry is None:
             shown.update("")
@@ -7414,6 +7434,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         titled = cell_len(model.name) <= width - 6
         panel = self.query_one("#model-details", Panel)
         panel.border_title = model.name if titled else _say("config_details")
+        shown.folded_to = shown.content_size.width
         shown.update(
             model_details(
                 model,
@@ -7421,7 +7442,7 @@ class ModelPickScreen(_TabbedScreen[None]):
                 say=_say,
                 style=_style,
                 named=not titled,
-                width=shown.content_size.width,
+                width=shown.folded_to,
             )
         )
 
