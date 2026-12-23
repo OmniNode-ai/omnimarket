@@ -68,6 +68,8 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: "node_receipt_gate_pin_advance_effect calls this handler in process when the source repository's dev-merge tag event arrives; it declares empty event_bus topics and a typed local invocation."
+  callers:
+    - path: src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/handlers/handler_receipt_gate_pin_advance_effect.py
 
 descriptor:
   node_archetype: compute
