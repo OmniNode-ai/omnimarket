@@ -17,6 +17,9 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelCronJobPin,
     ModelDeploymentReadiness,
+    ModelFailedRollAlarm,
+    ModelFailedRollAlarmRequest,
+    ModelFailedRollAlarmResult,
     ModelLabBranchPin,
     ModelMergedChange,
     ModelPinAlarm,
@@ -106,6 +109,20 @@ class ProtocolProvenBuild(Protocol):
     def write(self, build: ModelProvenBuild) -> None: ...
 
 
+class ProtocolFailedRollAlarmState(Protocol):
+    """The failed-roll alarm kept between runs; none recorded is an empty one."""
+
+    def read(self) -> ModelFailedRollAlarm: ...
+
+    def write(self, alarm: ModelFailedRollAlarm | None) -> None: ...
+
+
+class ProtocolFailedRollAlarm(Protocol):
+    def handle(
+        self, request: ModelFailedRollAlarmRequest
+    ) -> ModelFailedRollAlarmResult: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
     """The five ports one run uses, and what a host that starts a fresh process per run keeps between them.
@@ -126,6 +143,7 @@ class LabRolloutPorts:
     pins: ProtocolCronJobPinReader | None = None
     factory: ProtocolFactoryImage | None = None
     pin_alarm: ProtocolPinAlarmHold | None = None
+    alarm: ProtocolFailedRollAlarm | None = None
     image_commits: ProtocolImageCommit | None = None
     history: ProtocolMergedHistory | None = None
     lag_alarm: ProtocolPinAlarmHold | None = None
@@ -136,6 +154,8 @@ __all__: list[str] = [
     "ProtocolBranchPin",
     "ProtocolCronJobPinReader",
     "ProtocolFactoryImage",
+    "ProtocolFailedRollAlarm",
+    "ProtocolFailedRollAlarmState",
     "ProtocolImageCommit",
     "ProtocolMergedHistory",
     "ProtocolPinAlarmHold",
