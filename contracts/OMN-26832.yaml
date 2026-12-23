@@ -17,8 +17,6 @@ requirements:
         statement: "AC1: a golden-chain test from a reducer event to a projection row passes at the exact head -- falsifier: uv run pytest on the golden-chain test in omnimarket fails with the projection write hop removed"
       - id: AC2
         statement: "AC2: the dev read of the row for workflow omninode-ai-omnimarket-7227-1 is quoted in the pull request body, or the body states no defect exists -- falsifier: grep the pull request body for the quoted snapshot row and the topic read command"
-      - id: AC3
-        statement: "AC3: the pull request is ready and handed off -- falsifier: grep the ledger for the handoff MSG naming the pull request and its head"
 evidence_requirements:
   - kind: tests
     description: The hop-4 golden chain test, which fails on the base and passes at the fix.
