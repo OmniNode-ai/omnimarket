@@ -43,6 +43,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/formal/test_lane_start_model.py -q --no-cov -n 0 -p no:randomly -k design_review
     cwd: .
+- id: dod-omn23754-ac2-removed-line
+  description: 'With the Verdict line or any one of conditions A to D removed from the verdict text, the assertion the verdict test runs refuses it.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/formal/test_lane_start_model.py -q --no-cov -n 0 -p no:randomly -k refuses_a_removed_line
+    cwd: .
 - id: dod-omn23754-ac3
   description: 'The mapping file names the host, the revision, the observed event fields and the gaps; the observe-mode run itself is read in the pull request''s Lab line and the lane report.'
   source: manual
