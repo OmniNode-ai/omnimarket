@@ -180,3 +180,16 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert rows["tick_state"]["status"] == "ported"
     assert "node_pr_landing_bus_tick_effect" in _row_nodes(rows["tick_state"])
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
+
+
+def test_landing_act_inventory_judge_touch_and_hostile_report_are_ported() -> None:
+    """OMN-27688: the two rows read ported with their node names (the node-exists test above fails on a missing node)."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    assert rows["judge_touch"]["status"] == "ported"
+    assert rows["judge_touch"]["nodes"] == ["node_pr_landing_judge_touch_effect"]
+    assert rows["hostile_report"]["status"] == "ported"
+    assert sorted(rows["hostile_report"]["nodes"]) == [
+        "node_landing_hostile_report_effect",
+        "node_landing_hostile_review_compute",
+        "node_landing_hostile_verdict_effect",
+    ]
