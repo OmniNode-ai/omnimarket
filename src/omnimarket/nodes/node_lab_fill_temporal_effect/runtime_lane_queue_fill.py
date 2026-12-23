@@ -49,6 +49,7 @@ from omnimarket.handlers.process_environment import (
     export_to_process_environment,
     process_environment,
 )
+from omnimarket.handlers.rsd_version import load_rsd_settings
 from omnimarket.models.lane_settlement import (
     ModelOpenClaim,
 )
@@ -793,11 +794,13 @@ def runner_placer(
     task_dir = Path(str(config["task_dir"]))
     (task_dir / "tmp").mkdir(parents=True, exist_ok=True)
     env = {**environ, **{k: str(v) for k, v in config["place_environment"].items()}}
+    # Read before any line is started: a settings store that does not answer refuses the pass, not a started line.
+    rsd = load_rsd_settings(environ)
 
     def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
         task = task_dir / f"task-{line.lane}.txt"
         answer = task_dir / f"place-{line.lane}.out"
-        task.write_text(task_text(line, datetime.now(UTC)), encoding="utf-8")
+        task.write_text(task_text(line, datetime.now(UTC), rsd), encoding="utf-8")
         argv = place_argv(
             [str(part) for part in config["launch_prefix"]],
             str(config["runner_python"]),
