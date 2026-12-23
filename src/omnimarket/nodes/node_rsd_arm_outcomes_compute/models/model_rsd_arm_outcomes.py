@@ -63,6 +63,8 @@ class ModelRsdArmOutcomesConfig(BaseModel):
     history_min_rows_per_day: int = Field(ge=1)
     # A day of a --ledger-since read is kept on the host once it ended this many days before the read (adapters.history_cache).
     history_cache_settle_days: int = Field(default=2, ge=1)
+    # The days the store is asked for at a time while it fills the cache: a read that ends on a part keeps the parts before it.
+    history_cache_part_days: int = Field(default=7, ge=1)
     min_tickets_per_arm: int = Field(ge=1)
     standing_tickets: tuple[str, ...] = ()
     rollout_tickets: tuple[str, ...] = ()

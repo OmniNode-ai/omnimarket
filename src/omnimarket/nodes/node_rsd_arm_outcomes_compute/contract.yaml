@@ -124,6 +124,9 @@ config:
     # after them: on 2026-12-23 the whole read was 923,464 rows, six to ten minutes over the bus against the unit's 600 s, and two runs
     # ended on it. A day is closed once it ended this many days before the read, so a row the relay delivers late still lands in a read.
     history_cache_settle_days: 2
+    # The store is asked for the days the cache lacks this many at a time, and each closed day is kept as soon as its part is read: a
+    # read that times out on one part (14:35Z on 2026-12-23, the first page of the whole range, 120 s) keeps the parts before it.
+    history_cache_part_days: 7
     min_tickets_per_arm: 20
     # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
     standing_tickets: ["OMN-17427"]

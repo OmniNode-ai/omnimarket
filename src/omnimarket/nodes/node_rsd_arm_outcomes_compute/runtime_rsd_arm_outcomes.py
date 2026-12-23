@@ -30,7 +30,7 @@ import json
 import re
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,7 @@ from omnimarket.nodes.node_ledger_rows_loader_effect.runtime_rows_loader import 
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.history_cache import (
     keep_closed_days,
     kept_rows,
+    open_from,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.readers import (
     load_rsd_arm_outcomes_config,
@@ -65,6 +66,7 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcome
     ModelReceiptSource,
     ModelReopenSource,
     ModelRowsSource,
+    ModelRsdArmOutcomesConfig,
     ModelRsdArmOutcomesRequest,
 )
 
@@ -172,27 +174,13 @@ def _history_lines(
     return out
 
 
-def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime, str]:
-    """The rows of the window through the loader's own command: its stdout is the rows and its exit says which source answered."""
-    argv = ["--reader", args.reader]
-    kept: list[str] = []
-    kept_days = 0
-    read_from = args.ledger_since
-    config = load_rsd_arm_outcomes_config(CONTRACT_PATH)
-    if args.history_cache and args.ledger_since:
-        kept, read_from, kept_days = kept_rows(
-            args.history_cache,
-            args.ledger_since,
-            now,
-            config.history_cache_settle_days,
-        )
-    argv += (
-        ["--since", read_from.strftime(_STAMP_FORMAT)]
-        if read_from
-        else ["--window-hours", str(args.ledger_window_hours)]
-    )
-    if args.file_ledger and not args.ledger_since:
-        argv += ["--file-ledger", args.file_ledger]
+def _loader_read(
+    reader: str, window: list[str], file_ledger: str | None = None
+) -> tuple[str, str]:
+    """One read through the loader's own command: its stdout is the rows and its exit says which source answered."""
+    argv = ["--reader", reader, *window]
+    if file_ledger:
+        argv += ["--file-ledger", file_ledger]
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured):
         code = rows_loader_main(argv)
@@ -200,30 +188,68 @@ def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime
         raise ValueError(
             f"the ledger rows loader answered exit {code}: no source answered, and an unread ledger is never an empty report"
         )
-    source = "node" if code == EXIT_NODE else "file-fallback"
+    return captured.getvalue(), "node" if code == EXIT_NODE else "file-fallback"
+
+
+def _cached_read(
+    args: argparse.Namespace, now: datetime, config: ModelRsdArmOutcomesConfig
+) -> tuple[str, str]:
+    """The rows of a ``--ledger-since`` read: the days kept on this host, then the store's, a part at a time, each closed day kept as soon as its part is read."""
+    since: datetime = args.ledger_since
+    settle = config.history_cache_settle_days
+    lines, start, kept_days = kept_rows(args.history_cache, since, now, settle)
+    note = f", {kept_days} closed days kept on this host and the store read from {start.strftime(_STAMP_FORMAT)}"
+    opened = open_from(now, settle)
+    while start < opened:
+        day = datetime.combine(start.date(), time(), tzinfo=UTC)
+        end = min(day + timedelta(days=config.history_cache_part_days), opened)
+        window = [
+            "--since",
+            start.strftime(_STAMP_FORMAT),
+            "--until",
+            (end - timedelta(seconds=1)).strftime(_STAMP_FORMAT),
+        ]
+        part = _loader_read(args.reader, window)[0].splitlines()
+        keep_closed_days(
+            args.history_cache,
+            since,
+            start,
+            part,
+            now,
+            settle,
+            config.history_min_rows_per_day,
+        )
+        lines += part
+        start = end
+    text, _source = _loader_read(
+        args.reader, ["--since", start.strftime(_STAMP_FORMAT)]
+    )
+    return "".join(f"{line}\n" for line in [*lines, *text.splitlines()]), note
+
+
+def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime, str]:
+    """The rows of the window through the loader's own command: its stdout is the rows and its exit says which source answered."""
+    source = "node"
+    note = ""
+    if args.history_cache and args.ledger_since:
+        # A read through the cache asks with --since only, which the loader answers from the store alone.
+        text, note = _cached_read(
+            args, now, load_rsd_arm_outcomes_config(CONTRACT_PATH)
+        )
+    else:
+        text, source = _loader_read(
+            args.reader,
+            ["--since", args.ledger_since.strftime(_STAMP_FORMAT)]
+            if args.ledger_since
+            else ["--window-hours", str(args.ledger_window_hours)],
+            None if args.ledger_since else args.file_ledger,
+        )
     span = (
         f"since {args.ledger_since.strftime(_STAMP_FORMAT)}"
         if args.ledger_since
         else f"last {args.ledger_window_hours}h"
     )
-    basis = f"ledger rows through node_ledger_rows_loader_effect reader {args.reader}, {span}, source {source}"
-    text = captured.getvalue()
-    if args.history_cache and args.ledger_since:
-        fresh = text.splitlines()
-        keep_closed_days(
-            args.history_cache,
-            args.ledger_since,
-            read_from,
-            fresh,
-            now,
-            config.history_cache_settle_days,
-            config.history_min_rows_per_day,
-        )
-        text = "".join(f"{line}\n" for line in [*kept, *fresh])
-        basis += (
-            f", {kept_days} closed days kept on this host and the store read from"
-            f" {read_from.strftime(_STAMP_FORMAT)}"
-        )
+    basis = f"ledger rows through node_ledger_rows_loader_effect reader {args.reader}, {span}, source {source}{note}"
     if args.history_ledger or args.history_archive_glob:
         # the store's rows and the file's are the same lines where they overlap: the union keeps one of each, so no CLAIM is counted twice
         history = _history_lines(

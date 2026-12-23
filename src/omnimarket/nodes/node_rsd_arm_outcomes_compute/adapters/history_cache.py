@@ -7,7 +7,8 @@ against the unit's 600 s, and two runs of that day ended on it. A day is closed 
 closed day is kept only when the read that covered it held at least the report's floor of rows (the first, partial day of the range
 is kept whatever it holds). The kept rows are the store's rows as the loader printed them, one gzip file per UTC day, in a directory
 named for the range's start, so a read from another start never mixes them. A read uses the kept days from the range's start up to
-the first day not kept, and asks the store from there.
+the first day not kept, and asks the store from there, a few days at a time up to the open days, keeping each closed day
+as soon as its part is read, so a read that ends on a part keeps what it read and the next one goes on from it.
 """
 
 from __future__ import annotations
@@ -34,6 +35,13 @@ def _last_closed(now: datetime, settle_days: int) -> date:
     """The newest UTC day that ended at least ``settle_days`` before ``now``."""
     return (now.astimezone(UTC) - timedelta(days=settle_days)).date() - timedelta(
         days=1
+    )
+
+
+def open_from(now: datetime, settle_days: int) -> datetime:
+    """The start of the oldest UTC day that is not yet closed: the store is read from here on every run."""
+    return datetime.combine(
+        _last_closed(now, settle_days) + timedelta(days=1), time(), tzinfo=UTC
     )
 
 

@@ -61,16 +61,29 @@ def _partial_first_day() -> list[str]:
 
 
 class _Store:
-    """The bus-fed store, faked: every row it holds from the asked ``--since``."""
+    """The bus-fed store, faked: every row it holds from the asked ``--since`` to the asked ``--until``, inclusive.
 
-    def __init__(self, rows: Sequence[str]) -> None:
+    A read that starts at ``fails_from`` times out, as the loader answers it."""
+
+    def __init__(self, rows: Sequence[str], fails_from: str | None = None) -> None:
         self.rows = list(rows)
-        self.asked: list[str] = []
+        self.fails_from = fails_from
+        self.asked: list[tuple[str, str | None]] = []
 
     def __call__(self, argv: Sequence[str]) -> int:
-        since = argv[list(argv).index("--since") + 1]
-        self.asked.append(since)
-        print("\n".join(row for row in self.rows if row[:20] >= since))
+        words = list(argv)
+        since = words[words.index("--since") + 1]
+        until = words[words.index("--until") + 1] if "--until" in words else None
+        self.asked.append((since, until))
+        if since == self.fails_from:
+            return 69
+        print(
+            "\n".join(
+                row
+                for row in self.rows
+                if row[:20] >= since and (until is None or row[:20] <= until)
+            )
+        )
         return 0
 
 
@@ -106,7 +119,10 @@ def test_history_cache_the_first_read_keeps_each_closed_day_and_no_open_one(
     store = _Store(_history(6))
     code, _ = _report(monkeypatch, capsys, store, "2026-12-06T12:00:00Z", tmp_path)
     assert code == 0
-    assert store.asked == [f"{SINCE:{_STAMP}}"]
+    assert store.asked == [
+        (f"{SINCE:{_STAMP}}", "2026-12-03T23:59:59Z"),
+        ("2026-12-04T00:00:00Z", None),
+    ]
     last_closed = datetime(2026, 12, 6, tzinfo=UTC) - timedelta(days=SETTLE + 1)
     days = (last_closed.date() - SINCE.date()).days + 1
     assert _kept(tmp_path) == [
@@ -121,7 +137,10 @@ def test_history_cache_the_next_read_asks_the_store_only_after_the_kept_days(
     store = _Store(_history(7))
     code, _ = _report(monkeypatch, capsys, store, "2026-12-07T12:00:00Z", tmp_path)
     assert code == 0
-    assert store.asked == ["2026-12-04T00:00:00Z"]
+    assert store.asked == [
+        ("2026-12-04T00:00:00Z", "2026-12-04T23:59:59Z"),
+        ("2026-12-05T00:00:00Z", None),
+    ]
     assert "2026-12-04.rows.gz" in _kept(tmp_path)
 
 
@@ -158,7 +177,10 @@ def test_history_cache_a_day_below_the_floor_is_not_kept_and_is_read_again(
     assert "2026-12-03.rows.gz" not in _kept(tmp_path)
     store = _Store(rows)
     _report(monkeypatch, capsys, store, "2026-12-06T13:00:00Z", tmp_path)
-    assert store.asked == ["2026-12-03T00:00:00Z"]
+    assert store.asked == [
+        ("2026-12-03T00:00:00Z", "2026-12-03T23:59:59Z"),
+        ("2026-12-04T00:00:00Z", None),
+    ]
 
 
 def test_history_cache_a_read_from_another_start_uses_none_of_the_kept_days(
@@ -195,3 +217,27 @@ def test_history_cache_the_daily_tick_keeps_the_days_in_its_state_directory(
         json.loads((tmp_path / "state" / tick.EVIDENCE_FILE).read_text())["exit_code"]
         == 2
     )
+
+
+def test_history_cache_a_part_that_times_out_keeps_the_parts_before_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    load = runtime.load_rsd_arm_outcomes_config
+    monkeypatch.setattr(
+        runtime,
+        "load_rsd_arm_outcomes_config",
+        lambda path: load(path).model_copy(update={"history_cache_part_days": 1}),
+    )
+    store = _Store(_history(6), fails_from="2026-12-03T00:00:00Z")
+    code, out = _report(monkeypatch, capsys, store, "2026-12-06T12:00:00Z", tmp_path)
+    assert (code, out) == (2, [])
+    assert [since for since, _ in store.asked] == [
+        f"{SINCE:{_STAMP}}",
+        "2026-12-02T00:00:00Z",
+        "2026-12-03T00:00:00Z",
+    ]
+    assert _kept(tmp_path) == ["2026-12-01.rows.gz", "2026-12-02.rows.gz"]
+    store = _Store(_history(6))
+    code, _ = _report(monkeypatch, capsys, store, "2026-12-06T12:00:00Z", tmp_path)
+    assert code == 0
+    assert store.asked[0] == ("2026-12-03T00:00:00Z", "2026-12-03T23:59:59Z")
