@@ -435,11 +435,12 @@ def main(
     except ValueError as exc:
         return bad_bounds(str(exc))
     last_start = started + timedelta(seconds=budget.last_start_s)
+    # The pass's work ends here, the margin before the job's deadline.
+    ends = started + timedelta(seconds=budget.deadline_s - budget.margin_s)
     if args.wait_until_file is not None:
         # A runner follows its lane until the lane ends, far past this job: the pod waits for them only this long, so the
         # job ends complete instead of being killed at its deadline.
-        ends = int(started.timestamp()) + budget.deadline_s - budget.margin_s
-        args.wait_until_file.write_text(f"{ends}\n", encoding="utf-8")
+        args.wait_until_file.write_text(f"{int(ends.timestamp())}\n", encoding="utf-8")
 
     config = load_queue_config(str(state_dir))
     hosts = read_hosts or (lambda: lane_hosts(env))
@@ -496,6 +497,7 @@ def main(
                     deliver,
                     decision=HandlerFloorBackfill(),
                     backfill=HandlerQueueBackfill(),
+                    ends=ends,
                 ),
                 hosts,
                 clock,
