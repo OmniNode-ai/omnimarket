@@ -51,21 +51,22 @@ _RESULT: Final[TypeAdapter[GithubGatewayResult]] = TypeAdapter(GithubGatewayResu
 GatewayRoute = Callable[[ModelGithubGatewayRequest], GithubGatewayResult]
 
 
-def _resolve_off_loop[T](resolve: Callable[[], T]) -> T:
-    """Run a sync resolver, on a worker thread under a running loop (dod_verify)."""
+def _run_off_loop[T](call: Callable[[], T]) -> T:
+    """Run sync code that needs no running event loop: on a worker thread when the
+    caller has one (dod_verify inside the runtime)."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return resolve()
+        return call()
     with ThreadPoolExecutor(max_workers=1) as executor:
-        return executor.submit(resolve).result()
+        return executor.submit(call).result()
 
 
 def read_in_process(request: ModelGithubGatewayRequest) -> GithubGatewayResult:
     """Run the gateway's dispatch here, with the credential its resolver chooses."""
     operation = request.operation.value
     try:
-        credential = _resolve_off_loop(
+        credential = _run_off_loop(
             partial(resolve_read_credential, operation, request.repo)
         )
         transport = RealGitHubReadTransport(credential.token.get_secret_value())
@@ -126,16 +127,7 @@ def read_over_bus(
         return asyncio.run(call())
 
     try:
-        # A caller under a running event loop (dod_verify inside the runtime)
-        # cannot start a second loop on its own thread; the bus call runs on one
-        # worker thread of its own instead.
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            payload = run_call()
-        else:
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                payload = executor.submit(run_call).result()
+        payload = _run_off_loop(run_call)
     except TimeoutError as exc:
         raise GatewayReadError(
             f"gateway {request.operation.value}: no answer on lane {lane!r} "
@@ -154,7 +146,7 @@ def read_over_bus(
 
 def _token_resolves() -> bool:
     with contextlib.suppress(RuntimeError):
-        return bool(_resolve_off_loop(resolve_github_token))
+        return bool(_run_off_loop(resolve_github_token))
     return False
 
 
