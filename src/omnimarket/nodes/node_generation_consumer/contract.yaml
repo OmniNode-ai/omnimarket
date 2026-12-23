@@ -231,9 +231,18 @@ dependencies:
 
 mcp:
   expose: true
-  tool_name: "generate_onex_node"
-  description: "Generate a new ONEX compute node from a natural language description"
-  timeout_seconds: 120
+  tools:
+    - tool_name: "generate_onex_node"
+      description: "Generate a new ONEX compute node from a natural language description"
+      timeout_seconds: 120
+      input_model: "omnimarket.nodes.node_generation_consumer.models.model_generation.ModelNodeGenerationRequest"
+      output_model: "omnimarket.nodes.node_generation_consumer.models.model_generation.ModelGenerationBenchmark"
+      command_topic: "onex.cmd.omnimarket.node-generation-requested.v1"
+      completed_topic: "onex.evt.omnimarket.node-generation-completed.v1"
+      failed_topic: "onex.evt.omnimarket.node-generation-failed.v1"
+      # core#2412 (OMN-26811): a run generates a node, records its result and publishes a
+      # deploy command, so it creates state: write, not read, not destructive.
+      access_class: "write"
 
 metadata:
   transport_type: kafka
