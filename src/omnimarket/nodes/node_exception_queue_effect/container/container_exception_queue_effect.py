@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
@@ -19,6 +20,7 @@ from ..handler import (
     HandlerExceptionResolve,
     HandlerOpenStops,
     HandlerStopEvent,
+    state_dir,
 )
 from ..handlers.handler_andon_ledger_holds import HandlerAndonLedgerHolds
 from ..node import NodeExceptionQueueEffect
@@ -33,7 +35,13 @@ __all__ = [
     "create_handler_open_stops",
     "create_handler_stop_event",
     "create_node_exception_queue_effect",
+    "exception_queue_state_dir",
 ]
+
+
+def exception_queue_state_dir() -> Path:
+    """The queue directory the process environment names."""
+    return state_dir()
 
 
 def create_handler_exception_emit() -> HandlerExceptionEmit:
