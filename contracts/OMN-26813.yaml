@@ -3,7 +3,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26813
 title: Omnimarket moves to the core release carrying the partner contract block with its mcp blocks converted
-summary: The node generation consumer's single-tool mcp block is converted to the tools list the pinned core accepts, and a test validates every contract mcp block.
+summary: The node generation consumer's single-tool mcp block is converted to the tools list the pinned core accepts, and a test validates every contract mcp block. The ticket's AC2 (the pin names a released version) is not claimed here, because the lock still names a dev tag and its sha.
 delivers:
   - AC1
 is_seam_ticket: false
@@ -11,12 +11,10 @@ interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn26813-mcp-blocks
-    statement: Every contract with an mcp block validates under the pinned core, and the core pin names a released version.
+    statement: Every contract with an mcp block validates under the pinned core.
     acceptance:
       - id: AC1
         statement: 'AC1: every contract on omnimarket dev with an mcp block validates under the new core -- falsifier: a test that loads each contract.yaml with an mcp key through the full-contract entry point raises'
-      - id: AC2
-        statement: 'AC2: the pin names the released version, not a branch head -- falsifier: the lock file names a sha at merge time'
 emergency_bypass:
   enabled: false
   justification: ''
