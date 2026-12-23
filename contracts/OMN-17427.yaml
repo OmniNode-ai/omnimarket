@@ -412,7 +412,7 @@ requirements:
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
   - id: "req-window-replay-terminal-friction-rows"
     statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
-  - id: "req-held-ask-handoff-and-bundle-check"
+  - id: "req-held-handoff-and-bundle-check"
     statement: "A tick that held a human ask hands one entry per held comment to the operator and records its completion once, and the closer's bundle check names each schema break in a readable error file."
     acceptance:
       - id: "AC6519"
@@ -5454,7 +5454,7 @@ dod_evidence:
         reason: "The live ticket no longer carries AC1742798 and nothing on it replaces it; the item stays and still runs."
         retired_by: "q-reacc7522-1035c"
         retired_at: "2026-12-09T10:55:00Z"
-  - id: "dod-omn17427-held-ask-handoff-bundle-check"
+  - id: "dod-omn17427-held-handoff-bundle-check"
     description: "A held ask is handed to the operator once, a failed push stays pending until marked, a second record of one fire writes nothing, and check-bundle names each schema break of the bundle. The tests fail to collect at the merge base, where the handoff helper and the bundle check do not exist."
     source: "manual"
     binds_ac: ["AC6519"]
@@ -5462,7 +5462,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_hourly_tick_effect/test_hourly_tick.py tests/nodes/node_dod_closeout_sweep_compute/test_bundle_check_dod_closeout_sweep_compute.py -q --no-cov -p no:randomly --refuse-skips"
         cwd: "."
-  - id: "dod-omn17427-held-ask-handoff-integration-proof"
+  - id: "dod-omn17427-held-handoff-integration-proof"
     description: "The pushed head ran the hourly tick and bundle check tests on a lab host through the lab work unit. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
     source: "manual"
     execution_scope: "local_done_gate"

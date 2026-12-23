@@ -17,7 +17,7 @@
 
 ``check-bundle`` validates the bundle command's output against the schema the workflow script
 reads. It prints the bundle unchanged (exit 0), or writes a readable error file under
-``$ONEX_STATE_DIR/closeout-sweep/errors/`` and prints ``BUNDLE_FAILED: <problem>; error_file=<path>``
+``closeout-sweep/errors/`` under the declared state root and prints ``BUNDLE_FAILED: <problem>; error_file=<path>``
 (exit 2).
 
 ``read-bundle`` parses a bundle file (``-`` for stdin) with ModelScopeBundle, the model the

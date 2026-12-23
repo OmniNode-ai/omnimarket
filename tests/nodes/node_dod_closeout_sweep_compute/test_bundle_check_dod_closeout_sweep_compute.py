@@ -106,6 +106,19 @@ def test_each_schema_break_is_named(
     assert "uv: boom" in text
 
 
+def test_a_bad_bundle_with_no_state_root_is_still_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ONEX_STATE_DIR")
+    monkeypatch.delenv("ONEX_STATE_ROOT", raising=False)
+    code, line = _run(tmp_path, "[]")
+    assert code == 2
+    assert line.startswith(
+        "BUNDLE_FAILED: the bundle is array, not an object; error_file=unwritten ("
+    )
+    assert "ONEX_STATE_DIR" in line
+
+
 def test_a_run_key_that_could_escape_the_directory_is_refused() -> None:
     with pytest.raises(ValueError, match="invalid run key"):
         check.error_path("../x")

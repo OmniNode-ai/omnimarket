@@ -12,16 +12,21 @@ script applies, and on success prints the bundle unchanged (exit 0). On failure 
 readable error file under the state directory, prints
 ``BUNDLE_FAILED: <first problem>; error_file=<path>`` and exits 2.
 
-The error file is ``$ONEX_STATE_DIR/closeout-sweep/errors/<run>.bundle-error.txt``;
-``ONEX_STATE_DIR`` defaults to ``~/.local/state/onex``.
+The error file is ``<state root>/closeout-sweep/errors/<run>.bundle-error.txt``; the state root
+is the declared one (``ONEX_STATE_DIR``, then ``ONEX_STATE_ROOT``), with no fallback. A bad bundle
+with no declared root is still refused: the line says ``error_file=unwritten`` and why.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
+
+from omnimarket.config.state_root import (
+    OnexStateRootUnconfiguredError,
+    resolve_onex_state_root,
+)
 
 BUNDLE_LIST_KEYS = ("candidates", "pr_state", "text_state", "held", "waiting")
 BUNDLE_TOTALS = ("candidates", "eligible", "selected", "deferred", "held", "waiting")
@@ -29,15 +34,11 @@ RUN_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HEAD_CHARS = 500
 
 
-def state_dir() -> Path:
-    configured = os.environ.get("ONEX_STATE_DIR")
-    return Path(configured) if configured else Path.home() / ".local/state/onex"
-
-
 def error_path(run: str) -> Path:
     if not RUN_KEY.fullmatch(run):
         raise ValueError(f"closeout-scope: invalid run key {run!r}")
-    return state_dir() / "closeout-sweep/errors" / f"{run}.bundle-error.txt"
+    root = resolve_onex_state_root(purpose="the closer's bundle error file")
+    return root / "closeout-sweep/errors" / f"{run}.bundle-error.txt"
 
 
 def _kind(value: object) -> str:
@@ -156,6 +157,9 @@ def check(
         problems = ["the bundle command printed nothing"]
     if not problems:
         return 0, raw.strip()
-    path = error_path(run)
+    try:
+        path = error_path(run)
+    except OnexStateRootUnconfiguredError as error:
+        return 2, f"BUNDLE_FAILED: {problems[0]}; error_file=unwritten ({error})"
     write_error(path, run, problems, raw, stderr_text, exit_code)
     return 2, f"BUNDLE_FAILED: {problems[0]}; error_file={path}"
