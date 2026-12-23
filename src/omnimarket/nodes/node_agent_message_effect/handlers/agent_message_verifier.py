@@ -55,7 +55,7 @@ def validation_detail(exc: ValidationError) -> str:
     )
 
 
-class PerReadSenderRegistry:
+class PerReadSenderMemo:
     """One read's view of the sender registry: each sender and the cutover flag are asked of it once.
 
     A registry answer is a round trip to the settings store, and a topic holds many messages from few senders. The
@@ -143,7 +143,7 @@ __all__: list[str] = [
     "SUPPORTED_SCHEMA_VERSIONS",
     "AgentMessageVerificationError",
     "AgentMessageVerifier",
-    "PerReadSenderRegistry",
+    "PerReadSenderMemo",
     "classify_validation_error",
     "validation_detail",
 ]
