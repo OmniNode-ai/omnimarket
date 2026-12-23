@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -22,6 +23,10 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     ProtocolCommandRunner,
     ProtocolLabSettingsReader,
     WorkloadReader,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_merged_lag import (
+    GitMergedHistory,
+    ImageCommitReader,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
@@ -74,6 +79,8 @@ def create_handler(
     proven: ProtocolProvenBuild | None = None,
     follows: ProtocolProvenBuild | None = None,
     pin_alarm: ProtocolPinAlarmHold | None = None,
+    registry_root: Path | None = None,
+    lag_alarm: ProtocolPinAlarmHold | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -88,6 +95,15 @@ def create_handler(
     assert isinstance(config, dict)
     factory = config["lab_factory_image"]
     assert isinstance(factory, dict)
+    lag = config["lab_merged_lag"]
+    assert isinstance(lag, dict)
+    history = (
+        None
+        if registry_root is None
+        else GitMergedHistory(
+            ctx, registry_root / str(lag["clone_name"]), str(lag["ref"])
+        )
+    )
     ports = LabRolloutPorts(
         registry=tags,
         workloads=workloads,
@@ -106,6 +122,9 @@ def create_handler(
             apply_namespaces=tuple(str(n) for n in factory["apply_namespaces"]),
         ),
         pin_alarm=pin_alarm,
+        image_commits=None if history is None else ImageCommitReader(ctx),
+        history=history,
+        lag_alarm=lag_alarm,
     )
     namespace = reader.read(keys["namespace"])
     defaults = dict(config["lab_rollout"])
@@ -118,6 +137,9 @@ def create_handler(
     max_age = ctx.optional("max_age_hours")
     if max_age:
         defaults["max_age_hours"] = int(max_age)
+    merged_max_age = ctx.optional("merged_max_age_hours")
+    if merged_max_age:
+        defaults["merged_not_running_max_age_hours"] = int(merged_max_age)
     settings = (
         ModelLabRolloutSettings(namespace=namespace.strip(), **defaults)
         if namespace and namespace.strip()
