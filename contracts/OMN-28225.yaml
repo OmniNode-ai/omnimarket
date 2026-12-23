@@ -79,12 +79,14 @@ dod_evidence:
       Deploy-gate evidence, read from the checked-out head: the advertising effect reports each clone's test environment and
       the placer reads the shared limits. No topic, migration or image is added.
     source: "manual"
+    binds_ac: ["AC2", "AC3"]
+    execution_scope: "hosted_and_local"
     checks:
       - check_type: "command"
         check_value: "grep -F 'read_environment_tools(registry_root, environment_layout())' src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_host_capacity_advertise_effect.py"
         cwd: "."
       - check_type: "command"
-        check_value: "grep -F 'load_admit_bars(self._environ)' src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_pool_place.py"
+        check_value: "grep -F 'self._bars_source(self._environ)' src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_pool_place.py"
         cwd: "."
   - id: "dod-omn28225-integration-proof"
     description: >-

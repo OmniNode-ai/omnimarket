@@ -159,7 +159,7 @@ def test_shared_admission_limits_leave_a_callers_own_bars_as_before() -> None:
     placer = HandlerLabPoolPlace(
         environ={},
         down_hosts=lambda: (),
-        bars_source=unread,  # type: ignore[arg-type]
+        bars_source=unread,
     )
     results = [
         placer.handle(
@@ -196,7 +196,7 @@ def _place_with_store(
     placer = HandlerLabPoolPlace(
         environ={},
         down_hosts=lambda: (),
-        bars_source=lambda environ: load_admit_bars(environ, store=store),  # type: ignore[arg-type]
+        bars_source=lambda environ: load_admit_bars(environ, store=store),
     )
     table = ModelLabHostsTable(
         hosts=(ModelLabHostRow(name=ad.host_name, target=ad.host_name),)
@@ -209,7 +209,7 @@ def _place_with_store(
 def test_shared_admission_limits_take_the_stored_override() -> None:
     """A key of the stored document replaces its contract default; a key it lacks keeps the default."""
     store = _Store({"admit": {"max_load_per_core": 1.0, "max_cpu_c": 80.0}})
-    bars = load_admit_bars({}, store=store)  # type: ignore[arg-type]
+    bars = load_admit_bars({}, store=store)
     assert bars.max_load_per_core == 1.0
     assert bars.max_cpu_psi == contract_admit_defaults()["max_cpu_psi"]
     result = _place_with_store(
@@ -283,7 +283,7 @@ TABLE_COLUMNS: dict[str, dict[str, object]] = {
 
 def _recorded_placement(item: dict[str, object]) -> tuple[ModelPlacement, dict]:
     ads, readings = [], {}
-    for host, per_core, free_gb, *rest in item["ads"]:  # type: ignore[attr-defined]
+    for host, per_core, free_gb, *rest in item["ads"]:
         extra = rest[0] if rest else {}
         readings[host] = (per_core, free_gb)
         ads.append(
@@ -292,9 +292,7 @@ def _recorded_placement(item: dict[str, object]) -> tuple[ModelPlacement, dict]:
                 cores=10_000,
                 load1=per_core * 10_000,
                 mem_available_bytes=int(free_gb * GIB),
-                tools=sorted(
-                    set(item["need"]) - set(extra.get("lacks", ()))  # type: ignore[arg-type]
-                )
+                tools=sorted(set(item["need"]) - set(extra.get("lacks", ())))
                 + extra.get("marks", []),
                 running_units=1 if extra.get("full") else 0,
                 advertised_at=NOW - timedelta(seconds=extra.get("age", 0)),
@@ -320,7 +318,7 @@ def _recorded_placement(item: dict[str, object]) -> tuple[ModelPlacement, dict]:
             advertisements=tuple(ads),
             evaluated_at=NOW,
             table=table,
-            need_tools=tuple(item["need"]),  # type: ignore[arg-type]
+            need_tools=tuple(item["need"]),
         )
     )
     return result, readings
