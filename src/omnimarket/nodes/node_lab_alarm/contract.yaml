@@ -109,6 +109,13 @@ description: >
   with a Job whose Failed condition turned true inside the overlay's window, subject <namespace>/<owner>; OK when none did; and
   INDETERMINATE when a namespace cannot be read or an answer is not a Job list, which dominates an alarm found in the others.
 
+  The idle-runner-waiting-job condition (HandlerIdleRunnerWaitingJob, verb idle-runner-waiting-job, OMN-28201) reads the
+  organization's runners once (the write node's runner_list) and each overlay repository's queued jobs once (the gateway
+  node's workflow_runs and run_jobs, capped by the overlay, oldest runs first). It is ALARM when a job asking for one of
+  the overlay's labels has waited past the overlay's bound while a runner of another label, not carrying it, is idle;
+  OK when none has; INDETERMINATE when the runner list or a job read failed, or a cut job read found nothing while a
+  runner was idle. A scheduled run appends its per-label idle count and oldest wait to the overlay's verdict record.
+
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
   class: HandlerBrokerLag
@@ -175,6 +182,10 @@ cli_handlers:
     handler:
       name: HandlerFailedJobs
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs
+  - operation: idle_runner_waiting_job
+    handler:
+      name: HandlerIdleRunnerWaitingJob
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_idle_runner_waiting_job
   - operation: hygiene_last_run_stale
     handler:
       name: HandlerHygieneLastRunStale
@@ -280,6 +291,10 @@ topics:
   failed_jobs_run_started: onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   failed_jobs_run_completed: onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
   failed_jobs_run_failed: onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
+  idle_runner_waiting_job_requested: onex.cmd.omnimarket.lab-alarm-idle-runner-waiting-job-requested.v1
+  idle_runner_waiting_job_run_started: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
+  idle_runner_waiting_job_run_completed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
+  idle_runner_waiting_job_run_failed: onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-failed.v1
 
 event_bus:
   subscribe_topics: []
@@ -301,6 +316,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-failed-jobs-started.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-completed.v1
   - onex.evt.omnimarket.lab-alarm-failed-jobs-failed.v1
+  - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-started.v1
+  - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-completed.v1
+  - onex.evt.omnimarket.lab-alarm-idle-runner-waiting-job-failed.v1
   - onex.evt.omnimarket.lab-alarm-broker-listener-started.v1
   - onex.evt.omnimarket.lab-alarm-broker-listener-completed.v1
   - onex.evt.omnimarket.lab-alarm-broker-listener-failed.v1
@@ -407,6 +425,9 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_loaded_code_sha.py:1}
   - {condition: lab_alarm_daily_digest, severity: digest, review_name: none (this node's own daily digest), basis: default, posts_via: direct, operation: alarm_digest,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_alarm_digest.py:1}
+  - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_idle_runner_waiting_job.py:45,
+     cause: "idle runners of one label cannot take another label's jobs (15 merge queue runners idle, 196 runs queued, 2026-12-23T00:55Z); move capacity or relabel"}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,

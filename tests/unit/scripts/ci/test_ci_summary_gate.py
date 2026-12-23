@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import json
+import subprocess
 from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,7 +44,11 @@ from scripts.ci.ci_summary_gate import (
     evaluate,
     evaluate_external,
 )
-from tests.unit.scripts.ci.registry_support import shipped_request, write_resolved
+from tests.unit.scripts.ci.registry_support import (
+    read_shipped,
+    shipped_request,
+    write_resolved,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
@@ -2745,7 +2750,10 @@ def test_registry_from_node_answer_is_what_the_gate_reads(tmp_path: Path) -> Non
 def test_registry_from_node_refusal_fails_the_gate_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bad_overlay = {"Tessl Reviewer": {"mode": "no-such-mode", "reason": "x"}}
+    bad_overlay = {
+        "default_owner": "operator",
+        "Tessl Reviewer": {"mode": "no-such-mode", "reason": "x"},
+    }
     path = write_resolved(
         tmp_path / "resolved.json", shipped_request(check_modes_overlay=bad_overlay)
     )
@@ -2836,38 +2844,108 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         assert code == EXIT_SUCCESS, report
         assert DELEGATION_HEALTH_CONTEXT not in report
 
-    def test_a_merge_group_head_with_a_red_row_reads_green(
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_outside_service_red_row_reads_green_and_names_owner(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        event: str,
     ) -> None:
+        # OMN-27674 (plan step S1b): the shipped overlay declares the context
+        # outside_service, so its red passes and is printed with service and owner.
         rows = [
             *self._required_rows(),
             _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, "merge_group")
+        code, _ = self._main(tmp_path, monkeypatch, rows, event)
         report = capsys.readouterr().out
         assert code == EXIT_SUCCESS, report
-        # Layer 5 does not sweep a queue head; layer 4 no longer asks.
-        assert "default-deny sweep: not applicable to this event" in report
+        entry = read_shipped("ci_summary_external_check_modes.json")[
+            DELEGATION_HEALTH_CONTEXT
+        ]
+        named = [
+            line
+            for line in report.splitlines()
+            if DELEGATION_HEALTH_CONTEXT in line
+            and f"outside service {entry['service']}, owner {entry['owner']}" in line
+        ]
+        assert named, report
 
-    def test_a_pull_request_head_with_a_red_row_is_swept_like_any_other(
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_head_overlay_cannot_declare_its_own_outside_service(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        event: str,
     ) -> None:
+        # Runs ci.yml's own restore line over a head whose overlay declares the
+        # check it turns red, then resolves what the workflow would resolve.
+        base = tmp_path / "tree"
+        head = base / ".ci-summary-head" / "scripts" / "ci"
+        head.mkdir(parents=True)
+        (base / "scripts" / "ci").mkdir(parents=True)
+        names = (
+            "ci_summary_sweep_exclusions.json",
+            "ci_summary_external_check_modes.contract.json",
+            "ci_summary_external_check_modes.json",
+        )
+        for name in names:
+            (base / "scripts" / "ci" / name).write_text(
+                json.dumps(read_shipped(name)), encoding="utf-8"
+            )
+        overlay = read_shipped("ci_summary_external_check_modes.json")
+        overlay["Unregistered Gate"] = {
+            "mode": "outside_service",
+            "owner": "self",
+            "service": "self",
+            "reason": "declared by the head",
+        }
+        (head / "ci_summary_external_check_modes.json").write_text(
+            json.dumps(overlay), encoding="utf-8"
+        )
+        (restore,) = [
+            step["run"]
+            for step in yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["ci-summary"][
+                "steps"
+            ]
+            if step.get("name") == "Restore head gate script"
+        ]
+        for token in restore.split()[1:-1]:
+            (base / token).write_text("", encoding="utf-8")
+        subprocess.run(restore, shell=True, check=True, cwd=base)
+        sweep, contract, modes = (
+            json.loads((base / "scripts" / "ci" / n).read_text()) for n in names
+        )
+        resolved = write_resolved(
+            tmp_path / "resolved.json",
+            shipped_request(
+                sweep_exclusions=sweep,
+                check_modes_contract=contract,
+                check_modes_overlay=modes,
+            ),
+        )
+        # Positive control: the same entry in the BASE overlay is admitted.
+        as_base = write_resolved(
+            tmp_path / "as_base.json",
+            shipped_request(check_modes_contract=contract, check_modes_overlay=overlay),
+        )
+        assert "failure" in gate.load_resolved_registry(as_base)[1]["Unregistered Gate"]
+        monkeypatch.setattr(gate, "REGISTRY_FILE", resolved)
+        assert "Unregistered Gate" not in gate.load_resolved_registry(resolved)[1]
         rows = [
             *self._required_rows(),
-            _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
+            _check_run("Unregistered Gate", conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, "pull_request")
+        code, _ = self._main(tmp_path, monkeypatch, rows, event)
         report = capsys.readouterr().out
-        assert code == EXIT_FAILURE, report
-        assert DELEGATION_HEALTH_CONTEXT in report
+        assert "outside service self" not in report
+        # Layer 5 judges pull_request heads only; a queue head is not swept.
+        expected = EXIT_FAILURE if event == "pull_request" else EXIT_SUCCESS
+        assert code == expected, report
 
-    def test_control_another_red_row_still_fails(
+    def test_control_an_undeclared_red_row_still_fails(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,

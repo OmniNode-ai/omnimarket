@@ -5694,11 +5694,14 @@ jobs:
       # node_ci_summary_registry_compute; the gate reads its answer and holds no loader.
       # A missing or unparsable registry file stops this step, and the gate then finds
       # no resolved registry and refuses.
+      # OMN-27674: the node is the base's, like the files it reads, so a head older than
+      # the base's registry format cannot refuse it. The head's copy is used only where
+      # the base carries no such node.
       - name: Resolve the registries through node_ci_summary_registry_compute (OMN-23505)
         run: |
           set -euo pipefail
           src=src
-          if [ -d .ci-summary-head/src ]; then src=.ci-summary-head/src; fi
+          if [ ! -d src/omnimarket/nodes/node_ci_summary_registry_compute ]; then src=.ci-summary-head/src; fi
           jq -n \
             --slurpfile ex scripts/ci/ci_summary_sweep_exclusions.json \
             --slurpfile ct scripts/ci/ci_summary_external_check_modes.contract.json \

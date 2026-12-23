@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28172
 title: "Every cache and work folder on a lab host has a size limit that is enforced"
 summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
-delivers: [AC10, AC11]
+delivers: [AC13]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,11 @@ requirements:
     acceptance:
       - id: AC6
         statement: "AC6: the scheduled Docker upkeep holds each running dedicated image builder to the declared cache size -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect -k dedicated_builder_cache fails when a builder is not pruned to it"
+  - id: req-omn28172-superseded-cache-folders
+    statement: A folder of a cache layout no longer used is listed and, once nothing mounts or holds it, removed.
+    acceptance:
+      - id: AC13
+        statement: "AC13: the host retention pass lists each folder of a superseded cache layout that a declared retention row names, a runner folder or a host package cache, and removes it once no container mounts it and no process holds it -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -q -k superseded_cache_folder, failing at the merge base"
 evidence_requirements:
   - kind: tests
     description: The two nodes' tests pass; at the merge base the new cases fail.
@@ -67,6 +72,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_dedicated_builder_cache_omn28172.py -k dedicated_builder_cache -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-superseded-cache-folders
+    description: A declared old folder is listed and removed, and stays while a container mounts it or a process holds it; at the merge base the cases fail.
+    source: manual
+    binds_ac: [AC13]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect -q -k superseded_cache_folder --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn28172-integration-proof
     description: On the lab host named by LAB_HOST, the last scheduled retention pass exited 0, so it measured the busy runners and moved their excess without an error. It reads that host's service manager, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.

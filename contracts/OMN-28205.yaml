@@ -1,0 +1,65 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28205"
+title: "The RSD report prints one line per RSD version"
+summary: >-
+  node_rsd_arm_outcomes_compute prints one line per RSD version (control, 1.1, 2) from the rsd= cells of each job, a verdict on
+  keeping version 2 under contract settings, and leaves version 2 tickets out of the January arm comparison. AC3 is read on a lab
+  host after the merge.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+  - "public_api"
+requirements:
+  - id: "req-omn28205-version-lines"
+    statement: "the report prints one line per RSD version and keeps version 2 out of the January comparison"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: node_rsd_arm_outcomes_compute prints one line per version (rsd=control, rsd=1.1, rsd=2) with ready pull requests, how many came back within a day, that share, merged pull requests and minutes per merged pull request, matches a hand count of one recorded day, and states no verdict below 40 ready pull requests per compared version -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q` fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: tickets whose CLAIM carries rsd=2 are left out of the January arm comparison, and the build tickets of version 2 are on the report's rollout list -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k january` fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28205-version-lines"
+    description: >-
+      The version lines over a recorded day of rows give the hand count, and no verdict is stated below the minimum. These cases fail
+      at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28205-january"
+    description: >-
+      Version 2 tickets are in neither arm and the four build tickets are on the rollout list. These cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k january --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28205-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: a pure report node changes and no topic, migration or image is added. Reads the checked-out head's handler.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'def _version_reports(' src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py"
+        cwd: "."
+  - id: "dod-omn28205-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the report's version-line cases pass. It binds no acceptance criterion; AC3 is read on the
+      lab after the merge.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28205 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q --no-cov -p no:randomly"
+        cwd: "."
