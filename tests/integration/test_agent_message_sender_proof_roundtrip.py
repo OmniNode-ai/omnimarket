@@ -39,8 +39,6 @@ def _handler(
         bus=bus,
         registry=directory,
         signing_keys=directory if signs else None,
-        read_window_seconds=0.05,
-        quiet_gap_seconds=0.02,
     )
 
 
