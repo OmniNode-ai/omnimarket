@@ -39,6 +39,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
 from omnimarket.handlers.github_usage_log import call_attribution
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
+    find_node_overlay,
     load_structured_overlay,
 )
 from omnimarket.models.github_landing.model_transport_error import (
@@ -99,12 +100,16 @@ def declared_cache_policy() -> ModelJobLogCachePolicy:
     """The policy from the settings store, else an overlay file, else the contract.
 
     No root is resolved. The store is read on every call, so a changed record is in
-    force without a restart. A declared store that does not answer refuses.
+    force without a restart. A declared store that does not answer refuses, and so
+    does an overlay file that was there and is gone by the time it is read.
     """
+    overlay_id = "github_job_logs"
+    had_file = find_node_overlay(overlay_id) is not None
     try:
-        return load_structured_overlay("github_job_logs", ModelJobLogCachePolicy)
+        return load_structured_overlay(overlay_id, ModelJobLogCachePolicy)
     except NodeOverlayNotFoundError:
-        pass
+        if had_file:
+            raise
     import yaml
 
     contract = Path(__file__).parents[1] / "contract.yaml"

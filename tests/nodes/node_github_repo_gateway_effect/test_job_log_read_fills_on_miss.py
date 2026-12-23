@@ -26,6 +26,7 @@ from omnimarket.handlers.github_app_installation_token import (
     EnumGithubIdentity,
     GithubCredential,
 )
+from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.scm.scm_cli import scm_group
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
@@ -340,6 +341,16 @@ def test_a_store_record_without_file_changes_the_allowance_on_the_running_gatewa
     assert ("github_job_logs", "lane_miss_fill_max") in {
         (row.overlay_id, row.key) for row in load_settable_settings(setter)
     }
+
+
+def test_an_overlay_file_gone_by_the_read_refuses(tmp_path, monkeypatch):
+    def gone(*_args, **_kwargs):
+        raise NodeOverlayNotFoundError("gone")
+
+    monkeypatch.setattr(gateway, "find_node_overlay", lambda _id: tmp_path)
+    monkeypatch.setattr(gateway, "load_structured_overlay", gone)
+    with pytest.raises(NodeOverlayNotFoundError):
+        gateway.declared_cache_policy()
 
 
 def test_the_scm_verb_fills_the_miss_under_the_declared_budget(tmp_path, monkeypatch):
