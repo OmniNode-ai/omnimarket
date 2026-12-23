@@ -519,14 +519,16 @@ class HandlerDelegationCheckRegression:
         try:
             settings = load_settings()
         except NodeOverlayStoreUnansweredError as exc:
-            return self._refuse_tick(exc)
+            self._refuse_tick(exc)
+            return None
         if settings.registry_root is None:
-            return self._refuse_tick(
+            self._refuse_tick(
                 NodeOverlayError(
                     "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state",
                     overlay_id=OVERLAY_ID,
                 )
             )
+            return None
         self._refused_at = None
         self._latch().recovered()
         try:
