@@ -24,11 +24,14 @@ field is drawn from the hook input by its path.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
+
+from pydantic import ValidationError
 
 from omnimarket.handlers.session_opt_in import session_opted_in
 from omnimarket.models.claude_code_binding import (
@@ -41,6 +44,7 @@ from omnimarket.models.claude_code_binding import (
     ModelAdditiveMissRecord,
     ModelClientBinding,
     ModelSessionRecoveryClientBinding,
+    ModelSessionRecoveryReply,
 )
 from omnimarket.models.claude_code_binding.model_compaction_client_binding import (
     compaction_arm,
@@ -54,9 +58,7 @@ from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.additive_sta
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.handler_client_verdict import (
     compute_client_verdict,
-    compute_session_recovery_verdict,
     hook_output_for,
-    recovery_failure_verdict,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.handlers.handler_compaction_verdict import (
     COMPACTION_VERDICT_COMPUTE,
@@ -72,6 +74,7 @@ from omnimarket.nodes.node_claude_code_hook_adapter_effect.models import (
     ModelClientVerdict,
     ModelHookAdapterRequest,
     ModelHookAdapterResult,
+    ModelReceiptEvent,
 )
 from omnimarket.nodes.node_claude_code_hook_adapter_effect.protocols import (
     ProtocolAdditiveMissJournal,
@@ -203,6 +206,53 @@ def recovery_wanted(
     """True for the row's SessionStart source in an opted-in session."""
     return hook_input.get("source") == binding.matcher_tool and recovery_opted_in(
         hook_input
+    )
+
+
+def recovery_failure_verdict(
+    binding: ModelSessionRecoveryClientBinding, reason: EnumSessionRecoveryFailure
+) -> ModelClientVerdict:
+    """Inject the row's failure line with its reason filled in."""
+    return ModelClientVerdict(
+        action=EnumClientVerdictAction.INJECT,
+        text=binding.failure_line.replace("{reason}", reason.value),
+    )
+
+
+def compute_session_recovery_verdict(
+    binding: ModelSessionRecoveryClientBinding,
+    events: tuple[ModelReceiptEvent, ...],
+) -> ModelClientVerdict:
+    """The awaited events are (block ready, failed); the last one received decides.
+
+    A block whose text matches its sha256 is injected under the row's marker; anything else is
+    the failure line, never a partial block. The additive context-package size cap does not
+    apply: a recovery block is normally larger, and the client keeps it in a file.
+    """
+    if not events:
+        return recovery_failure_verdict(binding, EnumSessionRecoveryFailure.TIMEOUT)
+    reply = events[-1]
+    if reply.topic != binding.awaited_events[0]:
+        return recovery_failure_verdict(
+            binding, EnumSessionRecoveryFailure.ORCHESTRATOR_FAILED
+        )
+    try:
+        ready = ModelSessionRecoveryReply.model_validate(reply.payload)
+    except ValidationError:
+        return recovery_failure_verdict(
+            binding, EnumSessionRecoveryFailure.ORCHESTRATOR_FAILED
+        )
+    if (
+        hashlib.sha256(ready.block_text.encode("utf-8")).hexdigest()
+        != ready.block_sha256
+    ):
+        return recovery_failure_verdict(
+            binding, EnumSessionRecoveryFailure.HASH_MISMATCH
+        )
+    return ModelClientVerdict(
+        action=EnumClientVerdictAction.INJECT,
+        text=f"{binding.block_marker}\n{ready.block_text}",
+        package_sha256=ready.block_sha256,
     )
 
 

@@ -16,6 +16,7 @@ capabilities:
 dependencies:
   - "omnibase_core>=0.40.0"
   - "omnibase-infra>=0.38.75,<0.39.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "hooks", "claude-code", "adapter", "client-bindings", "latency-qualification", "compaction-experiment", "additive-injection"]
