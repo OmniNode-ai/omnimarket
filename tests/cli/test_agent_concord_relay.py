@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from omnimarket.nodes.node_agent_message_client_effect.adapter_bus_node import (
     agent_message_node_factory,
@@ -37,6 +37,8 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
     EnumAgentMessageKind,
     EnumAgentMessagePlatform,
     ModelAgentMessage,
+    ModelAgentMessageQuery,
+    ModelAgentMessageReadReport,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_concord_relay import (
     EnumConcordRelayDirection,
@@ -162,7 +164,7 @@ class Topic(FakeAgentMessageNode):
         self._check()
         super().send(message)
 
-    def read(self, query):  # type: ignore[no-untyped-def]
+    def read(self, query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
         self._check()
         return super().read(query)
 
@@ -442,11 +444,10 @@ def test_concord_failing_on_the_post_keeps_the_bus_message() -> None:
     def refuse(**_: str) -> None:
         raise ConcordUnavailableError("concord went away")
 
-    working = relay.concord.prompt
-    relay.concord.prompt = refuse  # type: ignore[method-assign]
-    with pytest.raises(ConcordUnavailableError):
-        relay.run()
-    relay.concord.prompt = working  # type: ignore[method-assign]
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(relay.concord, "prompt", refuse)
+        with pytest.raises(ConcordUnavailableError):
+            relay.run()
     relay.run()
     assert len(relay.concord.posted) == 1
 
@@ -671,7 +672,7 @@ def _overlay(tmp_path: Path, command: Path, **changes: object) -> Path:
     return path
 
 
-def _run(overlay: Path, node: Topic, *extra: str):  # type: ignore[no-untyped-def]
+def _run(overlay: Path, node: Topic, *extra: str) -> Result:
     return CliRunner().invoke(
         agent_message_group,
         ["relay-concord", "--settings", str(overlay), *extra],
