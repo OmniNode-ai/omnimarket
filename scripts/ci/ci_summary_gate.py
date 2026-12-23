@@ -1978,28 +1978,19 @@ def evaluate_external_sweep(
     lines = [
         f"  external default-deny sweep: {len(swept)} unregistered context(s) judged"
     ]
-    if failures:
-        lines.append(
-            "  external sweep failures (red, and named by NOTHING else): "
-            + ", ".join(failures)
-        )
-    if excluded:
-        lines.append("  external sweep exclusions applied: " + ", ".join(excluded))
-    if expired:
-        lines.append(
-            "  external sweep exclusions EXPIRED (no longer excluding): "
-            + ", ".join(expired)
-        )
-    if provisional:
-        lines.append(
+    for label, names in (
+        ("  external sweep failures (red, and named by NOTHING else): ", failures),
+        ("  external sweep exclusions applied: ", excluded),
+        ("  external sweep exclusions EXPIRED (no longer excluding): ", expired),
+        (
             "  external sweep rows awaiting an automatic replacement "
-            "(PENDING, re-polled): " + ", ".join(provisional)
-        )
-    if running:
-        lines.append(
-            "  external sweep rows still running (PENDING, re-polled): "
-            + ", ".join(running)
-        )
+            "(PENDING, re-polled): ",
+            provisional,
+        ),
+        ("  external sweep rows still running (PENDING, re-polled): ", running),
+    ):
+        if names:
+            lines.append(label + ", ".join(names))
     if findings:
         lines.append(
             "  external sweep exclusion registry REFUSED: " + "; ".join(findings)

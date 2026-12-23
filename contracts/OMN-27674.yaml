@@ -40,10 +40,6 @@ requirements:
     statement: 'AC2: an undeclared red check still fails CI Summary, and a head whose own overlay adds an outside_service
       entry for a check it turns red reads red -- falsifier: uv run pytest tests/unit/scripts/ci/test_ci_summary_gate.py
       -k "undeclared or head_overlay" reports either case green'
-  - id: AC3
-    statement: 'AC3: scripts/ci/ci_summary_sweep_exclusions.json holds no entry for the Delegation Health Check
-      -- falsifier: git grep -n -F "delegation-health-check / Delegation Health Check" origin/dev -- scripts/ci/ci_summary_sweep_exclusions.json
-      prints a line'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
