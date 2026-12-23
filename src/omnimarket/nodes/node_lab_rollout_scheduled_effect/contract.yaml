@@ -85,6 +85,7 @@ config:
     max_age_hours: 24
     # CronJob pins older than max_age_hours in these namespaces raise one STATUS row naming each; the same set is named
     # again after pin_alarm_repeat_seconds. LAB_ROLLOUT_PIN_NAMESPACES and LAB_ROLLOUT_MAX_AGE_HOURS override (OMN-28116).
+    # A rollout that follows another one (LAB_ROLLOUT_FOLLOWS) reads none of these unless its own settings name them.
     pin_namespaces: [lab-mac-jobs, lab-landing, lab-checks, lab-factory]
     pin_alarm_repeat_seconds: 3600
     # A CronJob whose image lacks a change merged more than this long ago to a node its command runs raises one STATUS row

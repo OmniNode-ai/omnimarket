@@ -134,6 +134,9 @@ def create_handler(
         defaults["pin_namespaces"] = [
             part.strip() for part in watched.split(",") if part.strip()
         ]
+    elif follows is not None:
+        # The factory namespaces are the followed rollout's to watch; this one's login ends at its own namespace.
+        defaults["pin_namespaces"] = []
     max_age = ctx.optional("max_age_hours")
     if max_age:
         defaults["max_age_hours"] = int(max_age)
