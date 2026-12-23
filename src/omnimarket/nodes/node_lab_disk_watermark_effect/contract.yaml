@@ -96,7 +96,7 @@ disk_alarm:
   # lanes and not people. A fault that comes back within the hour is the same one.
   post_timeout_seconds: 30
   post_quiet_minutes: 60
-# OMN-28174: every run notes the day in a file beside the reading: the highest use of each volume, the volumes past their mark, the dead
+# OMN-28174: every run notes the day in a file beside the reading, before the class scan, so a run the start timeout ends still counts: the highest use of each volume, the volumes past their mark, the dead
 # cleanup units, and which scheduled cleanup units ended a run well. The host whose settings row carries `day_verdict` judges the day before
 # from every host's file: red for a volume past its mark, an upkeep unit without a good run, a host that was not read or was read for less than
 # half of its 288 readings. The week is red until seven days in a row were green.
