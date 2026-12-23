@@ -16,6 +16,9 @@ from pydantic import ValidationError
 from omnimarket.models.overlay_documents.model_standup_milestone_overlay import (
     ModelStandupMilestoneOverlay,
 )
+from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    SettingNotDeclaredError,
+)
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
     ModelOverlaySettingSetRequest,
 )
@@ -112,3 +115,18 @@ async def test_p0_checks_set_is_admitted_as_the_overlays_first_record() -> None:
         "staging-delegation",
         "prod-deploy",
     ]
+
+
+async def test_p0_checks_neighbouring_undeclared_key_is_refused() -> None:
+    handler, bus, _ = build({})
+    request = ModelOverlaySettingSetRequest.model_validate(
+        {
+            "overlay_id": OVERLAY,
+            "key": "p0_checks_extra",
+            "value": GOOD,
+            "actor": ACTOR,
+        }
+    )
+    with pytest.raises(SettingNotDeclaredError):
+        await handler.handle(request)
+    assert bus.published == []
