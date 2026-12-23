@@ -85,6 +85,10 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.node_create_ticket.handlers.confirmed_assignee import (
+    ISSUE_CHAIN_QUERY,
+    read_issue_chain,
+)
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
     edit_criterion,
     insert_criterion,
@@ -177,16 +181,6 @@ query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
       assignee { name }
       parent { identifier }
     }
-  }
-}
-"""
-
-_ISSUE_CHAIN_QUERY = """
-query GetIssueChain($identifier: String!) {
-  issue(id: $identifier) {
-    identifier
-    parent { identifier }
-    project { id name }
   }
 }
 """
@@ -470,7 +464,9 @@ class OpenIssueListerProtocol(Protocol):
 class TicketChainReaderProtocol(Protocol):
     """Reads a ticket's parent and project (OMN-28009)."""
 
-    def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
+    def read_chain(
+        self, ticket_id: str, *, expected_assignee: str | None = None
+    ) -> tuple[str, str, str]:
         """``(parent identifier, project id, project name)``, each empty when none."""
         ...
 
@@ -846,21 +842,15 @@ class LinearTicketHttpGateway:
             for node in nodes[:limit]
         ]
 
-    def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
-        """``(parent identifier, project id, project name)`` of ``ticket_id``, each empty when none.
-
-        Raises ``LookupError`` for a ticket Linear does not know, so an unknown ticket is never read as one with no parent.
-        """
-        data = self._post(_ISSUE_CHAIN_QUERY, {"identifier": ticket_id})
-        issue = (data.get("data") or {}).get("issue")
-        if not isinstance(issue, dict):
-            raise LookupError(f"{ticket_id} not found in the project tracker")
-        parent = issue.get("parent") or {}
-        project = issue.get("project") or {}
-        return (
-            str(parent.get("identifier") or ""),
-            str(project.get("id") or ""),
-            str(project.get("name") or ""),
+    def read_chain(
+        self, ticket_id: str, *, expected_assignee: str | None = None
+    ) -> tuple[str, str, str]:
+        """Read the issue chain, raising LookupError when the ticket is absent."""
+        variables: dict[str, object] = {"identifier": ticket_id}
+        if expected_assignee is not None:
+            variables["confirm"] = True
+        return read_issue_chain(
+            self._post(ISSUE_CHAIN_QUERY, variables), ticket_id, expected_assignee
         )
 
     def read_state_history(self, ticket_id: str) -> list[ModelTicketStateTransition]:
@@ -1347,7 +1337,10 @@ class HandlerCreateTicket:
                 await tracker.close()
 
         issue = _run_coroutine(_get)
-        chain = self._chain_of(str(issue.identifier))
+        name = str(getattr(issue, "assignee", "") or "")
+        chain = self._chain_of(
+            str(issue.identifier), name if request.require_assignee_read else None
+        )
         history, history_unread_reason = self._history_of(str(issue.identifier))
         return ModelCreateTicketResult(
             status="read",
@@ -1357,7 +1350,10 @@ class HandlerCreateTicket:
             title=str(issue.title),
             team=request.team,
             ticket_status=str(issue.state),
-            assignee=str(getattr(issue, "assignee", "") or ""),
+            assignee=name,
+            assignee_read=request.require_assignee_read
+            and str(issue.identifier) == ticket_id
+            and chain is not None,
             chain_read=chain is not None,
             parent_id=chain[0] if chain else "",
             project_id=chain[1] if chain else "",
@@ -1370,13 +1366,18 @@ class HandlerCreateTicket:
             description_sha256_after=_sha256(str(issue.description or "")),
         )
 
-    def _chain_of(self, ticket_id: str) -> tuple[str, str, str] | None:
+    def _chain_of(
+        self, ticket_id: str, expected: str | None
+    ) -> tuple[str, str, str] | None:
         """``(parent, project id, project name)`` of one ticket, or None when they could not be read.
 
         A read that fails is None and never an empty chain: an empty parent says the ticket has none.
         """
         try:
-            return self._get_chain_reader().read_chain(ticket_id)
+            reader = self._get_chain_reader()
+            if expected is not None:
+                return reader.read_chain(ticket_id, expected_assignee=expected)
+            return reader.read_chain(ticket_id)
         except Exception:
             return None
 

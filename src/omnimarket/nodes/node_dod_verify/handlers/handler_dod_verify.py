@@ -1063,11 +1063,8 @@ class HandlerDodVerify:
     ) -> ModelDodVerifyCompletedEvent:
         """Create a completion event from the final state.
 
-        OMN-18901: the run window is read off the state rather than re-read
-        from the clock, so the event and the state a single run produces
-        cannot disagree about when that run happened. There is no parameter
-        for a caller's own start time: a second source for the window is how
-        the pair came to disagree in the first place.
+        OMN-18901 binds the event to the state's original run window. A second
+        clock reading could disagree with the state or change the start time.
         """
         return ModelDodVerifyCompletedEvent(
             correlation_id=state.correlation_id,
@@ -1081,6 +1078,7 @@ class HandlerDodVerify:
             contract_source=state.contract_source,
             contract_repository=state.contract_repository,
             contract_commit_sha=state.contract_commit_sha,
+            merged_pr_number=state.merged_pr_number,
             contract_repo_path=state.contract_repo_path,
             started_at=state.started_at,
             completed_at=state.completed_at,

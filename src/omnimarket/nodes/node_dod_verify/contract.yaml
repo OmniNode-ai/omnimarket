@@ -221,6 +221,9 @@ outputs:
   contract_commit_sha:
     type: str
     description: "Full git object id of the evaluated contract."
+  merged_pr_number:
+    type: int
+    description: "Only for a verified merge event matching the evaluated repository and commit."
   contract_repo_path:
     type: str
     description: "POSIX contract path relative to the git top-level."
