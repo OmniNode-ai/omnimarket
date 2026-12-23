@@ -9,11 +9,14 @@ is kept whatever it holds). The kept rows are the store's rows as the loader pri
 named for the range's start, so a read from another start never mixes them. A read uses the kept days from the range's start up to
 the first day not kept, and asks the store from there, a few days at a time up to the open days, keeping each closed day
 as soon as its part is read, so a read that ends on a part keeps what it read and the next one goes on from it.
+A kept day is not asked for again, so a row of it that reaches the store later is not in a report over the kept days: each day
+file carries the instant of the run that kept it as its modification time, and the report names the oldest as not covered.
 """
 
 from __future__ import annotations
 
 import gzip
+import os
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -69,6 +72,17 @@ def kept_rows(
     return lines, start, kept
 
 
+def oldest_kept_at(root: Path, since: datetime, kept: int) -> datetime:
+    """The instant of the oldest run that kept one of the first ``kept`` (at least one) days of a read from ``since``."""
+    directory = history_dir(root, since)
+    first = since.astimezone(UTC).date()
+    stamps = (
+        _day_file(directory, first + timedelta(days=offset)).stat().st_mtime
+        for offset in range(kept)
+    )
+    return datetime.fromtimestamp(min(stamps), tz=UTC)
+
+
 def keep_closed_days(
     root: Path,
     since: datetime,
@@ -104,6 +118,8 @@ def keep_closed_days(
         if path.is_file() or (day != partial and len(rows) < floor):
             continue
         _write(path, rows, store)
+        # the run's own start, before every store read of it: a row that reached the store after this may be missing
+        os.utime(path, (now.timestamp(), now.timestamp()))
         written.append(day)
     return written
 

@@ -12,6 +12,7 @@ the primary reading needs them from that margin before the intake);
 ``--history-ledger`` (the live ledger file) and ``--history-archive-glob`` (its archive splits) add the file's rows of that range to a ``--ledger-since`` read, because the bus-fed store
 holds a ticket's first CLAIM only from 2026-12-17: a read that stops at the store reports the baseline as covered and finds no ticket in it (OMN-28005);
 ``--history-cache`` (a directory) keeps the closed days of a ``--ledger-since`` read and asks the store only for the days after them (adapters.history_cache);
+a row of a kept day that reaches the store later is not read again, and the report's header names it as not covered;
 ``--covers-from`` is the earliest instant that read covers (required with ``--rows``; the loader options set it themselves). ``--watcher-state`` is the PR watcher's
 state file: its merged and open pull requests are joined to their tickets by title; it holds no check-run facts of a merged pull
 request, so ``required_green_at_merge`` and ``reds_after_handoff`` stay unread unless ``--pr-facts`` (a ModelPrSource JSON) names them.
@@ -47,6 +48,7 @@ from omnimarket.nodes.node_ledger_rows_loader_effect.runtime_rows_loader import 
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.history_cache import (
     keep_closed_days,
     kept_rows,
+    oldest_kept_at,
     open_from,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.readers import (
@@ -198,7 +200,18 @@ def _cached_read(
     since: datetime = args.ledger_since
     settle = config.history_cache_settle_days
     lines, start, kept_days = kept_rows(args.history_cache, since, now, settle)
-    note = f", {kept_days} closed days kept on this host and the store read from {start.strftime(_STAMP_FORMAT)}"
+    read_from = start.strftime(_STAMP_FORMAT)
+    if kept_days:
+        first_day = since.astimezone(UTC).date()
+        last_day = first_day + timedelta(days=kept_days - 1)
+        read_at = oldest_kept_at(args.history_cache, since, kept_days)
+        note = (
+            f", {len(lines)} rows of {kept_days} closed days kept on this host ({first_day} to {last_day}) "
+            f"and the store read from {read_from}; NOT COVERED: a row stamped on a kept day that reached the store "
+            f"after the run of {read_at.strftime(_STAMP_FORMAT)} is not in this report"
+        )
+    else:
+        note = f", 0 closed days kept on this host and the store read from {read_from}"
     opened = open_from(now, settle)
     while start < opened:
         day = datetime.combine(start.date(), time(), tzinfo=UTC)
@@ -227,14 +240,21 @@ def _cached_read(
     return "".join(f"{line}\n" for line in [*lines, *text.splitlines()]), note
 
 
+def _wall_clock() -> datetime:
+    return datetime.now(UTC)
+
+
 def _loader_rows(args: argparse.Namespace, now: datetime) -> tuple[str, datetime, str]:
     """The rows of the window through the loader's own command: its stdout is the rows and its exit says which source answered."""
     source = "node"
     note = ""
     if args.history_cache and args.ledger_since:
         # A read through the cache asks with --since only, which the loader answers from the store alone.
+        # a --now ahead of the clock must not close a day that is still taking rows
         text, note = _cached_read(
-            args, now, load_rsd_arm_outcomes_config(CONTRACT_PATH)
+            args,
+            min(now, _wall_clock()),
+            load_rsd_arm_outcomes_config(CONTRACT_PATH),
         )
     else:
         text, source = _loader_read(

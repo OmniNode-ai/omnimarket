@@ -106,6 +106,19 @@ def _kept(cache: Path) -> list[str]:
     return sorted(p.name for p in history_dir(cache, SINCE).iterdir())
 
 
+def _spy_rows(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The row lines each report was built from, one list per run, in the order the report got them."""
+    seen: list[list[str]] = []
+    parse = runtime.parse_rows
+
+    def spy(lines: Sequence[str]) -> object:
+        seen.append([line for line in lines if line])
+        return parse(lines)
+
+    monkeypatch.setattr(runtime, "parse_rows", spy)
+    return seen
+
+
 def _history(last_day: int) -> list[str]:
     return [
         *_partial_first_day(),
@@ -147,6 +160,7 @@ def test_history_cache_the_next_read_asks_the_store_only_after_the_kept_days(
 def test_history_cache_the_report_over_kept_and_fresh_rows_is_the_whole_read(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    seen = _spy_rows(monkeypatch)
     _report(monkeypatch, capsys, _Store(_history(6)), "2026-12-06T12:00:00Z", tmp_path)
     cached_code, cached = _report(
         monkeypatch, capsys, _Store(_history(7)), "2026-12-07T12:00:00Z", tmp_path
@@ -157,6 +171,7 @@ def test_history_cache_the_report_over_kept_and_fresh_rows_is_the_whole_read(
     assert (cached_code, whole_code) == (0, 0)
     assert "closed days kept on this host" in cached[0]
     assert cached[1:] == whole[1:]
+    assert seen[1] == seen[2] == _history(7)
     assert any(line.startswith("arm=baseline") for line in whole)
 
 
@@ -241,3 +256,61 @@ def test_history_cache_a_part_that_times_out_keeps_the_parts_before_it(
     code, _ = _report(monkeypatch, capsys, store, "2026-12-06T12:00:00Z", tmp_path)
     assert code == 0
     assert store.asked[0] == ("2026-12-03T00:00:00Z", "2026-12-03T23:59:59Z")
+
+
+def _claim(stamp: str, ticket: int) -> str:
+    return (
+        f"{stamp} | CLAIM | lane=late-{ticket} | principal=p | ticket=OMN-{ticket}"
+        " | actor=claude:sonnet:lane | model=m | arm=control | repo=omnimarket | worktree=none"
+        f" | est ~1 lane-hours; displaces nothing; (OMN-{ticket}) | work"
+    )
+
+
+def test_history_cache_a_late_row_of_a_kept_day_is_named_as_not_covered(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    seen = _spy_rows(monkeypatch)
+    _report(monkeypatch, capsys, _Store(_history(6)), "2026-12-06T12:00:00Z", tmp_path)
+    late = _claim("2026-12-02T10:00:00Z", 39999)
+    store = _Store(sorted([*_history(7), late]))
+    code, cached = _report(monkeypatch, capsys, store, "2026-12-07T12:00:00Z", tmp_path)
+    assert code == 0
+    assert late not in seen[1]
+    assert seen[1] == _history(7)
+    assert f"{3 + 2 * FLOOR} rows of 3 closed days kept on this host" in cached[0]
+    assert "(2026-12-01 to 2026-12-03)" in cached[0]
+    assert "NOT COVERED" in cached[0]
+    assert "after the run of 2026-12-06T12:00:00Z is not in this report" in cached[0]
+
+
+def test_history_cache_a_late_row_of_a_day_not_yet_closed_is_picked_up(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    seen = _spy_rows(monkeypatch)
+    _report(monkeypatch, capsys, _Store(_history(6)), "2026-12-06T12:00:00Z", tmp_path)
+    late = _claim("2026-12-04T10:00:00Z", 39999)
+    store = _Store(sorted([*_history(7), late]))
+    code, _ = _report(monkeypatch, capsys, store, "2026-12-07T12:00:00Z", tmp_path)
+    assert code == 0
+    assert late in seen[1]
+    assert seen[1] == sorted([*_history(7), late])
+
+
+def test_history_cache_a_now_ahead_of_the_clock_keeps_no_day_the_clock_has_not_closed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        runtime, "_wall_clock", lambda: datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    )
+    _report(monkeypatch, capsys, _Store(_history(6)), "2026-12-06T12:00:00Z", tmp_path)
+    assert _kept(tmp_path) == ["2026-12-01.rows.gz"]
+
+
+def test_history_cache_a_failed_read_after_the_kept_days_prints_no_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _report(monkeypatch, capsys, _Store(_history(6)), "2026-12-06T12:00:00Z", tmp_path)
+    store = _Store(_history(7), fails_from="2026-12-05T00:00:00Z")
+    code, out = _report(monkeypatch, capsys, store, "2026-12-07T12:00:00Z", tmp_path)
+    assert (code, out) == (2, [])
+    assert store.asked[-1] == ("2026-12-05T00:00:00Z", None)
