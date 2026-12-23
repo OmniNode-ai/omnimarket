@@ -147,6 +147,12 @@ class ModelCreateTicketRequest(BaseModel):
     ticket_id: str | None = Field(
         default=None, description="Ticket identifier, e.g. OMN-1234 (read, comment)."
     )
+    require_assignee_read: bool = Field(
+        default=False,
+        strict=True,
+        exclude_if=lambda value: not value,
+        description="For single reads require independent assignee confirmation in the issue projection.",
+    )
     ticket_ids: list[str] = Field(
         default_factory=list,
         description="Ticket identifiers to read in one request (read_batch).",
@@ -240,6 +246,15 @@ class ModelCreateTicketRequest(BaseModel):
             "assigned to anyone else is refused; empty names no principal."
         ),
     )
+
+    @model_validator(mode="after")
+    def _validate_read_options(self) -> ModelCreateTicketRequest:
+        if (
+            self.require_assignee_read
+            and self.operation is not EnumTicketOperation.READ
+        ):
+            raise ValueError("require_assignee_read only applies to operation=read")
+        return self
 
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
@@ -390,6 +405,12 @@ class ModelCreateTicketResult(BaseModel):
     ticket_status: str = Field(default="", description="Workflow state name (read).")
     assignee: str = Field(
         default="", description="Assignee name, empty when unassigned (read)."
+    )
+    assignee_read: bool = Field(
+        default=False,
+        strict=True,
+        exclude_if=lambda value: not value,
+        description="The same ticket independently confirmed this name or explicit null.",
     )
     chain_read: bool = Field(
         default=False,

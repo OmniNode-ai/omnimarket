@@ -1,0 +1,98 @@
+schema_version: 1.0.0
+ticket_id: OMN-28177
+title: The dev ticket reader confirms ownership and fresh post-merge verification identifies the exact merged pull request
+summary: Upgrade strict readers before the producers. Confirm each requested assignee read independently and carry merge identity only on an exact, fresh product
+  verdict. No ticket mutation or closer activation.
+is_seam_ticket: true
+interface_change: true
+interfaces_touched:
+- topics
+- events
+- public_api
+# Strict readers must run before producer release. AC4 needs independently observed dev events.
+delivers:
+- AC1
+- AC2
+- AC3
+requirements:
+- id: req-omn28177-merge-provenance
+  statement: Only verified owner and merge identity can supply a post-merge report.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: A requested assignee read distinguishes a confirmed owner, a confirmed unassigned ticket and an unread owner. A missing, incomplete or refused
+      read never confirms ownership -- falsifier: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_chain.py -k assignee -q records a positive read for
+      an omitted or failed field'
+  - id: AC2
+    statement: 'AC2: The verifier carries the merged pull request number only on a fresh verification bound to the matching merge event, repository and full revision.
+      A stale checkout, unrelated event or cached earlier result cannot supply that provenance -- falsifier: uv run pytest tests/test_golden_chain_dod_verify.py -k
+      merge -q gives a reused result a new merge identity'
+  - id: AC3
+    statement: 'AC3: The strict completion reader accepts the new provenance and the original payload with absent optional fields. Ordinary verification cannot gain
+      a merged pull request number -- falsifier: uv run pytest tests/test_golden_chain_dod_verify.py -k completion -q rejects an original payload or assigns it a
+      merge'
+  - id: AC4
+    statement: 'AC4: integrated: On the dev bus, observe the upgraded readers before the producer, one confirmed ticket read and one fresh verified merge with matching
+      repository, full revision and pull request. Record running revisions and independent evidence without changing ticket state -- falsifier: onex ticket read with
+      --bus-lane dev or the correlated dev events show an unknown owner, mismatched identity, missing reader or unexpected ticket write'
+evidence_requirements:
+- kind: tests
+  description: Ticket gateway and merge verification through the typed public payloads.
+  command: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_chain.py tests/test_golden_chain_dod_verify.py -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28177-ac1
+  description: 'AC1: A requested assignee read distinguishes a confirmed owner, a confirmed unassigned ticket and an unread owner. A missing, incomplete or refused
+    read never confirms ownership'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_create_ticket/test_ticket_read_chain.py -k assignee -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28177-ac2
+  description: 'AC2: The verifier carries the merged pull request number only on a fresh verification bound to the matching merge event, repository and full revision.
+    A stale checkout, unrelated event or cached earlier result cannot supply that provenance'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_golden_chain_dod_verify.py -k merge -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28177-ac3
+  description: 'AC3: The strict completion reader accepts the new provenance and the original payload with absent optional fields. Ordinary verification cannot gain
+    a merged pull request number'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_golden_chain_dod_verify.py -k completion -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28177-confirmed-reader
+  description: >-
+    Exercise the onex ticket read --require-assignee-read consumer and completion payload checks.
+    AC4 remains outside delivers. The tests cover the read interface, not a dev rollout.
+    Separate live evidence must identify both readers before the producer and match a
+    genuine fresh merge to the repository, revision, PR and independent read receipt.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_ticket_read_chain.py -k cli_assignee_confirmation -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn28177-integration-proof
+  description: >-
+    Exercise the ticket and merge interfaces at the pushed revision on a lab worker.
+    Record the dev bus observations independently before closing the ticket.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: >-
+      env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28177 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_create_ticket/test_ticket_read_chain.py tests/test_golden_chain_dod_verify.py -k "assignee or merge or completion" -q -n 0 --no-cov -p no:randomly --refuse-skips
+    cwd: .

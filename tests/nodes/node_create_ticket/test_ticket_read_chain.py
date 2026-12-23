@@ -9,7 +9,7 @@ chains were read: an empty parent on a chain that was never read is not "no pare
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Never
 
 import pytest
 
@@ -34,7 +34,10 @@ class _ChainReader:
             "OMN-3": ("", "", ""),
         }
 
-    def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
+    def read_chain(
+        self, ticket_id: str, *, expected_assignee: str | None = None
+    ) -> tuple[str, str, str]:
+        assert expected_assignee is None
         self.asked.append(ticket_id)
         if ticket_id in self.broken:
             raise ConnectionError("secret-header-value")
@@ -52,6 +55,9 @@ class _Handler(HandlerCreateTicket):
 
     def _get_chain_reader(self) -> _ChainReader:
         return self._chain
+
+    def _get_history_reader(self) -> Never:
+        raise ConnectionError("history offline in the chain fixture")
 
 
 def _batch(ids: list[str]) -> ModelCreateTicketRequest:
@@ -97,6 +103,8 @@ def test_read_answers_parent_and_project() -> None:
     )
     assert result.status == "read"
     assert result.chain_read is True
+    assert result.state_history_read is False
+    assert result.state_history_unread_reason == "ConnectionError"
     assert (result.parent_id, result.project_id, result.project_name) == (
         "OMN-1",
         "proj-1",
@@ -117,7 +125,7 @@ def test_read_with_an_unread_chain_still_answers_the_ticket() -> None:
 
 
 class _Gateway(LinearTicketHttpGateway):
-    """The gateway with its one transport call answered from a fixed document, recording what it was asked."""
+    """Record each query and reply from a fixed document."""
 
     def __init__(self, answer: object) -> None:
         super().__init__("not-a-real-key")
@@ -157,3 +165,169 @@ def test_the_gateway_reads_no_parent_and_no_project_as_empty() -> None:
 def test_the_gateway_names_a_ticket_linear_does_not_know() -> None:
     with pytest.raises(LookupError):
         _Gateway({"data": {"issue": None}}).read_chain("OMN-404")
+
+
+def test_assignee_requires_a_matching_second_read() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+
+    tracker = AsyncMock()
+    issue = SimpleNamespace(
+        identifier="OMN-2",
+        assignee=None,
+        url="",
+        state="In Progress",
+        title="T",
+        description="Body",
+    )
+    tracker.get_issue.return_value = issue
+    gateway = _Gateway({})
+    handler = HandlerCreateTicket(linear_client=gateway, tracker=tracker)
+
+    def read(
+        projection: dict[str, object], *, partial: bool = False
+    ) -> dict[str, object]:
+        answer: dict[str, object] = {
+            "data": {"issue": {"identifier": "OMN-2", **projection}}
+        }
+        if partial:
+            answer["errors"] = [{"message": "incomplete"}]
+        gateway.sent.clear()
+        gateway.answer = answer
+        req = ModelTicketWriteRequest.model_validate(
+            {
+                "operation": "read",
+                "ticket_id": "OMN-2",
+                "require_assignee_read": True,
+                "requested_by_lane": "ticket-read",
+                "correlation_id": uuid4(),
+                "idempotency_key": str(uuid4()),
+            }
+        )
+        return handler.handle(req.ticket_request()).model_dump(mode="json")
+
+    unread: tuple[dict[str, object], ...] = (
+        {},
+        {"assignee": {}},
+        {"assignee": {"name": "other"}},
+        {"identifier": "OMN-1", "assignee": None},
+    )
+    for bad in unread:
+        assert "assignee_read" not in read(bad)
+    assert "assignee_read" not in read({"assignee": None}, partial=True)
+    unassigned = read({"assignee": None})
+    assert unassigned["assignee_read"] is True
+    assert unassigned["state_history_read"] is False
+    assert unassigned["state_history"] is None
+    chain_requests = [
+        call["variables"]
+        for call in gateway.sent
+        if "query GetIssueChain(" in str(call["query"])
+    ]
+    assert chain_requests == [{"identifier": "OMN-2", "confirm": True}]
+
+    history_only = read({"history": {"nodes": [], "pageInfo": {"hasNextPage": False}}})
+    assert history_only["state_history_read"] is True
+    assert history_only["state_history"] == []
+    assert "assignee_read" not in history_only
+    issue.assignee = "operator"
+    assert "assignee_read" not in read({"assignee": None})
+    assert read({"assignee": {"name": "operator"}})["assignee_read"] is True
+    issue.identifier = "OMN-3"
+    assert "assignee_read" not in read(
+        {"identifier": "OMN-3", "assignee": {"name": "operator"}}
+    )
+
+
+def test_cli_assignee_confirmation_keeps_the_read_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from click.testing import CliRunner
+
+    from omnimarket.handlers.ticket import ticket_cli
+    from omnimarket.models.scm import ModelScmTerminal
+    from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+
+    sent: list[ModelTicketWriteRequest] = []
+    proof: dict[str, object] = {}
+
+    async def answer(
+        *, request: ModelTicketWriteRequest, **kwargs: object
+    ) -> ModelScmTerminal:
+        sent.append(request)
+        assert kwargs["exclude_unset"] is True
+        return ModelScmTerminal.model_validate(
+            {
+                "receipt": {
+                    "correlation_id": request.correlation_id,
+                    "command_envelope_id": uuid4(),
+                    "command_topic": "request",
+                    "terminal_topic": "completion",
+                    "terminal_offset": "42",
+                },
+                "failed": False,
+                "payload": {
+                    "operation": "read",
+                    "outcome": "completed",
+                    "correlation_id": str(request.correlation_id),
+                    "idempotency_key": request.idempotency_key,
+                    "requested_by_lane": request.requested_by_lane,
+                    "requested_by_run": request.requested_by_run,
+                    "result": {
+                        "operation": "read",
+                        "status": "read",
+                        "ticket_id": "OMN-2",
+                        "assignee": "",
+                        **proof,
+                    },
+                },
+            }
+        )
+
+    monkeypatch.setattr(ticket_cli, "_open_bus", MagicMock())
+    monkeypatch.setattr(
+        ticket_cli, "ScmBusCaller", lambda _: SimpleNamespace(call_topics=answer)
+    )
+    runner = CliRunner()
+    args = ["read", "OMN-2", "--lane", "lane-a", "--run", "run-a"]
+    assert runner.invoke(ticket_cli.ticket_group, args).exit_code == 0
+    identity = {
+        "operation": "read",
+        "ticket_id": "OMN-2",
+        "requested_by_lane": "lane-a",
+        "requested_by_run": "run-a",
+        "dry_run": False,
+    }
+    assert (
+        sent[0].idempotency_key
+        == hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    )
+    assert "require_assignee_read" not in sent[0].model_fields_set
+    args.append("--require-assignee-read")
+    unconfirmed: tuple[dict[str, object], ...] = (
+        {},
+        {"assignee_read": "true"},
+        {"assignee_read": True, "ticket_id": "OMN-3"},
+    )
+    for invalid in unconfirmed:
+        proof = invalid
+        refused = runner.invoke(ticket_cli.ticket_group, args)
+        assert refused.exit_code == 1
+        assert "did not confirm" in refused.stderr
+        assert json.loads(refused.stdout)["receipt"]["terminal_offset"] == "42"
+    proof = {"assignee_read": True}
+    assert runner.invoke(ticket_cli.ticket_group, args).exit_code == 0
+    assert sent[-1].require_assignee_read
+    assert sent[-1].idempotency_key != sent[0].idempotency_key
+    assert (
+        runner.invoke(ticket_cli.ticket_group, ["read-batch", *args[1:]]).exit_code == 2
+    )

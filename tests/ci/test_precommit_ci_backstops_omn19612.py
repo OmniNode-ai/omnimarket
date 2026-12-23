@@ -141,7 +141,7 @@ def _load_yaml(path: Path) -> dict:
 
 
 def _staged_scoped_hook_ids() -> set[str]:
-    """Hooks pre-commit hands only the staged diff at commit time."""
+    """Hooks that receive staged paths or read the staged diff from Git."""
     config = _load_yaml(PRECOMMIT_CONFIG)
     ids: set[str] = set()
     for repo in config["repos"]:
@@ -149,7 +149,16 @@ def _staged_scoped_hook_ids() -> set[str]:
             stages = hook.get("stages", config.get("default_stages", ["pre-commit"]))
             if "pre-commit" not in stages:
                 continue
-            if hook.get("pass_filenames") is True:
+            # The contract hook reads the index so it can also check deletions.
+            reads_index = (
+                hook["id"] == "contract-lab-surface"
+                and hook.get("pass_filenames") is False
+                and hook.get("always_run") is True
+                and hook.get("entry", "").endswith(
+                    "omnimarket.nodes.node_lab_proof_judge_compute contract-surface --staged"
+                )
+            )
+            if hook.get("pass_filenames") is True or reads_index:
                 ids.add(str(hook["id"]))
     return ids
 

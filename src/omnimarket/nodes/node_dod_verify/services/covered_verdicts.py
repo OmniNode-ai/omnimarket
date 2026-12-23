@@ -32,6 +32,9 @@ from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_covered_settings import (
     ModelDodVerifyCoveredSettings,
 )
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_merge_command import (
+    ModelDodVerifyMergeCommand,
+)
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
 )
@@ -39,13 +42,14 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumEvidenceUnverifiableCause,
     ModelDodVerifyState,
 )
+from omnimarket.nodes.node_dod_verify.services.merge_verdict import matches_merge
 
 COVERED_WINDOW_ENV = "DOD_VERIFY_COVERED_WINDOW_S"
 
 # Bounds the kept verdicts: a ticket not seen for a window is dropped on the next write.
 _MAX_KEPT = 512
 
-_Key = tuple[str, str | None, str | None]
+_Key = tuple[str, str | None, str | None, UUID | None]
 
 
 def covered_window_s() -> float | None:
@@ -80,7 +84,14 @@ def is_coverable(command: ModelDodVerifyStartCommand) -> bool:
 
 
 def _key(command: ModelDodVerifyStartCommand) -> _Key:
-    return (command.ticket_id, command.contract_path, command.full_contract_path)
+    # A post-merge check must actually run on that merge. Only redeliveries
+    # of the identical event can share a result, never a hosted ticket start.
+    merge = (
+        command.correlation_id
+        if isinstance(command, ModelDodVerifyMergeCommand)
+        else None
+    )
+    return (command.ticket_id, command.contract_path, command.full_contract_path, merge)
 
 
 def _is_reusable(state: ModelDodVerifyState) -> bool:
@@ -117,6 +128,11 @@ def covering_verdict(
         if kept is None or _now() - kept[0] > window:
             return None
         first = kept[1]
+    if isinstance(command, ModelDodVerifyMergeCommand):
+        # Correlation alone cannot attest that a redelivery still names this merge.
+        if not matches_merge(command, first):
+            return None
+        return first, first.correlation_id
     now = datetime.now(tz=UTC)
     covered = first.model_copy(
         update={
@@ -145,6 +161,10 @@ def keep(
         or window is None
         or not is_coverable(command)
         or not _is_reusable(state)
+        or (
+            isinstance(command, ModelDodVerifyMergeCommand)
+            and not matches_merge(command, state)
+        )
     ):
         return
     now = _now()

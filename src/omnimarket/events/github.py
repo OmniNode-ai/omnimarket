@@ -32,6 +32,14 @@ def pr_merged_event_id(repo: str, pr_number: int, merge_sha: str) -> uuid.UUID:
     return uuid.uuid5(PR_MERGED_EVENT_NAMESPACE, f"{repo}#{pr_number}@{merge_sha}")
 
 
+VERIFY_ON_MERGE_NAMESPACE = "onex:omnimarket:dod-verify-on-merge:"
+
+
+def merge_verification_id(event_id: str) -> uuid.UUID:
+    """Identity of the hosted verification for one PR merge notification."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"{VERIFY_ON_MERGE_NAMESPACE}{event_id}")
+
+
 class ModelPrMergedEvent(BaseModel):
     """Inbound payload of ``onex.evt.github.pr-merged.v1``.
 
@@ -53,4 +61,10 @@ class ModelPrMergedEvent(BaseModel):
     published_at: str | None = Field(default=None)
 
 
-__all__ = ["PR_MERGED_EVENT_NAMESPACE", "ModelPrMergedEvent", "pr_merged_event_id"]
+__all__ = [
+    "PR_MERGED_EVENT_NAMESPACE",
+    "VERIFY_ON_MERGE_NAMESPACE",
+    "ModelPrMergedEvent",
+    "merge_verification_id",
+    "pr_merged_event_id",
+]

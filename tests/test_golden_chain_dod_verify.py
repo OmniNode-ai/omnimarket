@@ -7,14 +7,19 @@ various check outcomes, and EventBusInmemory wiring.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.events.github import ModelPrMergedEvent, pr_merged_event_id
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_on_merge import (
+    HandlerDodVerifyOnMerge,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
@@ -22,8 +27,10 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command impo
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumDodVerifyStatus,
     EnumEvidenceCheckStatus,
+    ModelDodVerifyState,
     ModelEvidenceCheckResult,
 )
+from omnimarket.nodes.node_dod_verify.services import covered_verdicts
 
 CMD_TOPIC = "onex.cmd.omnimarket.dod-verify-start.v1"
 COMPLETED_TOPIC = "onex.evt.omnimarket.dod-verify-completed.v1"
@@ -142,7 +149,9 @@ class TestDodVerifyGoldenChain:
         completed_events: list[dict[str, object]] = []
 
         async def on_command(message: object) -> None:
-            payload = json.loads(message.value)  # type: ignore[union-attr]
+            value = getattr(message, "value", None)
+            assert isinstance(value, (str, bytes, bytearray))
+            payload = json.loads(value)
             command = ModelDodVerifyStartCommand(
                 correlation_id=payload["correlation_id"],
                 ticket_id=payload["ticket_id"],
@@ -211,3 +220,205 @@ class TestDodVerifyGoldenChain:
         assert state.status == EnumDodVerifyStatus.SKIPPED
         assert state.skipped_count == 2
         assert state.failed_count == 0
+
+
+REPO = "OmniNode-ai/omnimarket"
+TICKET = "OMN-28177"
+SHA = "a" * 40
+
+
+def _merge(sha: str = SHA) -> ModelPrMergedEvent:
+    return ModelPrMergedEvent(
+        repo=REPO,
+        ticket=TICKET,
+        branch="dev",
+        pr_number=71,
+        event_id=str(pr_merged_event_id(REPO, 71, sha)),
+        merged_at="2026-12-21T10:00:00Z",
+    )
+
+
+class _Verifier:
+    def __init__(self, **changes: object) -> None:
+        self.changes = changes
+        self.calls = 0
+
+    def handle(self, payload: ModelDodVerifyStartCommand) -> ModelDodVerifyState:
+        reused = covered_verdicts.covering_verdict(payload)
+        if reused is not None:
+            return reused[0]
+        self.calls += 1
+        state = ModelDodVerifyState.model_validate(
+            {
+                "ticket_id": payload.ticket_id,
+                "correlation_id": payload.correlation_id,
+                "started_at": "2026-12-21T10:01:00Z",
+                "completed_at": "2026-12-21T10:02:00Z",
+                "status": "verified",
+                "contract_source": "product_repository",
+                "contract_repository": REPO,
+                "contract_commit_sha": SHA,
+                "contract_repo_path": f"contracts/{TICKET}.yaml",
+                "total_checks": 1,
+                "verified_count": 1,
+                "behavior_proving_count": 1,
+                "checks": [
+                    {
+                        "evidence_id": "check-1",
+                        "description": "covered behavior",
+                        "status": "verified",
+                        "proof_class": "behavior",
+                        "binds_ac": ["AC1"],
+                    }
+                ],
+                **self.changes,
+            }
+        )
+        covered_verdicts.keep(payload, state)
+        return state
+
+
+def _terminal(verifier: _Verifier, sha: str = SHA) -> ModelDodVerifyState:
+    result = HandlerDodVerifyOnMerge(verifier=verifier).handle(_merge(sha))
+    assert result is not None
+    return ModelDodVerifyState.model_validate_json(result.model_dump_json())
+
+
+@pytest.mark.unit
+def test_provenance_bound_to_actual_postmerge_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(covered_verdicts, "_KEPT", {})
+    monkeypatch.setattr(covered_verdicts, "covered_window_s", lambda: None)
+    assert _terminal(_Verifier()).model_dump()["merged_pr_number"] == 71
+    changes: Mapping[str, object]
+    for changes in (
+        {"contract_repository": "OmniNode-ai/other"},
+        {"ticket_id": "OMN-2"},
+        {"contract_repo_path": "contracts/OMN-2.yaml"},
+        {"correlation_id": uuid4()},
+        {"contract_source": None},
+        {"dry_run": True},
+        {"status": "failed"},
+        {"started_at": "2026-12-21T09:00:00Z"},
+        {"started_at": "2026-12-21T10:02:00Z"},
+    ):
+        assert "merged_pr_number" not in _terminal(_Verifier(**changes)).model_dump()
+    assert "merged_pr_number" not in _terminal(_Verifier(), "b" * 40).model_dump()
+
+
+@pytest.mark.unit
+def test_merge_does_not_relabel_premerge_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(covered_verdicts, "_KEPT", {})
+    monkeypatch.setattr(covered_verdicts, "covered_window_s", lambda: 120)
+    verifier = _Verifier()
+    ordinary = ModelDodVerifyStartCommand.model_validate(
+        {
+            "ticket_id": TICKET,
+            "execution_audience": "hosted",
+        }
+    )
+    verifier.handle(ordinary)
+    first = _terminal(verifier)
+    assert verifier.calls == 2
+    assert first == _terminal(verifier)
+    assert verifier.calls == 2
+    verifier.changes = {"contract_commit_sha": "b" * 40}
+    assert _terminal(verifier, "b" * 40).contract_commit_sha == "b" * 40
+    assert verifier.calls == 3
+    assert "merged_pr_number" not in verifier.handle(ordinary).model_dump()
+    assert verifier.calls == 3
+
+
+@pytest.mark.unit
+def test_merge_stale_checkout_is_not_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(covered_verdicts, "_KEPT", {})
+    monkeypatch.setattr(covered_verdicts, "covered_window_s", lambda: 120)
+    verifier = _Verifier(contract_commit_sha="b" * 40)
+    assert _terminal(verifier).merged_pr_number is None
+    verifier.changes.clear()
+    assert _terminal(verifier).merged_pr_number == 71
+    assert verifier.calls == 2
+
+
+@pytest.mark.unit
+def test_merge_completion_strict_consumers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(covered_verdicts, "_KEPT", {})
+    monkeypatch.setattr(covered_verdicts, "covered_window_s", lambda: None)
+    from omnimarket.models.model_dod_verify_completed_event import (
+        ModelDodVerifyCompletedEvent,
+    )
+
+    marked = _terminal(_Verifier())
+    event = ModelDodVerifyCompletedEvent.model_validate_json(marked.model_dump_json())
+    assert event.merged_pr_number == 71
+    published = HandlerDodVerify().make_completed_event(marked)
+    assert published.merged_pr_number == event.merged_pr_number
+    assert (
+        ModelDodVerifyState.model_validate_json(
+            published.model_dump_json()
+        ).merged_pr_number
+        == 71
+    )
+    plain = _terminal(_Verifier(contract_commit_sha="f" * 40))
+    assert "merged_pr_number" not in plain.model_dump(mode="json")
+    assert "merged_pr_number" not in HandlerDodVerify().make_completed_event(
+        plain
+    ).model_dump(mode="json")
+
+    assert (
+        ModelDodVerifyCompletedEvent.model_validate_json(
+            plain.model_dump_json()
+        ).merged_pr_number
+        is None
+    )
+
+
+@pytest.mark.unit
+def test_merge_redelivery_rechecks_event_and_clears_unrelated_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(covered_verdicts, "_KEPT", {})
+    monkeypatch.setattr(covered_verdicts, "covered_window_s", lambda: 120)
+    verifier = _Verifier()
+    assert _terminal(verifier).merged_pr_number == 71
+    verifier.changes = {"merged_pr_number": 71}
+    changed = _merge().model_copy(update={"pr_number": 72})
+    result = HandlerDodVerifyOnMerge(verifier=verifier).handle(changed)
+    assert verifier.calls == 2
+    assert result is not None
+    assert "merged_pr_number" not in result.model_dump(mode="json")
+
+
+@pytest.mark.unit
+def test_completion_reader_accepts_both_wire_versions() -> None:
+    """Decode a marked result independently of the producer's rollout."""
+    from omnimarket.models.model_dod_verify_completed_event import (
+        ModelDodVerifyCompletedEvent,
+    )
+
+    handler = HandlerDodVerify()
+    state, event = handler.run_verification(
+        _make_command(),
+        [_check("dod-001", "Tests pass", EnumEvidenceCheckStatus.VERIFIED)],
+    )
+    for wire in (state.model_dump_json(), event.model_dump_json()):
+        plain = json.loads(wire)
+        assert "merged_pr_number" not in plain
+        assert ModelDodVerifyState.model_validate_json(wire).merged_pr_number is None
+        assert (
+            ModelDodVerifyCompletedEvent.model_validate_json(wire).merged_pr_number
+            is None
+        )
+        marked = json.dumps({**plain, "merged_pr_number": 71})
+        upgraded = ModelDodVerifyState.model_validate_json(marked)
+        assert upgraded.merged_pr_number == 71
+        assert (
+            ModelDodVerifyCompletedEvent.model_validate_json(marked).merged_pr_number
+            == 71
+        )
+        assert handler.make_completed_event(upgraded).merged_pr_number == 71

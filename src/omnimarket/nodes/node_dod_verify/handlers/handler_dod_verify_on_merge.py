@@ -22,15 +22,21 @@ The run is bounded as a whole (OMN-26310): see
 from __future__ import annotations
 
 from typing import Protocol
-from uuid import NAMESPACE_URL, uuid5
 
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
-from omnimarket.events.github import ModelPrMergedEvent
+from omnimarket.events.github import (
+    VERIFY_ON_MERGE_NAMESPACE,
+    ModelPrMergedEvent,
+    merge_verification_id,
+)
 from omnimarket.models.delegation.delegation_ticket_id import ticket_id_refusal
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_merge_command import (
+    ModelDodVerifyMergeCommand,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
@@ -42,8 +48,7 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     dispatch_budget,
     on_merge_budget_s,
 )
-
-VERIFY_ON_MERGE_NAMESPACE = "onex:omnimarket:dod-verify-on-merge:"
+from omnimarket.nodes.node_dod_verify.services.merge_verdict import matches_merge
 
 
 class ProtocolDodVerifier(Protocol):
@@ -75,11 +80,10 @@ class HandlerDodVerifyOnMerge:
         ticket_id = merged.ticket.strip()
         if not ticket_id or ticket_id_refusal(ticket_id) is not None:
             return None
-        command = ModelDodVerifyStartCommand(
+        command = ModelDodVerifyMergeCommand(
             ticket_id=ticket_id,
-            correlation_id=uuid5(
-                NAMESPACE_URL, f"{VERIFY_ON_MERGE_NAMESPACE}{merged.event_id}"
-            ),
+            merged=merged,
+            correlation_id=merge_verification_id(merged.event_id),
             execution_audience=EnumDodVerifyExecutionAudience.HOSTED,
         )
         # OMN-26310: the dispatch deadline is 600 s and the verification's own
@@ -87,7 +91,9 @@ class HandlerDodVerifyOnMerge:
         # check the budget cannot cover is deferred with a typed cause, never
         # passed.
         with dispatch_budget(on_merge_budget_s()):
-            return self._verifier.handle(command)
+            state = self._verifier.handle(command)
+        number = merged.pr_number if matches_merge(command, state) else None
+        return state.model_copy(update={"merged_pr_number": number})
 
 
 __all__: list[str] = [
