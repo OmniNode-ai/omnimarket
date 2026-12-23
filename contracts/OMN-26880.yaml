@@ -2,7 +2,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-26880"
 title: "onex-host-reconcile takes no registry lock in check mode, so a check on a read-only registry root returns its verdict"
-summary: "HandlerHostReconcileEffect.run() reads the lock holder with report_holder() in check mode and calls acquire() only for repair, with the tests in tests/test_host_reconcile_lock.py."
+summary: "HandlerHostReconcileEffect.run() reads the lock holder with report_holder() in check mode and calls acquire() only for repair, and a check writes a receipt only when one is requested, with the tests in tests/test_host_reconcile_lock.py."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []

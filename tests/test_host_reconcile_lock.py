@@ -87,11 +87,25 @@ def test_check_reports_the_live_holder_and_leaves_its_lock(
 def test_check_leaves_root_identical(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, behind: bool
 ) -> None:
+    """With no receipt requested, which is what `--check` sends by default."""
     root = setup_workspace(tmp_path, monkeypatch, behind=behind)
     before = tree_snapshot(root)
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
+        command(root, "check")
+    )
+    assert tree_snapshot(root) == before
+    assert not any("receipt:" in line for line in result.diagnostics)
+
+
+def test_check_leaves_root_identical_and_writes_a_requested_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch, behind=True)
+    before = tree_snapshot(root)
     receipt = tmp_path / "receipt.json"
-    handler(RecordingEvaluator(), RecordingPublisher()).handle(
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
         command(root, "check", receipt=str(receipt))
     )
     assert tree_snapshot(root) == before
     assert receipt.exists()
+    assert f"  receipt: {receipt}" in result.diagnostics
