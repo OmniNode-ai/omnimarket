@@ -1522,7 +1522,7 @@ class HandlerSilentFailureAlarm:
                         ModelLaneRefusal(run_key=lane[1], lane=name, status=status)
                     )
             elif row.row_type == "FRICTION" and row.token("lane") == LANE:
-                kind = row.token("class")
+                kind = row.token("class") or ""
                 if kind == JOB_EXIT:
                     continue
                 family = (
@@ -1538,7 +1538,7 @@ class HandlerSilentFailureAlarm:
                         SETTINGS_WAIT,
                         DAILY_BACKUP,
                     )
-                    or (kind or "").startswith(f"{FAILED_UNITS}-")
+                    or kind.startswith(f"{FAILED_UNITS}-")
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)
