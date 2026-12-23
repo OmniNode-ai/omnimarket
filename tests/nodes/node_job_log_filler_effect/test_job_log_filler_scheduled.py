@@ -24,6 +24,9 @@ from omnimarket.models.model_github_gateway_io import (
     ModelWorkflowRunsResult,
     ModelWorkflowRunSummary,
 )
+from omnimarket.nodes.node_job_log_filler_effect.handlers import (
+    adapter_job_log_readers,
+)
 from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_job_log_readers import (
     InMemoryJobLogReader,
 )
@@ -229,3 +232,29 @@ def test_scheduled_run_filled_listing_failure_is_reported(tmp_path: Path) -> Non
     assert len(result.scheduled_errors) == 1
     assert "boom" in result.scheduled_errors[0]
     assert all(i.outcome is EnumJobLogFillOutcome.FILLED for i in result.items)
+
+
+def test_scheduled_run_filled_lists_over_the_profile_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, float]] = []
+    answer = ModelWorkflowRunsResult(repo=REPO, truncated=False, runs=[])
+
+    def fake_read_over_bus(
+        request: ModelGithubGatewayRequest, *, timeout_s: float, lane: str
+    ) -> ModelWorkflowRunsResult:
+        seen.append((lane, timeout_s))
+        return answer
+
+    monkeypatch.setattr(adapter_job_log_readers, "read_over_bus", fake_read_over_bus)
+    read = adapter_job_log_readers.build_gateway_reader(
+        lane="example-lane", timeout_seconds=3.0
+    )
+    request = ModelGithubGatewayRequest(
+        operation=EnumGithubGatewayOperation.WORKFLOW_RUNS,
+        repo=REPO,
+        workflow=WORKFLOW,
+    )
+
+    assert read(request) is answer
+    assert seen == [("example-lane", 3.0)]

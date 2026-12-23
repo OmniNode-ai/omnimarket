@@ -120,9 +120,6 @@ def read_over_bus(
             raise failure_error(request.operation.value, terminal.payload)
         return terminal.payload
 
-    def run_call() -> dict[str, JsonValue]:
-        return asyncio.run(call())
-
     try:
         # A caller under a running event loop (dod_verify inside the runtime)
         # cannot start a second loop on its own thread; the bus call runs on one
@@ -130,10 +127,10 @@ def read_over_bus(
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            payload = run_call()
+            payload = asyncio.run(call())
         else:
             with ThreadPoolExecutor(max_workers=1) as executor:
-                payload = executor.submit(run_call).result()
+                payload = executor.submit(asyncio.run, call()).result()
     except TimeoutError as exc:
         raise GatewayReadError(
             f"gateway {request.operation.value}: no answer on lane {lane!r} "
