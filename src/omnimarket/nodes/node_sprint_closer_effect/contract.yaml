@@ -82,6 +82,10 @@ sprint_closer:
   activity_max_attempts: 3
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
+  DOD_VERIFY_CHECK_TIMEOUT_S:
+    required: false
+    default: "240"
+    description: "Seconds each dod_verify check may run before it is killed; the closer hands it to dod_verify."
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic

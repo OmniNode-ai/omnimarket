@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -60,6 +61,8 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_ca
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     ProtocolTicketWriteCall,
 )
+
+logger = logging.getLogger(__name__)
 
 _CRITERION = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*\**\s*(AC\d+)\b", re.MULTILINE)
 _FP = re.compile(re.escape(FINGERPRINT_PREFIX) + r"([0-9a-f]{16})")
@@ -136,6 +139,15 @@ def read_seen_running(
         for row in newest.rows
         if row.get("state") == "running" and pattern.search(str(row.get("title", "")))
     )
+
+
+def _error_name(exc: BaseException) -> str:
+    """The error class, and its root cause's: the bus wraps a broker refusal in a connection error."""
+    root = exc
+    while root.__cause__ is not None:
+        root = root.__cause__
+    name = type(exc).__name__
+    return name if root is exc else f"{name}: {type(root).__name__}"
 
 
 class ProtocolSprintCloserSources(Protocol):
@@ -298,6 +310,8 @@ class DodVerifyCall:
     python: str = sys.executable
     extra_pythonpath: str | None = None
     timeout_seconds: int = 900
+    # Contract-declared settings handed to the dod_verify process over this process's environment.
+    child_env: Mapping[str, str] | None = None
 
     def _run(
         self, ticket_id: str, cwd: Path
@@ -307,6 +321,7 @@ class DodVerifyCall:
         # (no default); this copy of the runtime's environment carries it to the child.
         if self.extra_pythonpath:
             env["PYTHONPATH"] = self.extra_pythonpath
+        env.update(self.child_env or {})
         proc = subprocess.run(
             [
                 self.python,
@@ -385,6 +400,21 @@ class LiveSprintCloserSources:
         opened = open_prs(state, self.overlay).get(ticket_id, [])
         return tuple(sorted(set(merged))), tuple(sorted(set(opened)))
 
+    def _rows(self, ticket_id: str) -> tuple[Sequence[bytes] | None, str | None]:
+        """The projection's publications, or why they could not be read; a refused read never fails the ticket."""
+        if self.integration_rows is None:
+            return None, None
+        try:
+            return self.integration_rows(), None
+        except Exception as exc:
+            logger.warning(
+                "%s: integration rows unreadable: %s: %s",
+                ticket_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None, _error_name(exc)
+
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
             return list(plan.ticket_ids)
@@ -410,6 +440,7 @@ class LiveSprintCloserSources:
         if not checks and contract_error is None:
             contract_error = "dod_verify reported no checks"
         merged_prs, open_pr_ids = self._pr_facts(ticket_id)
+        rows, rows_error = self._rows(ticket_id)
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
             title=issue.title,
@@ -421,10 +452,8 @@ class LiveSprintCloserSources:
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
-            seen_running=read_seen_running(
-                ticket_id,
-                self.integration_rows() if self.integration_rows else None,
-            ),
+            seen_running=read_seen_running(ticket_id, rows),
+            seen_running_error=rows_error,
             merged_prs=merged_prs,
             open_prs=open_pr_ids,
             child_count=issue.child_count,
@@ -450,6 +479,7 @@ class LiveSprintCloserSources:
             commented=commented,
             state_set=state_set,
             dry_run=plan.dry_run,
+            integration_rows_error=rows_error,
         )
 
 
@@ -502,6 +532,7 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
+            child_env={name: setting(name) for name in ("DOD_VERIFY_CHECK_TIMEOUT_S",)},
         ),
         integration_rows=read_rows,
         pr_state=read_pr_state,

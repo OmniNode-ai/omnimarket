@@ -64,6 +64,10 @@ class ModelTicketEvidence(BaseModel):
     seen_running: tuple[str, ...] = Field(
         default=(), description="Integration readings naming the change SEEN RUNNING."
     )
+    seen_running_error: str | None = Field(
+        default=None,
+        description="Why the integration readings could not be read; None when they were.",
+    )
     merged_prs: tuple[str, ...] | None = Field(
         default=None,
         description="<repo>#<n> of each merged PR naming the ticket; None when the PR state was not read.",
@@ -117,6 +121,10 @@ class ModelTicketOutcome(BaseModel):
     error: str | None = Field(
         default=None,
         description="Why the ticket activity failed after its last attempt; the ticket keeps its state.",
+    )
+    integration_rows_error: str | None = Field(
+        default=None,
+        description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
     )
 
 
