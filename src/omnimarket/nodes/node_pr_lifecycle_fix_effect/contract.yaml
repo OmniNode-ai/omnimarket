@@ -152,3 +152,7 @@ metadata:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.pr-lifecycle-fix-start.v1
+  # OMN-26490: the lifecycle orchestrator builds this handler with the live
+  # GitHub adapter and calls it for each PR it routes to a fix.
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py
