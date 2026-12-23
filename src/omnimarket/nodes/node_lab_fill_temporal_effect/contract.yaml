@@ -30,6 +30,10 @@ dependencies:
     dependency_type: internal
     description: "the plan and launch steps, run as processes (runtime_lab_fill_tick --plan, tick_entry)."
     required: true
+  - name: omnimarket.nodes.node_repo_commit_checks_compute
+    dependency_type: internal
+    description: "which commit ratchets of a repository cover a code line's site, appended to its brief at queue-load."
+    required: true
   - name: temporalio
     dependency_type: library
     description: "the workflow, the activities, the worker and the schedule."

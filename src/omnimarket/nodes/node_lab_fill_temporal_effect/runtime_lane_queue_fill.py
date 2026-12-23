@@ -9,7 +9,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
-                is refused and ends the line as ``needs-split``
+                is refused and ends the line as ``needs-split``. A code line with a declared site gains, in its brief,
+                the commit-stage ratchets of the target repository's base branch that cover the site
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
                 Before it leases, ``queue-plan`` loads through this same load one follow-up line for each merged change
                 whose contract ``delivers`` list leaves a criterion of its ticket out, once per change (OMN-26961)
@@ -93,9 +94,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     owed_criteria_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    ConfigReader,
+    base_config_reader,
     controller_kept_out_reader,
     delivers_of,
     open_labels,
+    repo_checks_block,
     watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
@@ -923,6 +927,19 @@ def _refuse_changed_delivers(
     return kept, refused
 
 
+def _with_repo_checks(
+    lines: Mapping[str, str], read_config: ConfigReader
+) -> dict[str, str]:
+    """Each line with the target repository's commit checks appended to its brief cell (OMN-24650)."""
+    out: dict[str, str] = {}
+    for lane, raw in lines.items():
+        cells = raw.split("\t")
+        if block := repo_checks_block(cells[5].replace("\\n", "\n"), read_config):
+            cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
+        out[lane] = "\t".join(cells)
+    return out
+
+
 def ticket_scope(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1016,6 +1033,13 @@ def load_text(
         **_load_settings(queue),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
+    clones = config["pr_state"]
+    lines = _with_repo_checks(
+        lines,
+        base_config_reader(
+            Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"])
+        ),
+    )
     added = queue.enqueue_documents(lines, held=held)
     loaded = _stamp(now())
     for lane in lines:
