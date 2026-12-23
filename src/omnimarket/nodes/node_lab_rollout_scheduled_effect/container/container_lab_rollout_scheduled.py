@@ -12,9 +12,11 @@ from typing import Any
 import yaml
 
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    CronJobPinReader,
     DeclaredApplier,
     DeclaredCheck,
     DeclaredStatusWriter,
+    FactoryImageReader,
     ImageTagReader,
     LabRolloutContext,
     ProtocolCommandRunner,
@@ -30,6 +32,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
     ProtocolBranchPin,
+    ProtocolPinAlarmHold,
     ProtocolProvenBuild,
     ProtocolRollHold,
 )
@@ -70,6 +73,7 @@ def create_handler(
     pin: ProtocolBranchPin | None = None,
     proven: ProtocolProvenBuild | None = None,
     follows: ProtocolProvenBuild | None = None,
+    pin_alarm: ProtocolPinAlarmHold | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -80,6 +84,10 @@ def create_handler(
     ctx = LabRolloutContext(reader, keys, runner)
     tags = ImageTagReader(ctx)
     workloads = WorkloadReader(ctx)
+    config = _contract()["config"]
+    assert isinstance(config, dict)
+    factory = config["lab_factory_image"]
+    assert isinstance(factory, dict)
     ports = LabRolloutPorts(
         registry=tags,
         workloads=workloads,
@@ -90,12 +98,26 @@ def create_handler(
         pin=pin,
         proven=proven,
         follows=follows,
+        pins=CronJobPinReader(ctx),
+        factory=FactoryImageReader(
+            ctx,
+            tags,
+            repository_name=str(factory["repository_name"]),
+            apply_namespaces=tuple(str(n) for n in factory["apply_namespaces"]),
+        ),
+        pin_alarm=pin_alarm,
     )
     namespace = reader.read(keys["namespace"])
-    config = _contract()["config"]
-    assert isinstance(config, dict)
-    defaults = config["lab_rollout"]
-    assert isinstance(defaults, dict)
+    defaults = dict(config["lab_rollout"])
+    # The settings store overrides the contract's watched namespaces and maximum age.
+    watched = ctx.optional("pin_namespaces")
+    if watched:
+        defaults["pin_namespaces"] = [
+            part.strip() for part in watched.split(",") if part.strip()
+        ]
+    max_age = ctx.optional("max_age_hours")
+    if max_age:
+        defaults["max_age_hours"] = int(max_age)
     settings = (
         ModelLabRolloutSettings(namespace=namespace.strip(), **defaults)
         if namespace and namespace.strip()

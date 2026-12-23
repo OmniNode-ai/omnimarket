@@ -44,6 +44,7 @@ from omnibase_core.models.delegation.wire import (
 )
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
@@ -390,6 +391,22 @@ def _reported_charge_fields(data: dict[str, Any]) -> dict[str, Any]:
         return {}
     charge = provider_reported_cost(data)
     return {} if charge is None else {"provider_reported_cost_usd": charge}
+
+
+def _finish_reason_fields(reason: EnumProviderFinishReason) -> dict[str, Any]:
+    """Why the provider stopped, as a response kwarg, if the pinned core can carry it.
+
+    OMN-27474 AC39: this boundary reads the provider's ``finish_reason`` (to refuse a
+    truncated answer) and then dropped it, so every cloud run's accepted attempt recorded
+    ``absent`` and the hosted Workflow page showed no finish reason. ABSENT (the provider
+    said nothing) is sent as no value, never as a stated reason. Guarded on the pinned
+    omnibase_core declaring the field, as the reported charge is.
+    """
+    if "finish_reason" not in ModelInferenceResponseData.model_fields:
+        return {}
+    if reason is EnumProviderFinishReason.ABSENT:
+        return {}
+    return {"finish_reason": reason.value}
 
 
 def _tenant_round_trip_fields(intent: ModelInferenceIntent) -> dict[str, Any]:
@@ -1321,12 +1338,13 @@ class HandlerInferenceIntent:
             )
 
         choice = choices[0]
+        finish_reason = finish_reason_from_choice(choice)
         # OMN-18278: the comparison and the refusal message both live in
         # ``omnimarket.inference.provider_finish_reason`` now. This handler and
         # ``HandlerLlmDelegationCall`` are the two effect boundaries that read a
         # provider's ``choices[]``, and writing ``== "length"`` inline here is
         # exactly how the sibling came to have no truncation check at all.
-        if is_truncated_by_output_budget(finish_reason_from_choice(choice)):
+        if is_truncated_by_output_budget(finish_reason):
             raise InferenceUsageError(
                 TRUNCATED_RESPONSE_ERROR_MESSAGE,
                 prompt_tokens=prompt_tokens,
@@ -1382,6 +1400,7 @@ class HandlerInferenceIntent:
             **_tenant_round_trip_fields(intent),
             **_provenance_stamp_fields(intent, credential_source),
             **_reported_charge_fields(data),
+            **_finish_reason_fields(finish_reason),
         )
 
 

@@ -8,7 +8,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
-from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import LedgerAppendError
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
+    FiveWhysStartError,
+    LedgerAppendError,
+)
 
 
 class InMemoryAlarmChannel:
@@ -43,6 +46,19 @@ class InMemoryAlarmLedger:
         return "accepted"
 
 
+class InMemoryFiveWhysStarter:
+    """Records every lane start; ``refuse`` makes the next starts fail with that reason."""
+
+    def __init__(self) -> None:
+        self.started: list[tuple[str, str, str]] = []
+        self.refuse: str | None = None
+
+    def start(self, *, lane: str, ticket: str, brief: str) -> None:
+        if self.refuse is not None:
+            raise FiveWhysStartError(self.refuse)
+        self.started.append((lane, ticket, brief))
+
+
 class InMemoryDeliveryState:
     def __init__(self, state: Mapping[str, Any] | None = None) -> None:
         self.state: dict[str, Any] = dict(state or {})
@@ -54,4 +70,9 @@ class InMemoryDeliveryState:
         self.state = {key: dict(value) for key, value in state.items()}
 
 
-__all__ = ["InMemoryAlarmChannel", "InMemoryAlarmLedger", "InMemoryDeliveryState"]
+__all__ = [
+    "InMemoryAlarmChannel",
+    "InMemoryAlarmLedger",
+    "InMemoryDeliveryState",
+    "InMemoryFiveWhysStarter",
+]

@@ -6,7 +6,7 @@ title: "A lane on a lab host can open its pull request: the duplicate guard read
 summary: >-
   The duplicate guard brings a new branch that is absent from its checkouts into the clone from origin, through the
   same git call that refreshes a base, before it reads the branch. A branch absent from origin is still unchecked.
-delivers: ["AC3"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,16 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: lane-pr-open passes OWNER/REPO to pr-list and pr-heads for a row whose repo cell is a bare repository name -- falsifier: uv run pytest tests/nodes/node_lane_pr_open_effect -q -k bare_repo_name fails at the merge base"
+  - id: "req-omn27013-base-and-body"
+    statement: >-
+      The opener's request is complete whatever the row leaves out: a base branch and a body this host can read.
+    acceptance:
+      - id: "AC6"
+        statement: >-
+          AC6: the opener names the branch the repository lands on when a row names no base, and opens with a body it can
+          read when the row's body file is on another host -- falsifier: uv run pytest
+          tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q fails at the merge base and passes on
+          the change
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -133,4 +143,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_tick.py -k 'fixed_reader_name or probe_exits_non_zero' -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27013-base-and-body"
+    description: >-
+      Runs the tick over a needs=pr-open MSG with a recording opener: with no base cell the create names the declared
+      landing branch, with a body file of another host the create carries the body the tick wrote, a named base is kept and
+      a repository off the declared list is refused by name. The first two fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect/test_lane_pr_open_base_and_body.py -q -n 0 --no-cov"
         cwd: "."
