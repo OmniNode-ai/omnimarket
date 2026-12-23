@@ -43,6 +43,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_
     load_lab_branch_deploy_settings,
     load_lab_rollout_keys,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers import (
+    handler_lab_branch_build,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumBranchDeployVerdict,
     ModelLabBranchPin,
@@ -882,3 +885,59 @@ def test_build_only_refusal_index_base(
         assert lab.invoke(tmp_path, request)[0] == EXIT_REFUSED
     assert not lab.pushes
     assert not any(call[:2] == ("docker", "build") for call in lab.calls)
+
+
+def test_build_only_refusal_rollout_eligible_tag(
+    tmp_path: Path,
+    pinned_image: ModelLabBuildRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tag the rollout selector could rank is refused before any build or push."""
+    monkeypatch.setattr(handler_lab_branch_build, "build_time", lambda _tag: T0)
+    lab = ArtifactLab()
+    assert lab.invoke(tmp_path, pinned_image)[0] == EXIT_REFUSED
+    assert not lab.built
+    assert lab.pushes == 0
+
+
+def _assert_image_effects_only(lab: ArtifactLab, state: Path) -> None:
+    """The only effects allowed are a read-only git, tar and the image build and push."""
+    for argv in lab.calls:
+        assert argv[0] in {"git", "tar", "docker"}, argv
+        if argv[0] == "docker":
+            assert argv[1] in {"build", "push"}, argv
+        if argv[0] == "git":
+            assert "push" not in argv, argv
+    assert lab.applies() == []
+    assert lab.running == FakeLab().running
+    assert FileBranchPin(state / BRANCH_PIN_FILE).read() is None
+    assert {p.name for p in state.iterdir()} <= {ROLL_LOCK_FILE, "branch-artifacts"}
+
+
+@pytest.mark.parametrize(
+    ("cause", "expected"),
+    [
+        (None, EXIT_OK),
+        ("missing_digest", EXIT_FAILED),
+        ("drift", EXIT_FAILED),
+        ("wrong_head", EXIT_FAILED),
+        ("reuse_base", EXIT_FAILED),
+        ("changed_head", EXIT_REFUSED),
+    ],
+)
+def test_build_only_refusal_no_path_applies_scales_or_patches(
+    tmp_path: Path,
+    pinned_image: ModelLabBuildRequest,
+    cause: str | None,
+    expected: int,
+) -> None:
+    """Success, uncertainty and refusal alike change no workload, pin or schedule."""
+    lab = ArtifactLab()
+    request = pinned_image
+    if cause == "changed_head":
+        request = pinned_image.model_copy(update={"head": OTHER_SHA})
+    elif cause is not None:
+        setattr(lab, cause, True)
+    assert lab.invoke(tmp_path, request)[0] == expected
+    assert lab.invoke(tmp_path, request)[0] == expected
+    _assert_image_effects_only(lab, tmp_path / "state")

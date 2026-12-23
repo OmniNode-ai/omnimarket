@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
     from uuid import UUID
 
-    from omnimarket.handlers.lab_dev_build_reads import HttpImageTagSource
     from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_branch_image import (
         BranchImageBuilder,
     )
@@ -182,12 +181,28 @@ __all__: list[str] = [
 ]
 
 
+class ProtocolBuildRegistry(Protocol):
+    """The registry reads of a branch build; the transport is bound by the container."""
+
+    def tags(self, repository: str) -> tuple[str, ...]: ...
+
+    def manifest_digest(
+        self,
+        repository: str,
+        ref: str,
+        *,
+        expected_head: str | None = None,
+        require_base: bool = False,
+    ) -> str: ...
+
+
 @dataclass(frozen=True)
 class LabBranchBuildPorts:
     """Only the ports needed for an image build, with no cluster writer."""
 
     builder: BranchImageBuilder
-    registry: HttpImageTagSource
+    registry: ProtocolBuildRegistry
+    newest_base_tag: Callable[[], str]
     lock: Callable[[], AbstractContextManager[None]]
     evidence: Callable[[UUID], BuildEvidence]
     destination: str

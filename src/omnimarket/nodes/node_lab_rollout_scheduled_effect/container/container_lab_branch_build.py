@@ -12,7 +12,10 @@ from urllib.parse import urlparse
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
-from omnimarket.handlers.lab_dev_build_reads import HttpImageTagSource
+from omnimarket.handlers.lab_dev_build_reads import (
+    HttpImageTagSource,
+    read_registry,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_branch_image import (
     BranchImageBuilder,
 )
@@ -54,6 +57,7 @@ def create_build_handler(
     ports = LabBranchBuildPorts(
         builder=builder,
         registry=registry,
+        newest_base_tag=lambda: read_registry(registry, repository).base_tag,
         lock=lambda: roll_lock(state_dir / ROLL_LOCK_FILE, 0),
         evidence=lambda request_id: BuildEvidence(store, request_id),
         destination=f"{host.netloc}/{repository}",

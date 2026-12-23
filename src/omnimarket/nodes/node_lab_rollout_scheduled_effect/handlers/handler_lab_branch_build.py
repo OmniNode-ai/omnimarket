@@ -7,7 +7,6 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from omnimarket.handlers.lab_dev_build_reads import read_registry
 from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build import (
     ModelLabBuildIdentity,
@@ -121,10 +120,7 @@ class HandlerLabBranchBuild:
             dev_commits_absent=0,
             phase="push_intent",
         )
-        if (
-            request.base_tag
-            != read_registry(self._ports.registry, self._ports.repository).base_tag
-        ):
+        if request.base_tag != self._ports.newest_base_tag():
             raise ValueError("base tag mismatch")
         self._observe(request.base_tag, request.base_digest)
         if tag in self._ports.registry.tags(self._ports.repository):
