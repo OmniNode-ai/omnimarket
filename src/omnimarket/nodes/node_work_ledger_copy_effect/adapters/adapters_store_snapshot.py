@@ -237,6 +237,13 @@ class KubeStoreDumps:
                         {
                             "name": name,
                             "image": s.drill_image,
+                            # ``--overrides`` replaces the whole container list, so a
+                            # ``kubectl run --env`` flag would be dropped with it
+                            "env": [
+                                {"name": "POSTGRES_HOST_AUTH_METHOD", "value": "trust"}
+                            ],
+                            # no password, so the restored copy answers inside the pod only
+                            "args": ["-c", "listen_addresses=127.0.0.1"],
                             "resources": {"limits": {"memory": s.drill_memory_limit}},
                         }
                     ]
@@ -249,7 +256,6 @@ class KubeStoreDumps:
             name,
             f"--image={s.drill_image}",
             "--restart=Never",
-            "--env=POSTGRES_HOST_AUTH_METHOD=trust",
             f"--overrides={overrides}",
         )
         # the image's init server listens on the socket only, so a TCP answer is the final server

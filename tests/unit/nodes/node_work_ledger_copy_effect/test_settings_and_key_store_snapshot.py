@@ -237,6 +237,27 @@ def test_a_failed_restore_quotes_no_value_and_removes_the_scratch_pod(
     )
 
 
+def test_the_scratch_pod_gets_its_login_setting_inside_the_overrides(
+    lab: _Lab,
+) -> None:
+    """``--overrides`` replaces the container list, so a setting beside it never reaches the pod."""
+    lab.run()
+    runs = [
+        argv
+        for argv in map(json.loads, lab.log.read_text().splitlines())
+        if argv[2] == "run"
+    ]
+    assert len(runs) == 3
+    for argv in runs:
+        override = next(a for a in argv if a.startswith("--overrides="))
+        (container,) = json.loads(override.split("=", 1)[1])["spec"]["containers"]
+        assert container["env"] == [
+            {"name": "POSTGRES_HOST_AUTH_METHOD", "value": "trust"}
+        ]
+        assert container["args"] == ["-c", "listen_addresses=127.0.0.1"]
+        assert not [a for a in argv if a.startswith("--env")]
+
+
 def test_the_second_host_must_not_run_the_store(
     lab: _Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
