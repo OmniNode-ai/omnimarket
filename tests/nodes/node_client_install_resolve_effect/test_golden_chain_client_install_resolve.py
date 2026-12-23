@@ -61,9 +61,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 CONFIG = load_install_check_config()
 PERMITTED = json.loads((FIXTURES / "permitted_commands.json").read_text("utf-8"))
 RECORDED = json.loads((FIXTURES / "pip-26.3.1-report.json").read_text("utf-8"))
-FETCHED = (FIXTURES / "pip-26.3.1-client-page-fetched.log").read_text("utf-8")
+FETCHED = (FIXTURES / "pip-26.3.1-client-page-fetched.txt").read_text("utf-8")
 UNREACHABLE = (
-    (FIXTURES / "pip-26.3.1-client-page-unreachable.log")
+    (FIXTURES / "pip-26.3.1-client-page-unreachable.txt")
     .read_text("utf-8")
     .replace("http://127.0.0.1:9/simple/", CONFIG.index_url)
 )
@@ -326,7 +326,7 @@ def test_index_unreachable(tmp_path: Path, log: str) -> None:
 
 
 def test_recorded_logs_of_both_installers_prove_the_fetch() -> None:
-    pipx = (FIXTURES / "pipx-1.21.8-client-page-fetched.log").read_text("utf-8")
+    pipx = (FIXTURES / "pipx-1.21.8-client-page-fetched.txt").read_text("utf-8")
     for log in (FETCHED, pipx):
         assert index_page_fetched(log, CONFIG.index_url, CONFIG.project_name)
 
