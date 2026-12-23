@@ -18,6 +18,7 @@ from omnibase_core.container import ModelONEXContainer
 from omnimarket.handlers.ledger_row_grammar import row_refusals
 from omnimarket.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
+    ModelHostCapacityAdvertisement,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
 )
@@ -27,7 +28,7 @@ from omnimarket.nodes.node_session_recovery_orchestrator.config import (
 )
 from omnimarket.nodes.node_session_recovery_orchestrator.handlers.adapter_deferred_ports import (
     BusRecoveryMessageSink,
-    LabWorkDeferredUnitRunner,
+    LabWorkDeferredUnit,
 )
 from omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery_deferred import (
     HandlerSessionRecoveryDeferred,
@@ -70,13 +71,20 @@ class _Runner:
     def __init__(self, outcomes: dict[str, object]) -> None:
         self.outcomes = outcomes
 
-    async def run(self, name, brief, model, request, timeout_seconds):  # type: ignore[no-untyped-def]
+    async def run(
+        self,
+        name: str,
+        brief: str,
+        model: str,
+        request: ModelSessionRecoveryDeferredRequest,
+        timeout_seconds: float,
+    ) -> tuple[str, ...]:
         outcome = self.outcomes[name]
         if isinstance(outcome, Exception):
             raise outcome
         if outcome == "hang":
             await asyncio.sleep(3600)
-        return outcome
+        return cast("tuple[str, ...]", outcome)
 
 
 class _Ledger:
@@ -85,7 +93,9 @@ class _Ledger:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, str] = {}
 
-    async def send(self, row, *, lane, request_id, timeout_seconds):  # type: ignore[no-untyped-def]
+    async def send(
+        self, row: str, *, lane: str, request_id: uuid.UUID, timeout_seconds: float
+    ) -> tuple[bool, str]:
         refusals = row_refusals(row)
         if refusals:
             return False, "; ".join(refusals)
@@ -109,7 +119,9 @@ class _Ledger:
         return [by_id[entry.row.row_id] for entry in box.entries]
 
 
-def _handler(runner: _Runner, ledger: _Ledger, minutes: float | None = None):  # type: ignore[no-untyped-def]
+def _handler(
+    runner: _Runner, ledger: _Ledger, minutes: float | None = None
+) -> HandlerSessionRecoveryDeferred:
     config = load_deferred_config()
     if minutes is not None:
         config = config.model_copy(update={"deliver_within_minutes": minutes})
@@ -202,7 +214,9 @@ def test_deferred_failure_is_named_when_the_deadline_already_passed() -> None:
 
 def test_deferred_phase_delivers_msg_refused_append_is_reported() -> None:
     class _Refusing(_Ledger):
-        async def send(self, row, *, lane, request_id, timeout_seconds):  # type: ignore[no-untyped-def]
+        async def send(
+            self, row: str, *, lane: str, request_id: uuid.UUID, timeout_seconds: float
+        ) -> tuple[bool, str]:
             return False, "ledger append exit 75"
 
     runner = _Runner({"morning_brief_compare": (), "operator_status": ()})
@@ -229,10 +243,16 @@ class _Caller:
 
     async def stop(self) -> None: ...
 
-    async def collect(self, window: float) -> list[object]:
+    async def collect(self, window: float) -> list[ModelHostCapacityAdvertisement]:
         return []
 
-    def place(self, *, need_tools=(), only_host=None, repo=""):  # type: ignore[no-untyped-def]
+    def place(
+        self,
+        *,
+        need_tools: tuple[str, ...] = (),
+        only_host: str | None = None,
+        repo: str = "",
+    ) -> _Placement:
         return _Placement()
 
     async def dispatch(
@@ -253,7 +273,7 @@ class _Caller:
 
 def test_deferred_phase_delivers_msg_unit_runs_as_lab_work() -> None:
     caller = _Caller('talk\n{"items": ["one", "two"]}\n')
-    runner = LabWorkDeferredUnitRunner(caller=caller)
+    runner = LabWorkDeferredUnit(caller=caller)
 
     items = asyncio.run(
         runner.run("operator_status", "brief", "sonnet", _request(), 120.0)
@@ -272,7 +292,7 @@ def test_deferred_phase_delivers_msg_unit_runs_as_lab_work() -> None:
 def test_deferred_failure_is_named_for_a_bad_lab_receipt(
     tail: str, exit_code: int
 ) -> None:
-    runner = LabWorkDeferredUnitRunner(caller=_Caller(tail, exit_code))
+    runner = LabWorkDeferredUnit(caller=_Caller(tail, exit_code))
 
     with pytest.raises(RuntimeError, match="operator_status"):
         asyncio.run(runner.run("operator_status", "b", "sonnet", _request(), 60.0))

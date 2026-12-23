@@ -70,7 +70,7 @@ def _items(name: str, output_tail: str) -> tuple[str, ...]:
     raise RuntimeError(f"{name}: the unit printed no items result line")
 
 
-class LabWorkDeferredUnitRunner:
+class LabWorkDeferredUnit:
     """One deferred unit is one headless agent session on a pool host."""
 
     def __init__(self, caller: ProtocolDeferredLabWorkCaller | None = None) -> None:
@@ -156,4 +156,4 @@ class LabWorkDeferredUnitRunner:
         return _items(name, receipt.output_tail)
 
 
-__all__ = ["BusRecoveryMessageSink", "LabWorkDeferredUnitRunner"]
+__all__ = ["BusRecoveryMessageSink", "LabWorkDeferredUnit"]
