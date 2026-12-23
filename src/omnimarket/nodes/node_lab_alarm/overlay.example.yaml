@@ -187,6 +187,17 @@ failed_jobs:
   kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
   window_seconds: 3600
   timeout_seconds: 30
+# The idle-runner-waiting-job condition (OMN-28201). Needed by the idle-runner-waiting-job verbs only. A job asking for one of
+# labels that has queued longer than wait_bound_seconds, while a runner of another label is idle, is an ALARM. The first
+# repository's owner is the organization whose runners are listed; the write node's overlay must allow runner_list for it.
+# Each tick lists each repository's queued and in-progress runs once and reads the jobs of at most max_job_reads of them.
+idle_runner_waiting_job:
+  repositories: [example-org/example-infra, example-org/example-plugins, example-org/example-internal]
+  labels: [example-general-pool, example-merge-queue-pool]
+  wait_bound_seconds: 300
+  runs_limit: 100
+  max_job_reads: 40
+  timeout_seconds: 45
 # The lane census conditions (OMN-24425): lane-drift and container-unhealthy read one census snapshot. Needed by those verbs only.
 # The old script's 120 minute age bound and 15 second command bound are held here as data. Declaring snapshot_command replaces the file read:
 # snapshot_command: [example-census-snapshot]
@@ -338,6 +349,23 @@ condition_schedules:
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  # The idle-runner-waiting-job condition's own schedule (OMN-28201).
+  idle-runner-waiting-job:
+    unit_name: example-lab-alarm-idle-runner-waiting-job
+    launchd_label: example.lab-alarm-idle-runner-waiting-job
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 600
+    timeout_seconds: 300
     hosts:
       - name: example-mac
         scheduler: launchd

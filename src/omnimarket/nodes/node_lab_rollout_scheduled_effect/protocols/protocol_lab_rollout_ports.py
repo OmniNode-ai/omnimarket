@@ -18,6 +18,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelCronJobPin,
     ModelDeploymentReadiness,
     ModelLabBranchPin,
+    ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
     ModelRolloutCheck,
@@ -45,6 +46,18 @@ class ProtocolRolloutApplier(Protocol):
 
 class ProtocolCronJobPinReader(Protocol):
     def read_pins(self, namespace: str) -> tuple[ModelCronJobPin, ...]: ...
+
+
+class ProtocolImageCommit(Protocol):
+    """The omnimarket commit an image holds; raises when it cannot be read."""
+
+    def read_commit(self, image: str, tag: str) -> str: ...
+
+
+class ProtocolMergedHistory(Protocol):
+    """The oldest merged change to a node that a commit lacks; raises when the history cannot be read."""
+
+    def oldest_missing(self, commit: str, node: str) -> ModelMergedChange | None: ...
 
 
 class ProtocolFactoryImage(Protocol):
@@ -113,6 +126,9 @@ class LabRolloutPorts:
     pins: ProtocolCronJobPinReader | None = None
     factory: ProtocolFactoryImage | None = None
     pin_alarm: ProtocolPinAlarmHold | None = None
+    image_commits: ProtocolImageCommit | None = None
+    history: ProtocolMergedHistory | None = None
+    lag_alarm: ProtocolPinAlarmHold | None = None
 
 
 __all__: list[str] = [
@@ -120,6 +136,8 @@ __all__: list[str] = [
     "ProtocolBranchPin",
     "ProtocolCronJobPinReader",
     "ProtocolFactoryImage",
+    "ProtocolImageCommit",
+    "ProtocolMergedHistory",
     "ProtocolPinAlarmHold",
     "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",

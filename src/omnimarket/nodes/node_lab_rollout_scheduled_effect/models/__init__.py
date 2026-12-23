@@ -4,6 +4,7 @@
 
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_cronjob_pin import (
     ModelCronJobPin,
+    ModelMergedChange,
     ModelPinAlarm,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_branch_pin import (
@@ -34,6 +35,7 @@ __all__: list[str] = [
     "ModelLabBranchPin",
     "ModelLabBranchWorkload",
     "ModelLabRolloutSettings",
+    "ModelMergedChange",
     "ModelPinAlarm",
     "ModelProvenBuild",
     "ModelRolloutCheck",
