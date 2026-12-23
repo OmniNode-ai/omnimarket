@@ -5209,7 +5209,7 @@ jobs:
       # repository's self-hosted job exports the declared_settings register; this job downloads the newest export from a
       # successful run on main, and the check trusts it only when its sha256 matches and it is under a day old.
       REGISTER_EXPORT_WORKFLOW: declared-settings-export.yml
-      REGISTER_EXPORT_ARTIFACT: declared-settings-register-ac12-missing
+      REGISTER_EXPORT_ARTIFACT: declared-settings-register
       REGISTER_EXPORT_FILE: .declared-settings-export/declared_settings.export.json
     steps:
       - name: Checkout this pull request
