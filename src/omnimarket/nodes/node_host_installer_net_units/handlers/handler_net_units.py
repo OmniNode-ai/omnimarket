@@ -39,6 +39,7 @@ import asyncio
 import base64
 import binascii
 import functools
+import glob
 import grp
 import hashlib
 import math
@@ -69,7 +70,9 @@ from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
 )
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
+    ModelBinaryReading,
     ModelGpuBudget,
+    ModelHostCapabilityReadback,
     ModelNetUnitsRequest,
     ModelNetUnitsResult,
 )
@@ -185,6 +188,8 @@ class UnitPlan:
     gpu_budget: dict[str, Any] | None = None
     gpu_fraction: str = ""
     active_services: list[str] = field(default_factory=list)
+    package: str = ""
+    binaries: list[str] = field(default_factory=list)
 
 
 class HandlerNetUnits:
@@ -221,6 +226,8 @@ class HandlerNetUnits:
                 )
             unit = self.declared_unit(request)
             plan = self.plan(request, unit)
+            if plan.package:
+                return self.package_unit(request, plan)
             if request.mode == "status":
                 return self.status(request, plan)
             if request.mode == "dry-run":
@@ -313,6 +320,9 @@ class HandlerNetUnits:
         plan.serving = bool(unit.get("serving"))
         plan.gpu_budget = unit.get("gpu_budget")
         plan.active_services = [str(s) for s in unit.get("active_services") or []]
+        if spec.get("needs_package"):
+            self.check_package(request, unit, plan)
+            return plan
         for entry in unit.get("files") or []:
             plan.files.append(self.file_plan(request, entry, spec, plan))
         if not plan.files:
@@ -320,6 +330,145 @@ class HandlerNetUnits:
         if spec.get("needs_slice"):
             self.check_slice(request, plan, spec)
         return plan
+
+    def check_package(
+        self, request: ModelNetUnitsRequest, unit: dict[str, Any], plan: UnitPlan
+    ) -> None:
+        """A `server-package` unit installs one package the contract allows and reads declared binaries back; never a file."""
+        spec = self.contract["server_package"]
+        package = str(unit.get("package") or "")
+        if not re.fullmatch(str(spec["package_pattern"]), package):
+            raise RefusalError(
+                "package-not-allowed",
+                f"{request.unit} names package {package!r}; the contract allows {spec['package_pattern']}",
+            )
+        binaries = [str(b) for b in unit.get("binaries") or []]
+        outside = [b for b in binaries if b not in spec["binaries_allowed"]]
+        if not binaries or outside:
+            raise RefusalError(
+                "binaries-not-allowed",
+                f"{request.unit} binaries {binaries} must be a non-empty subset of {spec['binaries_allowed']}",
+            )
+        if unit.get("files"):
+            raise RefusalError(
+                "files-not-allowed",
+                f"{request.unit} is a package unit and declares files",
+            )
+        plan.package = package
+        plan.binaries = binaries
+
+    def read_binary(self, name: str) -> ModelBinaryReading:
+        found = self.run(["sh", "-c", 'command -v "$1"', "sh", name])
+        path = found.stdout.strip() if found.returncode == 0 else ""
+        on_path = bool(path)
+        if not path:
+            root = str(self.fs_root).rstrip("/")
+            for pattern in self.contract["server_package"]["binary_dirs"]:
+                hits = sorted(
+                    glob.glob(f"{root}{pattern}/{name}"),
+                    reverse=True,
+                )
+                hits = [h for h in hits if os.access(h, os.X_OK)]
+                if hits:
+                    path = hits[0][len(root) :] if root else hits[0]
+                    break
+        return ModelBinaryReading(
+            name=name, present=bool(path), path=path, on_path=on_path
+        )
+
+    def read_capability(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan
+    ) -> ModelHostCapabilityReadback:
+        readings = [self.read_binary(name) for name in plan.binaries]
+        missing = [r.name for r in readings if not r.present]
+        return ModelHostCapabilityReadback(
+            host_name=request.host_name,
+            package=plan.package,
+            binaries=readings,
+            missing=missing,
+            present=not missing,
+        )
+
+    def package_unit(
+        self, request: ModelNetUnitsRequest, plan: UnitPlan
+    ) -> ModelNetUnitsResult:
+        if request.mode == "uninstall":
+            raise RefusalError(
+                "uninstall-not-supported",
+                f"{plan.name} is a package unit; this node never removes a server package",
+            )
+        spec = self.contract["server_package"]
+        command_dir = str(spec["command_dir"])
+        record = self.read_capability(request, plan)
+        out, changed = "", False
+        if request.mode == "install" and record.missing:
+            manager = str(spec["package_manager"])
+            self.write_cluster_dropin()
+            done = self.run([*self.sudo, manager, "install", "-y", plan.package])
+            out += f"installed package {plan.package}\n"
+            changed = True
+            if done.returncode != 0:
+                return self.result(
+                    request,
+                    1,
+                    out=out,
+                    error=f"{manager} install {plan.package} failed: {done.stderr.strip()}\n",
+                    plan=plan,
+                    changed=True,
+                    capability=record,
+                )
+            record = self.read_capability(request, plan)
+        off_path = [r for r in record.binaries if r.present and not r.on_path]
+        if request.mode == "install" and off_path:
+            for reading in off_path:
+                link = f"{command_dir}/{reading.name}"
+                done = self.run([*self.sudo, "ln", "-sfn", reading.path, link])
+                if done.returncode != 0:
+                    return self.result(
+                        request,
+                        1,
+                        out=out,
+                        error=f"ln {link} failed: {done.stderr.strip()}\n",
+                        plan=plan,
+                        changed=changed,
+                        capability=record,
+                    )
+                out += f"linked {link} -> {reading.path}\n"
+                changed = True
+            record = self.read_capability(request, plan)
+        elif request.mode == "dry-run":
+            if record.missing:
+                out += f"would install package {plan.package}\n"
+            for reading in off_path:
+                out += f"would link {reading.name} into {command_dir}\n"
+            changed = bool(record.missing or off_path)
+        for reading in record.binaries:
+            if not reading.present:
+                out += f"{reading.name} MISSING\n"
+                continue
+            note = "" if reading.on_path else " (not on PATH)"
+            out += f"{reading.name} present {reading.path}{note}\n"
+        met = all(r.on_path for r in record.binaries)
+        if met and not changed:
+            out = f"no change: {plan.name} already matches its declaration\n" + out
+        code = 0 if met or request.mode == "dry-run" else 1
+        return self.result(
+            request, code, out=out, plan=plan, changed=changed, capability=record
+        )
+
+    def write_cluster_dropin(self) -> None:
+        """Stop the server package from creating (and starting) a default database cluster when it installs."""
+        spec = self.contract["server_package"]
+        path = self.fs_root / str(spec["cluster_dropin"]).lstrip("/")
+        if self.sudo:
+            done = self.run(
+                [*self.sudo, "install", "-d", "-m", "0755", str(path.parent)]
+            )
+            if done.returncode:
+                raise OSError(
+                    f"install -d {path.parent} failed ({done.returncode}): {done.stderr.strip()}"
+                )
+        self.write(path, str(spec["cluster_dropin_content"]).encode(), 0o644)
 
     def check_slice(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, spec: dict[str, Any]
@@ -1100,6 +1249,7 @@ class HandlerNetUnits:
         error: str = "",
         plan: UnitPlan | None = None,
         changed: bool = False,
+        capability: ModelHostCapabilityReadback | None = None,
     ) -> ModelNetUnitsResult:
         return ModelNetUnitsResult(
             unit=request.unit,
@@ -1118,4 +1268,5 @@ class HandlerNetUnits:
             if plan
             else {},
             gpu_memory_utilization=plan.gpu_fraction if plan else "",
+            capability=capability,
         )

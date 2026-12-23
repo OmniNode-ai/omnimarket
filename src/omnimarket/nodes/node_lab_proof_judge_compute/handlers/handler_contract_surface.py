@@ -8,6 +8,10 @@ never logged by a runtime, so the lab refuses it only after a lab slot is spent.
 that: a node is LOCAL (no topic, no profile), CONSUMED (it subscribes to a topic, so a runtime wires it and logs it),
 DECLARED (its own ``lab_proof_surface`` block says how it runs outside the runtime and what proves it) or UNDETERMINED
 (a profile or a publish topic with nothing consuming it, and no declaration), which is refused.
+
+A node that passes that is then UNCALLED, and refused, when a command topic it subscribes to is named by no publisher,
+schedule, unit or workflow step outside it, unless its ``caller_owed`` block names the ticket criterion that will add
+the caller. The caller of this handler gathers the named topics; a topic it did not report has no caller.
 """
 
 from __future__ import annotations
@@ -21,11 +25,14 @@ from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_surface_kind impo
     EnumSurfaceKind,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    CALLER_OWED_KEY,
     SURFACE_KEY,
+    ModelCallerOwed,
     ModelContractLabSurface,
     ModelContractSurfaceRequest,
     ModelContractSurfaceResult,
     ModelContractSurfaceVerdict,
+    ModelNodeContractDocument,
 )
 
 
@@ -50,6 +57,15 @@ def _topics(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
     if bus is None:
         return {}
     return bus if isinstance(bus, Mapping) else None
+
+
+def command_topics(document: Mapping[str, Any]) -> tuple[str, ...]:
+    """The command topics a node contract subscribes to."""
+    bus = _topics(document)
+    subscribes = bus.get("subscribe_topics") if bus else None
+    if not isinstance(subscribes, list):
+        return ()
+    return tuple(t for t in subscribes if isinstance(t, str) and ".cmd." in t)
 
 
 class HandlerContractSurface:
@@ -105,15 +121,50 @@ class HandlerContractSurface:
             ),
         )
 
+    def _verdict(
+        self, contract: ModelNodeContractDocument
+    ) -> ModelContractSurfaceVerdict:
+        """The surface verdict, then the caller check over the node's command topics."""
+        node, document = contract.node, contract.document
+        surface = self.classify(node, document)
+        if surface.kind is EnumSurfaceKind.UNDETERMINED:
+            return surface
+        if CALLER_OWED_KEY in document:
+            try:
+                ModelCallerOwed.model_validate(document[CALLER_OWED_KEY])
+            except ValidationError as exc:
+                return ModelContractSurfaceVerdict(
+                    node=node,
+                    kind=EnumSurfaceKind.UNCALLED,
+                    detail=f"{CALLER_OWED_KEY} does not read: {exc.error_count()} problem(s); it names a ticket "
+                    "(OMN-n) and a criterion (ACn)",
+                )
+            return surface
+        uncalled = [
+            t for t in command_topics(document) if t not in contract.named_topics
+        ]
+        if not uncalled:
+            return surface
+        return ModelContractSurfaceVerdict(
+            node=node,
+            kind=EnumSurfaceKind.UNCALLED,
+            detail=(
+                f"no publisher, schedule, unit or workflow step names {', '.join(uncalled)}; add the caller, or declare "
+                f"{CALLER_OWED_KEY} (ticket, criterion) naming the ticket criterion that will add it"
+            ),
+        )
+
     def handle(
         self, request: ModelContractSurfaceRequest
     ) -> ModelContractSurfaceResult:
-        """Classify every contract; ``ok`` unless one is undetermined."""
+        """Judge every contract; ``ok`` unless one is undetermined or uncalled."""
         verdicts = tuple(
-            self.classify(c.node, c.document)
-            for c in sorted(request.contracts, key=lambda c: c.node)
+            self._verdict(c) for c in sorted(request.contracts, key=lambda c: c.node)
         )
         return ModelContractSurfaceResult(
-            ok=all(v.kind is not EnumSurfaceKind.UNDETERMINED for v in verdicts),
+            ok=all(
+                v.kind not in (EnumSurfaceKind.UNDETERMINED, EnumSurfaceKind.UNCALLED)
+                for v in verdicts
+            ),
             verdicts=verdicts,
         )

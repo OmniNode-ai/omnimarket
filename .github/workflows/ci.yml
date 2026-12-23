@@ -5212,6 +5212,12 @@ jobs:
       OVERLAYS_REF: main
       OVERLAYS_CHECKOUT: .overlays-main
       OVERLAYS_DOCUMENTS_DIR: overlays
+      # OMN-21261: this job runs on a GitHub-hosted runner, which cannot read the settings store. The private settings
+      # repository's self-hosted job exports the declared_settings register; this job downloads the newest export from a
+      # successful run on main, and the check trusts it only when its sha256 matches and it is under a day old.
+      REGISTER_EXPORT_WORKFLOW: declared-settings-export.yml
+      REGISTER_EXPORT_ARTIFACT: declared-settings-register
+      REGISTER_EXPORT_FILE: .declared-settings-export/declared_settings.export.json
     steps:
       - name: Checkout this pull request
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -5227,6 +5233,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ env.OVERLAYS_REPOSITORY_NAME }}
           permission-contents: read
+          permission-actions: read
       - name: Checkout the overlays repository at its main branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
@@ -5235,6 +5242,45 @@ jobs:
           path: ${{ env.OVERLAYS_CHECKOUT }}
           token: ${{ steps.overlays-token.outputs.token }}
           persist-credentials: false
+      # OMN-21261: a missing export is not an error here. The file is simply absent, and the check below then answers
+      # INDETERMINATE (exit 3), which fails this job: a missing register is never a pass.
+      - name: Download the newest declared settings export (OMN-21261)
+        env:
+          GH_TOKEN: ${{ steps.overlays-token.outputs.token }}
+          OVERLAYS_REPOSITORY: ${{ github.repository_owner }}/${{ env.OVERLAYS_REPOSITORY_NAME }}
+        run: |
+          set -euo pipefail
+          dir="$(dirname "$REGISTER_EXPORT_FILE")"
+          mkdir -p "$dir"
+          # gh api prints the error body on stdout when a call fails, so each call's status is checked and its stderr
+          # line (e.g. "gh: Not Found (HTTP 404)") is what the warning names; the body is never read as data.
+          err="$RUNNER_TEMP/register-export-gh.err"
+          if ! runs="$(gh api "repos/$OVERLAYS_REPOSITORY/actions/workflows/$REGISTER_EXPORT_WORKFLOW/runs?branch=$OVERLAYS_REF&status=success&per_page=1" 2>"$err")"; then
+            echo "::warning::listing $REGISTER_EXPORT_WORKFLOW runs failed: $(head -n 1 "$err"); the check will answer INDETERMINATE"
+            exit 0
+          fi
+          run_id="$(jq -r '.workflow_runs[0].id // empty' <<<"$runs")"
+          if [ -z "$run_id" ]; then
+            echo "::warning::no successful $REGISTER_EXPORT_WORKFLOW run on $OVERLAYS_REF; the check will answer INDETERMINATE"
+            exit 0
+          fi
+          if ! artifacts="$(gh api "repos/$OVERLAYS_REPOSITORY/actions/runs/$run_id/artifacts" 2>"$err")"; then
+            echo "::warning::listing the artifacts of run $run_id failed: $(head -n 1 "$err"); the check will answer INDETERMINATE"
+            exit 0
+          fi
+          artifact_id="$(jq -r --arg name "$REGISTER_EXPORT_ARTIFACT" \
+            'first(.artifacts[] | select(.name == $name and (.expired | not)) | .id) // empty' <<<"$artifacts")"
+          if [ -z "$artifact_id" ]; then
+            echo "::warning::run $run_id holds no unexpired $REGISTER_EXPORT_ARTIFACT artifact; the check will answer INDETERMINATE"
+            exit 0
+          fi
+          if ! gh api "repos/$OVERLAYS_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/register-export.zip" 2>"$err"; then
+            echo "::warning::downloading artifact $artifact_id of run $run_id failed: $(head -n 1 "$err"); the check will answer INDETERMINATE"
+            exit 0
+          fi
+          unzip -o -q "$RUNNER_TEMP/register-export.zip" -d "$dir"
+          echo "declared settings export from run $run_id, artifact $artifact_id:"
+          jq -r '"exported_at=\(.exported_at) sha256=\(.sha256)"' "$REGISTER_EXPORT_FILE"
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
@@ -5242,7 +5288,7 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
-        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -p no:cacheprovider
+        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py tests/test_undeclared_read_register_file_omn21261.py -q --no-cov -p no:cacheprovider
       - name: This pull request adds no read of a setting that no overlay declares
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -5253,14 +5299,16 @@ jobs:
           git diff -U0 --no-color --no-renames "$base"...HEAD > change.diff
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --diff-file change.diff \
-            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
+            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
+            --register-file "$REGISTER_EXPORT_FILE"
       # OMN-26424: the whole tree against the count ceiling of the reads that are undeclared today. A count above the ceiling is
       # refused (the ceiling never rises) and a count below it is refused too until the ceiling is lowered (it only falls).
       - name: The tree holds no undeclared read beyond the count ceiling
         run: |
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --tree-ceiling .onex_ratchets/undeclared_read_ceiling.yaml \
-            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
+            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
+            --register-file "$REGISTER_EXPORT_FILE"
       # OMN-24537: the overlay-before-code gate. A node contract declares the overlay rows it depends on
       # (metadata.declared_dependencies); omnibase_core's depends-on validator refuses the node when a declared row is
       # not in the overlay checkout above, the revision echoed in the assert step. The weekly coding test trigger without
@@ -5694,11 +5742,14 @@ jobs:
       # node_ci_summary_registry_compute; the gate reads its answer and holds no loader.
       # A missing or unparsable registry file stops this step, and the gate then finds
       # no resolved registry and refuses.
+      # OMN-27674: the node is the base's, like the files it reads, so a head older than
+      # the base's registry format cannot refuse it. The head's copy is used only where
+      # the base carries no such node.
       - name: Resolve the registries through node_ci_summary_registry_compute (OMN-23505)
         run: |
           set -euo pipefail
           src=src
-          if [ -d .ci-summary-head/src ]; then src=.ci-summary-head/src; fi
+          if [ ! -d src/omnimarket/nodes/node_ci_summary_registry_compute ]; then src=.ci-summary-head/src; fi
           jq -n \
             --slurpfile ex scripts/ci/ci_summary_sweep_exclusions.json \
             --slurpfile ct scripts/ci/ci_summary_external_check_modes.contract.json \

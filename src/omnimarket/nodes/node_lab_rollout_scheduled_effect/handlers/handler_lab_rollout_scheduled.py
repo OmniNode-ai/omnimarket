@@ -19,6 +19,10 @@ Every due run also reads each CronJob image of the watched namespaces and writes
 naming every pin built more than max_age_hours ago; the same set of pins is named again only after the repeat interval.
 A namespace that follows no other one passes the factory image of its recorded proven build to the apply when the
 registry lists it and the deploy credential may place it, and says in the roll's row which of these it was (OMN-28116).
+
+The same run reads the omnimarket commit each watched CronJob image holds and writes one STATUS row (verdict
+merged_not_running) naming every CronJob whose image lacks a change to a node it runs that merged more than
+merged_not_running_max_age_hours ago, and every CronJob it could not read (OMN-28116).
 """
 
 from __future__ import annotations
@@ -53,8 +57,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines i
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
+    ModelCronJobPin,
+    ModelFailedRollAlarmRequest,
     ModelLabBranchPin,
     ModelLabRolloutSettings,
+    ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
     ModelRolloutStatusRow,
@@ -88,6 +95,8 @@ class HandlerLabRolloutScheduled:
         self._noted = False
         self._held: ModelRoll | None = None
         self._pin_alarm: ModelPinAlarm | None = None
+        self._lag_alarm: ModelPinAlarm | None = None
+        self._run_row: ModelRolloutStatusRow | None = None
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -143,15 +152,39 @@ class HandlerLabRolloutScheduled:
                 request, "failed", "the rollout ports are not bound: nothing was read"
             )
         watch_failure = self._watch_pins(ports, overlay, now)
+        self._run_row = None
         event = self._rollout(request, ports, overlay, now)
-        if watch_failure:
-            return event.model_copy(
-                update={
-                    "outcome": "failed",
-                    "detail": f"{event.detail}; {watch_failure}",
-                }
-            )
+        for problem in (watch_failure, self._alarm(ports, overlay, now)):
+            if problem:
+                event = event.model_copy(
+                    update={
+                        "outcome": "failed",
+                        "detail": f"{event.detail}; {problem}",
+                    }
+                )
         return event
+
+    def _alarm(
+        self, ports: LabRolloutPorts, overlay: ModelLabRolloutSettings, now: datetime
+    ) -> str:
+        """Hand this run's roll row to the failed-roll alarm; return why it could not do its work, if anything."""
+        if ports.alarm is None:
+            return ""
+        try:
+            result = ports.alarm.handle(
+                ModelFailedRollAlarmRequest(
+                    namespace=overlay.namespace, row=self._run_row, at=now
+                )
+            )
+        except Exception as exc:
+            return f"the failed-roll alarm could not run: {type(exc).__name__}"
+        return result.problem
+
+    def _send_row(self, row: ModelRolloutStatusRow) -> None:
+        """Write the roll's row, keeping it for the alarm whether or not the write lands."""
+        assert self._ports is not None
+        self._run_row = row
+        self._ports.status.write(row)
 
     def _watch_pins(
         self,
@@ -159,26 +192,42 @@ class HandlerLabRolloutScheduled:
         overlay: ModelLabRolloutSettings,
         now: datetime,
     ) -> str:
-        """Raise the one alarm naming every old CronJob pin; return what could not be read or written, if anything."""
+        """Read every watched CronJob once and raise the old-pin and merged-not-running alarms; return what could not
+        be read or written, if anything."""
         if ports.pins is None:
             return ""
-        limit = timedelta(hours=overlay.max_age_hours)
-        old: list[tuple[str, str]] = []
+        pins: list[ModelCronJobPin] = []
         unread: list[str] = []
         for namespace in overlay.pin_namespaces:
             try:
-                pins = ports.pins.read_pins(namespace)
+                pins.extend(ports.pins.read_pins(namespace))
             except Exception as exc:
                 unread.append(f"{namespace} ({type(exc).__name__})")
+        failures = (
+            self._watch_old_pins(ports, overlay, now, pins, unread),
+            self._watch_merged_lag(ports, overlay, now, pins, unread),
+        )
+        return "; ".join(failure for failure in failures if failure)
+
+    def _watch_old_pins(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        now: datetime,
+        pins: list[ModelCronJobPin],
+        unread: list[str],
+    ) -> str:
+        """Raise the one alarm naming every old CronJob pin."""
+        limit = timedelta(hours=overlay.max_age_hours)
+        old: dict[str, str] = {}
+        for pin in pins:
+            age = pin_age(pin.tag, now)
+            if age is None or age <= limit:
                 continue
-            for pin in pins:
-                age = pin_age(pin.tag, now)
-                if age is None or age <= limit:
-                    continue
-                name = f"{pin.namespace}/{pin.cronjob} {pin.image.rsplit('/', 1)[-1]}:{pin.tag}"
-                old.append((name, f"{name} ({int(age.total_seconds() // 3600)} h)"))
+            name = f"{pin.namespace}/{pin.cronjob} {pin.image.rsplit('/', 1)[-1]}:{pin.tag}"
+            old[name] = f"{name} ({int(age.total_seconds() // 3600)} h)"
         failure = f"CronJob pins unread in {', '.join(unread)}" if unread else ""
-        names = tuple(sorted(name for name, _ in old))
+        names = tuple(sorted(old))
         if not names:
             if not unread:
                 self._keep_pin_alarm(ports, None)
@@ -189,7 +238,7 @@ class HandlerLabRolloutScheduled:
             return failure
         detail = (
             f"{len(old)} CronJob pins older than {overlay.max_age_hours} h: "
-            + ", ".join(shown for _, shown in sorted(old))
+            + ", ".join(old[name] for name in names)
         )
         if unread:
             detail += f"; {failure}"
@@ -209,6 +258,117 @@ class HandlerLabRolloutScheduled:
             return f"{failure}; {unwritten}" if failure else unwritten
         self._keep_pin_alarm(ports, ModelPinAlarm(pins=names, raised_at=now))
         return failure
+
+    def _watch_merged_lag(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        now: datetime,
+        pins: list[ModelCronJobPin],
+        unread_namespaces: list[str],
+    ) -> str:
+        """Raise the one alarm naming every CronJob that lacks an old enough merged change, or could not be read."""
+        if ports.image_commits is None or ports.history is None:
+            return ""
+        limit = timedelta(hours=overlay.merged_not_running_max_age_hours)
+        cronjobs: dict[str, list[ModelCronJobPin]] = {}
+        for pin in pins:
+            cronjobs.setdefault(f"{pin.namespace}/{pin.cronjob}", []).append(pin)
+        late: dict[str, str] = {}
+        unread: dict[str, str] = {}
+        commits: dict[tuple[str, str], str] = {}
+        for name, held in sorted(cronjobs.items()):
+            running = [pin for pin in held if pin.nodes]
+            if not running:
+                unread[name] = "its command names no omnimarket node"
+                continue
+            oldest: tuple[str, ModelMergedChange] | None = None
+            for pin in running:
+                try:
+                    key = (pin.image, pin.tag)
+                    if key not in commits:
+                        commits[key] = ports.image_commits.read_commit(*key)
+                    for node in pin.nodes:
+                        change = ports.history.oldest_missing(commits[key], node)
+                        if change is not None and (
+                            oldest is None or change.merged_at < oldest[1].merged_at
+                        ):
+                            oldest = (node, change)
+                except Exception as exc:
+                    unread[name] = f"{type(exc).__name__}{self._named(exc)}"
+            if oldest is None:
+                continue
+            node, change = oldest
+            age = now - change.merged_at
+            if age <= limit:
+                continue
+            subject = change.subject.replace("|", "/")[:80]
+            late[f"{name}@{change.sha}"] = (
+                f'{name} {node} lacks {change.sha[:10]} "{subject}"'
+                f" merged {int(age.total_seconds() // 3600)} h ago"
+            )
+        keys = tuple(sorted([*late, *(f"{name}:unread" for name in unread)]))
+        if not keys:
+            if not unread_namespaces:
+                self._keep_lag_alarm(ports, None)
+            return ""
+        last = self._last_lag_alarm(ports)
+        repeat = timedelta(seconds=overlay.pin_alarm_repeat_seconds)
+        if last is not None and last.pins == keys and now - last.raised_at < repeat:
+            return ""
+        parts: list[str] = []
+        if late:
+            parts.append(
+                f"{len(late)} CronJobs lack a merged change older than"
+                f" {overlay.merged_not_running_max_age_hours} h: "
+                + ", ".join(late[key] for key in sorted(late))
+            )
+        if unread:
+            parts.append(
+                f"{len(unread)} CronJobs unread: "
+                + ", ".join(
+                    f"{name} unread ({why})" for name, why in sorted(unread.items())
+                )
+            )
+        if unread_namespaces:
+            parts.append(f"CronJobs unread in {', '.join(unread_namespaces)}")
+        try:
+            ports.status.write(
+                ModelRolloutStatusRow(
+                    namespace=",".join(overlay.pin_namespaces),
+                    from_tag="running",
+                    to_tag="none",
+                    verdict=EnumRolloutVerdict.MERGED_NOT_RUNNING,
+                    at=self._clock(),
+                    detail="; ".join(parts),
+                )
+            )
+        except Exception as exc:
+            return f"the merged-not-running alarm was not written: {type(exc).__name__}"
+        self._keep_lag_alarm(ports, ModelPinAlarm(pins=keys, raised_at=now))
+        return ""
+
+    def _last_lag_alarm(self, ports: LabRolloutPorts) -> ModelPinAlarm | None:
+        if ports.lag_alarm is None:
+            return self._lag_alarm
+        try:
+            return ports.lag_alarm.read()
+        except Exception:
+            return None
+
+    def _keep_lag_alarm(
+        self, ports: LabRolloutPorts, alarm: ModelPinAlarm | None
+    ) -> None:
+        if ports.lag_alarm is None:
+            self._lag_alarm = alarm
+            return
+        try:
+            ports.lag_alarm.write(alarm)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the merged-not-running alarm could not be kept; the next run may raise it again",
+                NODE_NAME,
+            )
 
     def _last_pin_alarm(self, ports: LabRolloutPorts) -> ModelPinAlarm | None:
         if ports.pin_alarm is None:
@@ -411,9 +571,7 @@ class HandlerLabRolloutScheduled:
                 detail if wrote else f"{detail}; no STATUS row written",
             )
         try:
-            ports.status.write(
-                self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail)
-            )
+            self._send_row(self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail))
         except Exception as exc:
             return self._event(
                 request,
@@ -533,9 +691,8 @@ class HandlerLabRolloutScheduled:
         verdict: EnumRolloutVerdict,
         detail: str,
     ) -> bool:
-        assert self._ports is not None
         try:
-            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+            self._send_row(self._row(overlay, roll, verdict, detail))
         except Exception:
             return False
         return True
@@ -566,9 +723,8 @@ class HandlerLabRolloutScheduled:
         )
 
     def _write_unrolled(self, overlay: ModelLabRolloutSettings, detail: str) -> bool:
-        assert self._ports is not None
         try:
-            self._ports.status.write(
+            self._send_row(
                 ModelRolloutStatusRow(
                     namespace=overlay.namespace,
                     from_tag="unknown",
@@ -609,7 +765,7 @@ class HandlerLabRolloutScheduled:
                 f"{cause}; the rollback failed: {type(exc).__name__}{self._named(exc)}"
             )
         try:
-            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+            self._send_row(self._row(overlay, roll, verdict, detail))
         except Exception as exc:
             detail += f"; the STATUS row was not written: {type(exc).__name__}"
         return self._event(request, "failed", detail)

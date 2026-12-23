@@ -182,6 +182,14 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
 
 
+def test_lab_spawn_row_is_ported_by_the_lab_prover_node() -> None:
+    """OMN-27689: the lab prover start and reap is performed by a node, and the node exists."""
+    row = next(r for r in _rows() if r["kind"] == "lab_spawn")
+    assert row["status"] == "ported"
+    assert "node_pr_landing_lab_prover_effect" in _row_nodes(row)
+    assert (NODES / "node_pr_landing_lab_prover_effect" / "contract.yaml").is_file()
+
+
 def test_landing_act_inventory_judge_touch_and_hostile_report_are_ported() -> None:
     """OMN-27688: the two rows read ported with their node names (the node-exists test above fails on a missing node)."""
     rows = {str(r["kind"]): r for r in _rows()}
@@ -202,3 +210,42 @@ def test_the_worker_start_and_rebuild_rows_are_ported_with_the_lease_node() -> N
         assert rows[kind]["status"] == "ported", kind
         assert "node_pr_landing_worker_lease_effect" in _row_nodes(rows[kind]), kind
     assert (NODES / "node_pr_landing_worker_lease_effect").is_dir()
+
+
+def test_the_ledger_write_rows_are_ported_with_the_ledger_relay_node() -> None:
+    """Falsifier (OMN-27687 AC3): a covered ledger-write row not ported with its node."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in (
+        "escalation_lane_requested",
+        "escalation_gate_reported",
+        "escalate_operator",
+        "parent_msg",
+    ):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_ledger_relay_effect"], kind
+    assert rows["parent_msg"]["recorded"] == 196
+
+
+PORTED_BY_STRICT_UNIT = {
+    "update_branch": "node_pr_landing_strict_slot_effect",
+    "rerun": "node_pr_landing_rerun_request_compute",
+    "cascade_rerun": "node_pr_landing_cascade_rerun_plan_compute",
+}
+
+
+def test_landing_act_inventory_strict_unit_rows_read_ported_with_their_node() -> None:
+    """OMN-27678 AC3: each covered action reads ported and names a node that exists in the node tree."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind, node in PORTED_BY_STRICT_UNIT.items():
+        row = rows[kind]
+        assert row["status"] == "ported", kind
+        assert node in row["nodes"], f"{kind} does not name {node}"
+        assert (NODES / node / "contract.yaml").is_file(), f"{node} does not exist"
+
+
+def test_the_criteria_drift_row_is_ported_with_the_criteria_hold_node() -> None:
+    """Falsifier (OMN-27677 AC3): the criteria_drift row that is not ported with its node."""
+    row = next(r for r in _rows() if r["kind"] == "criteria_drift")
+    assert row["status"] == "ported"
+    assert _row_nodes(row) == ["node_pr_landing_criteria_hold_compute"]
+    assert (NODES / "node_pr_landing_criteria_hold_compute").is_dir()

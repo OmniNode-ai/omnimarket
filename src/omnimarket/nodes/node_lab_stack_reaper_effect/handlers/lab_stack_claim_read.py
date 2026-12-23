@@ -1,78 +1,76 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Per-lane claim reads for the lab stack reaper.
+"""CLAIM and TERMINAL rows for the lab stack reaper, from the bus-backed work-ledger reader.
 
-A pass judges a handful of stack lanes, and the whole 14-day claim window is orders of
-magnitude larger than the rows those lanes own. This reads the window's CLAIM and TERMINAL
-rows of only the judged lanes (and of the lanes that claimed a judged ticket), file by file,
-through the shared claim window reader, so the store's refusal when a named roll is
-unreadable is the same one.
+No ledger file is opened (OMN-26525). One read per pass answers the claim window; the judgement
+then folds only the rows of the judged lanes, and of the lanes that claimed a judged ticket.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
-from datetime import datetime
-from pathlib import Path
+from collections.abc import Callable, Collection, Sequence
+from datetime import UTC, datetime, timedelta
 
-from omnimarket.handlers.claim_index import Source, window_sources
+from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 
 from .lab_stack_support import cell_value, cells_of, tickets_of
 
+#: The reader name the deployed overlay lists in ``moved_readers``.
+LEDGER_READER = "lab-stack-reaper"
 WINDOW_HOURS = 336
-KINDS = frozenset({"CLAIM", "TERMINAL"})
+KINDS = ("CLAIM", "TERMINAL")
 
 
-def _lane_filter(lanes: frozenset[str]) -> Callable[[str], bool]:
-    def keep(line: str) -> bool:
-        cells = cells_of(line)
-        return (
-            len(cells) >= 3
-            and cells[1].upper() in KINDS
-            and cell_value(cells, "lane").lower() in lanes
-        )
-
-    return keep
+ClaimRowsSource = Callable[[], Sequence[str]]
 
 
-def _ticket_filter(tickets: frozenset[str]) -> Callable[[str], bool]:
-    def keep(line: str) -> bool:
-        cells = cells_of(line)
-        return (
+def claim_rows_over_bus() -> Sequence[str]:
+    """The window's CLAIM and TERMINAL rows from the rows loader node.
+
+    A range read: it narrows by row type and prints the whole answer. A full claim window is
+    larger than the reader node's stdout bound. With no file fallback named, a stale or unread
+    answer is ``LedgerRowsUnreadableError``.
+    """
+    return read_ledger_rows_range_via_node(
+        LEDGER_READER,
+        datetime.now(UTC) - timedelta(hours=WINDOW_HOURS),
+        kinds=KINDS,
+    )
+
+
+def read_claim_rows(source: ClaimRowsSource) -> Sequence[str]:
+    """The rows of ``source``, held to a positive control.
+
+    Raises ``LedgerRowsUnreadableError`` when unread, and ``ValueError`` on an answer with no CLAIM row: a
+    pass removes containers that no claim owns, so an empty window is never taken as proof.
+    """
+    rows = source()
+    if not any(cells_of(line)[1:2] == ["CLAIM"] for line in rows):
+        raise ValueError("work-ledger reader answered no CLAIM row (positive control)")
+    return rows
+
+
+def lane_claim_rows(
+    rows: Sequence[str], lanes: Collection[str], tickets: Collection[str] = ()
+) -> list[str]:
+    """The CLAIM and TERMINAL rows of ``lanes`` and of the lanes that claimed a ticket."""
+    parsed = [(line, cells_of(line)) for line in rows]
+    judged = {lane.lower() for lane in lanes if lane}
+    wanted = set(tickets)
+    for _, cells in parsed:
+        if (
             len(cells) >= 3
             and cells[1].upper() == "CLAIM"
-            and bool(
-                tickets_of(
-                    cell_value(cells, "ticket") + " " + cell_value(cells, "tickets")
-                )
-                & tickets
+            and tickets_of(
+                cell_value(cells, "ticket") + " " + cell_value(cells, "tickets")
             )
-        )
-
-    return keep
-
-
-def lane_window_sources(
-    ledger: Path,
-    ledger_name: str,
-    *,
-    now: datetime,
-    lanes: Collection[str],
-    tickets: Collection[str] = (),
-    hours: int = WINDOW_HOURS,
-) -> list[Source]:
-    """The window's sources holding only the rows of `lanes` and of ticket claimants."""
-    path = ledger
-    judged = frozenset(lane.lower() for lane in lanes if lane)
-    wanted = frozenset(tickets)
-    if wanted:
-        for source in window_sources(
-            path, ledger_name, now=now, hours=hours, line_filter=_ticket_filter(wanted)
+            & wanted
         ):
-            for line in source.text.splitlines():
-                cells = cells_of(line)
-                if len(cells) >= 3:
-                    judged |= {cell_value(cells, "lane").lower()} - {""}
-    return window_sources(
-        path, ledger_name, now=now, hours=hours, line_filter=_lane_filter(judged)
-    )
+            judged |= {cell_value(cells, "lane").lower()} - {""}
+    return [
+        line
+        for line, cells in parsed
+        if len(cells) >= 3
+        and cells[1].upper() in KINDS
+        and cell_value(cells, "lane").lower() in judged
+    ]

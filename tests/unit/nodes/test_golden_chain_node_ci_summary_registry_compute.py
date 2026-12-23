@@ -156,9 +156,9 @@ def test_control_without_validation_the_refusal_test_fails(
 
     def lax(
         spec: object, decls: object, error: str | None
-    ) -> tuple[dict[str, list[str]], list[str]]:
+    ) -> tuple[dict[str, list[str]], dict[str, str], list[str]]:
         assert isinstance(decls, dict)
-        return {n: ["neutral"] for n in decls}, []
+        return {n: ["neutral"] for n in decls}, {}, []
 
     monkeypatch.setattr(handler_module, "_resolve_check_modes", lax)
     with pytest.raises(AssertionError):
@@ -188,6 +188,7 @@ def test_runtime_cli_resolves_a_request_from_stdin(
     assert json.loads(out) == {
         "exclusions": {},
         "check_modes": {"A": ["neutral"]},
+        "mode_notes": {"A": "declared advisory"},
         "refusals": [],
     }
 
@@ -236,3 +237,53 @@ def test_contract_publishes_the_resolved_and_failed_terminal_events() -> None:
     assert terminal["success"] == "onex.evt.omnimarket.ci-summary-registry-resolved.v1"
     assert terminal["failure"] == "onex.evt.omnimarket.ci-summary-registry-failed.v1"
     assert not contract["event_bus"].get("publish_topics")
+
+
+CONTRACT_V2 = {
+    "contract": "ci_summary_external_check_modes",
+    "version": 2,
+    "modes": {"advisory": ["neutral"], "blocking": [], "outside_service": ["failure"]},
+    "entry_fields": ["mode", "reason"],
+    "mode_fields": {"outside_service": ["owner", "service"]},
+    "overlay_fields": ["default_owner"],
+}
+OUTSIDE = {"mode": "outside_service", "reason": "r", "owner": "o", "service": "s"}
+
+
+def _resolve_v2(overlay: dict[str, object]) -> ModelCiSummaryRegistry:
+    return _resolve(
+        sweep_exclusions={},
+        check_modes_contract=CONTRACT_V2,
+        check_modes_overlay=overlay,
+    )
+
+
+def test_outside_service_entry_is_admitted_and_noted() -> None:
+    result = _resolve_v2({"default_owner": "o", "Ext": OUTSIDE, "Rev": GOOD})
+    assert result.refusals == []
+    assert result.check_modes == {"Ext": ["failure"], "Rev": ["neutral"]}
+    assert result.mode_notes == {
+        "Ext": "red, outside service s, owner o",
+        "Rev": "declared advisory",
+    }
+
+
+@pytest.mark.parametrize("missing", ["owner", "service"])
+def test_outside_service_entry_without_a_mode_field_refuses(missing: str) -> None:
+    entry = {k: v for k, v in OUTSIDE.items() if k != missing}
+    result = _resolve_v2({"default_owner": "o", "Ext": entry})
+    assert result.check_modes == {}
+    assert result.refusals == [
+        "check-modes: Ext: needs non-empty text mode, owner, reason, service "
+        "and a declared mode"
+    ]
+
+
+@pytest.mark.parametrize("owner", [None, "  "])
+def test_outside_service_overlay_without_default_owner_refuses(owner: object) -> None:
+    overlay: dict[str, object] = {"Ext": OUTSIDE}
+    if owner is not None:
+        overlay["default_owner"] = owner
+    result = _resolve_v2(overlay)
+    assert result.check_modes == {}
+    assert result.refusals[0].startswith("check-modes: unreadable or malformed")

@@ -75,7 +75,11 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
     else:
         basis = "seen_running"
         why = f" ({ev.contract_error})" if ev.contract_error else ""
-        if not ev.seen_running:
+        if ev.seen_running_error:
+            missing.append(
+                f"no dod_verify check ran{why} and the integration ledger could not be read ({ev.seen_running_error})"
+            )
+        elif not ev.seen_running:
             missing.append(
                 f"no dod_verify check ran{why} and the integration ledger holds no SEEN RUNNING reading of the change"
             )

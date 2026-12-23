@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27670
+title: The integration batch renders mechanically and the snapshot gains an optional summary reference
+summary: A pure operation renders one line per reading with repository, number, state, gap class and reading time, and the projection gains an optional summary reference that is left out when unset. The policy refusal (AC3), the pass TERMINAL stage gate (AC4) and the lab run (AC5) depend on the summary policy and summarizer nodes, which are not on dev, and stay unbound here.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27670-ac1:
+    - label: AC1
+      criterion_hash: bd1f5527330c0d850cc2e0e8340aca19f49b4b032827ea03998ee869db100cdb
+      proposed_by: lane=q-lf-omn-27670
+    dod-omn27670-ac2:
+    - label: AC2
+      criterion_hash: c266833b113a5c2b0a81d59d29d57980b95a5edfb127997d29092f61da5207ea
+      proposed_by: lane=q-lf-omn-27670
+requirements:
+- id: req-omn27670-mechanical-render
+  statement: A batch of integration readings renders without a model and existing snapshot consumers are unchanged.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: The mechanical render is lossless for the fields it names, with multiplicity and repository identity -- falsifier: uv run pytest tests/nodes/node_integration_projection_compute tests/nodes/node_integration_reading_publish_effect -q recovers the multiset of repository, number, state, gap class and reading time from the render of 1,000 generated batches with duplicates and a number in two repositories and compares it with the batch'
+  - id: AC2
+    statement: 'AC2: Existing consumers are unchanged -- falsifier: uv run pytest tests/nodes/node_integration_sweep_orchestrator tests/nodes/node_floor_projection_read_effect -q passes before and after and a snapshot with no summary is byte-identical to the old one'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27670-ac1
+  description: 1,000 generated batches are rendered and recovered; the test cannot import the render operation at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_integration_projection_compute/test_integration_batch_render.py tests/nodes/node_integration_projection_compute tests/nodes/node_integration_reading_publish_effect -q --no-cov
+    cwd: .
+- id: dod-omn27670-ac2
+  description: The consumer suites pass and the published envelope with no summary has the length and sha256 measured at the merge base.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_integration_sweep_orchestrator tests/nodes/node_floor_projection_read_effect tests/nodes/node_integration_reading_publish_effect/test_snapshot_summary_ref.py -q --no-cov
+    cwd: .
+- id: dod-omn27670-deploy-import
+  description: Hosted deploy check, no lab route, broker or database. The handler imports from the installed package and renders; gh api reads the node contract at the checked-out commit and finds the render operation. Both fail at the merge base.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run --locked python -c "from omnimarket.nodes.node_integration_projection_compute.handlers import HandlerIntegrationBatchRender; print('render handler loads')"
+    cwd: ${OMNI_HOME}/omnimarket
+  - check_type: command
+    check_value: 'bash -o pipefail -c ''gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_integration_projection_compute/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "operation: render_batch" > /dev/null'''
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27670-integration-proof
+  description: Run the two new test files on a lab host at the pushed head. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27670 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_integration_projection_compute/test_integration_batch_render.py tests/nodes/node_integration_reading_publish_effect/test_snapshot_summary_ref.py -q --no-cov
