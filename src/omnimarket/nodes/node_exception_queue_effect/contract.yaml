@@ -81,6 +81,10 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.exception-queued.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
+  callers:
+    - path: src/omnimarket/handlers/scheduled_overlay_refusal.py
+    - path: src/omnimarket/handlers/bus_binding/recovery.py
+    - path: src/omnimarket/nodes/node_host_pool_alarm_effect/handler.py
 descriptor:
   node_archetype: effect
   purity: effectful
