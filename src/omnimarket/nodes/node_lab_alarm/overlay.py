@@ -137,8 +137,8 @@ class ModelLagSettings(BaseModel):
     record_condition: str = Field(min_length=1)
     #: Absent means the rule before OMN-19998: any growth between two samples alarms at once. Declare it to turn the persistence on.
     growth: ModelLagGrowthRule | None = None
-    #: Absent means no lag bound: only growth and vanished offsets alarm. Declare it to alarm on a high lag that does not grow.
-    ceiling: ModelLagCeiling | None = None
+    #: The lag bar, required with no default (OMN-23992): an overlay that does not name it refuses the load.
+    ceiling: ModelLagCeiling
 
 
 class ModelLabAlarmScheduleHost(BaseModel):
