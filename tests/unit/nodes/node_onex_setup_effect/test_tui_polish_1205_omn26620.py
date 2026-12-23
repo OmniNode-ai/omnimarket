@@ -118,7 +118,7 @@ async def test_the_models_details_keep_a_local_address_on_one_line() -> None:
         assert any(_HOST in line for line in shown.splitlines()), shown
 
 
-async def test_the_models_details_fold_again_when_their_width_changes() -> None:
+async def test_ac196_the_models_details_fold_again_when_their_width_changes() -> None:
     """P4: the layout can apply the panel's width after the words were folded."""
     local = model_entry(_MODEL, provider="local", url=_ADDRESS)
     made = app(
