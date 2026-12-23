@@ -119,7 +119,10 @@ class ModelRulingDriftRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     item: ModelUtteranceItem
-    prior: tuple[ModelPriorRuling, ...] = ()
+    prior: tuple[ModelPriorRuling, ...] | None = Field(
+        default=(),
+        description="the earlier rulings; None means they were not read",
+    )
     said_at: datetime | None = Field(
         default=None,
         description="when the operator said it; rulings stamped at or after it are not earlier",

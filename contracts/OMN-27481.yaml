@@ -49,11 +49,6 @@ dod_evidence:
     description: 'The drift check asks the reader for RULING rows and the captured STATUS rows only, shares one 10 second limit across the two reads, and writes drift=unknown on the captured row when the rows are not read.'
     source: manual
     binds_ac: [AC6]
-    ac_bindings:
-      - label: AC6
-        criterion_hash: sha256:9bcbaca0e0ec8507cd62dd8dc9c2cf3f700d485b10c81883cc27ad58ab2c2106
-        accepted_by: q-5wcapturedrift-0835c
-        accepted_at: "2026-12-23T10:58:36Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect -q -k operator_capture_drift_read --no-cov -n 0 -p no:randomly

@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_release_queue_wait_compute
+version: "1.0.0"
+description: "Pure reading that names each release job that waited longer than its runner scale set needs to start one"
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_release_queue_wait_compute: "omnimarket.nodes.node_release_queue_wait_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.40.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "ci", "runners", "release", "reading", "deterministic"]
+pack: "core"
+display_name: "Release Queue Wait"
+node_role: "compute"

@@ -214,12 +214,12 @@ def test_schedule_hourly() -> None:
     assert "limit" not in type(plan).model_fields
     assert "limit" not in plan.model_dump()
     assert plan.steps.read_not_running == (
-        sys.executable,
+        "{python}",
         "-m",
         NODE,
         "read-not-running",
     )
-    assert plan.steps.group_by_host == (sys.executable, "-m", NODE, "group-by-host")
+    assert plan.steps.group_by_host == ("{python}", "-m", NODE, "group-by-host")
 
 
 def _read_step(monkeypatch: pytest.MonkeyPatch) -> None:

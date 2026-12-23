@@ -222,20 +222,14 @@ class HandlerCaptureProcess:
         if any(i.kind in _DRIFT_KINDS for i in classification.items):
             if not prior_cache:
                 prior_cache.append(prior_rows(request.ledger_path, self._reader))
-            read = prior_cache[0]
-            prior = None if read is None else prior_rulings_from_rows(read)
+            prior = prior_rulings_from_rows(prior_cache[0])
             for item in classification.items:
-                if item.kind not in _DRIFT_KINDS:
-                    continue
-                drift[item.item_id] = (
-                    ModelRulingDrift(unread=True)
-                    if prior is None
-                    else HandlerRulingDrift().handle(
+                if item.kind in _DRIFT_KINDS:
+                    drift[item.item_id] = HandlerRulingDrift().handle(
                         ModelRulingDriftRequest(
                             item=item, prior=prior, said_at=utterance.captured_at
                         )
                     )
-                )
         stamp = self._now or datetime.now(UTC)
         raw = capture_store.raw_rows(request, utterance, prompt_id, stamp)
         classified = (
