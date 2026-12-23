@@ -63,11 +63,15 @@ async def publish_envelope(
     envelope: ModelFloorProjectionEnvelope,
     *,
     size_warning_share: float = DEFAULT_SIZE_WARNING_SHARE,
+    record_by_keyword: bool = False,
 ) -> ModelFloorProjectionPublishSize:
     """Publish keyed so a compacted topic keeps the newest publication of each projection, every part of it.
 
     The size, the producer's limit and the share used are written to stderr before the send (no producer configures
     logging), warned above ``size_warning_share`` and named again in a size refusal (OMN-26167).
+
+    A lane bus takes the key and value by position; ``record_by_keyword`` is for the bus the runtime hands a handler,
+    which is given them by name.
     """
     key = envelope_key(topic, envelope)
     value = envelope.model_dump_json().encode("utf-8")
@@ -81,7 +85,10 @@ async def publish_envelope(
     if size.share > size_warning_share:
         logger.warning("%s is above the share %s", size.statement(), size_warning_share)
     try:
-        await bus.publish(topic, key=key, value=value)
+        if record_by_keyword:
+            await bus.publish(topic, key=key, value=value)
+        else:
+            await bus.publish(topic, key, value)
     except EventPayloadTooLargeError as exc:
         raise EventPayloadTooLargeError(
             f"refused {size.statement()}: {exc.message}",

@@ -72,6 +72,7 @@ class RuntimeBusEnvelopePublisher:
             self._topic,
             envelope,
             size_warning_share=self._size_warning_share,
+            record_by_keyword=True,
         )
 
 
