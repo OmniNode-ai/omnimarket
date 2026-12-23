@@ -27,6 +27,7 @@ dod_evidence:
     description: >-
       The graph query and graph compute contracts declare runtime_profiles [main], as node_work_ledger_query_effect does.
       The test failed 1 of 2 at the merge base and passes on the change.
+      This item alone binds AC2: it is the one the hosted must-fail control can run.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
@@ -36,9 +37,8 @@ dod_evidence:
   - id: "dod-omn27652-integration-proof-graph-lane-scope"
     description: >-
       The focused tests run on a lab host at the pushed head (hosted CI cannot reach the lab, so only the local Done gate
-      runs this check). It is bound to AC2 beside the hosted item above, and the Lab line of the pull request carries the reading.
+      runs this check). It binds no criterion, because the hosted must-fail control cannot run it, and the Lab line of the pull request carries the reading.
     source: "manual"
-    binds_ac: ["AC2"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
