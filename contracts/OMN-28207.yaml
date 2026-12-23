@@ -4,7 +4,8 @@ schema_version: "1.0.0"
 ticket_id: OMN-28207
 title: "Lab branch builds return a verified image digest without changing the running dev namespace"
 summary: The manual rollout operation builds one private branch image and verifies the immutable result before separate installation.
-# Live acceptance stays open until an independent dev observer verifies the real effect.
+# The ticket's AC4 (one approved real dev build, read back independently) is not delivered by this change: it stays
+# open on the ticket until an independent dev observer verifies the real effect, so it is not listed or bound here.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -19,8 +20,6 @@ requirements:
         statement: "AC2: Unknown verbs, lock contention, an unavailable head, a merge conflict, mutable base, mismatched pins or a tag eligible for automatic rollout return a refusal before build or push. No build-only path writes a deployment pin, applies a namespace, releases, scales, changes subscriptions or schedules, or activates a writer -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_branch_deploy.py -k build_only_refusal"
       - id: AC3
         statement: "AC3: The typed receipt binds the request identity and all source pins to a registry manifest digest independently read back and matched to the pushed artifact. Missing or differing evidence cannot produce success. A duplicate request reuses its verified receipt, and an uncertain push must reconcile before any retry -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_branch_deploy.py -k build_only_receipt"
-      - id: AC4
-        statement: "AC4: integrated: One approved real dev branch build via the existing node yields a dev receipt with the running node revision, input pins and verified manifest digest. Independent registry and deployment reads confirm the same digest and no new branch pin, applied workload, schedule change or writer activation attributable to this request -- falsifier: read back the dev lane runtime receipt by request ID and compare its digest to the registry manifest and its effects to independent before and after snapshots of running workloads, pins, schedules and writers. Missing evidence, digest mismatch or activation fails the check"
 evidence_requirements:
   - kind: tests
     description: Exercise the build entry point, source checks, refusal paths and image reconciliation through isolated ports.
