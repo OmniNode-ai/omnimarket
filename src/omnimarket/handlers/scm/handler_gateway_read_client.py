@@ -17,11 +17,13 @@ import inspect
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Final, cast
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from omnimarket.handlers.github_usage_log import caller_attribution
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_gateway_node_skew import GatewayReadError, failure_error
 from omnimarket.models.model_github_gateway_io import (
@@ -33,6 +35,7 @@ from omnimarket.models.scm import EnumScmNode
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch_typed
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
     resolve_github_token,
+    resolve_read_credential,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
     RealGitHubReadTransport,
@@ -48,28 +51,27 @@ _RESULT: Final[TypeAdapter[GithubGatewayResult]] = TypeAdapter(GithubGatewayResu
 GatewayRoute = Callable[[ModelGithubGatewayRequest], GithubGatewayResult]
 
 
-def _resolve_token_off_loop() -> str:
-    """Resolve the gateway's token, on a worker thread under a running loop.
-
-    The sync resolver refuses to run under a running event loop, which is where
-    dod_verify calls it; a refusal there read as "no token" and sent every read
-    to the bus, even on a host whose token resolves.
-    """
+def _resolve_off_loop[T](resolve: Callable[[], T]) -> T:
+    """Run a sync resolver, on a worker thread under a running loop (dod_verify)."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return resolve_github_token()
+        return resolve()
     with ThreadPoolExecutor(max_workers=1) as executor:
-        return executor.submit(resolve_github_token).result()
+        return executor.submit(resolve).result()
 
 
 def read_in_process(request: ModelGithubGatewayRequest) -> GithubGatewayResult:
-    """Run the gateway's dispatch here, with the token the gateway resolves."""
-    transport = RealGitHubReadTransport(_resolve_token_off_loop())
+    """Run the gateway's dispatch here, with the credential its resolver chooses."""
+    operation = request.operation.value
     try:
-        result = dispatch_typed(request, transport)
+        choose = partial(resolve_read_credential, operation, request.repo)
+        secret = _resolve_off_loop(choose).token
+        transport = RealGitHubReadTransport(secret.get_secret_value())
+        with caller_attribution(operation, str(request.correlation_id)):
+            result = dispatch_typed(request, transport)
     except (GitHubTransportError, RuntimeError, ValueError) as exc:
-        raise GatewayReadError(f"gateway {request.operation.value}: {exc}") from exc
+        raise GatewayReadError(f"gateway {operation}: {exc}") from exc
     return require_found(result)
 
 
@@ -150,11 +152,9 @@ def read_over_bus(
 
 
 def _token_resolves() -> bool:
-    try:
-        _resolve_token_off_loop()
-    except RuntimeError:
-        return False
-    return True
+    with contextlib.suppress(RuntimeError):
+        return bool(_resolve_off_loop(resolve_github_token))
+    return False
 
 
 class HandlerGatewayReadClient:

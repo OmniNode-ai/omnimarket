@@ -3,8 +3,10 @@ ticket_id: "OMN-28211"
 title: "The landing controller and the superseded-run sweep read GitHub on the reader App"
 summary: >-
   The controller-tick step of node_landing_temporal_workflow can put the gh read-routing shim and the reader token command in the
-  tick's environment. The contract ships with it off. This change delivers AC1 only.
-delivers: ["AC1"]
+  tick's environment (the contract ships with it off). The gateway read client's in-process reads take the credential the
+  gateway's own reader App resolver chooses, and each usage row names the calling node and the operation.
+  This change delivers AC1 and AC4.
+delivers: ["AC1", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +16,11 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: the landing controller tick command built by node_landing_temporal_workflow puts the read-routing shim and the reader token command in the tick's environment when its contract turns read routing on, and leaves writes and admin-only reads on the login -- falsifier: uv run pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q, failing at the merge base"
+  - id: "req-omn28211-inproc-reader-credential"
+    statement: "every in-process gateway read is sent with the credential the gateway's resolver chooses"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: every in-process read of HandlerGatewayReadClient is sent with the credential the gateway's own reader App resolver chooses, never directly with the personal token -- falsifier: uv run pytest tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -k reader_app, failing at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -31,6 +38,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-inproc-reader-credential"
+    description: >-
+      The read client runs through the gateway's real resolver with the App token in its cache; the token its transport is
+      built with is the App's, a personal operation still gets the personal one, and the usage row names the calling node
+      and the operation.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/scm/test_handler_gateway_read_client.py -q -k reader_app --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28211-deploy-head-content"
     description: >-

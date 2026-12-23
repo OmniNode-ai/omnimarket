@@ -337,21 +337,21 @@ def with_read_routing(
     """``env`` with the read-routing shim first on ``PATH`` and both routing variables set, when the contract turns
     routing on and the host has the shim and a token command; otherwise ``env`` as it is.
 
-    The shim's directory is declared relative to the tick's ``HOME``, else the worker's (``worker_home``). The token command is the tick environment's own, else
+    The shim file is declared relative to the tick's ``HOME``, else the worker's (``worker_home``). The token command is the tick environment's own, else
     the contract's. A routing variable the host set to anything but ``1`` keeps routing off.
     """
     out = dict(env)
     if not routing.get("enabled") or out.get(ENV_READ_ROUTING, "1") != "1":
         return out
-    declared = str(routing.get("shim_directory") or "")
+    declared = str(routing.get("shim_file") or "")
     token_cmd = out.get(ENV_READ_TOKEN_CMD) or str(routing.get("token_command") or "")
     home = out.get("HOME") or worker_home
     if not declared or not token_cmd or not home:
         return out
-    directory = Path(home) / declared
-    if not os.access(directory / "gh", os.X_OK):
+    shim = Path(home) / declared
+    if not os.access(shim, os.X_OK):
         return out
-    out["PATH"] = os.pathsep.join(filter(None, [str(directory), out.get("PATH", "")]))
+    out["PATH"] = os.pathsep.join(filter(None, [str(shim.parent), out.get("PATH", "")]))
     out[ENV_READ_ROUTING] = "1"
     out[ENV_READ_TOKEN_CMD] = token_cmd
     return out

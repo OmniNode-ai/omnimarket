@@ -91,7 +91,7 @@ def _run(
     return seen
 
 
-ON = {"enabled": True, "shim_directory": "lane-bin"}
+ON = {"enabled": True, "shim_file": "lane-bin/gh"}
 TOKEN = {"GH_READ_TOKEN_CMD": "reader-token-command"}
 
 
