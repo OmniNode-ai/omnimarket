@@ -6,7 +6,8 @@ The lab cluster's server database stopped removing old revisions on 2026-12-18 a
 fixtures are the compaction lines of the server's system log, as ``journalctl -o cat`` prints them: healthy (one success
 every five minutes, 2026-12-18 up to 17:26:54Z) and broken (the same run followed by the two failures of 2026-12-18 and
 2026-12-19, and no success after them). The broken database size is the reading of 2026-12-23; the healthy size is a small
-made-up number.
+made-up number. A third fixture is four batch lines of the catch-up pass that followed the repair on 2026-12-23: the server
+logs the pass summary line only when a whole pass ends, so during a long pass the batch lines are the only success.
 """
 
 from __future__ import annotations
@@ -63,6 +64,9 @@ _DELIVER = (
 _FIXTURES = Path(__file__).parent / "fixtures"
 _HEALTHY = (_FIXTURES / "k3s_compaction_healthy.txt").read_text(encoding="utf-8")
 _BROKEN = (_FIXTURES / "k3s_compaction_broken.txt").read_text(encoding="utf-8")
+_CATCHING_UP = (_FIXTURES / "k3s_compaction_catching_up.txt").read_text(
+    encoding="utf-8"
+)
 _SMALL_BYTES = 200_000_000
 _BROKEN_BYTES = 27_823_251_456
 _MAX_BYTES = 8 * 1024**3
@@ -200,6 +204,14 @@ def test_k3s_datastore_a_unit_that_logged_nothing_is_indeterminate() -> None:
     assert result.outcome is EnumK3sDatastoreOutcome.INDETERMINATE
     assert result.alarms == ()
     assert result.reasons == ("unreadable:compaction",)
+
+
+def test_k3s_datastore_a_pass_still_running_counts_its_batches_as_success() -> None:
+    now = datetime(2026, 12, 23, 21, 13, tzinfo=UTC)
+    result = _Rig(_BROKEN + _CATCHING_UP, now=now).run()
+    assert _subjects(result) == [f"{_UNIT}/database-size"]
+    assert result.compaction_age_seconds == 21
+    assert result.last_compaction_at == datetime(2026, 12, 23, 21, 12, 39, tzinfo=UTC)
 
 
 def test_k3s_datastore_a_run_that_advanced_nothing_is_not_a_success() -> None:

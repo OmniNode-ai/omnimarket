@@ -47,7 +47,11 @@ CONTRACT = resources.files("omnimarket.nodes.node_lab_alarm") / "contract.yaml"
 CONDITION = "k3s_datastore"
 
 _DETAIL_LIMIT = 300
-_SUCCESS = re.compile(r"COMPACT compacted from (\d+) to (\d+)")
+_PASS = re.compile(r"COMPACT compacted from (\d+) to (\d+)")
+#: One committed batch. The pass line above is logged only when a whole pass ends, which a catch-up takes long over.
+_BATCH = re.compile(
+    r"COMPACT deleted \d+ rows from (\d+) revisions in \S+ - compacted to (\d+)"
+)
 _FAILED = re.compile(r'Compact failed: ([^"]*)')
 _TIME = re.compile(r'time="([^"]+)"')
 
@@ -73,6 +77,17 @@ def _line_time(line: str) -> datetime:
     return parsed
 
 
+def _moved_to(line: str) -> int | None:
+    """The compact revision a success line reached, or None for a line that advanced nothing."""
+    ended = _PASS.search(line)
+    if ended and int(ended.group(2)) > int(ended.group(1)):
+        return int(ended.group(2))
+    batch = _BATCH.search(line)
+    if batch and int(batch.group(1)) > 0:
+        return int(batch.group(2))
+    return None
+
+
 def _compaction_lines(
     journal: str,
 ) -> tuple[tuple[datetime, int] | None, tuple[datetime, str] | None]:
@@ -80,11 +95,11 @@ def _compaction_lines(
     success: tuple[datetime, int] | None = None
     failure: tuple[datetime, str] | None = None
     for line in journal.splitlines():
-        moved = _SUCCESS.search(line)
-        if moved and int(moved.group(2)) > int(moved.group(1)):
+        reached = _moved_to(line)
+        if reached is not None:
             at = _line_time(line)
             if success is None or at > success[0]:
-                success = (at, int(moved.group(2)))
+                success = (at, reached)
         failed = _FAILED.search(line)
         if failed:
             at = _line_time(line)
