@@ -92,8 +92,6 @@ def _handler(
         login_principal=lambda: (
             None
         ),  # the login binding has its own tests (tests/cli/test_agent_message_login_binding.py)
-        read_window_seconds=0.05,
-        quiet_gap_seconds=0.02,
     )
 
 
