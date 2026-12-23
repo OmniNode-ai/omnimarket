@@ -15,6 +15,10 @@ pull request of the same repository is refused: the head is not re-admitted, no 
 (outcome ``shared_failure``) names the test and both pull requests. A mark keeps each pull request's failed test while
 it is open at that head. A base-red drop and a transient drop are neither refused nor evidence.
 
+A follower is re-admitted: a merge group holds the changes of the pull requests ahead (``queue_group_ahead``, the
+caller's read), so when one of those already failed the same test, the drop is not refused and only the first pull
+request of the chain that failed the test is held.
+
 The transient re-admission is decided here as well: a drop whose every failed merge-group job is a GitHub response
 failure, a runner timeout or an unreachable host is re-admitted at once, ``MAX_TRANSIENT_REQUEUES`` a head.
 Pure: it reads nothing and writes nothing; the marks are the caller's.
@@ -142,6 +146,14 @@ def _shared_with(short: str, test: str, marks: Mapping[str, Mapping[str, Any]]) 
     )
 
 
+def _follows(lv: Any, test: str, marks: Mapping[str, Mapping[str, Any]]) -> bool:
+    """A pull request ahead of this head in its dropping group already failed ``test``."""
+    return any(
+        marks.get(ahead, {}).get("failed_test") == test
+        for ahead in getattr(lv, "queue_group_ahead", ()) or ()
+    )
+
+
 def _shared_row(
     short: str, head: str, other: str, test: str, n: int, ejected: str
 ) -> dict[str, Any]:
@@ -180,7 +192,11 @@ def green_requeue_next(
         ejected = str(lv.queue_ejected_at)
         n = int(mark.get("n") or 0)
         test = _group_failed_test(lv)
-        other = _shared_with(short, test, marks) if test else ""
+        other = (
+            _shared_with(short, test, marks)
+            if test and not _follows(lv, test, marks)
+            else ""
+        )
         if other:
             if mark.get("shared_at") != ejected:
                 mark["shared_at"] = ejected
