@@ -165,26 +165,51 @@ async def test_dispatch_requires_same_known_base_commit(
 
 
 @pytest.mark.parametrize(
-    ("name", "method", "base", "allowed"),
+    ("name", "method", "base", "allowed", "refusal"),
     [
-        ("arm_auto_merge_200", "SQUASH", "dev", False),
-        ("arm_auto_merge_clean_merges", "SQUASH", "dev", True),
-        ("enqueue_200", "SQUASH", "dev", True),
-        ("arm_auto_merge_200", "MERGE", "dev", False),
-        ("arm_auto_merge_200", "REBASE", "dev", False),
-        ("arm_auto_merge_clean_merges", "MERGE", "dev", False),
-        ("arm_auto_merge_clean_merges", "REBASE", "dev", False),
-        ("arm_auto_merge_200", "SQUASH", "main", False),
-        ("arm_auto_merge_clean_merges", "SQUASH", "main", False),
-        ("enqueue_200", "SQUASH", "main", False),
+        ("arm_auto_merge_200", "SQUASH", "dev", False, "mutation_not_authorized"),
+        ("arm_auto_merge_clean_merges", "SQUASH", "dev", True, None),
+        ("enqueue_200", "SQUASH", "dev", True, None),
+        ("arm_auto_merge_200", "MERGE", "dev", False, "mutation_not_authorized"),
+        ("arm_auto_merge_200", "REBASE", "dev", False, "mutation_not_authorized"),
+        (
+            "arm_auto_merge_clean_merges",
+            "MERGE",
+            "dev",
+            False,
+            "mutation_not_authorized",
+        ),
+        (
+            "arm_auto_merge_clean_merges",
+            "REBASE",
+            "dev",
+            False,
+            "mutation_not_authorized",
+        ),
+        (
+            "arm_auto_merge_200",
+            "SQUASH",
+            "main",
+            False,
+            "frozen triple moved: base_ref",
+        ),
+        (
+            "arm_auto_merge_clean_merges",
+            "SQUASH",
+            "main",
+            False,
+            "frozen triple moved: base_ref",
+        ),
+        ("enqueue_200", "SQUASH", "main", False, "frozen triple moved: base_ref"),
     ],
 )
 async def test_dispatch_requires_authorized_method_and_base(
-    name: str, method: str, base: str, allowed: bool
+    name: str, method: str, base: str, allowed: bool, refusal: str | None
 ) -> None:
     store = InMemoryPrLandingRowStore()
     _, sent = await _dispatch_arm(name, store)
     assert sent.merge_method == "SQUASH"
+    assert sent.frozen_base_ref == "dev"
     row, _ = await store.load(f"{sent.repository}#{sent.pr_number}")
     assert row is not None
     assert row.base_ref == "dev"
@@ -212,7 +237,7 @@ async def test_dispatch_requires_authorized_method_and_base(
     assert len(fake.sent) == 1
     assert isinstance(result, ModelPrLandingGithubFailed)
     assert result.correlation_id == sent.correlation_id
-    assert result.detail == "mutation_not_authorized"
+    assert result.detail == refusal
 
 
 @pytest.mark.parametrize("queue", [False, True])
