@@ -53,6 +53,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     answer,
     only_request,
     passing_gate_facts,
+    pending_command,
     pr_fact,
     prompt,
     requests_in,
@@ -158,7 +159,12 @@ def _arm_command(base_sha: str) -> ModelPrLandingGithubRequest:
 
 async def test_frozen_triple_effect_refuses_a_moved_live_base() -> None:
     github = _LiveGithub(base_tip=BASE_2)
-    result = await HandlerPrLandingGithubEffect(github).handle(_arm_command(BASE_1))
+    command = _arm_command(BASE_1)
+    result = await HandlerPrLandingGithubEffect(
+        github,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
     assert isinstance(result, ModelPrLandingGithubFailed)
     failed = result
     assert failed.reason is EnumPrLandingGithubFailureReason.BASE_MOVED
@@ -168,7 +174,12 @@ async def test_frozen_triple_effect_refuses_a_moved_live_base() -> None:
 
 async def test_frozen_triple_effect_proceeds_on_a_matching_live_base() -> None:
     github = _LiveGithub(base_tip=BASE_1)
-    result = await HandlerPrLandingGithubEffect(github).handle(_arm_command(BASE_1))
+    command = _arm_command(BASE_1)
+    result = await HandlerPrLandingGithubEffect(
+        github,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
     assert isinstance(result, ModelPrLandingGithubCompleted)
     completed = result
     assert completed.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE

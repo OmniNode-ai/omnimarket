@@ -10,6 +10,8 @@ from enum import StrEnum
 class EnumPrLandingWithheldReason(StrEnum):
     """One code per gate fact that stops an arm; the transition names it."""
 
+    # The active lane no longer permits this mutation for the repository.
+    MUTATION_NOT_AUTHORIZED = "mutation_not_authorized"
     # A HOLD row in force names the PR or its repository.
     LEDGER_HOLD_IN_FORCE = "ledger_hold_in_force"
     # The ledger projection could not be read, or has not moved within its bound.
