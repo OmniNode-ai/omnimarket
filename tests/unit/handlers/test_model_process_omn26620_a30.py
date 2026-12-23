@@ -36,14 +36,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import multiprocessing
 import os
 import socket
 import subprocess
 import sys
 import time
 from collections.abc import Iterator, Sequence
-from multiprocessing import forkserver, process, reduction, resource_tracker
+from multiprocessing import (
+    forkserver,
+    get_all_start_methods,
+    process,
+    reduction,
+    resource_tracker,
+)
 from pathlib import Path
 from uuid import uuid4
 
@@ -478,5 +483,5 @@ def test_ac198_another_system_starts_no_second_process(
     model_process.load_ahead()
 
     assert started == []
-    if "fork" in multiprocessing.get_all_start_methods():
+    if "fork" in get_all_start_methods():
         assert _resolve_effect_process_context().get_start_method() == "fork"

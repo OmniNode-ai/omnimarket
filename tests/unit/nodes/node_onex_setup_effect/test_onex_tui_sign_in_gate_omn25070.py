@@ -791,6 +791,23 @@ def test_g28_the_name_is_not_drawn_once_every_screen_is_gone() -> None:
     app._draw_who()
 
 
+async def test_g29_a_task_that_runs_while_onex_quits_leaves_no_error(
+    disk: _Disk,
+) -> None:
+    """G29: its clocks ticked once more while the screens closed, and onex ended with an
+    error on the terminal."""
+    disk.email = EMAIL
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        await app._sign_in_command("logout")
+        await pilot.pause()
+    app._render_status()  # what the clocks call
+    app._render_activity()
+
+
 # -- The beta and the 0.0.2 release open the reference sign-in screen --
 #
 #   B1  an older onex install meets the new sign-in screen

@@ -532,6 +532,7 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_doctor_and_health_omn26620_a30.py -k ac195 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 
 - id: dod-omn26620-ac196
   description: 'AC196: the answer appears as it is written, is marked "checking", and becomes the result only when the quality check passes; a refused answer is replaced by its plain sentence.'

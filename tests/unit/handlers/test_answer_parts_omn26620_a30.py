@@ -33,6 +33,8 @@ Failure modes:
       after the limit, never, or not as it should.
   A18 a server names an error in every part, and it is none: a part of an answer is taken
       for the whole one.
+  A19 the error that comes half way is only words or only a number, or an empty one comes
+      after it, and nobody sees it: a part of an answer is taken for the whole one.
 """
 
 from __future__ import annotations
@@ -50,6 +52,10 @@ from omnimarket.handlers import answer_parts
 from omnimarket.handlers.answer_parts import (
     AnswerSoFar,
     PartsRefusedError,
+)
+from omnimarket.inference.provider_response_error import provider_error_from_body
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport import (
     read_in_parts,
 )
 
@@ -59,7 +65,7 @@ pytestmark = pytest.mark.unit
 
 MODEL = "house-model:8b"
 USAGE = {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13}
-URL = "http://127.0.0.1:1/v1/chat/completions"
+URL = "http://stand-in.test/"
 
 
 def _part(
@@ -216,7 +222,7 @@ def test_a_complete_answer_is_kept_when_only_the_connection_ends_late(
 ) -> None:
     """A17: only empty lines come after its end."""
     now = SimpleNamespace(at=1000.0, monotonic=lambda: now.at)
-    monkeypatch.setattr(answer_parts, "time", now)
+    monkeypatch.setattr(transport, "time", now)
 
     def written() -> Iterator[bytes]:
         yield _stream([_part("It adds.", finish="stop")], done=False)
@@ -257,6 +263,25 @@ def test_an_error_that_is_none_does_not_end_the_answer(none: object) -> None:
         _read(_stream([begun], done=False))
     body, _, _ = _read(_stream([begun, _part("adds.", finish="stop", error=none)]))
     assert _message(body)["content"] == "It adds."
+
+
+@pytest.mark.parametrize("after", [[], [{"error": ""}], [{"error": {}}]])
+@pytest.mark.parametrize(
+    "said",
+    ["it went away", {"code": 502}, {"message": "it went away"}],
+    ids=["words", "a number", "both"],
+)
+def test_an_error_half_way_is_seen_whatever_its_form(
+    said: object, after: list[dict[str, Any]]
+) -> None:
+    """A19: also when the connection breaks off after it."""
+
+    def written() -> Iterator[bytes]:
+        yield _stream([_part("It "), {"error": said}, *after], done=False)
+        raise httpx.RemoteProtocolError("cut off")
+
+    body, _, _ = _read(_Slow(written(), 0))
+    assert provider_error_from_body(body) is not None
 
 
 def test_the_providers_own_charge_is_kept() -> None:
@@ -428,7 +453,7 @@ def test_a_long_answer_is_told_less_often(
 ) -> None:
     """A11: two seconds of writing after a first part of that many letters."""
     now = SimpleNamespace(at=1000.0, monotonic=lambda: now.at)
-    monkeypatch.setattr(answer_parts, "time", now)
+    monkeypatch.setattr(transport, "time", now)
 
     def written() -> Iterator[bytes]:
         for part in [_part("x" * letters), *(_part("x") for _ in range(100))]:

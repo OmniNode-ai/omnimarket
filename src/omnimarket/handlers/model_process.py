@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import multiprocessing
 import os
 import socket
 import sys
@@ -32,7 +31,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from multiprocessing import forkserver, reduction
+from multiprocessing import forkserver, get_context, reduction
 from typing import Any, Final
 
 __all__ = [
@@ -84,7 +83,7 @@ def load_ahead() -> None:
     """Have the code of a model call loaded in a second process, on macOS. Returns at once."""
     if sys.platform != "darwin" or second_process.get() is not None:
         return
-    context = multiprocessing.get_context("forkserver")
+    context = get_context("forkserver")
     context.set_forkserver_preload([*LOADED_AHEAD, _LOADED_LAST])
     try:
         with _writing_nowhere(), _no_code_from_here():

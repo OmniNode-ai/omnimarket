@@ -12136,6 +12136,8 @@ class OnexTui(ToastApp):
             self.run_worker(go(), group="sections")
 
     def _render_status(self, terminal_width: int | None = None) -> None:
+        if not self.is_running:  # leaving: the screens close before the clocks stop
+            return
         width = (self.size.width if terminal_width is None else terminal_width) - 2
         self.refresh_shell()
         sep = (tui_design().drawing.wide_separator, _style("muted"))
@@ -13014,6 +13016,8 @@ class OnexTui(ToastApp):
 
     def _render_activity(self) -> None:
         """The live line: a spinner frame, a verb and the seconds so far."""
+        if not self.is_running:
+            return
         activity = tui_design().activity
         frames = _spinner_frames()
         elapsed = time.monotonic() - self._task_started
