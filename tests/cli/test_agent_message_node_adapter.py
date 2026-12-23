@@ -67,9 +67,7 @@ def bus() -> FakeBus:
 @pytest.fixture
 def handler(bus: FakeBus, tmp_path: Path) -> HandlerAgentMessage:
     emitter = HandlerEventEmitEffect(publish_adapter=bus, spool_dir=tmp_path / "spool")
-    return HandlerAgentMessage(
-        emitter=emitter, bus=bus, read_window_seconds=0.05, quiet_gap_seconds=0.02
-    )
+    return HandlerAgentMessage(emitter=emitter, bus=bus)
 
 
 def _message(**updates: object) -> ModelAgentMessage:
