@@ -137,6 +137,10 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  # OMN-26490: a person or a lane runs the triage from the CLI, dry run first.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_linear_triage --dry-run
+    owner: OmniNode Platform Team
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.linear-triage-start.v1
 
