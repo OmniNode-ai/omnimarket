@@ -86,6 +86,9 @@ class ModelParseResult(BaseModel):
     findings: list[ModelReviewFinding] = Field(default_factory=list)
     error_message: str = Field(default="")
     raw_length: int = Field(default=0)
+    # Array items that did not become a finding. Zero findings with a non-zero
+    # count means the reply was not a review, not that the target is clean.
+    dropped_items: int = Field(default=0)
 
 
 def _strip_markdown_fences(text: str) -> str:
@@ -209,6 +212,7 @@ def parse_model_response(raw_text: str, source_model: str) -> ModelParseResult:
         status=EnumParseStatus.SUCCESS,
         findings=findings,
         raw_length=len(raw_text),
+        dropped_items=len(raw_array) - len(findings),
     )
 
 
