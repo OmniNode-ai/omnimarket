@@ -122,6 +122,9 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
+    with_reserved_slot,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
@@ -1235,6 +1238,20 @@ class HandlerLlmDelegationCall:
                     payload[token_field] = min(
                         request.max_tokens, model_entry.max_output_tokens
                     )
+
+            # OMN-28167: this request carries no tenant; a tenant-shaped
+            # credential is a customer's, and a pinned body is sent as pinned.
+            if (
+                not native
+                and request.expected_payload_sha256 is None
+                and not is_tenant_credential_ref(request.secret_ref)
+            ):
+                payload = with_reserved_slot(
+                    payload,
+                    endpoint_url=endpoint_url,
+                    tenant_id=None,
+                    correlation_id=request.correlation_id,
+                )
 
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —
