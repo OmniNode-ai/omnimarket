@@ -79,6 +79,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     REPO,
     FixedClassifier,
     FixedGateFacts,
+    GoalAdmittedHandler,
     admit_goal,
     answer,
     check_run,
@@ -129,7 +130,7 @@ def _handler(
     verdict: EnumHeadCheckVerdict, store: InMemoryPrLandingRowStore | None = None
 ) -> HandlerPrLandingOrchestrator:
     """The runtime's handler (contract config, real reducer and arm gate)."""
-    return HandlerPrLandingOrchestrator(
+    return GoalAdmittedHandler(
         reducer=HandlerPrLandingReducer(),
         arm_gate=HandlerPrArmGate(),
         classifier=FixedClassifier(verdict),
@@ -460,7 +461,7 @@ async def test_poll_recovery_consumes_retired_head_in_flight_once(
     cold = InMemoryPrLandingRowStore()
     assert await cold.compare_and_set(KEY, 0, decode_row(json.dumps(raw)))
     classifier = FixedClassifier(EnumHeadCheckVerdict.GREEN)
-    restarted = HandlerPrLandingOrchestrator(
+    restarted = GoalAdmittedHandler(
         store=cold, classifier=classifier, gate_facts=passing_gate_facts()
     )
     late = answer(request.model_copy(update={"head_sha": HEAD_1}), etag="A")
@@ -489,7 +490,7 @@ async def test_same_head_rechecks_target_when_due(change: str) -> None:
     """A head ETag covers neither base rules nor the PR's mergeability."""
     store = InMemoryPrLandingRowStore()
     facts = passing_gate_facts()
-    handler = HandlerPrLandingOrchestrator(store=store, gate_facts=facts)
+    handler = GoalAdmittedHandler(store=store, gate_facts=facts)
     snapshot = pr_fact().model_copy(
         update={"base_sha": "a" * 40, "mergeable_state": "clean"}
     )
@@ -573,7 +574,7 @@ async def test_check_cache_follows_observed_ticket_changes(legacy: bool) -> None
 
 async def test_same_head_unserved_base_stays_pending_until_retargeted() -> None:
     facts = passing_gate_facts()
-    handler = HandlerPrLandingOrchestrator(gate_facts=facts)
+    handler = GoalAdmittedHandler(gate_facts=facts)
     snapshot = pr_fact().model_copy(
         update={"base_sha": "a" * 40, "mergeable_state": "clean"}
     )
@@ -613,7 +614,7 @@ async def test_coalesced_read_keeps_ineligible_head_parked(
     """A single read can lift one restriction while introducing another."""
     store = InMemoryPrLandingRowStore()
     gate = passing_gate_facts()
-    handler = HandlerPrLandingOrchestrator(store=store, gate_facts=gate)
+    handler = GoalAdmittedHandler(store=store, gate_facts=gate)
     for minute, (draft, title) in enumerate(
         [
             (initial_draft, initial_title),
@@ -637,7 +638,7 @@ async def test_coalesced_read_keeps_ineligible_head_parked(
 
 
 async def test_coalesced_read_lifting_both_restrictions_polls_once() -> None:
-    handler = HandlerPrLandingOrchestrator(gate_facts=passing_gate_facts())
+    handler = GoalAdmittedHandler(gate_facts=passing_gate_facts())
     first = only_request(await handler.handle(_watch(HEAD_1, 0)))
     parked = pr_fact(draft=True, title="WIP OMN-20866")
     assert not requests_in(await handler.handle(answer(first, pr_state=parked)))

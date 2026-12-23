@@ -43,6 +43,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     REPO,
     ArmingGate,
     FixedClassifier,
+    GoalAdmittedHandler,
     answer,
     merged,
     only_request,
@@ -86,7 +87,7 @@ MERGE = merged(datetime(2026, 12, 22, 0, 38, 50, tzinfo=UTC)).model_copy(
 def _handler(
     store: InMemoryPrLandingRowStore, classifier: FixedClassifier
 ) -> HandlerPrLandingOrchestrator:
-    return HandlerPrLandingOrchestrator(
+    return GoalAdmittedHandler(
         store=store,
         classifier=classifier,
         arm_gate=ArmingGate(),

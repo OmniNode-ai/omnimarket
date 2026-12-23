@@ -49,7 +49,10 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import load_s
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     HEAD_1,
     HEAD_2,
+    PR,
+    REPO,
     FixedClassifier,
+    admit_goal,
     answer,
     only_request,
     passing_gate_facts,
@@ -87,6 +90,7 @@ async def _decide_then_read(
         gate_facts=passing_gate_facts(),
     )
     read = only_request(await handler.handle(prompt()))
+    await admit_goal(handler, REPO, PR, HEAD_1)
     head_read = only_request(await handler.handle(answer(read, pr_state=_fact(BASE_1))))
     assert requests_in(await handler.handle(prompt())) == []
     second = only_request(await handler.handle(answer(head_read)))
