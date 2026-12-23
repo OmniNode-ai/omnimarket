@@ -40,18 +40,15 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+# Each criterion is bound by binds_ac alone: the repo evidence gate refuses an ac_bindings record on a repo contract
+# item. Lane landing-L69059, not the author lane q-lf-omn-26909, re-ran the four bound test files at 149e7e55e18a
+# and accepted AC1, AC2, AC4 and AC5 (2026-12-23T01:21:59Z).
 dod_evidence:
 - id: dod-omn26909-ac1
   description: 'AC1: the frozen tests; they fail at the merge base, where the node does not exist.'
   source: manual
   binds_ac:
   - AC1
-  ac_bindings:
-  - label: AC1
-    criterion_hash: 'c0c88e07bdc9b4c4b6b21bcee08c31d73ca8c11ddc7dbec46f03f78cc00a16a3'
-    accepted_by: 'landing-L69059'
-    accepted_at: '2026-12-23T01:21:59Z'
-    proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ci_red_decision_train_effect/test_error_chain.py -q -n 0 --no-cov -p no:cacheprovider
@@ -61,12 +58,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
-  ac_bindings:
-  - label: AC2
-    criterion_hash: '0b5064cabdb081de118d5585a182e8e8e7846ae356921f0e5ad6fa955f94788d'
-    accepted_by: 'landing-L69059'
-    accepted_at: '2026-12-23T01:21:59Z'
-    proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ci_red_decision_train_effect/test_receipt_fields.py -q -n 0 --no-cov -p no:cacheprovider
@@ -76,12 +67,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC4
-  ac_bindings:
-  - label: AC4
-    criterion_hash: 'ba41905a066d9cf7802541bdcb07343419afb32a196bf6a99bbe4185e48e2e4a'
-    accepted_by: 'landing-L69059'
-    accepted_at: '2026-12-23T01:21:59Z'
-    proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ci_red_decision_train_effect/test_no_upload.py -q -n 0 --no-cov -p no:cacheprovider
@@ -91,12 +76,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC5
-  ac_bindings:
-  - label: AC5
-    criterion_hash: 'fa5f3c04ffa564e51c891c5883046eaffb1b31e4f326c549d965e73dcee06e9f'
-    accepted_by: 'landing-L69059'
-    accepted_at: '2026-12-23T01:21:59Z'
-    proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ci_red_decision_train_effect/test_smoke_gate.py -q -n 0 --no-cov -p no:cacheprovider
