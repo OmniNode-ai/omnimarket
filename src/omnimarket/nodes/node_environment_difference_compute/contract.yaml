@@ -61,6 +61,10 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.environment-difference-compute-start.v1
+  # No scheduled caller yet: the daily run is a separate change. Until then it is run by hand.
+  on_demand:
+    command: uv run python -m omnibase_core.cli.cli_commands node node_environment_difference_compute --input <request.json>
+    owner: OmniNode Platform Team
 
 # Explicit sink declaration: no node contract subscribes to the terminal event.
 externally_consumed_topics:
