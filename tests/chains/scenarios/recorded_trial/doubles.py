@@ -305,51 +305,6 @@ def gh_transport(_ctx: BindingContext) -> _Transport:
     return _Transport()
 
 
-def gh_gate_factory(_ctx: BindingContext) -> Callable[[object], Any]:
-    from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
-        ModelPrLandingLedgerHold,
-    )
-    from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
-        passing_gate_facts,
-    )
-
-    held = {c["pr"] for c in _recorded_exchanges() if c["gate"] == "hold"}
-
-    class Gate:
-        async def read(
-            self, repository: str, pr_number: int, head_sha: str, read_at: datetime
-        ) -> Any:
-            facts = await passing_gate_facts().read(
-                repository, pr_number, head_sha, read_at
-            )
-            if pr_number not in held:
-                return facts
-            short = repository.split("/")[1]
-            hold = ModelPrLandingLedgerHold(
-                hold_id="2026-12-20T11:00:00Z-trial",
-                repo=short,
-                pr=f"{short}#{pr_number}",
-                raw_row=(
-                    "2026-12-20T11:00:00Z | HOLD | lane=trial | "
-                    f"id=2026-12-20T11:00:00Z-trial | to=all | repo={short} | "
-                    f"pr={short}#{pr_number} | hold it"
-                ),
-            )
-            return facts.model_copy(update={"holds": (hold,)})
-
-    return lambda _config: Gate()
-
-
-def gh_pending(_ctx: BindingContext) -> Callable[..., Any]:
-    async def pending(_command: object, _policy_read: object) -> bool:
-        return True
-
-    return pending
-
-
-# ---- pull request landing orchestrator
-
-
 def plo_store(_ctx: BindingContext) -> Any:
     from omnimarket.events.pr_landing.model_pr_landing_state import ModelPrLandingState
     from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (

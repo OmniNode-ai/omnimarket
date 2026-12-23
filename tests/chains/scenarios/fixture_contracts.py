@@ -114,12 +114,12 @@ def opened(number: int) -> ModelFixtureOpened:
 
 
 class HandlerFanout:
-    """Answers one input with a state event and a command of its own."""
+    """Answers one input with a command of its own, then a state event."""
 
     async def handle(self, request: ModelFixtureOpen) -> list[BaseModel]:
         return [
-            opened(request.number),
             ModelFixtureRead(correlation_id=uuid4(), number=request.number),
+            opened(request.number),
         ]
 
 

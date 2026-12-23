@@ -42,12 +42,14 @@ def _fanout(tmp_path: Path, *expected: object, handler: str = "HandlerFanout"): 
 async def test_each_event_of_the_answer_is_judged_on_its_topic_and_fields(
     tmp_path: Path,
 ) -> None:
-    subject = _fanout(tmp_path, event(OPENED), event(READ, number=7))
+    subject = _fanout(tmp_path, event(READ, number=7), event(OPENED))
     assert await verdict(subject) is None
 
 
 async def test_a_wrong_field_on_the_second_event_is_red(tmp_path: Path) -> None:
-    subject = _fanout(tmp_path, event(OPENED), event(READ, number=8))
+    subject = _fanout(
+        tmp_path, event(READ, number=7), event(OPENED, **{"state.number": 8})
+    )
     assert await verdict(subject) is _C.EVENT_FIELDS
 
 
@@ -65,12 +67,24 @@ async def test_a_command_of_the_nodes_own_passes_and_the_wrong_id_break_is_red(
     assert await verdict(subject, _B.WRONG_CORRELATION_ID) is _C.CORRELATION
 
 
-async def test_dropping_the_last_expected_command_is_red(tmp_path: Path) -> None:
+async def test_a_golden_that_states_the_success_event_must_end_on_it(
+    tmp_path: Path,
+) -> None:
+    subject = node(
+        tmp_path,
+        [route("HandlerFanout", IN)],
+        (case(event(READ), event(OPENED)),),
+        success_topic=READ,
+    )
+    assert await verdict(subject) is _C.EVENT_ORDER
+
+
+async def test_dropping_the_last_expected_event_is_red(tmp_path: Path) -> None:
     """The chain's last event is dropped though it is no terminal of the node."""
     subject = node(
         tmp_path,
         [route("HandlerFanout", IN)],
-        (case(event(OPENED), event(READ)),),
+        (case(event(READ), event(OPENED)),),
         success_topic=CLOSED,
     )
     assert await verdict(subject) is None

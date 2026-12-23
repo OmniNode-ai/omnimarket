@@ -103,7 +103,7 @@ def test_the_recorded_trial_passes_on_correct_code_and_catches_planted_faults(
     with capsys.disabled():
         print(f"\nrecorded trial: {len(healthy) - len(red)} of {len(healthy)} pass")
         for (node, case), why in sorted(red.items()):
-            print(f"  red on correct code: {node} {case}: {why[:200]}")
+            print(f"  red on correct code: {node} {case}: {why[:110]}")
         print(f"planted faults caught: {len(caught) - len(missed)} of {len(caught)}")
         for (node, fault), cases in sorted(caught.items()):
             print(f"  {node} {fault}: {', '.join(cases) if cases else 'MISSED'}")

@@ -14,18 +14,6 @@
     "target": "CONSTRUCTOR_KWARG",
     "attribute": "transport",
     "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:gh_transport"
-   },
-   {
-    "name": "gate",
-    "target": "CONSTRUCTOR_KWARG",
-    "attribute": "gate_facts_factory",
-    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:gh_gate_factory"
-   },
-   {
-    "name": "pending",
-    "target": "CONSTRUCTOR_KWARG",
-    "attribute": "command_pending",
-    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:gh_pending"
    }
   ],
   "cases": [
