@@ -12,4 +12,4 @@ Responses for `test_evaluator_dharma.py`.
   `error_403_managed_runtime_requires_real_organization.json` is the body Dharma returned on
   2026-10-23 to every managed-campaign and usage request for the trial organization's token.
 - **Synthetic, docs-derived:** the `synthetic_*` files. Dharma's documentation names the nested error
-  envelope, 402 for credits and 429 and 503 handling, but no such response was observed.
+  envelope, 402 for credits, 413, and 429 and 503 handling, but no such response was observed.

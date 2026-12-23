@@ -16,6 +16,7 @@ most of them.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -81,6 +82,7 @@ class ModelDharmaCampaign(_ModelResponse):
     id: str
     status: str
     name: str = ""
+    updated_at: datetime | None = None
 
 
 class ModelDharmaTaskRecord(_ModelResponse):

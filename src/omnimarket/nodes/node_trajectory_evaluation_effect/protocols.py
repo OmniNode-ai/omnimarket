@@ -29,7 +29,7 @@ class ModelEvaluatorSubmission(BaseModel):
     completion_tokens: int | None = None
     latency_ms: int | None = None
     quality_score: float | None = None
-    gate_result: str | None = None
+    gate_result: bool | str | None = None
     prompt_text: str | None = None
     response_text: str | None = None
 
@@ -50,6 +50,8 @@ class ModelEvaluatorStatus(BaseModel):
 
     terminal: bool
     verdict: str | None = None
+    #: When the backend last changed the receipt's status, by the backend's clock.
+    backend_status_at: dt.datetime | None = None
 
 
 class EvaluatorError(Exception):
@@ -61,10 +63,13 @@ class EvaluatorError(Exception):
         *,
         status_code: int | None = None,
         error_code: str | None = None,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code
+        #: Seconds the backend asked the caller to wait before trying again.
+        self.retry_after = retry_after
 
 
 class EvaluatorRateLimitedError(EvaluatorError):
