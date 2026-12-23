@@ -81,7 +81,7 @@ descriptor:
   idempotent: true
   timeout_ms: 60000
 metadata:
-  transport_type: kafka
+  transport_type: http
   description: "Red-check decision model, served in shadow."
   author: "OmniNode Team"
   license: "MIT"
