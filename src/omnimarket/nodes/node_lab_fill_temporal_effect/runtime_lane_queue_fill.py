@@ -46,6 +46,9 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
@@ -68,8 +71,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED_REASON_PREFIX,
     reader_from_config,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
+    SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
+    HandlerQueueAlreadyMet,
+    clone_head,
+    run_unit,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
+    AlreadyMet,
     LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
@@ -103,6 +116,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import 
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met import (
+    EnumAlreadyMet,
+    ModelAlreadyMetRequest,
+    ModelAlreadyMetResult,
+    ModelAlreadyMetSettings,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
@@ -220,6 +239,81 @@ def ended_appender(
     return _status_appender(
         config, environ, now, ended_status_row, "queue-ended", "ended"
     )
+
+
+def already_met_row(
+    line: ModelLaneQueueLine, result: ModelAlreadyMetResult, at: datetime
+) -> str:
+    """The STATUS row the ticket close path reads: the line ended with no job sent. It changes no ticket."""
+    return (
+        f"{_stamp(at)} | STATUS | lane={line.lane} | state=already-met | ticket={line.ticket}"
+        f" | repo={line.repo} | head={result.head} | rsd-version={result.rsd_version}"
+        f" | readings={result.readings}"
+    )
+
+
+def already_met_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+    registry_root: str,
+) -> AlreadyMet | None:
+    """The reading queue-place takes before it sends a job; None while no reading host is set.
+
+    A settings store that does not answer, or a bad document, leaves the step off and places as before."""
+    declared = config["read_first"]
+    try:
+        settings = load_store_setting(
+            READ_FIRST_DOCUMENT,
+            ModelAlreadyMetSettings,
+            environ,
+            default=ModelAlreadyMetSettings.model_validate(declared["defaults"]),
+        )
+        if not settings.host:
+            return None
+        rsd = load_rsd_settings(environ)
+    except (
+        Exception
+    ) as exc:  # fallback-ok: the step is off when its settings are unread
+        sys.stderr.write(f"lane-queue READ-FIRST-OFF {type(exc).__name__}: {exc}\n")
+        return None
+    handler = HandlerQueueAlreadyMet(
+        settings=settings,
+        rsd=rsd,
+        command=shlex.split(str(declared["command"])),
+        head_of=lambda repo: clone_head(
+            registry_root, repo, int(config["pr_state"]["git_timeout_seconds"])
+        ),
+        run=run_unit,
+    )
+    write = ledger_appender(config, environ)
+
+    def read(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+        # The reading may take its whole limit, and the job must still be placeable after it.
+        if now() + timedelta(seconds=handler.time_limit_seconds) > start_by:
+            sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: no time left\n")
+            return None
+        result = handler.handle(
+            ModelAlreadyMetRequest(
+                lane=line.lane,
+                ticket=line.ticket,
+                repo=line.repo,
+                brief=line.brief,
+                pr=line.pr,
+            )
+        )
+        if result.verdict is EnumAlreadyMet.PROCEED:
+            sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: {result.reason}\n")
+            return None
+        row = already_met_row(line, result, now())
+        refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:already-met:{row}")))
+        if refused:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {line.lane} already-met: {refused}\n"
+            )
+        return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
+
+    return read
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
@@ -964,7 +1058,7 @@ def ticket_scope(
     for lane in jobs:
         row = rows[lane]
         if row.get("state") == STATE_REFUSED or str(row.get("reason", "")).startswith(
-            MERGED_REASON_PREFIX
+            (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
         ):
             continue
         if row.get("state") == STATE_DONE:
@@ -1202,6 +1296,9 @@ def _answer(
             start_by=start_by,
             now=now,
             on_refused=refusal_appender(config, env, now),
+            already_met=already_met_reader(config, env, now, args.registry_root)
+            if plan.take
+            else None,
         )
         if launched.shortfall:
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
