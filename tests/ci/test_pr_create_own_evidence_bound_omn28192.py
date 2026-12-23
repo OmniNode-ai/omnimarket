@@ -11,7 +11,6 @@ and one unbound test item, and an existing contract that gains one unbound item 
 from __future__ import annotations
 
 import base64
-import copy
 from uuid import uuid4
 
 import pytest
@@ -72,19 +71,18 @@ DELIVERS_NOTHING = {
     "dod_evidence": [_item("dod-member-overlay-roots")],
 }
 # The recorded shape of an existing contract: its criterion is bound at the base.
+BOUND_ITEM = _item("dod-ac1", binds_ac=["AC1"])
 AT_BASE = {
     "schema_version": "1.0.0",
     "ticket_id": TICKET,
     "delivers": ["AC1"],
     "requirements": [{"acceptance": [{"id": "AC1", "statement": "AC1: it holds"}]}],
-    "dod_evidence": [_item("dod-ac1", binds_ac=["AC1"])],
+    "dod_evidence": [BOUND_ITEM],
 }
 
 
 def _with(*items: dict[str, object]) -> dict[str, object]:
-    head = copy.deepcopy(AT_BASE)
-    head["dod_evidence"] = [*AT_BASE["dod_evidence"], *items]  # type: ignore[misc]
-    return head
+    return {**AT_BASE, "dod_evidence": [BOUND_ITEM, *items]}
 
 
 GAINS_UNBOUND = _with(_item("dod-guard-listed"))
