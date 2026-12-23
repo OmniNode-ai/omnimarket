@@ -36,6 +36,14 @@ handler_routing:
       description: >
         Gate on the overlay run_interval_seconds, then run one rollout and return the run event.
 
+# The failed-roll alarm handler (OMN-27589), composed by the node's factory and bound here and not in handler_routing:
+# it takes the alarm state, the sender and the status writer through its constructor, which the auto-wiring cannot supply.
+in_process_handlers:
+  failed_roll_alarm:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
+      class: HandlerFailedRollAlarm
+
 input_model:
   name: ModelRuntimeTick
   module: omnibase_infra.runtime.models.model_runtime_tick
