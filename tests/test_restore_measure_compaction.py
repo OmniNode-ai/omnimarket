@@ -155,5 +155,4 @@ def test_restore_measure_event_is_published_on_its_own_topic() -> None:
     assert COMMAND_TOPIC in contract["event_bus"]["subscribe_topics"]
     assert EVENT_TOPIC in contract["event_bus"]["publish_topics"]
     mapped = {e["event_type"]: e["topic"] for e in contract["published_events"]}
-    result_name = type(_measure()).__name__.removeprefix("Model")
-    assert mapped[result_name] == EVENT_TOPIC
+    assert mapped[type(_measure()).__name__] == EVENT_TOPIC

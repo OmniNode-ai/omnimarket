@@ -74,7 +74,7 @@ externally_consumed_topics:
   - onex.evt.omnimarket.compaction-restore-measured.v1
 
 published_events:
-  - event_type: CompactionRestoreMeasured
+  - event_type: ModelCompactionRestoreMeasured
     topic: onex.evt.omnimarket.compaction-restore-measured.v1
 
 # The broker rows the restore operation's two topics need.
