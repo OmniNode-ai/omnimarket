@@ -42,6 +42,10 @@ handler_routing:
       handler:
         name: HandlerLabFillRun
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run
+    - operation: queue_already_met
+      handler:
+        name: HandlerQueueAlreadyMet
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met
 event_bus:
   subscribe_topics: []
   publish_topics: []

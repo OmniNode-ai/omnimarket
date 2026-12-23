@@ -165,7 +165,8 @@ class HandlerQueueAlreadyMet:
     def handle(self, request: ModelAlreadyMetRequest) -> ModelAlreadyMetResult:
         try:
             return self._read(request)
-        except Exception as exc:  # fallback-ok: a reading that fails for any reason places the job as before
+        except Exception as exc:
+            # A reading that fails for any reason places the job as before.
             return _proceed(f"the reading failed ({type(exc).__name__})")
 
     def _read(self, request: ModelAlreadyMetRequest) -> ModelAlreadyMetResult:
@@ -196,7 +197,7 @@ class HandlerQueueAlreadyMet:
             *self._command,
             *("--repo", repo, "--sha", head, "--lane", request.lane),
             *("--kind", "test", "--host", self._settings.host),
-            *("--timeout", str(limit), "--need", "gh", "--need", "uv", "--"),
+            *("--timeout", str(limit), "--need", "uv", "--"),
             *("env", "PYTHONDONTWRITEBYTECODE=1", "python3", "-c", UNIT_SCRIPT),
             *(criteria, str(limit), *words),
         ]

@@ -272,9 +272,8 @@ def already_met_reader(
         if not settings.host:
             return None
         rsd = load_rsd_settings(environ)
-    except (
-        Exception
-    ) as exc:  # fallback-ok: the step is off when its settings are unread
+    except Exception as exc:
+        # The step is off when its settings are unread.
         sys.stderr.write(f"lane-queue READ-FIRST-OFF {type(exc).__name__}: {exc}\n")
         return None
     handler = HandlerQueueAlreadyMet(
