@@ -6,8 +6,8 @@ title: "RSD read-first answers PROCEED when a passing falsifier ran a test's own
 summary: >-
   node_rsd_read_first_effect loads a stand-in watch into each falsifier run and answers PROCEED when a test's own
   handle(self, request) was called by code outside the tests. Mock objects, lambdas, other method names and stand-ins
-  inside a subprocess are not seen; the version 2 launch text covers those by instruction. AC5 is a lab reading of the
-  recorded case.
+  inside a subprocess are not seen; the version 2 launch text covers those by instruction. The ticket's AC5 is a
+  lab reading of the recorded case: no hosted test proves it, so this contract does not list or bind it.
 delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
@@ -29,9 +29,6 @@ requirements:
       - id: "AC4"
         statement: >-
           AC4: a run in which the stand-in watch did not load answers PROCEED -- falsifier: uv run pytest tests/nodes/node_rsd_read_first_effect/test_read_first.py -q -k watch_not_loaded
-      - id: "AC5"
-        statement: >-
-          AC5: integrated: on a lab host, the node at this change, run on omniclaude dev with the two quoted criteria of OMN-27707, answers PROCEED naming the test's stand-in handler -- falsifier: run the command on a lab host and read back the verdict line; NOTHING-CHANGED fails the criterion
 evidence_requirements: []
 emergency_bypass:
   enabled: false

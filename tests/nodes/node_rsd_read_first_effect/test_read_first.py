@@ -8,6 +8,7 @@ import asyncio
 import os
 import shlex
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -540,10 +541,16 @@ def test_watch_not_loaded_answers_proceed(
     monkeypatch.setattr(handler_rsd_read_first, "_WATCH_SUFFIX", ".unwritten")
     real = handler_rsd_read_first._run
 
-    def without_watch_file(*args: object) -> ModelReadFirstReading:
-        reading = real(*args)  # type: ignore[arg-type]
-        report = args[4]
-        assert isinstance(report, Path)
+    def without_watch_file(
+        label: str,
+        command: str,
+        argv: list[str],
+        worktree: Path,
+        report: Path,
+        deadline: float,
+        limit: float,
+    ) -> ModelReadFirstReading:
+        reading = real(label, command, argv, worktree, report, deadline, limit)
         report.with_suffix(".unwritten").unlink()
         return reading
 
@@ -551,3 +558,15 @@ def test_watch_not_loaded_answers_proceed(
     result = _run(tmp_path, _line("AC1", _command("built")))
 
     _assert_proceed(result, "AC1", "watch did not load")
+
+
+def test_node_loads_without_test_tools() -> None:
+    """The watch is a file the node copies into a falsifier's own run; no module the node loads imports pytest."""
+    code = (
+        "import sys; sys.modules['pytest'] = None; "
+        "import omnimarket.nodes.node_rsd_read_first_effect.runtime_rsd_read_first"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
