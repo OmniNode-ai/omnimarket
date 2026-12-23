@@ -496,6 +496,14 @@ class ModelEvidenceCheckResult(BaseModel):
         ),
     )
 
+    # OMN-28224: what a green actually executed, so a consumer can compare it
+    # with the criterion's own falsifier instead of trusting the binding alone.
+    test_commands: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="The test commands a passing result ran, as declared.",
+    )
+
     # OMN-16846 AC5: the tree(s) this item's commands actually executed in, one
     # entry per distinct repository a check's declared ``cwd`` resolved to.
     # Empty for every item whose checks declare no ``cwd`` (they inherit the

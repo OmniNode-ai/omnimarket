@@ -46,12 +46,16 @@ def render_comment(
     fp: str,
 ) -> str:
     head = {
-        EnumCloserAction.SET_DONE: "Set Done: every acceptance criterion has a passing check or reading.",
+        EnumCloserAction.SET_DONE: "Set Done: every acceptance criterion has a passing check that answers its falsifier.",
         EnumCloserAction.COMMENT_EVIDENCE: (
-            "Every acceptance criterion has a passing check or reading. This ticket is assigned to "
-            f"{ev.assignee or 'a collaborator'}, so its state is left for them."
+            "Every acceptance criterion has a passing check that answers its falsifier. "
+            + (
+                f"This ticket is assigned to {ev.assignee}, so its state is left for them."
+                if ev.assignee
+                else "This ticket's assignee was not read, so its state is left."
+            )
         ),
-        EnumCloserAction.COMMENT_MISSING: "Left open: not every acceptance criterion has a passing check or reading.",
+        EnumCloserAction.COMMENT_MISSING: "Left open: not every acceptance criterion has a passing check that answers its falsifier.",
         EnumCloserAction.NO_CHANGE: "No change.",
     }[action]
     lines = [f"actor: {actor}", "", head]
@@ -75,7 +79,7 @@ class SprintCloserDecision:
         if el.verdict is EnumCloserVerdict.CLOSE:
             action = (
                 EnumCloserAction.COMMENT_EVIDENCE
-                if request.is_collaborator
+                if request.is_collaborator or not request.assignee
                 else EnumCloserAction.SET_DONE
             )
         else:

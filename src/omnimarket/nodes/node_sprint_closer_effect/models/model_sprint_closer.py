@@ -44,6 +44,12 @@ class ModelCheckResult(BaseModel):
     binds: tuple[str, ...] = ()
     detail: str = ""
     retry_cause: EnumCheckRetryCause | None = None
+    proof_class: str = Field(
+        default="", description="What dod_verify says a pass of the check binds."
+    )
+    test_commands: tuple[str, ...] = Field(
+        default=(), description="The test commands a passing check ran."
+    )
 
 
 class ModelTicketEvidence(BaseModel):
@@ -61,6 +67,10 @@ class ModelTicketEvidence(BaseModel):
     )
     criteria_ticked: tuple[str, ...] = Field(
         default=(), description="AC labels whose checkbox is ticked."
+    )
+    falsifiers: tuple[tuple[str, str], ...] = Field(
+        default=(),
+        description="(AC label, falsifier text) of each criterion line that states one.",
     )
     contract_ref: str | None = Field(
         default=None, description="repo@sha:path of the contract dod_verify ran."
@@ -93,9 +103,7 @@ class ModelEligibility(BaseModel):
 
     ticket_id: str
     verdict: EnumCloserVerdict
-    basis: str = Field(
-        default="", description="checks | seen_running | merged_pr | empty when left."
-    )
+    basis: str = Field(default="", description="checks | empty when left.")
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
 

@@ -4843,6 +4843,7 @@ class EvidenceCollector:
 
         # Run each check; all must pass for the item to be VERIFIED
         messages: list[str] = []
+        test_commands: list[str] = []
         # OMN-16846 AC5: tree provenance for every distinct product repository
         # this item's commands executed in, in first-resolution order.
         clones: list[ModelProductCloneResolution] = []
@@ -5122,6 +5123,12 @@ class EvidenceCollector:
                         product_clones=tuple(clones),
                     )
                 messages.append(msg)
+                command = str(check.get("command") or check.get("check_value") or "")
+                if (
+                    check_type == EnumDodCheckType.TEST_PASSES.value
+                    or classify_check(check) is EnumCheckProofClass.BEHAVIOR
+                ):
+                    test_commands.append(command)
             elif check_type == "released":
                 # OMN-18010 deliverable 2: released is part of Done. Binds
                 # distribution state, never behaviour — see check_proof_class,
@@ -5175,6 +5182,7 @@ class EvidenceCollector:
             message="; ".join(messages) if messages else None,
             proof_class=item_proof_class,
             product_clones=tuple(clones),
+            test_commands=tuple(test_commands),
         )
 
     def _resolve_cwd(

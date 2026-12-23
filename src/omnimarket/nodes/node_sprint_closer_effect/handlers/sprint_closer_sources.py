@@ -50,6 +50,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.falsifier_tests import (
+    parse_falsifiers,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
     FINGERPRINT_PREFIX,
     SprintCloserDecision,
@@ -140,11 +143,21 @@ def map_dod_checks(
         )
         detail = " ".join(str(item.get("message") or "").split())[:300]
         binds = item.get("binds_ac")
+        # A draft binding is a proposal, so the check is not bound to that criterion.
+        drafts = item.get("draft_binds_ac")
+        proposed = {str(d) for d in drafts} if isinstance(drafts, list) else set()
+        commands = item.get("test_commands")
         checks.append(
             ModelCheckResult(
                 evidence_id=str(item.get("evidence_id", "")),
                 status=mapped,
-                binds=tuple(str(b) for b in binds) if isinstance(binds, list) else (),
+                binds=tuple(str(b) for b in binds if str(b) not in proposed)
+                if isinstance(binds, list)
+                else (),
+                proof_class=str(item.get("proof_class") or ""),
+                test_commands=tuple(str(c) for c in commands)
+                if isinstance(commands, list)
+                else (),
                 detail="" if mapped is EnumCheckStatus.PASS else detail,
                 retry_cause=_retry_cause(item),
             )
@@ -615,6 +628,7 @@ class LiveSprintCloserSources:
             is_collaborator=name is not None and name not in plan.owner_assignees,
             criteria=criteria,
             criteria_ticked=ticked,
+            falsifiers=parse_falsifiers(issue.description),
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
@@ -629,12 +643,20 @@ class LiveSprintCloserSources:
         )
         commented = False
         state_set: str | None = None
-        if not plan.dry_run and decision.comment:
-            self.linear.comment(ticket_id, decision.comment)
-            commented = True
+        error: str | None = None
+        write_comment = not plan.dry_run and bool(decision.comment)
+        # The state changes first: the Set Done comment is written only once the ticket reads back as Done.
         if not plan.dry_run and decision.action is EnumCloserAction.SET_DONE:
             self.linear.set_done(ticket_id)
-            state_set = "Done"
+            read_back = self.linear.read_issue(ticket_id).state
+            if read_back == "Done":
+                state_set = "Done"
+            else:
+                write_comment = False
+                error = f"set Done was not read back: the ticket reads {read_back!r}"
+        if write_comment and decision.comment:
+            self.linear.comment(ticket_id, decision.comment)
+            commented = True
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=name,
@@ -646,6 +668,7 @@ class LiveSprintCloserSources:
             state_set=state_set,
             dry_run=plan.dry_run,
             integration_rows_error=rows_error,
+            error=error,
         )
 
 

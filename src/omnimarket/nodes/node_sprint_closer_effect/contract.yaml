@@ -8,9 +8,11 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 description: >-
   The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
-  every acceptance criterion has a passing dod_verify check, or (checks absent) the integration ledger reads the
-  change SEEN RUNNING and every criterion is ticked. A collaborator's ticket gets an evidence comment and keeps its
-  state; a ticket left gets one comment naming what is missing, written again only when that changes. The rule lives
+  every acceptance criterion has a passing dod_verify behaviour check bound to it that runs every test its falsifier
+  names; a SEEN RUNNING reading or a merged pull request alone meets no criterion. A collaborator's ticket, or one
+  whose assignee is not read, gets an evidence comment and keeps its state; the Set Done comment is written only after
+  the ticket reads back Done; a ticket left gets one comment naming what is missing, written again only when that
+  changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change.

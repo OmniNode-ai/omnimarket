@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The live sources fill the by-PR facts from the PR watcher state, and a run closes a ticket a merged PR names."""
+"""The live sources fill the by-PR facts from the PR watcher state, and a merged PR alone meets no criterion."""
 
 from __future__ import annotations
 
@@ -95,10 +95,11 @@ def _run(state: dict[str, object] | None, ticket: str) -> tuple[Any, _Linear]:
     return sources.run_ticket(plan, ticket), linear
 
 
-def test_merged_pr_in_watcher_state_closes_the_ticket() -> None:
+def test_merged_pr_in_watcher_state_alone_leaves_the_criterion_open() -> None:
     outcome, linear = _run(STATE, "OMN-1")
-    assert outcome.action is EnumCloserAction.SET_DONE
-    assert linear.done == ["OMN-1"]
+    assert outcome.action is EnumCloserAction.COMMENT_MISSING
+    assert linear.done == []
+    assert any("merged pull request alone" in m for m in outcome.missing)
     assert any("OmniNode-ai/omnimarket#10" in e for e in outcome.evidence)
 
 
@@ -106,7 +107,7 @@ def test_open_pr_keeps_the_ticket_open() -> None:
     outcome, linear = _run(STATE, "OMN-3")
     assert outcome.action is not EnumCloserAction.SET_DONE
     assert linear.done == []
-    assert any("open-pr" in m for m in outcome.missing)
+    assert any("AC1 is open" in m for m in outcome.missing)
 
 
 def test_unreadable_watcher_state_closes_nothing() -> None:

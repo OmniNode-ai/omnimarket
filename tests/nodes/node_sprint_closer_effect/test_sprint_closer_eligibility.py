@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The one eligibility rule: close only when every criterion has a passing check, or (checks absent) a SEEN RUNNING
-reading and every criterion ticked. Each test loosens one condition and expects the ticket to be left."""
+"""The one eligibility rule: close only when every criterion has a passing behaviour check that runs the tests its
+falsifier names. Each test loosens one condition and expects the ticket to be left."""
 
 from __future__ import annotations
 
@@ -35,15 +35,29 @@ PASS, FAIL, NOT_RUN = (
 )
 
 
+def _passing(evidence_id: str, label: str) -> ModelCheckResult:
+    return ModelCheckResult(
+        evidence_id=evidence_id,
+        status=PASS,
+        binds=(label,),
+        proof_class="behavior",
+        test_commands=("uv run pytest tests/test_x.py -q",),
+    )
+
+
+FALSIFIERS = tuple(
+    (label, "uv run pytest tests/test_x.py -q") for label in ("AC1", "AC2", "AC3")
+)
+
+
 def _ev(**kw: object) -> ModelTicketEvidence:
     base: dict[str, object] = {
         "ticket_id": "OMN-1",
+        "assignee": "Owner",
         "criteria": ("AC1", "AC2"),
         "contract_ref": "OmniNode-ai/omnimarket@abc:contracts/OMN-1.yaml",
-        "checks": (
-            ModelCheckResult(evidence_id="c1", status=PASS, binds=("AC1",)),
-            ModelCheckResult(evidence_id="c2", status=PASS, binds=("AC2",)),
-        ),
+        "falsifiers": FALSIFIERS,
+        "checks": (_passing("c1", "AC1"), _passing("c2", "AC2")),
     }
     base.update(kw)
     return ModelTicketEvidence.model_validate(base)
@@ -92,9 +106,7 @@ def test_checks_absent_without_seen_running_is_left() -> None:
         )
     )
     assert el.verdict is EnumCloserVerdict.LEAVE
-    assert any(
-        "no SEEN RUNNING reading" in m and "CONTRACT_MISSING" in m for m in el.missing
-    )
+    assert any("no dod_verify check ran (CONTRACT_MISSING)" in m for m in el.missing)
 
 
 def test_checks_absent_seen_running_but_criterion_unticked_is_left() -> None:
@@ -105,12 +117,12 @@ def test_checks_absent_seen_running_but_criterion_unticked_is_left() -> None:
     assert any("AC2" in m for m in el.missing)
 
 
-def test_checks_absent_seen_running_and_criteria_met_closes() -> None:
+def test_checks_absent_seen_running_and_criteria_ticked_is_left() -> None:
     el = decide_eligibility(
         _ev(checks=(), seen_running=("ledger row t",), criteria_ticked=("AC1", "AC2"))
     )
-    assert el.verdict is EnumCloserVerdict.CLOSE
-    assert el.basis == "seen_running"
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("SEEN RUNNING reading alone" in m for m in el.missing)
 
 
 def test_no_criteria_is_left() -> None:
@@ -181,7 +193,7 @@ def test_parse_criteria_and_dod_mapping() -> None:
     assert err == "CONTRACT_MISSING: none"
 
 
-# The third basis: a merged PR that names the ticket (the closer's by-PR ruling), decided by closer_by_pr_rules.decide.
+# A merged PR that names the ticket is reported, and meets no criterion.
 def _by_pr(**kw: object) -> ModelTicketEvidence:
     base: dict[str, object] = {
         "ticket_id": "OMN-1",
@@ -195,35 +207,12 @@ def _by_pr(**kw: object) -> ModelTicketEvidence:
     return ModelTicketEvidence.model_validate(base)
 
 
-def test_merged_pr_alone_closes() -> None:
+def test_merged_pr_alone_is_left() -> None:
     el = decide_eligibility(_by_pr())
-    assert el.verdict is EnumCloserVerdict.CLOSE
-    assert el.basis == "merged_pr"
-    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
-    assert not el.missing
-
-
-@pytest.mark.parametrize(
-    ("kw", "reason"),
-    [
-        ({"child_count": 2}, "epic"),
-        ({"open_prs": ("OmniNode-ai/omnimarket#11",)}, "open-pr"),
-        ({"merged_prs": ()}, "no-merged-pr"),
-    ],
-)
-def test_by_pr_exceptions_leave_with_named_reason(
-    kw: dict[str, object], reason: str
-) -> None:
-    el = decide_eligibility(_by_pr(**kw))
     assert el.verdict is EnumCloserVerdict.LEAVE
     assert el.basis == ""
-    assert any(reason in m for m in el.missing)
-
-
-def test_unread_child_count_is_left() -> None:
-    el = decide_eligibility(_by_pr(child_count=None))
-    assert el.verdict is EnumCloserVerdict.LEAVE
-    assert any("child" in m for m in el.missing)
+    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
+    assert any("merged pull request alone" in m for m in el.missing)
 
 
 def test_merged_pr_does_not_override_failing_check() -> None:
@@ -232,13 +221,9 @@ def test_merged_pr_does_not_override_failing_check() -> None:
     assert el.verdict is EnumCloserVerdict.LEAVE
 
 
-def test_seen_running_still_closes_when_no_merged_pr() -> None:
+def test_seen_running_and_merged_pr_together_are_left() -> None:
     el = decide_eligibility(
-        _by_pr(
-            merged_prs=(),
-            seen_running=("integration row r1",),
-            criteria_ticked=("AC1",),
-        )
+        _by_pr(seen_running=("integration row r1",), criteria_ticked=("AC1",))
     )
-    assert el.verdict is EnumCloserVerdict.CLOSE
-    assert el.basis == "seen_running"
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("SEEN RUNNING reading and a merged" in m for m in el.missing)

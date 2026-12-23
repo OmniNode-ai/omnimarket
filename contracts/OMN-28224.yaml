@@ -1,0 +1,131 @@
+---
+schema_version: 1.0.0
+ticket_id: OMN-28224
+title: The sprint closer counts a criterion met only by a check that answers its falsifier, and sets Done
+  before it says so
+summary: A criterion is met only by a passing behaviour check bound to it that runs every test its falsifier
+  names. A SEEN RUNNING reading or a merged pull request alone meets nothing, an unread assignee never
+  leads to Done, the Set Done comment follows a Done read-back, and a passing dod_verify result names
+  its test commands.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- protocols
+context:
+  ac_binding_provenance:
+    dod-omn28224-ac1:
+    - label: AC1
+      criterion_hash: 6b937b7eb7a7bd6be8ecf0649c9620552e43b42847815686371c943bb5a1d0a2
+      proposed_by: lane=q-sprint-omn-28224
+    dod-omn28224-ac2:
+    - label: AC2
+      criterion_hash: 95574098d0b0760ddecaa2292d52607830c546eefca313723388eb74e4700606
+      proposed_by: lane=q-sprint-omn-28224
+    dod-omn28224-ac3:
+    - label: AC3
+      criterion_hash: 4fad2fbbe295ccb7520c170a419576f58a26de520de932f6e747d19b12b2e6c3
+      proposed_by: lane=q-sprint-omn-28224
+    dod-omn28224-ac4:
+    - label: AC4
+      criterion_hash: 7d84d30183b35de172a2c1d586a5f0e3b8d44d2e05a8aba52bc82616d1634fc4
+      proposed_by: lane=q-sprint-omn-28224
+requirements:
+- id: req-omn28224-closer-answers-falsifier
+  statement: The sprint closer proposes a close only on a check run that answers each criterion's falsifier.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a criterion is met only by a passing behaviour check bound to it that runs every
+      test its falsifier names; any other falsifier, and a close resting on a SEEN RUNNING reading or
+      a merged pull request alone, leaves the criterion open with the reason named -- falsifier: uv run
+      pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_falsifier_kind.py -q, failing at
+      the merge base'
+  - id: AC2
+    statement: 'AC2: a ticket whose assignee is not read is never set Done -- falsifier: uv run pytest
+      tests/nodes/node_sprint_closer_effect/test_sprint_closer_unread_assignee.py -q, failing at the merge
+      base'
+  - id: AC3
+    statement: 'AC3: the closer changes the state first, reads the ticket back as Done and only then writes
+      one comment; a refused or unread change writes no Set Done comment on that run or the next -- falsifier:
+      uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_done_before_comment.py -q,
+      failing at the merge base'
+  - id: AC4
+    statement: 'AC4: a passing check result of the ticket verifier names the test commands it ran, which
+      is what the closer compares with the falsifier -- falsifier: uv run pytest tests/nodes/node_dod_verify/test_check_result_test_commands.py
+      -q, failing at the merge base'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28224-ac1
+  description: The AC1 falsifier test, which fails on the unchanged code.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_falsifier_kind.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28224-ac2
+  description: The AC2 falsifier test, which fails on the unchanged code.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unread_assignee.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28224-ac3
+  description: The AC3 falsifier test, which fails on the unchanged code.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_done_before_comment.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28224-ac4
+  description: The AC4 falsifier test, which fails on the unchanged code.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_check_result_test_commands.py
+      -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn28224-deploy-head-content
+  description: 'Deploy-gate evidence read from the pushed head on GitHub: the closer''s eligibility rule
+    carries the falsifier comparison.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/falsifier_tests.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'def open_reason(' > /dev/null
+    cwd: .
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/handler_sprint_closer_eligibility.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'open_reason(label, ev.falsifiers, ev.checks)'
+      > /dev/null
+    cwd: .
+- id: dod-omn28224-integration-proof
+  description: The pushed head runs the closer and verifier result tests on a lab host through the lab work runner. The 30-ticket
+    replay is not part of this item and stays open. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound
+    check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+      --lane dod-integration-proof-28224 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/nodes/node_sprint_closer_effect tests/nodes/node_dod_verify -q --no-cov -n 0 -p no:randomly
+    cwd: .
