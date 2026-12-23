@@ -18,9 +18,7 @@ import logging
 import os
 import sys
 
-from omnimarket.handlers.bus_binding.declared_broker_publisher import (
-    DeclaredBrokerPublisher,
-)
+from omnimarket.handlers.bus_binding import declared_broker_publisher as bus
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup import (
     NodeRetentionCleanup,
     RetentionCleanupRequest,
@@ -48,10 +46,7 @@ def main() -> None:
         help="Also retire the contract's file_retention paths on this host",
     )
     parser.add_argument(
-        "--only",
-        nargs="+",
-        default=[],
-        help="With --files, run only these file entries (by name)",
+        "--only", nargs="+", default=[], help="With --files, only these named entries"
     )
     parser.add_argument(
         "--archive-root",
@@ -75,7 +70,7 @@ def main() -> None:
     sys.stdout.write(result.model_dump_json(indent=2) + "\n")
 
     if result.status.value == "error":
-        raise_alarm(result, DeclaredBrokerPublisher("node_retention_cleanup"))
+        raise_alarm(result, bus.DeclaredBrokerPublisher("node_retention_cleanup"))
         sys.exit(1)
 
 

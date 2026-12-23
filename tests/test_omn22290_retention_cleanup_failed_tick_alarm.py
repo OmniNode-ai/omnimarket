@@ -109,7 +109,7 @@ def test_a_clean_run_raises_no_alarm_and_exits_0(
     publisher = _Publisher()
     monkeypatch.setattr(sys, "argv", ["prog"])
     monkeypatch.setattr(NodeRetentionCleanup, "handle", lambda _self, _request: result)
-    monkeypatch.setattr(cli, "DeclaredBrokerPublisher", lambda _node: publisher)
+    monkeypatch.setattr(cli.bus, "DeclaredBrokerPublisher", lambda _node: publisher)
     cli.main()
     assert publisher.sent == []
 
@@ -123,7 +123,7 @@ def test_main_exits_1_and_raises_the_alarm_on_an_errored_run(
     publisher = _Publisher()
     monkeypatch.setattr(sys, "argv", ["prog"])
     monkeypatch.setattr(NodeRetentionCleanup, "handle", lambda _self, _request: result)
-    monkeypatch.setattr(cli, "DeclaredBrokerPublisher", lambda _node: publisher)
+    monkeypatch.setattr(cli.bus, "DeclaredBrokerPublisher", lambda _node: publisher)
     with pytest.raises(SystemExit) as exited:
         cli.main()
     assert exited.value.code == 1
