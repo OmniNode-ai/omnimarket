@@ -3,7 +3,7 @@ ticket_id: OMN-25487
 title: 'Finished sprint tickets are closed: a Temporal schedule on h051 reads each open ticket against its checks and sets Done only on a pass'
 summary: 'node_sprint_closer_effect: a Temporal workflow with one activity per sprint ticket and a 2 hour schedule; every Linear read and write is a request to node_linear_ticket_write_effect through the
   node''s declared CLI, which gains list_open and an assignee on read; node_worktree_prune_temporal_effect runs the worktree prune per host on the same pattern.'
-delivers: [AC6]
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -29,6 +29,8 @@ requirements:
       on that host'
   - id: AC6
     statement: 'AC6: a refused or failed read of the integration-rows snapshot topic leaves the ticket''s verdict to its checks and is named in the outcome instead of failing the ticket, and the closer gives dod_verify a per-check time limit declared in the node''s contract -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_rows_unreadable.py -q, failing at the merge base'
+  - id: AC7
+    statement: 'AC7: a closer run reads tickets in batches of a width declared in the node contract, starts no new batch after the run budget declared there, names the tickets it did not reach and reads them first in the next run, and a ticket whose activity fails is recorded while the others are still read -- falsifier: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_batches.py -q, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The closer, linear-node and prune workflow tests pass at the pushed head.
@@ -147,4 +149,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_rows_unreadable.py -q --no-cov -m unit -p no:randomly
+    cwd: .
+- id: dod-omn25487-ac7
+  description: 'AC7: batches of the contract width, no batch after the run budget, unreached tickets named and read first next run, a failed ticket recorded while the others are read.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_batches.py -q --no-cov -p no:randomly
     cwd: .

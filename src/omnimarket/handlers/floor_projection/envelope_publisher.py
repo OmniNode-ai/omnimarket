@@ -14,13 +14,23 @@ from omnimarket.models.floor_projection import (
 )
 
 
+def envelope_key(topic: str, envelope: ModelFloorProjectionEnvelope) -> bytes:
+    """The projection id; on a snapshot topic a part adds its index, so compaction keeps every part.
+
+    On any other topic every part keeps the projection id: one partition, in order, to the one consumer that joins them.
+    """
+    if envelope.chunk_index is None or ".snapshot." not in topic:
+        return envelope.projection_id.encode("utf-8")
+    return f"{envelope.projection_id}:part-{envelope.chunk_index}".encode()
+
+
 async def publish_envelope(
     bus: Any, topic: str, envelope: ModelFloorProjectionEnvelope
 ) -> None:
-    """Publish keyed by the projection id, so a compacted topic keeps the newest publication of each projection."""
+    """Publish keyed so a compacted topic keeps the newest publication of each projection, whole."""
     await bus.publish(
         topic,
-        envelope.projection_id.encode("utf-8"),
+        envelope_key(topic, envelope),
         envelope.model_dump_json().encode("utf-8"),
     )
 

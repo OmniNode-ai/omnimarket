@@ -34,8 +34,9 @@ _FIX_SITE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?fix-site:[ \t]*`?(?P<site>[^@\s`]+@[^:\s`]+:[^\s`]+)`?[ \t]*$",
     re.MULTILINE,
 )
+#: Checkbox lines only: the brief check compares a quote with these, never with a plain repeat of a criterion.
 _CRITERION = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]+)?(?:\[(?P<mark>[ xX])\][ \t]*)?(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
+    r"^[ \t]*[-*][ \t]*\[(?P<mark>[ xX])\][ \t]*(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
     re.MULTILINE,
 )
 _CLOSED_TYPES = frozenset({"completed", "canceled", "duplicate"})
@@ -51,8 +52,9 @@ class HandlerFloorBackfill:
         passes = request.passes_before + 1
         facts: ModelQueueBackfillRequest | None = None
         skipped: dict[str, int] = {}
+        tickets_unread = 0
         if request.snapshot is not None:
-            facts, skipped = self._facts(request, request.snapshot)
+            facts, skipped, tickets_unread = self._facts(request, request.snapshot)
         detail = ""
         if passes >= request.alarm_after_passes and not request.alarm_delivered:
             detail = (
@@ -63,12 +65,13 @@ class HandlerFloorBackfill:
             passes_under=passes,
             facts=facts,
             skipped=skipped,
+            tickets_unread=tickets_unread,
             alarm_detail=detail,
         )
 
     def _facts(
         self, request: ModelFloorPlanRequest, snapshot: ModelFloorSnapshot
-    ) -> tuple[ModelQueueBackfillRequest, dict[str, int]]:
+    ) -> tuple[ModelQueueBackfillRequest, dict[str, int], int]:
         skipped: Counter[str] = Counter()
         facts: list[ModelTicketFact] = []
         index = SiteIndex(request.repos)
@@ -77,9 +80,17 @@ class HandlerFloorBackfill:
             for repo in request.repos
             for path in repo.baseline
         }
-        for issue in sorted(snapshot.issues, key=_order, reverse=True):
-            if str(issue.get("statusType", "")) in _CLOSED_TYPES:
-                continue
+        open_issues = [
+            issue
+            for issue in sorted(snapshot.issues, key=_order, reverse=True)
+            if str(issue.get("statusType", "")) not in _CLOSED_TYPES
+        ]
+        tickets_unread = 0
+        for position, issue in enumerate(open_issues):
+            # The best ticket is first, so what was read before the deadline is what is worth storing.
+            if request.out_of_time and request.out_of_time():
+                tickets_unread = len(open_issues) - position
+                break
             description = str(issue.get("description") or "")
             criteria: list[str] = []
             unprovable: list[str] = []
@@ -125,6 +136,7 @@ class HandlerFloorBackfill:
                 read_at=snapshot.read_at,
             ),
             dict(skipped),
+            tickets_unread,
         )
 
 

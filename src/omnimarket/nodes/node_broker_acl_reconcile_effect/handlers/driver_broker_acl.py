@@ -490,8 +490,23 @@ def _live_grant(
 
 def run_remote(target: str, script: str, *, timeout: float = 120) -> str:
     """Execute a remote script without fetching broker credentials locally."""
+    return _run_script(
+        ["ssh", "-o", "ConnectTimeout=10", target, "sh", "-s"], script, timeout
+    )
+
+
+def run_local(target: str, script: str, *, timeout: float) -> str:
+    """Run the same script on this host, for a unit that runs on the broker host itself.
+
+    No ssh and so no key: the script reads the broker credential by name from the declared env file on this host.
+    ``target`` is not used; it keeps the runner signature.
+    """
+    return _run_script(["sh", "-s"], script, timeout)
+
+
+def _run_script(argv: list[str], script: str, timeout: float) -> str:
     completed = subprocess.run(
-        ["ssh", "-o", "ConnectTimeout=10", target, "sh", "-s"],
+        argv,
         input=script,
         capture_output=True,
         text=True,

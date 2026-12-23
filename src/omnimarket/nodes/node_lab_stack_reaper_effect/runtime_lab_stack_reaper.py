@@ -29,7 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
     lease.add_argument("--compose-file", type=Path, action="append", default=[])
     reap = verbs.add_parser("reap", help="one pass, dry run unless --execute")
     reap.add_argument("--execute", action="store_true")
-    reap.add_argument("--ledger", type=Path, required=True)
+    reap.add_argument(
+        "--ledger",
+        type=Path,
+        help="ignored: the ledger is read and written over the bus, never as a file",
+    )
     reap.add_argument("--docker-host")
     reap.add_argument("--retries", type=int, default=3)
     reap.add_argument("--max-ledger-age-s", type=float, default=900)
@@ -65,7 +69,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.verb,
         lease_dir=args.lease_dir or default_lease_dir(),
         census=args.census,
-        ledger=getattr(args, "ledger", None),
         project=getattr(args, "project", ""),
         lane=getattr(args, "lane", ""),
         claim=getattr(args, "claim", ""),

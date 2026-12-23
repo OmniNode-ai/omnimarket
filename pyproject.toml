@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.360"
+version = "0.4.361"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -1326,6 +1326,7 @@ node_pr_health_monitor = "omnimarket.nodes.node_pr_health_monitor"
 node_pr_landing_bus_tick_effect = "omnimarket.nodes.node_pr_landing_bus_tick_effect"
 node_pr_landing_cascade_rerun_plan_compute = "omnimarket.nodes.node_pr_landing_cascade_rerun_plan_compute"
 node_pr_landing_class_plan_compute = "omnimarket.nodes.node_pr_landing_class_plan_compute"
+node_pr_landing_criteria_hold_compute = "omnimarket.nodes.node_pr_landing_criteria_hold_compute"
 node_pr_landing_decision_compute = "omnimarket.nodes.node_pr_landing_decision_compute"
 node_pr_landing_escalation_plan_compute = "omnimarket.nodes.node_pr_landing_escalation_plan_compute"
 node_pr_landing_github_effect = "omnimarket.nodes.node_pr_landing_github_effect"
@@ -1350,6 +1351,7 @@ node_pr_landing_tick_reducer = "omnimarket.nodes.node_pr_landing_tick_reducer"
 node_pr_landing_watcher_facts_effect = "omnimarket.nodes.node_pr_landing_watcher_facts_effect"
 node_pr_landing_worker_kill_effect = "omnimarket.nodes.node_pr_landing_worker_kill_effect"
 node_pr_landing_worker_lease_effect = "omnimarket.nodes.node_pr_landing_worker_lease_effect"
+node_pr_landing_worker_release_effect = "omnimarket.nodes.node_pr_landing_worker_release_effect"
 node_pr_lifecycle_fix_effect = "omnimarket.nodes.node_pr_lifecycle_fix_effect"
 node_pr_lifecycle_inventory_compute = "omnimarket.nodes.node_pr_lifecycle_inventory_compute"
 node_pr_lifecycle_merge_effect = "omnimarket.nodes.node_pr_lifecycle_merge_effect"
@@ -1509,6 +1511,7 @@ node_reject_skip_token_compute = "omnimarket.nodes.node_reject_skip_token_comput
 node_release = "omnimarket.nodes.node_release"
 node_release_candidate_verify_effect = "omnimarket.nodes.node_release_candidate_verify_effect"
 node_release_pin_guard_compute = "omnimarket.nodes.node_release_pin_guard_compute"
+node_release_queue_wait_compute = "omnimarket.nodes.node_release_queue_wait_compute"
 node_release_sibling_premise_compute = "omnimarket.nodes.node_release_sibling_premise_compute"
 node_release_sibling_premise_effect = "omnimarket.nodes.node_release_sibling_premise_effect"
 node_remote_lane_close_compute = "omnimarket.nodes.node_remote_lane_close_compute"
@@ -1521,6 +1524,7 @@ node_remote_lane_start_orchestrator = "omnimarket.nodes.node_remote_lane_start_o
 node_remote_lane_stop_effect = "omnimarket.nodes.node_remote_lane_stop_effect"
 node_renderer_capability_projection = "omnimarket.nodes.node_renderer_capability_projection"
 node_replay_bundle_writer_effect = "omnimarket.nodes.node_replay_bundle_writer_effect"
+node_repo_commit_checks_compute = "omnimarket.nodes.node_repo_commit_checks_compute"
 node_repo_health_classify_compute = "omnimarket.nodes.node_repo_health_classify_compute"
 node_repo_health_repair_effect = "omnimarket.nodes.node_repo_health_repair_effect"
 node_repo_state_query_effect = "omnimarket.nodes.node_repo_state_query_effect"
@@ -1568,6 +1572,7 @@ node_rsd_fill_compute = "omnimarket.nodes.node_rsd_fill_compute"
 node_rsd_handover_check_effect = "omnimarket.nodes.node_rsd_handover_check_effect"
 node_rsd_migration_orchestrator = "omnimarket.nodes.node_rsd_migration_orchestrator"
 node_rsd_offline_c0_validate_compute = "omnimarket.nodes.node_rsd_offline_c0_validate_compute"
+node_rsd_read_first_effect = "omnimarket.nodes.node_rsd_read_first_effect"
 node_rsd_version_compute = "omnimarket.nodes.node_rsd_version_compute"
 node_ruling_mechanism_owed_compute = "omnimarket.nodes.node_ruling_mechanism_owed_compute"
 node_ruling_register_compute = "omnimarket.nodes.node_ruling_register_compute"
@@ -2439,9 +2444,9 @@ force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.y
 # the pin means replacing those parts too: delete the old ones, then run
 # `split -b 720000 -d <asset> <asset>.part-` in that directory. A test names the
 # pin and the parts that disagree.
-version = "v1.1.18"
-sha256 = "ce1c38a050225d71cdbb0f3a3a96d8e15862e92a593e306a05fdf098c4096fd3"
-asset = "omnidash-bundle-v1.1.18.tar.gz"
+version = "v1.1.20"
+sha256 = "60ba6b3850c8e4f53aa35c778d1f94ca60298a3942e17d49a87d66410f7a7635"
+asset = "omnidash-bundle-v1.1.20.tar.gz"
 repository = "OmniNode-ai/omnidash"
 
 [tool.hatch.build]
