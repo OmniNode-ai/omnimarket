@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.floor_projection import EnvelopeAssembler
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionEntry,
@@ -51,6 +52,8 @@ class HandlerFloorProjectionSnapshotRead:
             environ if environ is not None else os.environ
         )
         self._clock = clock or (lambda: datetime.now(UTC))
+        # Holds the parts of a publication between deliveries; made on the first one.
+        self._assembler: EnvelopeAssembler | None = None
 
     def _read_overlay(self) -> ModelFloorProjectionReadOverlay:
         if self._overlay is None:
@@ -80,14 +83,25 @@ class HandlerFloorProjectionSnapshotRead:
                 read_at=read_at,
                 reason=f"{topic} holds a publication of {request.projection_id}, not of {projection_id}",
             )
+        if self._assembler is None:
+            self._assembler = EnvelopeAssembler()
+        whole, incomplete = self._assembler.add(request)
+        if whole is None:
+            return ModelFloorProjectionEntry(
+                projection_id=projection_id,
+                status="unread",
+                max_age_s=spec.max_age_s,
+                read_at=read_at,
+                reason=f"{topic}: {incomplete}",
+            )
         return ModelFloorProjectionEntry(
             projection_id=projection_id,
             status="read",
             max_age_s=spec.max_age_s,
             read_at=read_at,
-            as_of=request.as_of,
-            producer=request.producer,
-            payload=request.payload,
+            as_of=whole.as_of,
+            producer=whole.producer,
+            payload=whole.payload,
         )
 
 

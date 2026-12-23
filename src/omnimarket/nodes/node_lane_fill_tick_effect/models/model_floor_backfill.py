@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -42,6 +43,10 @@ class ModelFloorBackfillSettings(BaseModel):
     shrink_only_baselines: tuple[str, ...]
     #: Commits of each base branch read for the tickets they cite.
     commit_log_limit: int = Field(ge=1)
+    #: With less than this left of the pass, no line is derived.
+    derive_min_s: int = Field(ge=1)
+    #: Seconds before the pass's end at which a derivation stops, left for storing lines and the alarm.
+    store_reserve_s: int = Field(ge=0)
 
 
 class ModelSiteCommit(BaseModel):
@@ -75,8 +80,10 @@ class ModelFloorBackfillRequest(BaseModel):
     count: int = Field(ge=0)
     #: The count the pass fills to: the floor, or the settings' ceiling when that is lower.
     floor: int = Field(ge=0)
-    #: Lines still queued after the pass took its own.
+    #: Lines still queued and unplaced when the pass ended.
     pending: int = Field(ge=0)
+    #: Slots of the pass's room the queue did not fill.
+    unfilled: int = Field(default=0, ge=0)
     #: Tickets a CLAIM with no TERMINAL after it names.
     claimed_tickets: tuple[str, ...] = ()
     #: The refusal that ended the pass after it read the count; such a pass derives nothing.
@@ -115,6 +122,8 @@ class ModelFloorPlanRequest(BaseModel):
     unread: tuple[str, ...] = ()
     #: The repositories a site is derived in; empty when no line is to be derived.
     repos: tuple[ModelSiteRepo, ...] = ()
+    #: Asked before each ticket, and True ends the reading; None reads them all.
+    out_of_time: Callable[[], bool] | None = None
 
 
 class ModelFloorPlan(BaseModel):
@@ -128,6 +137,8 @@ class ModelFloorPlan(BaseModel):
     facts: ModelQueueBackfillRequest | None = None
     #: Open tickets of the snapshot that gave no line, counted by reason.
     skipped: dict[str, int] = Field(default_factory=dict)
+    #: Open tickets not read because ``derive_until`` came first.
+    tickets_unread: int = Field(default=0, ge=0)
     #: The alarm's text when it is to be raised now, else empty.
     alarm_detail: str = ""
 
@@ -147,6 +158,8 @@ class ModelFloorBackfillResult(BaseModel):
     unread: tuple[str, ...] = ()
     alarm: Literal["", "delivered", "undelivered"] = ""
     alarm_failure: str = ""
+    #: How the pass's deadline cut the derivation short; empty when it did not.
+    deadline: str = ""
     #: ``<host>: <text>`` for each host alarm this pass raised or ended.
     host_alarms: tuple[str, ...] = ()
 
@@ -160,6 +173,8 @@ class ModelFloorBackfillResult(BaseModel):
         if self.skipped:
             counted = " ".join(f"{k}={v}" for k, v in sorted(self.skipped.items()))
             out.append(f"BACKFILL-SKIPPED {counted}")
+        if self.deadline:
+            out.append(f"BACKFILL-DEADLINE {self.deadline}")
         out.extend(f"UNREAD {source}" for source in self.unread)
         if self.alarm == "delivered":
             out.append(

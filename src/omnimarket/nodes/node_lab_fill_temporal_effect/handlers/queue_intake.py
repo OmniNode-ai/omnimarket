@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -25,6 +26,9 @@ from omnimarket.handlers.rules_frozen_repo import frozen_destination
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
 )
+from omnimarket.models.model_repo_commit_checks import (
+    ModelRepoCommitChecksRequest,
+)
 from omnimarket.models.model_umbrella_ticket import (
     ModelUmbrellaTicketRequest,
 )
@@ -32,6 +36,9 @@ from omnimarket.nodes.node_brief_prerequisites_compute.container.container_brief
     create_handler_brief_prerequisites,
 )
 from omnimarket.nodes.node_floor_simple_effect.handlers.sources import read_admissions
+from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
+    create_handler_repo_commit_checks,
+)
 from omnimarket.nodes.node_umbrella_ticket_compute.container.container_umbrella_ticket_compute import (
     create_handler_umbrella_ticket,
 )
@@ -273,6 +280,80 @@ def intake_problems(
             if ref not in named
         )
     return tuple(problems)
+
+
+#: The sentence the block of a code line's commit checks opens with; a brief that carries it takes no second block.
+REPO_CHECKS_SENTENCE = "these checks refuse at commit, read them before writing"
+#: ``(repo, base)`` to the text of that base branch's ``.pre-commit-config.yaml``, or None when it cannot be read.
+ConfigReader = Callable[[str, str], str | None]
+#: ``name#123`` in a config comment, spaced so the launch text never reads it as a pull request the line cites.
+_COMMENT_REF = re.compile(r"(?<=[\w.-])#(?=\d)")
+
+
+def base_config_reader(clone_root: Path, timeout_seconds: int) -> ConfigReader:
+    """Read a repository's pre-commit config at ``origin/<base>`` of its canonical clone, never its working tree."""
+
+    def read(repo: str, base: str) -> str | None:
+        clone = clone_root / repo.split("/")[-1]
+        try:
+            shown = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(clone),
+                    "show",
+                    f"origin/{base}:.pre-commit-config.yaml",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            return None
+        return shown.stdout if shown.returncode == 0 else None
+
+    return read
+
+
+def repo_checks_block(brief: str, read_config: ConfigReader) -> str:
+    """The block a code line's stored brief gains: each commit-stage ratchet covering a declared site, or why unread.
+
+    Empty for a read-only line, a line that declares no site, a brief that already carries the block and a config with
+    no covering ratchet. It refuses nothing. The comments are fenced, so no intake rule reads them as the line's words.
+    """
+    if is_read_only(brief) or REPO_CHECKS_SENTENCE in brief:
+        return ""
+    declared: dict[tuple[str, str], list[str]] = {}
+    for found in _SITE_LINE.finditer(_own_lines(brief)):
+        declared.setdefault((found["repo"], found["base"]), []).append(found["path"])
+    handler = create_handler_repo_commit_checks()
+    said: list[str] = []
+    for (repo, base), paths in declared.items():
+        text = read_config(repo, base)
+        result = (
+            None
+            if text is None
+            else handler.handle(
+                ModelRepoCommitChecksRequest(
+                    config_text=text, paths=tuple(dict.fromkeys(paths))
+                )
+            )
+        )
+        if result is None or result.unreadable:
+            why = result.unreadable if result else "no clone or no such file"
+            said.append(
+                f"The commit checks could not be read from {repo}@{base} .pre-commit-config.yaml: {why}."
+            )
+            continue
+        for check in result.checks:
+            said.append(
+                f"- {check.hook_id} ({', '.join(f'{repo}@{base}:{p}' for p in check.paths)})"
+            )
+            said.extend(f"  {_COMMENT_REF.sub(' #', line)}" for line in check.comment)
+    if not said:
+        return ""
+    return "\n".join([f"{REPO_CHECKS_SENTENCE}:", "```text", *said, "```"])
 
 
 #: The line a brief carries so the lane knows when the state it claims was measured.
@@ -544,6 +625,10 @@ def _outruns_lane(criterion: str) -> bool:
         ):
             return True
     return False
+
+
+#: The same rule for the producers that derive lines, so they claim only what the door would accept.
+outruns_lane = _outruns_lane
 
 
 def _unprovable_refusals(ticket: str, brief: str) -> list[str]:

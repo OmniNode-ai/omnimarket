@@ -2307,3 +2307,40 @@ def test_the_artifacts_line_names_the_run_when_there_is_no_envelope(
     assert reply.ok, reply.invalid_reason
     assert reply.run_id == turn.run_id
     assert (reply.tokens_in, reply.tokens_out) == (8, 2)
+
+
+def test_loop_receipt_turn_record_keeps_a_2000_char_traceback_whole(
+    tree: Path, tmp_path: Path
+) -> None:
+    header = "Traceback (most recent call last):\n"
+    error_line = (
+        "psycopg2.errors.UndefinedTable: relation "
+        '"delegate_skill_command_claims" does not exist\n'
+    )
+    frame = '  File "x.py", line 1, in f\n'
+    traceback = (
+        header
+        + error_line
+        + frame * ((2000 - len(header) - len(error_line)) // len(frame))
+    )
+    traceback += "x" * (2000 - len(traceback))
+    assert len(traceback) == 2000
+    assert traceback.startswith(header + error_line)
+    assert not traceback[-1].isspace()
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        run_id = str(uuid.uuid4())
+        run_dir = tmp_path / "state" / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "receipt.json").write_text("null")
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), traceback)
+
+    request = _request(tree)
+    result = HandlerDelegatedCodeEditOrchestrator(_ports(tmp_path, runner)).run(request)
+    assert result.status == EnumCodeEditStatus.DELEGATE_FAILED
+    loop_dir = tmp_path / "state" / "runs" / request.correlation_id
+    receipt = json.loads((loop_dir / "loop_receipt.json").read_text())
+    assert len(receipt["turns"]) == 2
+    for turn in receipt["turns"]:
+        assert traceback in turn["invalid_reason"]
+        assert "UndefinedTable" in turn["invalid_reason"]

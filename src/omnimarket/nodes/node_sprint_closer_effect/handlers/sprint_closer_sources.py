@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
+import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -60,6 +62,8 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_ca
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     ProtocolTicketWriteCall,
 )
+
+logger = logging.getLogger(__name__)
 
 _CRITERION = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*\**\s*(AC\d+)\b", re.MULTILINE)
 _FP = re.compile(re.escape(FINGERPRINT_PREFIX) + r"([0-9a-f]{16})")
@@ -138,7 +142,19 @@ def read_seen_running(
     )
 
 
+def _error_name(exc: BaseException) -> str:
+    """The error class, and its root cause's: the bus wraps a broker refusal in a connection error."""
+    root = exc
+    while root.__cause__ is not None:
+        root = root.__cause__
+    name = type(exc).__name__
+    return name if root is exc else f"{name}: {type(root).__name__}"
+
+
 class ProtocolSprintCloserSources(Protocol):
+    batch_width: int
+    run_budget_seconds: int
+
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
 
     def run_ticket(
@@ -149,6 +165,45 @@ class ProtocolSprintCloserSources(Protocol):
 NODE_ID = "node_linear_ticket_write_effect"
 CLOSED_STATES = frozenset({"Done", "Canceled", "Cancelled", "Duplicate"})
 STATE_FILE = "closer-comments.json"
+READ_ORDER_FILE = "closer-read-order.json"
+
+
+def _write_state(path: Path, data: Mapping[str, object]) -> None:
+    """Replace the file in one step, so a concurrent reader never sees half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@dataclass
+class TicketReadOrder:
+    """Which tickets were read longest ago, so a run that stops at its budget is followed by one that starts there.
+
+    Each ticket read takes the next number. A ticket with no number (never read) comes first, then the lowest numbers,
+    so every ticket the last run did not reach is read before any ticket it did.
+    """
+
+    state_dir: Path
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
+
+    def _numbers(self) -> dict[str, int]:
+        path = self.state_dir / READ_ORDER_FILE
+        if not path.is_file():
+            return {}
+        return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
+
+    def order(self, ticket_ids: list[str]) -> list[str]:
+        numbers = self._numbers()
+        return sorted(ticket_ids, key=lambda i: numbers.get(i, 0))
+
+    def mark(self, ticket_id: str) -> None:
+        with self._lock:
+            numbers = self._numbers()
+            numbers[ticket_id] = max(numbers.values(), default=0) + 1
+            _write_state(self.state_dir / READ_ORDER_FILE, numbers)
 
 
 class ProtocolNodeRunner(Protocol):
@@ -228,6 +283,10 @@ class LinearTicketNode:
 
     run: ProtocolNodeRunner
     state_dir: Path
+    # A batch's tickets comment at once, and they share one file.
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
 
     def _request(
         self, operation: str, ticket_id: str, **fields: object
@@ -279,12 +338,10 @@ class LinearTicketNode:
 
     def comment(self, ticket_id: str, body: str) -> None:
         self._request("comment", ticket_id, body=body)
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        comments = self._comments()
-        comments[ticket_id] = body
-        (self.state_dir / STATE_FILE).write_text(
-            json.dumps(comments, sort_keys=True), encoding="utf-8"
-        )
+        with self._lock:
+            comments = self._comments()
+            comments[ticket_id] = body
+            _write_state(self.state_dir / STATE_FILE, comments)
 
     def set_done(self, ticket_id: str) -> None:
         self._request("transition", ticket_id, state="Done")
@@ -298,6 +355,8 @@ class DodVerifyCall:
     python: str = sys.executable
     extra_pythonpath: str | None = None
     timeout_seconds: int = 900
+    # Contract-declared settings handed to the dod_verify process over this process's environment.
+    child_env: Mapping[str, str] | None = None
 
     def _run(
         self, ticket_id: str, cwd: Path
@@ -307,6 +366,7 @@ class DodVerifyCall:
         # (no default); this copy of the runtime's environment carries it to the child.
         if self.extra_pythonpath:
             env["PYTHONPATH"] = self.extra_pythonpath
+        env.update(self.child_env or {})
         proc = subprocess.run(
             [
                 self.python,
@@ -373,6 +433,17 @@ class LiveSprintCloserSources:
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
+    # None: tickets are read in the order Linear lists them.
+    read_order: TicketReadOrder | None = None
+    # Tickets read at once, and the seconds after which a run starts no new batch.
+    batch_width: int = field(
+        default_factory=lambda: int(_contract_default("ONEX_SPRINT_CLOSER_BATCH_WIDTH"))
+    )
+    run_budget_seconds: int = field(
+        default_factory=lambda: int(
+            _contract_default("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")
+        )
+    )
 
     def _pr_facts(
         self, ticket_id: str
@@ -385,14 +456,33 @@ class LiveSprintCloserSources:
         opened = open_prs(state, self.overlay).get(ticket_id, [])
         return tuple(sorted(set(merged))), tuple(sorted(set(opened)))
 
+    def _rows(self, ticket_id: str) -> tuple[Sequence[bytes] | None, str | None]:
+        """The projection's publications, or why they could not be read; a refused read never fails the ticket."""
+        if self.integration_rows is None:
+            return None, None
+        try:
+            return self.integration_rows(), None
+        except Exception as exc:
+            logger.warning(
+                "%s: integration rows unreadable: %s: %s",
+                ticket_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None, _error_name(exc)
+
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
             return list(plan.ticket_ids)
-        return self.linear.open_issue_ids(plan.project_id)
+        ids = self.linear.open_issue_ids(plan.project_id)
+        return self.read_order.order(ids) if self.read_order else ids
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
+        # Marked before the read, so a ticket that fails every time does not stay first.
+        if self.read_order:
+            self.read_order.mark(ticket_id)
         issue = self.linear.read_issue(ticket_id)
         name = issue.assignee
         criteria, ticked = parse_criteria(issue.description)
@@ -410,6 +500,7 @@ class LiveSprintCloserSources:
         if not checks and contract_error is None:
             contract_error = "dod_verify reported no checks"
         merged_prs, open_pr_ids = self._pr_facts(ticket_id)
+        rows, rows_error = self._rows(ticket_id)
         evidence = ModelTicketEvidence(
             ticket_id=ticket_id,
             title=issue.title,
@@ -421,10 +512,8 @@ class LiveSprintCloserSources:
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
-            seen_running=read_seen_running(
-                ticket_id,
-                self.integration_rows() if self.integration_rows else None,
-            ),
+            seen_running=read_seen_running(ticket_id, rows),
+            seen_running_error=rows_error,
             merged_prs=merged_prs,
             open_prs=open_pr_ids,
             child_count=issue.child_count,
@@ -450,6 +539,7 @@ class LiveSprintCloserSources:
             commented=commented,
             state_set=state_set,
             dry_run=plan.dry_run,
+            integration_rows_error=rows_error,
         )
 
 
@@ -502,8 +592,12 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
+            child_env={name: setting(name) for name in ("DOD_VERIFY_CHECK_TIMEOUT_S",)},
         ),
         integration_rows=read_rows,
         pr_state=read_pr_state,
         overlay=overlay,
+        read_order=TicketReadOrder(state_dir),
+        batch_width=int(setting("ONEX_SPRINT_CLOSER_BATCH_WIDTH")),
+        run_budget_seconds=int(setting("ONEX_SPRINT_CLOSER_RUN_BUDGET_S")),
     )

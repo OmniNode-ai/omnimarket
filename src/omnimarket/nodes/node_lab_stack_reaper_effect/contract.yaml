@@ -14,8 +14,10 @@ description: >
   covers lease writes and removal decisions; a persisted fence blocks reuse during removal.
   Dry run by default; execute retries compose down and confirms disappearance. Alarms append
   FRICTION, each pass appends STATUS and writes last-run.json. No volumes, images or pruning.
-  Scheduled passes read a mutex-protected ledger-host snapshot, including required roll archives
-  and the lane census. On macOS the same read-only source also inventories all ticket roots
+  CLAIM and TERMINAL rows are read over the bus through the ledger rows loader node under the reader
+  name lab-stack-reaper; an unread, stale or claim-less answer refuses the pass before any removal.
+  Scheduled passes read the lane census from the census host. On macOS the same read-only source
+  also inventories all ticket roots
   through the declared SSH access; missing, stale or wrong-host inventory refuses the pass before
   Docker effects.
   Labelled com.omninode.*-harness containers older than deadline_min are also removed by immutable
@@ -49,7 +51,11 @@ env_dependencies:
   ONEX_LANE_MANIFEST:
     required: false
     default: ""
-    description: "The lane census file the ledger-host snapshot reads. Empty: the request's census path, then the workspace config root's lane census; a scheduled pass with no census refuses before Docker effects."
+    description: "The lane census file the census host command reads. Empty: the request's census path, then the workspace config root's lane census; a scheduled pass with no census refuses before Docker effects."
+  ONEX_WORK_LEDGER_COMMAND:
+    required: false
+    default: ""
+    description: "Replaces the bus append command a pass sends its rows with. Empty: the host's ONEX_LEDGER_BUS_APPEND_COMMAND, then onex work-ledger."
 
 handler_routing:
   routing_strategy: operation_match
@@ -70,8 +76,8 @@ descriptor:
     - atomic per-project lease and fence storage under a stable flock
     - docker compose down only after the locked lease proof and only with execute
     - docker rm --force of an eligible labelled harness by immutable container id, without volumes
-    - read-only ledger-host snapshot under the ledger writer mutex before scheduled passes
-    - FRICTION alarms and one STATUS row appended per pass
+    - read-only lane census and ticket inventory read before scheduled passes
+    - ledger rows loader read and FRICTION and STATUS rows appended over the bus
     - atomic last-run.json timer evidence
 
 metadata:
