@@ -61,6 +61,10 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_settable_sett
     ModelSettableSetting,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
+    EXIT_NO_ANSWER,
+    EXIT_NO_GRANT,
+    EXIT_REVISION_MOVED,
+    EXIT_STORE_UNREAD,
     _contract,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
@@ -126,10 +130,11 @@ async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] 
 
 
 def _current_with_revision(
-    store: ProtocolOverlayStore, path: str, overlay: str
+    store: ProtocolOverlayStore, path: str, overlay: str, *, whole: bool = False
 ) -> tuple[JsonValue | None, int]:
     """The stored value at ``path`` (``None`` when the store holds no record or the path holds nothing) and the revision
-    of the record it was read from (0 when there is none)."""
+    of the record it was read from (0 when there is none). With ``whole`` the value is the document itself: the key of a
+    whole-document setting names no path in it, so a path lookup found nothing and ``get`` said it was unset (OMN-24028)."""
     record = _run_on_one_loop(_read(store, overlay))
     if record is None:
         return None, 0
@@ -137,13 +142,17 @@ def _current_with_revision(
     document = record.get("document")
     if not isinstance(document, dict):
         return None, revision
+    if whole:
+        return cast(JsonValue, document), revision
     found = get_at(document, path)
     return (None if found is MISSING else cast(JsonValue, found)), revision
 
 
-def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
+def _current(
+    store: ProtocolOverlayStore, path: str, overlay: str, *, whole: bool = False
+) -> JsonValue | None:
     """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
-    return _current_with_revision(store, path, overlay)[0]
+    return _current_with_revision(store, path, overlay, whole=whole)[0]
 
 
 bootstrap_option = click.option(
@@ -191,9 +200,11 @@ def get_command(
     ctx: click.Context, overlay: str, key: str, with_revision: bool
 ) -> None:
     """Print one declared setting's stored value as JSON."""
-    _setting, path = _resolve(overlay, key)
+    setting, path = _resolve(overlay, key)
     with _plain_failure("onex settings get", "settings_store_unreachable"):
-        value, revision = _current_with_revision(_live_table(ctx)[0], path, overlay)
+        value, revision = _current_with_revision(
+            _live_table(ctx)[0], path, overlay, whole=setting.whole_document
+        )
     if value is None:
         raise click.ClickException(say("settings_no_value", key=key, overlay=overlay))
     click.echo(
@@ -216,11 +227,32 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
                 continue
             value: JsonValue | None = None
             if "{" not in setting.path:  # a placeholder key has no one value to show
-                value = _current(table, setting.path, setting.overlay_id)
+                value = _current(
+                    table,
+                    setting.path,
+                    setting.overlay_id,
+                    whole=setting.whole_document,
+                )
             shown = UNSET if value is None else json.dumps(value)
             rows.append(f"{setting.overlay_id}\t{setting.key}\t{shown}")
     for row in rows:
         click.echo(row)
+
+
+def _why_not_set(code: int, overlay: str, key: str) -> str:
+    """The one sentence that says why the setter changed nothing and what to do next (OMN-24028)."""
+    if code == EXIT_NO_GRANT:
+        topic = _contract()["event_bus"]["publish_topics"][0]
+        return say("settings_set_no_grant", topic=topic)
+    if code == EXIT_NO_ANSWER:
+        config = _contract()["config"]
+        waited = round(float(config["reply_timeout_s"]) * int(config["max_attempts"]))
+        return say("settings_set_no_answer", seconds=waited, overlay=overlay, key=key)
+    if code == EXIT_REVISION_MOVED:
+        return say("settings_set_revision_moved", overlay=overlay, key=key)
+    if code == EXIT_STORE_UNREAD:
+        return say("settings_set_store_unread")
+    return say("settings_setter_failed")
 
 
 def _run_setter(
@@ -258,7 +290,7 @@ def _run_setter(
         code = 1
     if code != 0:
         log_detail(command, setter_stderr.getvalue().strip())
-        click.echo(say("settings_setter_failed"), err=True)
+        click.echo(_why_not_set(code, overlay, key), err=True)
         sys.exit(code)
     sys.stderr.write(setter_stderr.getvalue())
 
