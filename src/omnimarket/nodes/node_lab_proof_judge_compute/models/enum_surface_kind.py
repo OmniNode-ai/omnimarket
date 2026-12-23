@@ -14,3 +14,4 @@ class EnumSurfaceKind(StrEnum):
     CONSUMED = "consumed"
     DECLARED = "declared"
     UNDETERMINED = "undetermined"
+    UNCALLED = "uncalled"
