@@ -47,6 +47,16 @@ handler_routing:
     handler:
       name: HandlerLabSshPeers
       module: omnimarket.nodes.node_host_capability_compute.handlers.handler_lab_ssh_peers
+# OMN-28225: the shared lab admission limits, and the only place their defaults are written in this package; the settings
+# store's document of overlay id node_host_capability_compute overrides any key. The lab pool placement judges a host by them.
+settings:
+  defaults:
+    admit:
+      max_load_per_core: 1.5  # one-minute load per core; judges only a reading that lacks a CPU or I/O pressure
+      max_cpu_psi: 60.0  # CPU pressure some avg60 percent
+      max_io_psi: 40.0  # IO pressure some avg60 percent
+      max_swap_out_kb_s: 100000  # swap-out over this (KB/s) is active paging
+      headroom_gb: 2.0  # free memory wanted above one lane's memory cap (the lane guard's MemoryMax)
 event_bus:
   subscribe_topics: []
   publish_topics: []

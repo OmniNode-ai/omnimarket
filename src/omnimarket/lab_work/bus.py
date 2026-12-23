@@ -540,13 +540,14 @@ class LabWorkCaller:
     def place(
         self,
         *,
-        max_load_per_core: float = models.DEFAULT_MAX_LOAD_PER_CORE,
-        min_free_bytes: int = models.DEFAULT_MIN_FREE_BYTES,
+        max_load_per_core: float | None = None,
+        min_free_bytes: int | None = None,
         need_tools: tuple[str, ...] = (),
         only_host: str | None = None,
         read_only: bool = False,
         repo: str = "",
         kind: str = "other",
+        test_environment_repo: str = "",
     ) -> models.ModelPlacement:
         request = models.ModelLabPoolPlaceRequest(
             advertisements=tuple(self._ads),
@@ -558,6 +559,7 @@ class LabWorkCaller:
             need_tools=need_tools,
             only_host=only_host,
             read_only=read_only,
+            test_environment_repo=test_environment_repo,
         )
         return self._placer.handle(request)
 

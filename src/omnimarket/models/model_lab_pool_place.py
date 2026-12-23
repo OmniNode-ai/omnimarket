@@ -14,8 +14,6 @@ from omnimarket.models.model_host_capacity_advertisement import (
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
-DEFAULT_MAX_LOAD_PER_CORE = 0.75
-DEFAULT_MIN_FREE_BYTES = 4 * 1024**3
 LAB_WORK_WEIGHT_ENV = "ONEX_LAB_WORK_WEIGHT"
 
 
@@ -35,6 +33,10 @@ class EnumRefusalReason(StrEnum):
     DISK_WATERMARK = "disk_watermark"
     RUN_ROOT = "run_root"
     CLONE = "clone"
+    #: The unit needs a current test environment for a repository and the host reads out of date, or has no
+    #: reading of it (OMN-28225).
+    TEST_ENVIRONMENT_STALE = "test_environment_stale"
+    TEST_ENVIRONMENT_UNKNOWN = "test_environment_unknown"
 
 
 class ModelHostVerdict(BaseModel):
@@ -48,6 +50,8 @@ class ModelHostVerdict(BaseModel):
     load_per_core: float
     mem_available_gb: float
     age_seconds: float
+    #: The typed cause, set for a disk, run root, clone or test environment refusal.
+    cause: EnumRefusalReason | None = None
 
 
 class ModelPlacement(BaseModel):
@@ -93,8 +97,13 @@ class ModelLabPoolPlaceRequest(BaseModel):
     repo: str = ""
     kind: str = "other"
     weight: str | None = None
-    max_load_per_core: float = DEFAULT_MAX_LOAD_PER_CORE
-    min_free_bytes: int = DEFAULT_MIN_FREE_BYTES
+    #: The caller's own load bar. Unset: the shared admission limits judge load and pressure (OMN-28225).
+    max_load_per_core: float | None = None
+    #: The caller's own memory floor. Unset: the shared admission limits judge free memory and swap-out. A host
+    #: row's own ``min_free_gb`` replaces either floor.
+    min_free_bytes: int | None = None
+    #: The repository whose test environment the unit needs current on its host; empty states no need.
+    test_environment_repo: str = ""
     need_tools: tuple[str, ...] = ()
     only_host: str | None = None
     #: The unit declares it writes nothing on the host (OMN-27399). Together with ``only_host`` it passes a host that
@@ -108,8 +117,6 @@ class ModelLabPoolPlaceRequest(BaseModel):
 
 
 __all__ = [
-    "DEFAULT_MAX_LOAD_PER_CORE",
-    "DEFAULT_MIN_FREE_BYTES",
     "LAB_WORK_WEIGHT_ENV",
     "EnumPlacementDecision",
     "EnumRefusalReason",

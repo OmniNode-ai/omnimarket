@@ -42,7 +42,6 @@ from omnimarket.lab_work.bus import (
 )
 from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
 from omnimarket.nodes.node_lab_placement_compute.models import (
-    DEFAULT_MAX_LOAD_PER_CORE,
     EnumRefusalReason,
 )
 from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_command
@@ -283,8 +282,23 @@ def hosts_command(
     "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
 )
 @click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
-@click.option("--max-load-per-core", type=float, default=DEFAULT_MAX_LOAD_PER_CORE)
-@click.option("--min-free-gb", type=float, default=4.0)
+@click.option(
+    "--max-load-per-core",
+    type=float,
+    default=None,
+    help="Your own load bar; unset: the shared admission limits.",
+)
+@click.option(
+    "--min-free-gb",
+    type=float,
+    default=None,
+    help="Your own memory floor; unset: the shared admission limits.",
+)
+@click.option(
+    "--need-test-env",
+    is_flag=True,
+    help="Only a host whose test environment for --repo reads current.",
+)
 @click.option(
     "--window", type=float, default=0.0, help="Seconds to listen for advertisements."
 )
@@ -303,8 +317,9 @@ def run_command(
     need_tools: tuple[str, ...],
     only_host: str | None,
     read_only: bool,
-    max_load_per_core: float,
-    min_free_gb: float,
+    max_load_per_core: float | None,
+    min_free_gb: float | None,
+    need_test_env: bool,
     window: float,
     dry_run: bool,
     argv: tuple[str, ...],
@@ -330,7 +345,10 @@ def run_command(
                 await caller.collect(window or 2 * caller.topics.cadence_seconds + 2)
                 placement = caller.place(
                     max_load_per_core=max_load_per_core,
-                    min_free_bytes=int(min_free_gb * 1024**3),
+                    min_free_bytes=(
+                        None if min_free_gb is None else int(min_free_gb * 1024**3)
+                    ),
+                    test_environment_repo=repo if need_test_env else "",
                     need_tools=need_tools,
                     only_host=only_host,
                     read_only=read_only,

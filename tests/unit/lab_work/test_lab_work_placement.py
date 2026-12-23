@@ -11,7 +11,6 @@ import pytest
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabPoolPlace
 from omnimarket.nodes.node_lab_placement_compute.models import (
-    DEFAULT_MAX_LOAD_PER_CORE,
     EnumPlacementDecision,
     EnumRefusalReason,
     ModelLabPoolPlaceRequest,
@@ -25,6 +24,8 @@ pytestmark = pytest.mark.unit
 
 NOW = datetime(2026, 9, 29, 18, 0, 0, tzinfo=UTC)
 GB = 1024**3
+#: A load bar the caller states itself; the shared admission limits are tested beside this file (OMN-28225).
+STATED_BAR = 0.75
 
 
 def _ad(
@@ -57,7 +58,7 @@ def _place(
     ads: list[ModelHostCapacityAdvertisement],
     *,
     evaluated_at: datetime,
-    max_load_per_core: float = DEFAULT_MAX_LOAD_PER_CORE,
+    max_load_per_core: float = STATED_BAR,
     need_tools: tuple[str, ...] = (),
     only_host: str | None = None,
 ) -> ModelPlacement:

@@ -42,6 +42,7 @@ from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lane_toolchain import load_lane_toolchain_table
+from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
 from omnimarket.models.model_host_capacity import (
     ModelHostCapacityLimits,
     ModelHostCapacityReading,
@@ -64,6 +65,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     default_registry_root,
     default_run_root,
     read_clone_tools,
+    read_environment_tools,
     read_run_root_writable,
     tools_for_drain_and_lanes,
 )
@@ -126,7 +128,9 @@ class HandlerHostCapacityAdvertiseEffect:
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
-        tools.update(read_clone_tools(self._registry_root()))
+        registry_root = self._registry_root()
+        tools.update(read_clone_tools(registry_root))
+        tools.update(read_environment_tools(registry_root, environment_layout()))
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
@@ -205,6 +209,12 @@ class HandlerHostCapacityAdvertiseEffect:
 logger = logging.getLogger(__name__)
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+
+
+def environment_layout() -> ModelEnvironmentLayout:
+    """The node contract's ``capacity.test_environment``."""
+    declared = yaml.safe_load(CONTRACT_PATH.read_text())["capacity"]["test_environment"]
+    return ModelEnvironmentLayout.model_validate(declared)
 
 
 def silent_exit_seconds() -> int:
