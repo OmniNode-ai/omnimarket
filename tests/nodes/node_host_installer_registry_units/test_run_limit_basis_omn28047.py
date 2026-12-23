@@ -133,3 +133,22 @@ def test_run_limit_basis_refuses_a_limit_under_the_ticks_bound(unit: str) -> Non
     _limit, basis = declared()
     with pytest.raises(AssertionError, match="declared bound"):
         _assert_limit_holds(unit, bound() - 1, basis, bound())
+
+
+def test_rsd_arm_outcomes_run_limit() -> None:
+    """The daily RSD report unit declares its limit at 1.5 times its longest finished run or more.
+
+    It is not in ``UNITS``: it runs once a day, so its sample is under the 20 runs those units are held to.
+    """
+    limit, basis = _registry_unit("rsd-arm-outcomes-systemd")
+    assert basis["longest_run_s"] == 535
+    assert basis["finished_runs"] == 12
+    assert basis["margin"] >= 1.5
+    assert basis["limit_cuts_runs"] is True
+    assert basis["measured"].strip()
+    _assert_limit_holds(
+        "onex-rsd-arm-outcomes",
+        limit,
+        basis,
+        _node_timeout_s("node_rsd_arm_outcomes_compute"),
+    )
