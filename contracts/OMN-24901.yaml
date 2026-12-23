@@ -10,9 +10,7 @@ summary: 'The unit reader of node_worktree_reconcile_effect raised UnitSnapshotE
   the declared installer when needed, durable wait and read running up to a declared limit and deadline, then a ledger STATUS row or an alarm row through the ledger CLI; a starter starts one workflow per
   NOT RUNNING line of an integration pass batch.'
 delivers:
-- AC4
 - AC8
-- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
