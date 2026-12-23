@@ -811,7 +811,9 @@ def declare_or_park(
     parked: Mapping[str, str],
     now: str,
 ) -> tuple[str | None, str | None]:
-    """``(line, park_key)``: the line for the brief, or None with the park key to record once; ``(None, None)`` if parked."""
+    """``(line, park_key)``: the line for the brief, or None with the park key to record once; ``(None, None)`` if parked or refused."""
+    if decision.kind == "refuse":
+        return None, None
     if decision.kind != "park":
         return decision.line, None
     key = park_key(ticket, pr, brief)
@@ -823,12 +825,13 @@ def declare_or_park(
 PARK_REASON_TICKET_CLOSED = "ticket-closed"
 PARK_REASON_NO_LABELLED_CRITERIA = "no-labelled-criteria"
 PARK_REASON_DELIVERS_NONE = "contract-delivers-none"
+SCOPE_UNDECLARED = "SCOPE-UNDECLARED"
 _CLOSED_STATES = frozenset({"done", "duplicate"})
 _TICKED = re.compile(r"^[-*][ \t]*\[[xX]\]")
 
 
 class ProvesDecision(NamedTuple):
-    """How a producer declares the criteria of a continuing-pull-request row: a ``proves:`` line, or the park."""
+    """How a producer declares the criteria of a continuing-pull-request row: a ``proves:`` line, the park, or the refusal."""
 
     kind: str
     line: str
@@ -859,6 +862,24 @@ def _next_label(criteria: Collection[str]) -> str:
     return f"AC{max(used, default=0) + 1}"
 
 
+def _scope_refusal(
+    pr: str, ticket: str, live: Sequence[str], live_criteria: Collection[str]
+) -> str:
+    """Why a row that declares no criterion is refused, with the exact cell to add."""
+    if cell := ", ".join(dict.fromkeys(live)):
+        fix = f"add the line `proves: {cell}`, cut to the labels this change proves"
+    else:
+        added = _next_label(live_criteria)
+        fix = (
+            f"run `{APPEND_VERB} {ticket} --label {added} --line-file <f>` for the criterion this change proves, "
+            f"then add the line `proves: {added}`"
+        )
+    return (
+        f"{SCOPE_UNDECLARED} {pr} on {ticket}: neither `delivers:` of contracts/{ticket}.yaml nor its title names an "
+        f"open criterion one lane can show; fix: before the line is loaded, {fix}"
+    )
+
+
 def _park_draft(pr: str, ticket: str, reason: str, contract: Mapping[str, Any]) -> str:
     """The park row: the draft of the ticket a minter writes, from the contract's own title and requirements."""
     reqs = contract.get("requirements") or []
@@ -884,10 +905,11 @@ def declare_row_proves(
     pr_title: str,
     contract: Mapping[str, Any] | None,
 ) -> ProvesDecision:
-    """The criteria a continuing-pull-request row proves: delivered labels, a title label, bind-first, or a typed park.
+    """The criteria a continuing-pull-request row proves: its contract's delivered labels, else a label its title names.
 
-    A label one lane cannot show is never named, because the door refuses it on a code line; a ticket with none left
-    is bind-first on a criterion the lane appends.
+    The scope is set here, before the CLAIM, because the pre-pull-request check refuses a lane that changes it. With
+    neither, the row is refused with the ``proves:`` cell to add. A label one lane cannot show is never named, because
+    the door refuses it on a code line.
     """
     del ticket_title
     data: Mapping[str, Any] = contract or {}
@@ -914,22 +936,7 @@ def declare_row_proves(
         return ProvesDecision(
             "proves", f"proves: {' '.join(chosen)}", "", tuple(chosen)
         )
-    bind = tuple(dict.fromkeys(live))
-    if bind:
-        step = (
-            f"First step: narrow `delivers:` in contracts/{ticket}.yaml to the labels the diff proves; "
-            f"end blocked naming {ticket} if it proves none."
-        )
-        return ProvesDecision(
-            "bind-first", f"proves: {' '.join(bind)}\n{step}", "", bind
-        )
-    added = _next_label(live_criteria)
-    step = (
-        f"First step: `{APPEND_VERB} {ticket} --label {added} --line-file <f>` for the criterion the diff proves, "
-        f"then name it in `delivers:` of contracts/{ticket}.yaml; end blocked naming {ticket} if it proves none.\n"
-        f"appends-criterion: {added}"
-    )
-    return ProvesDecision("bind-first", step, "")
+    return ProvesDecision("refuse", "", _scope_refusal(pr, ticket, live, live_criteria))
 
 
 ROW_WRITE = "write"
@@ -995,6 +1002,8 @@ def build_producer_row(
         proves = declare_row_proves(
             pr, ticket, ticket_title, ticket_state, live_criteria, pr_title, contract
         )
+        if proves.kind == "refuse":
+            return ProducerRow(ROW_REFUSED, "", (proves.reason,))
         pline, pkey = declare_or_park(ticket, pr, body, proves, parked=parked, now=now)
         if pline is None:
             status = ROW_PARK if pkey else ROW_PARKED
