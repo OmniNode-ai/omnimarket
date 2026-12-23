@@ -27,6 +27,7 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+from omnimarket.models.overlay_documents.model_registry_documents import DECLARED_ENTRY
 from omnimarket.nodes.node_undeclared_read_check_compute.models import (
     EnumReadKind,
     ModelRead,
@@ -55,7 +56,8 @@ _SHELL_ENV = re.compile(rf"\$\{{({_NAME})(?::?[-=?+])")
 # A workflow reads a repository variable inside `${{ }}` or in a bare `if:` expression (`if: vars.NAME == 'true'`).
 _WORKFLOW_VAR = re.compile(rf"(?<![\w.])vars\.({_NAME})")
 _BUILD_ARG = re.compile(rf"^\s*ARG\s+({_NAME})")
-_ENTRY = re.compile(rf"^\S+ ({_NAME})=")
+# One declared line. The pattern lives beside the declared_settings model, so the store's set refuses a line this skips.
+_ENTRY = DECLARED_ENTRY
 _TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{1,}$")
 
 

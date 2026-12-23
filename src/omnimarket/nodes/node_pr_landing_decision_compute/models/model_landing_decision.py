@@ -394,9 +394,10 @@ class ModelLandingGateRow(BaseModel):
 
 
 class ModelLandingBlockedHold(BaseModel):
-    """One head held after a worker ended blocked on it with this red set.
+    """One head parked by two blocked results in a row at one red set.
 
-    No new worker is dispatched at the head until the head or its red set changes.
+    The first blocked result holds nothing: the next worker goes out. The park ends when the
+    head or its red set changes, and names its owner until then.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -521,8 +522,8 @@ class ModelLandingDecision(BaseModel):
     blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
         default=(),
         description=(
-            "Heads held this tick because a worker ended blocked on them with the "
-            "red set named here; one row per hold, naming the red checks and the reason."
+            "Heads parked this tick because two workers in a row ended blocked at the same "
+            "head and red set; one row per park, naming the red checks and the reason."
         ),
     )
     next_state: ModelLandingControllerState

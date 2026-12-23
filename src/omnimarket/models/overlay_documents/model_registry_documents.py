@@ -9,6 +9,7 @@ documents are private deployment data and stay in the overlay home.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Literal, Self
 
@@ -127,6 +128,34 @@ class ModelVocabularyOverlay(BaseModel):
         return self
 
 
+# OMN-21261: one line of a declared_settings register list, "<scope> <NAME>=<value>". The undeclared-read check counts a
+# line as a declaration only when it matches this, and takes the pattern from here, so the settings store's set can
+# refuse a line the check would skip.
+DECLARED_ENTRY = re.compile(r"^\S+ ([A-Za-z_][A-Za-z0-9_]*)=")
+
+
+class ModelDeclaredSettingsOverlay(ModelVocabularyOverlay):
+    """The declared_settings register: a vocabulary whose ``declared_repo_variables`` lines the undeclared-read check can read.
+
+    A line that does not match ``DECLARED_ENTRY`` declares nothing, so a set that stored it would look good and change
+    nothing. The loader keeps its own pinned model; only the settings store's set uses this one.
+    """
+
+    @model_validator(mode="after")
+    def _repo_variable_lines_are_readable(self) -> Self:
+        lines = (self.model_extra or {}).get("declared_repo_variables") or []
+        unreadable = [
+            line
+            for line in lines
+            if not (isinstance(line, str) and DECLARED_ENTRY.match(line))
+        ]
+        if unreadable:
+            raise ValueError(
+                f"declared_repo_variables lines the undeclared-read check cannot read: {unreadable}"
+            )
+        return self
+
+
 class ModelScalarValueOverlay(BaseModel):
     """A document that declares one string value, read by a repository-variable entry (``format: scalar``, ``select: value``).
 
@@ -149,6 +178,8 @@ class ModelScalarValueOverlay(BaseModel):
 
 
 __all__ = [
+    "DECLARED_ENTRY",
+    "ModelDeclaredSettingsOverlay",
     "ModelLaneRulesOverlay",
     "ModelPillarOwner",
     "ModelPillarOwnersOverlay",
