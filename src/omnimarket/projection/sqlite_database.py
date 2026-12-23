@@ -28,12 +28,13 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
-from functools import partial
+from functools import cache, partial
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
+import yaml
 from omnibase_core.models.projection.model_upsert_plan import (
     SQL_EXPRESSION_SENTINEL_PREFIX,
     build_upsert_plan,
@@ -126,6 +127,23 @@ def verify_sqlite_store_header(path: Path) -> None:
 _DEFAULT_EVIDENCE_DB_PATH = (
     Path.home() / ".omninode" / "delegation" / "delegation.sqlite"
 )
+
+
+@cache
+def _busy_timeout_seconds() -> float:
+    """How long a connection waits on another writer's lock, from the contract.
+
+    Read from the file and not through the node package, which imports the
+    handlers that import this module.
+    """
+    text = (
+        files("omnimarket")
+        .joinpath("nodes/node_projection_delegation/contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    contract = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    return int(contract["local_store"]["busy_timeout_ms"]) / 1000
+
 
 # The correlation_id UNIQUE constraint backs the UPSERT dedup. ``id`` is the
 # rowid alias, so a new row gets an integer where the Postgres table's serial
@@ -602,7 +620,9 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         db_path = str(self._db_path)
         if db_path != ":memory:" and not db_path.startswith("file:"):
             verify_sqlite_store_header(Path(db_path))
-        conn = sqlite3.connect(db_path)  # no-contract-check: projection boundary
+        conn = sqlite3.connect(  # no-contract-check: projection boundary
+            db_path, timeout=_busy_timeout_seconds()
+        )
         # A step raising after its write began would leave the connection and
         # its lock alive in the exception's traceback; on 2026-10-22 this
         # wedged a long-lived review gateway (OMN-17427).
