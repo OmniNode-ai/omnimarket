@@ -98,12 +98,13 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn26167-size-deploy-probe"
     description: >-
-      Deploy probe: the publisher at the checked-out commit carries the size statement, which the merge base does not.
+      Deploy probe: the publisher the deployed integration handler uses states the size and warns above its declared share;
+      the merge base does neither.
     source: "manual"
+    binds_ac: ["AC6"]
     checks:
-      - check_type: "command"
-        check_value: |-
-          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/floor_projection/envelope_publisher.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "size_warning_share" > /dev/null'
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/handlers/floor_projection/test_envelope_publish_size_reading.py -q --no-cov -k deployed_integration_publisher"
         cwd: "."
   - id: "dod-omn26167-size-integration-proof"
     description: >-
