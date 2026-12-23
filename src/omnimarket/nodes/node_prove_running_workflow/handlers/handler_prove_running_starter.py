@@ -35,7 +35,7 @@ class ProtocolMergeShaResolver(Protocol):
     def merge_sha(self, repository: str, number: int) -> str | None: ...
 
 
-#: Why a line the read budget left unasked is unresolved; its result row carries it.
+#: Why a line the read budget left unasked is unresolved; the pass summary row counts it.
 BUDGET_SPENT_REASON = "merge sha unread: read budget spent"
 
 
