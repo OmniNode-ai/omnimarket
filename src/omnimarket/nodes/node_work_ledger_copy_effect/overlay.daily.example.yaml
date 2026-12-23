@@ -53,8 +53,12 @@ stores:
   drill_image: postgres:16-alpine
   drill_memory_limit: 2Gi
   timeout_seconds: 900
+  # a store that shares its database with other data names its own tables; without ``tables`` the whole
+  # database is the store
   settings_store:
     pod: example-settings-pg-0
+    database: example_database
+    tables: [example_schema.example_settings]
   key_store_dev:
     pod: example-keys-dev-pg-0
   key_store_stability:

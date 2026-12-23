@@ -183,6 +183,7 @@ class RegressionScan:
         failures: list[str] = []
         regression_alarms: list[ModelLabAlarm] = []
         fixed_checks: set[str] = set()
+        still_red: list[str] = []
         window_start = now - timedelta(seconds=settings.flap_window_seconds)
 
         for check in selected:
@@ -195,6 +196,13 @@ class RegressionScan:
                     ModelUnreadCheck(check_id=check.check_id, reason=str(exc)[:240])
                 )
                 continue
+            judged = [
+                r
+                for r in runs
+                if r.verdict in (EnumRunVerdict.PASS, EnumRunVerdict.FAIL)
+            ]
+            if not judged or judged[-1].verdict is EnumRunVerdict.FAIL:
+                still_red.append(check.check_id)
             flaps = [
                 f
                 for f in find_flaps(runs, check, settings.flap_grace_seconds)
@@ -265,6 +273,19 @@ class RegressionScan:
                     )
 
         alarms = self._alarm_requests(now, regression_alarms, flap_counts)
+        # One message says the fault ended (OMN-26619): only a scan of every watched check that read each one and found
+        # each newest run green says so. The delivery sends it once per posted episode and drops it when none is open.
+        if not (regression_alarms or request.check_ids or unread or still_red):
+            alarms.append(
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"regression-clear:{_stamp(now)}")
+                    ),
+                    condition=settings.regression_condition,
+                    outcome=EnumDeliveryCondition.OK,
+                    recovery_detail="every watched delegation check reads green again",
+                )
+            )
         if self._ends_refusal:
             alarms.append(
                 ModelLabAlarmDeliveryRequest(

@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_release_queue_wait_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: >
+  Read, without I/O, which jobs of the release runner scale set have waited longer than the set needs to start a
+  runner, from recorded job rows (repository, job, labels or runner group, queued at, started at or empty) and the
+  time of the reading. queued_at is the created_at of the gateway's run_jobs read. A job past the bound reads
+  NOT_WORKING, started or not; no release job or an impossible time reads UNKNOWN.
+# The handler reads this block. The settings store's value, read by the caller and sent as
+# wait_bound_override_seconds, replaces wait_bound_seconds.
+release_queue_wait:
+  # One recorded job of the set was taken 38 s after it was created (run 51237699542); the pod's Docker sidecar
+  # may take up to 120 s to pass its startup probe. 180 s is a judgement above both.
+  wait_bound_seconds: 180
+  release_set:
+    labels: [onex-release-omninode-infra]
+    runner_groups: [release-omninode-infra]
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: read_release_queue_wait
+    handler:
+      name: HandlerReleaseQueueWait
+      module: omnimarket.nodes.node_release_queue_wait_compute.handlers.handler_release_queue_wait
+    input_model: omnimarket.nodes.node_release_queue_wait_compute.models.model_release_queue_wait.ModelReleaseQueueWaitRequest
+    output_model: omnimarket.nodes.node_release_queue_wait_compute.models.model_release_queue_wait.ModelReleaseQueueWaitResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: [main]
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.release-queue-wait-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.release-queue-wait-computed.v1
+terminal_event: onex.evt.omnimarket.release-queue-wait-computed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.release-queue-wait-requested.v1
+# No publisher names the command topic yet: the read that records release job rows and asks for this reading is owed.
+caller_owed:
+  ticket: OMN-28147
+  criterion: AC3
+externally_produced_topics:
+- topic: onex.cmd.omnimarket.release-queue-wait-requested.v1
+  producer: "none yet; a read that records release job rows through run_jobs is owed (caller_owed)"
+externally_consumed_topics:
+- onex.evt.omnimarket.release-queue-wait-computed.v1
+# The broker grants the node's two topics need for the runtime login (OMN-24005 coverage gate).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.release-queue-wait-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.release-queue-wait-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.release-queue-wait-computed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.release-queue-wait-computed.v1, operation: DESCRIBE}
+metadata:
+  ticket: OMN-28147
+  transport_type: kafka
+lifecycle: experimental

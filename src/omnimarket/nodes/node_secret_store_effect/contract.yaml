@@ -116,6 +116,16 @@ handler_routing:
         module: omnimarket.nodes.node_secret_store_effect.models.model_secret_file
       output_model: omnimarket.nodes.node_secret_store_effect.models.model_secret_file.ModelSecretFileResult
 
+    # OMN-24239: write the bus logins one lane_credential_maps binding names into one YAML file; the answer carries names and digests only.
+    - operation: write_lane_credential_map
+      handler:
+        name: HandlerLaneCredentialMapOperation
+        module: omnimarket.nodes.node_secret_store_effect.handlers.handler_lane_credential_map
+      event_model:
+        name: ModelLaneCredentialMapRequest
+        module: omnimarket.nodes.node_secret_store_effect.models.model_lane_credential_map
+      output_model: omnimarket.nodes.node_secret_store_effect.models.model_lane_credential_map.ModelLaneCredentialMapResult
+
 # Bind each allowed destination to its consumer's overlay and store folder.
 # The request chooses a binding. Only the overlay supplies its path and names.
 secret_env_files:
@@ -150,6 +160,17 @@ secret_files:
     key: FILL_TICK_SSH_CONFIG_B64
     encoding: base64
     home_relative_path: .ssh/config
+
+# Credential maps the bus forwarder reads its logins from (OMN-24239): one YAML mapping of credential ref to username and password.
+# `setting` is the settings store record whose section lane_credential_names gives each ref its two stored names,
+# username then password; `folder` is the
+# store folder they are read from; `home_relative_path` is the file under the unit's home, in a directory under it, mode 0600. No
+# stored name, host or address is here. The request names only the binding id.
+lane_credential_maps:
+  lane_mirror:
+    setting: node_bus_forwarder_effect
+    folder: /shared/env
+    home_relative_path: .lane-mirror/lane-credentials.yaml
 
 # Keys the node generates itself (OMN-23695): the value is made inside the runtime from the system's random source, stored create-only
 # under `folder`/`key`, and never printed, serialized, logged or put on a command line. A request names only the id.
@@ -250,6 +271,9 @@ runtime_dispatch:
   on_demand:
     command: python -m omnimarket.nodes.node_secret_store_effect write-env-file --overlay-key <section.key> --folder <folder>
     owner: OmniNode Platform Team
+# The node's callers run its command line (runtime_dispatch.on_demand); none sends its command topic yet. The next caller is the
+# init container of the lab's capacity mirror, OMN-24239 AC28.
+caller_owed: {ticket: OMN-24239, criterion: AC28}
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1
 

@@ -655,9 +655,10 @@ class _ReconcilePass:
     def receipt_path(self) -> str:
         if self.request.receipt:
             return self.request.receipt
-        # A check run must not overwrite the last repair receipt the wrapper reads.
-        suffix = ".check" if self.request.mode == "check" else ""
-        return str(self.root / f".onex-workspace-reconcile{suffix}.json")
+        # A check writes a receipt only when one is requested.
+        if self.request.mode == "check":
+            return ""
+        return str(self.root / ".onex-workspace-reconcile.json")
 
     def evaluate(
         self, facts: tuple[ModelSurfaceFact, ...]
@@ -668,7 +669,8 @@ class _ReconcilePass:
                 workspace_root=str(self.root),
                 scripts_dir=str(self.scripts),
                 rerun_command=f"python -m omnimarket.nodes.node_host_reconcile_effect --omni-home {self.root}",
-                receipt_path=self.receipt_path(),
+                # The evaluator always prints a receipt line, so say when there is none.
+                receipt_path=self.receipt_path() or "none requested",
                 facts=facts,
             )
         )
@@ -1266,9 +1268,12 @@ class _ReconcilePass:
         )
 
         path = self.receipt_path()
-        if self.command(
-            ["tee", path], owner=True, input_text=text, discard_stdout=True
-        ).returncode:
+        if (
+            path
+            and self.command(
+                ["tee", path], owner=True, input_text=text, discard_stdout=True
+            ).returncode
+        ):
             self.say(f"WARNING: could not write receipt to {path}")
         if decisions.stamp_floor:
             args = [
@@ -1306,7 +1311,8 @@ class _ReconcilePass:
                                 f"{s.surface}: {s.verdict} — {s.detail}"
                                 for s in failures
                             )
-                            + f"\nreceipt: {path}\nhost root: {self.root}",
+                            + (f"\nreceipt: {path}" if path else "")
+                            + f"\nhost root: {self.root}",
                         ]
                     )
                 elif self.env.get("SLACK_CHANNEL_ID"):
@@ -1321,7 +1327,9 @@ class _ReconcilePass:
                                 channel=self.env["SLACK_CHANNEL_ID"],
                                 text=(
                                     f"*OmniNode workspace reconcile FAILED* ({self.host})\n"
-                                    f"{message}\nreceipt: {path}\nhost root: {self.root}"
+                                    f"{message}\n"
+                                    + (f"receipt: {path}\n" if path else "")
+                                    + f"host root: {self.root}"
                                 ),
                                 idempotency_key=(
                                     f"host-reconcile|{self.host}|{self.request.correlation_id}"

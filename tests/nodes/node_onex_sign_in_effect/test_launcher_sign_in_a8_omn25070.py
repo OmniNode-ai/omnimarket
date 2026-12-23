@@ -297,8 +297,19 @@ def test_ac37_signed_out_an_allowed_path_is_handed_over(
     assert handed.calls == [[*path, "--flag-of-its-own"]]
 
 
-@pytest.mark.parametrize("args", [["--version"], ["--help"], []], ids=str)
-def test_ac37_signed_out_version_help_and_the_bare_command_are_handed_over(
+# Amended 2026-12-23 (OMN-26620 AC194): the launcher writes the help page itself.
+def test_ac37_signed_out_the_help_page_is_shown(
+    home: Path, handed: HandOver, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, shown = _run(["--help"], capsys)
+    assert code == 0
+    assert LINE not in shown
+    assert "Everyday commands:" in shown
+    assert handed.calls == []
+
+
+@pytest.mark.parametrize("args", [["--version"], []], ids=str)
+def test_ac37_signed_out_version_and_the_bare_command_are_handed_over(
     args: list[str],
     home: Path,
     handed: HandOver,
@@ -383,7 +394,8 @@ def test_ac36_a_help_word_that_is_an_option_value_or_no_help_flag_is_refused(
         ["delegate", "--help"],
         ["delegate", "task", "--help"],
         ["models", "--help"],
-        ["--help"],
+        # Amended 2026-12-23 (OMN-26620 AC194): ["--help"] alone is no longer handed
+        # over; test_ac37_signed_out_the_help_page_is_shown covers it.
         ["secret", "register-tenant-key", "--help"],
     ],
     ids=" ".join,
