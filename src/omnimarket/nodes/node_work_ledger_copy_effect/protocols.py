@@ -172,5 +172,10 @@ class ProtocolDailyVerifiedStore(Protocol):
         """The run id of the newest copy that was restored and matched its manifest, or None."""
 
 
+class ProtocolStoreVerifiedMarkers(Protocol):
+    def newest_verified(self, store: str) -> str | None:
+        """The run id of the newest verified copy of one store, or None; ``CopyStepError`` if unreadable."""
+
+
 class ProtocolDailyFreshnessReporter(Protocol):
     def report_freshness(self, result: ModelFreshnessResult) -> None: ...

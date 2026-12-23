@@ -38,7 +38,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelDriftOwnerRequest,
 )
 
-from .support import CLAUDE_DIR, NOW, RUNNER_PATH, item, overlay, rig
+from .support import CLAUDE_DIR, NOW, RUNNER_PATH, causes, item, overlay, rig
 
 pytestmark = pytest.mark.unit
 
@@ -147,7 +147,7 @@ def test_a_brief_the_check_refuses_never_reaches_the_runner_and_is_not_recorded(
     r.briefs.refuse = None
     retry = r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
     assert [(x.brief_checked, x.started) for x in retry.lanes] == [(True, True)]
-    assert set(r.record.record) == {CAUSE}
+    assert causes(r.record.record) == {CAUSE}
 
 
 def test_a_dry_run_runs_the_check_and_names_the_stamp_it_left() -> None:

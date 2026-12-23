@@ -21,6 +21,7 @@ from typing import Any
 from omnimarket.handlers.adapter_drift_state_file import FileDriftOpenItems
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
+    ModelLaneEnd,
     ModelLiveLanes,
     ModelPlaceOutcome,
 )
@@ -302,17 +303,28 @@ class LaneBriefPreparer:
         )
 
 
-_BLOCKER_CELL = re.compile(r"BLOCKER:\s*(.+)")
+_BLOCKER_CELL = re.compile(r"\|\s*blocker=([^|]+)")
+_BLOCKER_LINE = re.compile(r"BLOCKER:\s*([^|]+)")
+_OUTCOME_CELL = re.compile(r"\|\s*outcome=([^|\s]+)")
+
+
+def _blocker_of(text: str) -> str:
+    """The ``blocker=`` cell of a row, else its ``BLOCKER:`` line; empty when it has neither."""
+    found = _BLOCKER_CELL.search(text) or _BLOCKER_LINE.search(text)
+    return " ".join(found.group(1).split()) if found else ""
 
 
 def _blocker_text(terminals: list[dict[str, str]]) -> str:
-    """The blocker text of a stopped lane: the ``BLOCKER:`` line of its TERMINAL row, else the row text of a blocked one."""
+    """The blocker of a stopped lane: the ``BLOCKER:`` line of a TERMINAL row, or the ``blocker=`` cell of a blocked
+    one. Never the rest of the row: its other words change with any new prose (OMN-24239)."""
     for row in terminals:
-        found = _BLOCKER_CELL.search(row["text"])
-        if found:
-            return " ".join(found.group(1).split())
-        if "outcome=blocked" in row["text"]:
-            return " ".join(row["text"].split())
+        outcome = _OUTCOME_CELL.search(row["text"])
+        if _BLOCKER_LINE.search(row["text"]) or (
+            outcome and outcome.group(1) == "blocked"
+        ):
+            blocker = _blocker_of(row["text"])
+            if blocker:
+                return blocker
     return ""
 
 
@@ -445,7 +457,35 @@ class LedgerQueryLiveLanes:
                 )
             cursor = following
 
-    def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
+    def _lane_end(self, lane: str) -> ModelLaneEnd:
+        """Whether ``lane`` wrote a CLAIM, and how its newest TERMINAL row says it ended."""
+        terminals = [
+            row["text"]
+            for row in self._rows("TERMINAL", lane=lane)
+            if row["type"] == "TERMINAL" and row["lane"] == lane
+        ]
+        if terminals:
+            # A row's text starts with its stamp, so the greatest text is the newest row.
+            text = max(terminals)
+            outcome = _OUTCOME_CELL.search(text)
+            return ModelLaneEnd(
+                lane=lane,
+                claimed=True,
+                outcome=outcome.group(1) if outcome else "unknown",
+                terminal=" ".join(text.split()),
+                blocker=_blocker_of(text),
+            )
+        claimed = any(
+            row["type"] == "CLAIM" and row["lane"] == lane
+            for row in self._rows("CLAIM", lane=lane)
+        )
+        return ModelLaneEnd(lane=lane, claimed=claimed)
+
+    def read(
+        self,
+        cause_keys: tuple[str, ...],
+        recorded_lanes: Mapping[str, str] | None = None,
+    ) -> ModelLiveLanes:
         causes: list[str] = []
         lanes: list[str] = []
         stopped: dict[str, str] = {}
@@ -469,8 +509,19 @@ class LedgerQueryLiveLanes:
                     causes.append(key)
                     lanes.append(lane.group(1))
         unread: list[str] = []
+        ends: dict[str, ModelLaneEnd] = {}
+        for key, lane_name in (recorded_lanes or {}).items():
+            if lane_name in lanes:
+                continue
+            if unread or self._out_of_time(began):
+                unread.append(key)
+                continue
+            try:
+                ends[key] = self._lane_end(lane_name)
+            except LiveLanesUnreadableError:
+                unread.append(key)
         for key in cause_keys:
-            if key in causes:
+            if key in causes or key in unread:
                 continue
             # A cause read the pass has no time for, or one that already timed out, stays unread: the pass holds the
             # cause back this tick and ends, instead of every later read timing out behind it (exit 3 / 143, OMN-27916).
@@ -502,6 +553,7 @@ class LedgerQueryLiveLanes:
             covered_lanes=tuple(dict.fromkeys(lanes)),
             stopped_blockers=stopped,
             unread_causes=tuple(unread),
+            lane_ends=ends,
         )
 
     def _out_of_time(self, began: datetime) -> bool:
