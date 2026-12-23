@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 from omnibase_core.enums.enum_mcp_tool_access_class import EnumMcpToolAccessClass
+from omnibase_core.types import JsonType
 
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.overlay_documents.model_mcp_server_overlay import (
@@ -78,14 +79,14 @@ class _Reader:
         ]
 
 
-def _put(store: InMemoryOverlayStore, document: Mapping[str, object] | None) -> None:
-    record: dict[str, object] = {
+def _put(store: InMemoryOverlayStore, document: JsonType) -> None:
+    record: dict[str, JsonType] = {
         "overlay_id": OVERLAY_ID,
         "loaded_at": datetime.now(UTC).isoformat(),
     }
     if document is not None:
         record["document"] = document
-    asyncio.run(store.write_version(record))  # type: ignore[arg-type]
+    asyncio.run(store.write_version(record))
 
 
 @pytest.fixture
@@ -171,9 +172,9 @@ def test_store_factory_that_fails_refuses_by_name(
         None,
     ],
 )
-def test_malformed_record_refuses_never_defaults(document: object, use: Use) -> None:
+def test_malformed_record_refuses_never_defaults(document: JsonType, use: Use) -> None:
     store = InMemoryOverlayStore()
-    _put(store, document)  # type: ignore[arg-type]
+    _put(store, document)
     with pytest.raises(McpServerRefusalError) as raised:
         _names(use(store))
     assert raised.value.refusal is EnumMcpServerRefusal.SETTINGS_UNREADABLE

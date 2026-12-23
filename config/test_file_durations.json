@@ -2166,6 +2166,7 @@
   "tests/nodes/node_machine_grant_role_compute/test_machine_grant_role_redpanda.py": 0.17,
   "tests/nodes/node_manifest_fetch_effect/test_golden_chain_manifest_fetch_effect.py": 0.08,
   "tests/nodes/node_manifest_fetch_effect/test_handler_manifest_fetch.py": 0.22,
+  "tests/nodes/node_mcp_server_effect/test_allow_list_from_settings_store_omn26846.py": 3.96,
   "tests/nodes/node_measured_model_selection_compute/test_measured_model_selection_omn21207.py": 0.23,
   "tests/nodes/node_media_capability_resolve_compute/test_error_chain_media_capability_resolve.py": 0.05,
   "tests/nodes/node_media_capability_resolve_compute/test_golden_chain_media_capability_resolve.py": 0.05,
