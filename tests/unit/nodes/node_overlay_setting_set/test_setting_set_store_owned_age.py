@@ -45,6 +45,9 @@ LOADER_ASSERTED = {
     "node_floor_fill_orchestrator",
     "delegation_routing",
     "node_github_repo_write_effect",
+    # OMN-21261: node_overlay_store_load_effect's overlay_ids list holds it, and it is
+    # settable from that change, so the age bound applies to it.
+    "declared_settings",
 }
 
 
