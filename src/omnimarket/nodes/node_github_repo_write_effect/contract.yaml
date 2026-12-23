@@ -11,9 +11,9 @@
 # (metadata side_effect_class read_only, descriptor idempotent true); a write
 # needs a mode, a quota floor and guards a read never does.
 name: node_github_repo_write_effect
-contract_version: {major: 1, minor: 14, patch: 0}
+contract_version: {major: 1, minor: 15, patch: 0}
 node_type: EFFECT_GENERIC
-node_version: {major: 1, minor: 12, patch: 0}
+node_version: {major: 1, minor: 13, patch: 0}
 
 description: >
   EFFECT: the PR authoring writes a lane makes. One ModelRepoWriteRequest on
@@ -138,6 +138,16 @@ description: >
   either mode. A body that lacks a field the answer needs is refused, never
   defaulted. It keeps no idempotency record. Only the
   /orgs/{o}/actions/runner-groups/{id} endpoints are called.
+  runner_group_member_add moves one named runner into one runner group of the
+  organization that owns the request's repository, and is served only when an
+  overlay runner_group_moves entry names the organization, the group id and the
+  runner name. It reads the registrations for the runner's id (not_found when
+  none), reads the group's members, sends the PUT only when the runner is not
+  one (else replayed with runner_moved false) and reads the members back; a read
+  back without the runner is refused github_refused. It creates and deletes no
+  group and no runner. runner_group_member_list reads a group's members for a
+  runner_group_reads pair. Both refuse runner_not_allowed before any GitHub call
+  otherwise, in either mode, and keep no idempotency record.
   For a repository whose base branch carries the manifest named by the overlay's
   lab_parity key, pr_create and pr_edit publish a body that carries, as a visible line, every statement
   that manifest requires for the changed files, appending the missing ones
@@ -225,6 +235,13 @@ operations:
     transport: rest
   - name: runner_group_get
     description: "Request ModelRepoWriteRequest with runner_group_id (the organization is the repository's owner part; the pair must be a runner_group_reads entry), result ModelRepoWriteCompleted (runner_group: id, name, allows_public_repositories, restricted_to_workflows, selected_workflows, repositories) or ModelRepoWriteFailed (runner_not_allowed when no runner_group_reads entry names the pair, github_refused when the body lacks a field); replaces gh api --method GET /orgs/{o}/actions/runner-groups/{id}. GET /orgs/{o}/actions/runner-groups/{id} then GET /orgs/{o}/actions/runner-groups/{id}/repositories?per_page=100&page={p} page after page, for a pair the overlay names."
+    transport: rest
+
+  - name: runner_group_member_add
+    description: "Request ModelRepoWriteRequest with runner_group_id and runner_name (the organization is the repository's owner part; the triple must be a runner_group_moves entry), result ModelRepoWriteCompleted (runner_name, runner_moved, runner_group_members) or ModelRepoWriteFailed (runner_not_allowed, not_found, github_refused); replaces gh api --method PUT /orgs/{o}/actions/runner-groups/{id}/runners/{runner_id}. GET /orgs/{o}/actions/runners, GET /orgs/{o}/actions/runner-groups/{id}/runners, PUT /orgs/{o}/actions/runner-groups/{id}/runners/{runner_id} when not a member, then the members GET again."
+    transport: rest
+  - name: runner_group_member_list
+    description: "Request ModelRepoWriteRequest with runner_group_id (the pair must be a runner_group_reads entry), result ModelRepoWriteCompleted (runner_group_members: id, name, status, busy, labels) or ModelRepoWriteFailed (runner_not_allowed); replaces gh api --method GET /orgs/{o}/actions/runner-groups/{id}/runners. GET /orgs/{o}/actions/runner-groups/{id}/runners?per_page=100&page={p} page after page."
     transport: rest
 
 modes:
@@ -318,6 +335,8 @@ github_identity:
     runner_list: "Self-hosted runners: Read-only (organization)"
     runner_remove: "Self-hosted runners: Read and write (organization)"
     runner_group_get: "Self-hosted runners: Read-only (organization)"
+    runner_group_member_add: "Self-hosted runners: Read and write (organization)"
+    runner_group_member_list: "Self-hosted runners: Read-only (organization)"
     org_secret_set: "Secrets: Read and write (organization)"
     commit_status_create: "Commit statuses: Read and write (repository)"
     required_context_apply: "Administration: Read and write (repository)"
