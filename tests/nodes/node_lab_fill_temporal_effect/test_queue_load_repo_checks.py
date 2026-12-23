@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""queue-load names the target repository's commit-stage ratchets in a code line's stored brief (OMN-24650 AC5)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.models.model_repo_commit_checks import ModelRepoCommitChecksRequest
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_repo_commit_checks_compute.container.container_repo_commit_checks_compute import (
+    create_handler_repo_commit_checks,
+)
+
+SENTENCE = "these checks refuse at commit, read them before writing"
+RATCHET = "overlay-root-read-ratchet"
+CONFIG = Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml"
+
+
+def _clone(root: Path, repo: str = "omnimarket") -> None:
+    """A clone under the registry root whose ``origin/dev`` carries this repository's own pre-commit config."""
+    clone = root / repo
+    clone.mkdir()
+    shutil.copy(CONFIG, clone / ".pre-commit-config.yaml")
+    for argv in (
+        ["init", "-q"],
+        ["add", ".pre-commit-config.yaml"],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+        ["update-ref", "refs/remotes/origin/dev", "HEAD"],
+    ):
+        subprocess.run(
+            ["git", "-C", str(clone), *argv],
+            check=True,
+            env=scrub_git_location_env(os.environ),
+        )
+    # The base branch is what is read, never the working tree.
+    (clone / ".pre-commit-config.yaml").write_text("repos: []\n", encoding="utf-8")
+
+
+def _line(name: str, ticket: int, *said: str) -> str:
+    brief = "\\n".join(
+        [
+            "Read at: 2026-12-14T19:00:00Z",
+            f"ticket-criteria: OMN-{ticket}",
+            "> AC1: c -- falsifier: f",
+            "proves: AC1",
+            *said,
+        ]
+    )
+    return "\t".join([name, f"OMN-{ticket}", "omnimarket", "-", "-", brief, "sonnet"])
+
+
+def _load(root: Path, store: InMemoryFloorStateStore, *lines: str) -> int:
+    source = root / "queue.tsv"
+    source.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="verb", required=True)
+    for verb in fill.VERBS:
+        fill.add_arguments(sub.add_parser(verb), verb)
+    argv = ["queue-load", "--file", str(source), "--registry-root", str(root)]
+    return fill.run_verb(parser.parse_args(argv), store=store, environ={})
+
+
+def _queue(store: InMemoryFloorStateStore) -> HandlerFloorFillWorkQueue:
+    return HandlerFloorFillWorkQueue(
+        store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+    )
+
+
+def _stored(store: InMemoryFloorStateStore, lane: str) -> str:
+    document = _queue(store).document(lane)
+    assert document is not None
+    return document.split("\t")[5].replace("\\n", "\n")
+
+
+def test_a_src_site_names_the_ratchet_and_an_uncovered_site_does_not(
+    tmp_path: Path,
+) -> None:
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    docs = _line("q-docs", 2, "creates: omnimarket@dev:docs/a.md")
+    assert _load(tmp_path, store, src, docs) == 0
+
+    brief = _stored(store, "q-src")
+    assert SENTENCE in brief
+    assert f"- {RATCHET} (omnimarket@dev:src/omnimarket/a.py)" in brief
+    # The config's own comment above the hook, not a copy of the check.
+    assert "# OMN-27463 (RULING 2026-12-11T22:33:08Z)" in brief
+    assert "check --root . --baseline" not in brief
+    # Hooks of the manual stage run in CI only.
+    assert "effect-bypass-ratchet" not in brief
+    assert RATCHET not in _stored(store, "q-docs")
+    # The stored line still reads back through the door the plan step uses.
+    stored = _queue(store).document("q-src")
+    assert stored is not None
+    assert SENTENCE in lane_queue.parse_line(stored).brief
+
+
+def test_loading_the_same_line_again_adds_the_block_once(tmp_path: Path) -> None:
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+    first = _stored(store, "q-src")
+    assert (
+        _load(
+            tmp_path, store, src.replace(src.split("\t")[5], first.replace("\n", "\\n"))
+        )
+        == 0
+    )
+    assert _stored(store, "q-src").count(SENTENCE) == 1
+
+
+def test_an_unreadable_config_says_so_and_refuses_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+    assert "could not be read from omnimarket@dev" in _stored(store, "q-src")
+    assert '"refused": []' in capsys.readouterr().out
+
+
+def test_a_read_only_line_gets_no_block(tmp_path: Path) -> None:
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    line = _line(
+        "q-read",
+        1,
+        "kind: analysis",
+        "fix-site: omnimarket@dev:src/omnimarket/a.py",
+    )
+    assert _load(tmp_path, store, line) == 0
+    assert SENTENCE not in _stored(store, "q-read")
+
+
+def test_the_compute_selects_commit_stage_ratchets_covering_the_path() -> None:
+    config = """
+repos:
+  - repo: local
+    hooks:
+      # Shrink-only count.
+      - id: covered
+        files: ^src/
+        stages: [pre-commit]
+      # Shrink-only, excluded here.
+      - id: excluded
+        exclude: ^src/
+      # Shrink-only, runs in CI only.
+      - id: manual
+        stages: [manual]
+      # A format check.
+      - id: format-only
+        files: ^src/
+"""
+    handler = create_handler_repo_commit_checks()
+    result = handler.handle(
+        ModelRepoCommitChecksRequest(config_text=config, paths=("src/a.py",))
+    )
+    assert [(c.hook_id, c.comment) for c in result.checks] == [
+        ("covered", ("# Shrink-only count.",))
+    ]
+    broken = handler.handle(
+        ModelRepoCommitChecksRequest(config_text="repos: [", paths=("src/a.py",))
+    )
+    assert broken.unreadable
+    assert broken.checks == ()

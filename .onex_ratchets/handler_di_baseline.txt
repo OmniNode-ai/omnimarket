@@ -70,7 +70,6 @@ src/omnimarket/handlers/model_catalog.py 1
 src/omnimarket/handlers/model_default_listing.py 1
 src/omnimarket/handlers/model_key_add.py 2
 src/omnimarket/handlers/model_key_snapshot.py 2
-src/omnimarket/handlers/model_provider_labels.py 1
 src/omnimarket/handlers/model_removal_undo.py 1
 src/omnimarket/handlers/models_add_flow.py 2
 src/omnimarket/handlers/models_first_command.py 2
@@ -646,7 +645,7 @@ src/omnimarket/nodes/node_dod_closeout_sweep_compute/runtime_dod_closeout_sweep.
 src/omnimarket/nodes/node_dod_criteria_check_effect/handlers/handler_dod_criteria_check.py 4
 src/omnimarket/nodes/node_dod_sweep_orchestrator/handlers/handler_dod_sweep_orchestrator.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py 2
-src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py 9
+src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py 8
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify_on_merge.py 3
 src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py 5

@@ -142,6 +142,15 @@ def test_a_cause_is_raised_once_per_episode(tmp_path: Path) -> None:
     assert len(alarm.posts()) == 2
 
 
+def test_a_cause_that_ends_says_so_once(tmp_path: Path) -> None:
+    alarm = _Alarm(tmp_path)
+    alarm.tick(0, (_result(NO_TOKEN),))
+    for n in range(1, 8):
+        alarm.tick(5 * n)
+    recovered = [p for p in _posts(alarm.channel) if "RECOVERED failed-delivery." in p]
+    assert len(recovered) == 1, recovered
+
+
 def test_each_tick_reads_from_the_last_one_that_could_read(tmp_path: Path) -> None:
     alarm = _Alarm(tmp_path)
     alarm.tick(0)

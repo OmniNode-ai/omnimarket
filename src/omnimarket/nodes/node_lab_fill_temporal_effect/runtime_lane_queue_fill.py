@@ -9,7 +9,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
-                is refused and ends the line as ``needs-split``
+                is refused and ends the line as ``needs-split``. A code line with a declared site gains, in its brief,
+                the commit-stage ratchets of the target repository's base branch that cover the site
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
                 Before it leases, ``queue-plan`` loads through this same load one follow-up line for each merged change
                 whose contract ``delivers`` list leaves a criterion of its ticket out, once per change (OMN-26961)
@@ -46,6 +47,9 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
@@ -68,8 +72,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED_REASON_PREFIX,
     reader_from_config,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
+    SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
+    HandlerQueueAlreadyMet,
+    clone_head,
+    run_unit,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
+    AlreadyMet,
     LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
@@ -93,9 +107,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
     owed_criteria_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    ConfigReader,
+    base_config_reader,
     controller_kept_out_reader,
     delivers_of,
     open_labels,
+    repo_checks_block,
     watcher_open_changes_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
@@ -103,6 +120,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import 
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met import (
+    EnumAlreadyMet,
+    ModelAlreadyMetRequest,
+    ModelAlreadyMetResult,
+    ModelAlreadyMetSettings,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
@@ -222,6 +245,80 @@ def ended_appender(
     )
 
 
+def already_met_row(
+    line: ModelLaneQueueLine, result: ModelAlreadyMetResult, at: datetime
+) -> str:
+    """The STATUS row the ticket close path reads: the line ended with no job sent. It changes no ticket."""
+    return (
+        f"{_stamp(at)} | STATUS | lane={line.lane} | state=already-met | ticket={line.ticket}"
+        f" | repo={line.repo} | head={result.head} | rsd-version={result.rsd_version}"
+        f" | readings={result.readings}"
+    )
+
+
+def already_met_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime],
+    registry_root: str,
+) -> AlreadyMet | None:
+    """The reading queue-place takes before it sends a job; None while no reading host is set.
+
+    A settings store that does not answer, or a bad document, leaves the step off and places as before."""
+    declared = config["read_first"]
+    try:
+        settings = load_store_setting(
+            READ_FIRST_DOCUMENT,
+            ModelAlreadyMetSettings,
+            environ,
+            default=ModelAlreadyMetSettings.model_validate(declared["defaults"]),
+        )
+        if not settings.host:
+            return None
+        rsd = load_rsd_settings(environ)
+    except Exception as exc:
+        # The step is off when its settings are unread.
+        sys.stderr.write(f"lane-queue READ-FIRST-OFF {type(exc).__name__}: {exc}\n")
+        return None
+    handler = HandlerQueueAlreadyMet(
+        settings=settings,
+        rsd=rsd,
+        command=shlex.split(str(declared["command"])),
+        head_of=lambda repo: clone_head(
+            registry_root, repo, int(config["pr_state"]["git_timeout_seconds"])
+        ),
+        run=run_unit,
+    )
+    write = ledger_appender(config, environ)
+
+    def read(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+        # The reading may take its whole limit, and the job must still be placeable after it.
+        if now() + timedelta(seconds=handler.time_limit_seconds) > start_by:
+            sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: no time left\n")
+            return None
+        result = handler.handle(
+            ModelAlreadyMetRequest(
+                lane=line.lane,
+                ticket=line.ticket,
+                repo=line.repo,
+                brief=line.brief,
+                pr=line.pr,
+            )
+        )
+        if result.verdict is EnumAlreadyMet.PROCEED:
+            sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: {result.reason}\n")
+            return None
+        row = already_met_row(line, result, now())
+        refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:already-met:{row}")))
+        if refused:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {line.lane} already-met: {refused}\n"
+            )
+        return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
+
+    return read
+
+
 def load_queue_config(registry_root: str) -> dict[str, Any]:
     document = cast(dict[str, Any], yaml.safe_load(CONTRACT.read_text()))
     values: dict[str, str] = {"registry_root": registry_root, "home": str(Path.home())}
@@ -318,17 +415,29 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _rows_between(
-    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
-) -> list[dict[str, Any]]:
-    """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
-    query = {
-        "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
-        "since": _stamp(since),
-        "until": _stamp(until),
-        "limit": int(config["row_limit"]),
-    }
+#: Every STATUS row the plan reads carries this cell, so a STATUS read narrowed to it leaves out writers whose rows
+#: hold nothing the plan reads (OMN-28003).
+_STATUS_CELL = " | status="
+#: The ledger node's two refusals of an answer too large to send (its byte bound, its row bound), and the limit it offers.
+_OVER_BYTES = re.compile(r"against the bound of \d+ bytes")
+_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
+_OFFERED_LIMIT = re.compile(r"set limit=(\d+)")
+
+
+class _AnswerTooLargeError(LaneQueueInputError):
+    """The reader refused a query for its size; a narrower one can be asked."""
+
+    def __init__(self, message: str, said: str) -> None:
+        super().__init__(message)
+        found = _OFFERED_LIMIT.search(said)
+        self.over_rows = _OVER_ROWS.search(said) is not None
+        self.offered = int(found[1]) if found else None
+
+
+def _ask(
+    config: Mapping[str, Any], argv: Sequence[str], query: Mapping[str, Any]
+) -> dict[str, Any]:
+    """One query's answer; an answer that is not whole refuses."""
     try:
         done = subprocess.run(
             argv,
@@ -340,15 +449,109 @@ def _rows_between(
         )
         if done.returncode != 0:
             said = (done.stderr.strip().splitlines() or ["no output"])[-1]
-            raise LaneQueueInputError(f"lane-rows: exit={done.returncode} {said[:200]}")
+            message = f"lane-rows: exit={done.returncode} {said[:200]}"
+            if _OVER_BYTES.search(said) or _OVER_ROWS.search(said):
+                raise _AnswerTooLargeError(message, said)
+            raise LaneQueueInputError(message)
         answer = json.loads(done.stdout)
         if answer["status"] != "ok" or answer["truncated"]:
             raise LaneQueueInputError(
                 f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
             )
-        return cast(list[dict[str, Any]], answer["rows"])
+        return cast(dict[str, Any], answer)
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
         raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
+
+
+def _window_query(
+    since: datetime, until: datetime, kinds: Sequence[str]
+) -> dict[str, Any]:
+    return {
+        "query": "rows",
+        "kinds": list(kinds),
+        "since": _stamp(since),
+        "until": _stamp(until),
+    }
+
+
+def _rows_between(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The CLAIM, TERMINAL and STATUS rows of one window.
+
+    A window refused for its size is read again with CLAIM and TERMINAL apart from STATUS (OMN-28003). Those two still
+    refuse the pass when they are not whole; the STATUS rows are read by ``_status_rows``.
+    """
+    limit = int(config["row_limit"])
+    try:
+        joint = _window_query(since, until, ("CLAIM", "TERMINAL", "STATUS"))
+        return cast(
+            list[dict[str, Any]],
+            _ask(config, argv, {**joint, "limit": limit})["rows"],
+        )
+    except _AnswerTooLargeError:
+        apart = _window_query(since, until, ("CLAIM", "TERMINAL"))
+        closing = _ask(config, argv, {**apart, "limit": limit})["rows"]
+        return [*closing, *_status_rows(config, argv, since, until)]
+
+
+def _status_rows(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The STATUS rows of a window that carry a ``status=`` cell, read page by page.
+
+    A page over the byte bound is asked again smaller. A range that no page size can read is read as two halves, down to
+    one second; a second still too large is left out and named on stderr, so it never refuses the pass.
+    """
+    query = {
+        **_window_query(since, until, ("STATUS",)),
+        "term": _STATUS_CELL,
+    }
+    page_size = int(config["row_limit"])
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        paged = {**query, "page_size": page_size}
+        if cursor:
+            paged["cursor"] = cursor
+        try:
+            answer = _ask(config, argv, paged)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows or page_size <= 1:
+                return _status_halves(config, argv, since, until, exc)
+            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
+            continue
+        rows.extend(answer["rows"])
+        cursor = answer.get("next_cursor")
+        if not cursor:
+            return rows
+
+
+def _status_halves(
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    since: datetime,
+    until: datetime,
+    refused: LaneQueueInputError,
+) -> list[dict[str, Any]]:
+    # Both bounds of a ledger read are inclusive and rows are stamped to the second, so the halves share no second.
+    first, last = int(since.timestamp()), int(until.timestamp())
+    if first >= last:
+        sys.stderr.write(
+            f"lane-rows: STATUS rows of {_stamp(since)} not read: {refused}\n"
+        )
+        return []
+    middle = (first + last) // 2
+    return [
+        row
+        for low, high in ((first, middle), (middle + 1, last))
+        for row in _status_rows(
+            config,
+            argv,
+            datetime.fromtimestamp(low, UTC),
+            datetime.fromtimestamp(high, UTC),
+        )
+    ]
 
 
 class ProtocolWindowCache(Protocol):
@@ -923,6 +1126,19 @@ def _refuse_changed_delivers(
     return kept, refused
 
 
+def _with_repo_checks(
+    lines: Mapping[str, str], read_config: ConfigReader
+) -> dict[str, str]:
+    """Each line with the target repository's commit checks appended to its brief cell (OMN-24650)."""
+    out: dict[str, str] = {}
+    for lane, raw in lines.items():
+        cells = raw.split("\t")
+        if block := repo_checks_block(cells[5].replace("\\n", "\n"), read_config):
+            cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
+        out[lane] = "\t".join(cells)
+    return out
+
+
 def ticket_scope(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -964,7 +1180,7 @@ def ticket_scope(
     for lane in jobs:
         row = rows[lane]
         if row.get("state") == STATE_REFUSED or str(row.get("reason", "")).startswith(
-            MERGED_REASON_PREFIX
+            (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
         ):
             continue
         if row.get("state") == STATE_DONE:
@@ -1016,6 +1232,13 @@ def load_text(
         **_load_settings(queue),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
+    clones = config["pr_state"]
+    lines = _with_repo_checks(
+        lines,
+        base_config_reader(
+            Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"])
+        ),
+    )
     added = queue.enqueue_documents(lines, held=held)
     loaded = _stamp(now())
     for lane in lines:
@@ -1202,6 +1425,9 @@ def _answer(
             start_by=start_by,
             now=now,
             on_refused=refusal_appender(config, env, now),
+            already_met=already_met_reader(config, env, now, args.registry_root)
+            if plan.take
+            else None,
         )
         if launched.shortfall:
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")

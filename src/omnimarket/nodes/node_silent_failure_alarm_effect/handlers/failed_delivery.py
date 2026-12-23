@@ -37,6 +37,7 @@ from .failed_delivery_reader import read_delivery_results
 
 FAILED_DELIVERY = "failed-delivery"
 _LANE = "silent-failure-alarm"
+_CATEGORY = "failed_delivery"
 # With no reading on record, or after a long unread stretch, how far back a reading goes.
 FIRST_LOOKBACK = timedelta(hours=1)
 MAX_LOOKBACK = timedelta(hours=24)
@@ -172,6 +173,10 @@ def raise_failed_deliveries(
     reader: DeliveryReader | None,
     ledger: ProtocolAlarmLedger,
     deliver: Callable[[str, str], tuple[bool, str, str | None]],
+    say_recovered: Callable[
+        [str, str, dict[str, object], int, dict[str, dict[str, object]], list[str]],
+        None,
+    ],
     opened: dict[str, dict[str, object]],
     pending: dict[str, dict[str, object]],
     delivered_log: dict[str, dict[str, object]],
@@ -217,7 +222,7 @@ def raise_failed_deliveries(
             )
         opened[name] = {"started": now.strftime(STAMP_FORMAT), "healthy_ticks": 0}
         raised_now.add(name)
-        category = "failed_delivery_alarm"
+        category = f"{_CATEGORY}_alarm"
         delivered, detail, ref = deliver(category, alert)
         if delivered:
             pending.pop(name, None)
@@ -255,6 +260,8 @@ def raise_failed_deliveries(
         appended, detail = ledger.append(row)
         if appended:
             del opened[name]
+            say_recovered(name, _CATEGORY, current, minutes, delivered_log, warnings)
+            pending.pop(name, None)
         else:
             warnings.append(
                 f"silent_failure_alarm: {name} resolved row append failed: {detail}"

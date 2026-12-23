@@ -33,6 +33,15 @@ requirements:
   acceptance:
   - id: AC11
     statement: 'AC11: the host silent failure alarm reads failed lab alarm delivery results and raises one alarm per cause with the count through its own channel sender, once per episode, and reports an unreadable topic as unread -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_delivery_alarm.py -q fails at the merge base and passes on the change'
+- id: req-omn26619-alarms-that-end-and-host-conditions
+  statement: A posted lab alarm says once when its condition ends, and a failed unit on a host and an unbacked daily backup each reach the alert channel.
+  acceptance:
+  - id: AC13
+    statement: 'AC13: when the condition of a host silent failure alarm or of a fill pass alarm ends, one recovery message is sent on the alert channel, once per raised alarm -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_recovery_message_omn26619.py tests/nodes/node_lane_fill_tick_effect/test_alarm_recovery_omn26619.py -q fails at the merge base and passes on the change'
+  - id: AC14
+    statement: 'AC14: a lab host with a failed onex service unit raises one alarm whose subject is the host and lists the units, once per episode, and one recovery message when none is failed -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_units_alarm_omn26619.py -q fails at the merge base and passes on the change'
+  - id: AC15
+    statement: 'AC15: a daily ledger backup whose newest check row raises an alert, or that has no check row in the read window, raises one alarm on the alert channel and one recovery message when the check passes -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_daily_backup_alarm_omn26619.py -q fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The four regression tests and the adapter tests pass at the pushed head.
@@ -45,6 +54,33 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26619-ac13
+  description: 'AC13: when the condition of a host silent failure alarm or of a fill pass alarm ends, one recovery message is sent on the alert channel, once per raised alarm'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_recovery_message_omn26619.py tests/nodes/node_lane_fill_tick_effect/test_alarm_recovery_omn26619.py tests/nodes/node_lab_rollout_scheduled_effect/test_failed_roll_alarms.py tests/unit/test_regression_recovery_omn26619.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26619-ac14
+  description: 'AC14: a lab host with a failed onex service unit raises one alarm whose subject is the host and lists the units, once per episode, and one recovery message when none is failed'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_failed_units_alarm_omn26619.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26619-ac15
+  description: 'AC15: a daily ledger backup whose newest check row raises an alert, or that has no check row in the read window, raises one alarm on the alert channel and one recovery message when the check passes'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_daily_backup_alarm_omn26619.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26619-ac1
   description: 'AC1: each green to red transition of C11 to C17, C28, C29 or C30 in the probes'' own results emits one regression event on the bus naming the check, the last green run, the first red run, and the merges, dev builds and host or model setting changes between them'
   source: manual

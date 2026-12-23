@@ -26,7 +26,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from threading import Condition, Event
+from threading import Condition, Event, Lock
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -82,7 +82,9 @@ class StoppedBy(StrEnum):
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
-RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
+RUN_STOPPED = (
+    "not tried: earlier lines of the run in a row found no host or a host fault"
+)
 RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
 RUN_FULL = "not tried: the run placed as many lines as it had room for"
 STOPPED_BY_DONE = StoppedBy.DONE
@@ -195,6 +197,8 @@ class ModelLaneQueueBounds(BaseModel):
 
     max_parallel: int = Field(ge=1)
     max_attempts: int = Field(ge=1)
+    #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
+    max_stop_answers_in_a_row: int = Field(ge=1)
     #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
     shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
@@ -240,6 +244,13 @@ class ModelLaneQueueSettings(BaseModel):
 #: Places one line and answers the runner's exit code and output; None when the run was cut off with no answer.
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
+
+#: The reason prefix of a line that ended done because its criteria already pass: it is never reopened and holds no label.
+ALREADY_MET_REASON_PREFIX = "already-met"
+ALREADY_MET = "already-met"
+#: Reads a line before its job is sent: why the line is already met, or None to place it. Given the last moment a
+#: placement may start, so a reading that could run past it is not begun.
+AlreadyMet = Callable[[ModelLaneQueueLine, datetime], str | None]
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -667,7 +678,9 @@ def plan_tick(
             )
             or lane in claimed
             or (lane in crashed and crash_age is None)
-            or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
+            or str(row.get("reason", "")).startswith(
+                (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+            )
             or not queue.reopen(lane, reason, counted=refused_by_host is None)
         ):
             continue
@@ -896,12 +909,16 @@ def launch_tick(
     now: Callable[[], datetime],
     on_refused: RefusedHook | None = None,
     fill: int | None = None,
+    already_met: AlreadyMet | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
     room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
-    a placement finds no host, or that this host cannot place, the lines not yet started go back."""
+    ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
+    yet started go back; a placed line starts the count again."""
     stopped = Event()
+    stop_answers = 0
+    counting = Lock()
     out_of_time = Event()
     started: list[str] = []
     room = _Room(plan.leased if fill is None else fill)
@@ -920,6 +937,16 @@ def launch_tick(
             return settled
         finally:
             room.settle(placed=held)
+
+    def count(verdict: ModelPlacementVerdict) -> None:
+        nonlocal stop_answers
+        with counting:
+            if verdict.action == "placed":
+                stop_answers = 0
+            elif verdict.stops_run:
+                stop_answers += 1
+                if stop_answers >= bounds.max_stop_answers_in_a_row:
+                    stopped.set()
 
     def tried(lane: str) -> ModelLaneQueuePlacement:
         def said(
@@ -943,6 +970,10 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
+        if already_met is not None and (met := already_met(line, start_by)):
+            if not queue.complete(lane, plan.placer, met):
+                return said("lost-lease")
+            return said(ALREADY_MET, met)
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
         started.append(lane)
@@ -958,17 +989,18 @@ def launch_tick(
             attempts=int(row.get("attempts", 0)),
             max_attempts=bounds.max_attempts,
         )
+        count(verdict)
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         else:
-            if verdict.stops_run:
-                stopped.set()
             _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
         return said(verdict.action, verdict.reason, code)
 
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
     placed = sum(1 for p in placements if p.outcome == "placed")
+    # A line that was already met waits for no placement.
+    waiting = plan.pending - sum(1 for p in placements if p.outcome == ALREADY_MET)
     stopped_by = (
         STOPPED_BY_HOST
         if stopped.is_set()
@@ -986,7 +1018,7 @@ def launch_tick(
         shortfall=placement_shortfall(
             placed=placed,
             room=plan.room if fill is None else fill,
-            pending=plan.pending,
+            pending=waiting,
             percent=bounds.shortfall_percent,
             stopped_by=stopped_by,
         ),
@@ -995,7 +1027,7 @@ def launch_tick(
         + tuple(
             ModelLaneQueueUnplaced(lane=p.lane, reason=p.reason or p.outcome)
             for p in placements
-            if p.lane in plan.p0_taken and p.outcome != "placed"
+            if p.lane in plan.p0_taken and p.outcome not in ("placed", ALREADY_MET)
         ),
     )
 

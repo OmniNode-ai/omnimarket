@@ -412,8 +412,13 @@ def test_model_setup_local_url_list_test_and_remove(
             json.loads(line) for line in _models("list", "--json").output.splitlines()
         )
     }
-    assert rows["local"]["set_up"] is False
-    assert "not set up" in _models("test", "local").output
+    # OMN-26620 AC189 (2026-12-23): onboarding's own entry is what a run uses now,
+    # so the list shows it and its test reaches it.
+    own = yaml.safe_load(_OLLAMA_OVERLAY)["backends"][0]
+    assert rows["local"]["models"] == [own["model_name"]]
+    delegations.answer_model = own["model_name"]
+    assert _models("test", "local").exit_code == 0
+    assert delegations.pinned[-1] == "local-coder"
 
 
 def test_model_setup_local_url_overlay_with_no_backends_list_gains_one(
