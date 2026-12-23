@@ -5234,7 +5234,14 @@ class EvidenceCollector:
         if home_env:
             roots = containment_roots(home_env)
             base = roots[0]
-            in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
+            # OMN-25901: the governing clone may be the declared sibling of the
+            # registry root, so an absolute cwd inside it is inside its own tree.
+            own_tree = (
+                contract_tree.resolve()
+                if require_contract_tree and contract_tree
+                else anchor
+            )
+            in_own_tree = own_tree is not None and candidate.is_relative_to(own_tree)
             if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
@@ -7589,6 +7596,9 @@ class EvidenceCollector:
         # inside OMNI_HOME so the containment check below is unaffected.
         occ_cwd = self._infer_occ_cwd(contract_path)
         resolve_root = Path(occ_cwd).resolve() if occ_cwd else base
+        # OMN-25901: the governing product clone may sit beside the registry root.
+        if occ_cwd and self._governing_product_repository(contract_path) is not None:
+            roots = (*roots, resolve_root)
 
         candidate = (
             raw_path_obj if raw_path_obj.is_absolute() else resolve_root / raw_path_obj
