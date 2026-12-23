@@ -1673,14 +1673,19 @@ class HandlerModelSetup:
             if result_key in own_tests:  # the one model asked for
                 last = own_tests[result_key]
             else:
-                # The provider's own record or, once its model was replaced
-                # (OMN-26620 AC182), another model's: a failure before a pass.
-                tests = sorted(
-                    (test for test in own_tests.values() if test),
+                # The first model's test or, when it has none (OMN-26620 AC182),
+                # another model's: a failure before a pass. The provider's record
+                # was kept for the model that was first then: it speaks only for
+                # a model with no record of its own (AC185).
+                tests = [
+                    own or _own_test(e, recorded)
+                    for e, own in zip(local_entries, own_tests.values(), strict=True)
+                ]
+                ranked = sorted(
+                    (test for test in tests[1:] if test),
                     key=lambda test: test.status != "failed",
                 )
-                own = (_own_test(e, recorded) for e in local_entries)
-                last = next(filter(None, (*own, *tests)), None)
+                last = next(filter(None, (*tests[:1], *ranked)), None)
         else:
             read_models = (
                 credential_read_adapter.credential_models
@@ -2003,7 +2008,7 @@ class HandlerModelSetup:
                     e
                     for e in self._local_url_entries()
                     if e.get("model_name") == model
-                    and (not wanted or _entry_base(e) == wanted)
+                    and (not wanted or _entry_base(e).rstrip("/") == wanted)
                 ),
                 None,
             )

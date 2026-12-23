@@ -19,7 +19,10 @@ Failure modes:
       it replaced, because that one is set up there again under another id.
   S9  with the first model replaced, one model's failure hides that another works,
       so the last key cannot be removed.
-  S10 a failed task is recorded for a server whose address only starts the same.
+  S10 a failed task is recorded for a server whose address only starts the same,
+      or for none when the settings file writes the address with one slash more.
+  S11 after a reorder, an older pass hides that every local model fails now, so
+      the list says it works and the last key can be removed.
 """
 
 from __future__ import annotations
@@ -254,8 +257,9 @@ def test_ac185_one_working_model_frees_the_last_key(
     assert removed.exit_code == 0, removed.output
 
 
+@pytest.mark.parametrize("slash", ["", "/"], ids=["plain", "slash"])
 def test_ac185_a_failed_task_is_recorded_on_its_own_server(
-    server: str, pinned: _Pinned, state: Path
+    server: str, pinned: _Pinned, state: Path, slash: str
 ) -> None:
     """S10."""
     added = _models("add", "local", "--url", server, "--model", _A)
@@ -263,14 +267,38 @@ def test_ac185_a_failed_task_is_recorded_on_its_own_server(
     path = state / "bifrost_overrides.yaml"
     data = yaml.safe_load(path.read_text("utf-8"))
     (row,) = data["backends"]
-    longer = row["endpoint_url"].replace("/v1/", "1/v1/")  # port 80 and port 801
+    own = f"{server}{slash}/v1/chat/completions"
+    longer = f"{server}1/v1/chat/completions"  # port 80 and port 801
     data["backends"] = [
         {**row, "endpoint_url": longer},
-        {**row, "backend_id": "local-url-2"},
+        {**row, "backend_id": "local-url-2", "endpoint_url": own},
     ]
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     kept = HandlerModelSetup().record_task_failure(
-        "local", _A, "onex could not connect to the server.", server_url=server
+        "local",
+        _A,
+        "onex could not connect to the server.",
+        server_url=f"{server}{slash}",
     )
     assert kept is not None
-    assert (kept.backend_id, kept.endpoint) == ("local-url-2", row["endpoint_url"])
+    assert (kept.backend_id, kept.endpoint) == ("local-url-2", own)
+
+
+def test_ac185_an_older_pass_does_not_hide_that_every_model_fails_now(
+    server: str, pinned: _Pinned, state: Path
+) -> None:
+    """S11."""
+    _two_models(server)
+    _key()
+    tested = _models("test", "openrouter")
+    assert tested.exit_code == 0, tested.output
+    _test_local(pinned)
+    handler = HandlerModelSetup()
+    said = "onex could not connect to the server."
+    assert handler.record_task_failure("local", _B, said, server_url=server)
+    moved = _models("reorder", "local", _B, _A)
+    assert moved.exit_code == 0, moved.output
+    assert handler.record_task_failure("local", _A, said, server_url=server)
+    assert "last test FAILED" in _listed(), _listed()
+    removed = _models("remove", "openrouter")
+    assert removed.exit_code != 0, removed.output
