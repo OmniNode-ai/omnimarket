@@ -121,6 +121,7 @@ from omnimarket.nodes.node_model_setup_effect.cli_local_pick import (
     added_as,
     offered_rows,
     server_and_models,
+    typed_server_name,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
@@ -841,7 +842,7 @@ def _read_model_key(provider: str) -> str:
 
 _model_choice = provider_labels.ModelProviderChoice()
 #: OMN-27629 AC16: ``onex models add`` offers what the TUI's /config offers.
-_add_choice = provider_labels.ModelProviderAddChoice()
+_add_choice = provider_labels.ModelProviderAddChoice(typed_server_name)
 
 
 models_group = ModelsGroup(

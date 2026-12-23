@@ -240,5 +240,7 @@ async def test_ac192_a_message_goes_when_the_bar_moves_on() -> None:
         assert set(TEN) <= set(_names(the_app))
         await pilot.press("down", "down")
         await settle(pilot, 4)
-        assert "about OpenRouter only" not in _details(the_app)
-        assert "platform.claude.com" in _details(the_app)
+        own = _details(the_app)
+        assert "about OpenRouter only" not in own
+        assert "Anthropic" in own
+        assert "Create a key at" in own

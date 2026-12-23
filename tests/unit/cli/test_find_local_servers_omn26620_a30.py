@@ -44,7 +44,6 @@ pytestmark = pytest.mark.unit
 
 __all__ = ["pinned", "pytestmark", "state"]
 
-SEARCH = "omnimarket.nodes.node_model_setup_effect.handlers.local_server_search"
 PROXIES = ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
 OWNERS = {
     "Ollama": "library",

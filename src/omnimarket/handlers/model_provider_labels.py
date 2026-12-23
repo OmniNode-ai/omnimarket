@@ -9,7 +9,7 @@ its own name.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import click
 
@@ -117,8 +117,10 @@ class ModelProviderAddChoice(ModelProviderChoice):
     :class:`ModelProviderChoice`, so a key saved earlier under a provider no
     longer offered can still be tested, listed and removed."""
 
-    def __init__(self) -> None:
+    def __init__(self, server_name: Callable[[str], str | None]) -> None:
+        """``server_name`` gives a local server's name for the word a person typed."""
         click.Choice.__init__(self, ADDABLE_PROVIDERS, case_sensitive=False)
+        self._server_name = server_name
 
     @property
     def choices(self) -> tuple[str, ...]:
@@ -141,12 +143,8 @@ class ModelProviderAddChoice(ModelProviderChoice):
     ) -> str:
         """The name of a model server on this computer is taken too, as its first
         spelling (OMN-26620 AC190): ``ollama`` adds it as a Local Provider."""
-        from omnimarket.nodes.node_model_setup_effect.handlers.local_server_search import (
-            typed_server,
-        )
-
-        server = typed_server(value) if isinstance(value, str) else None
-        return server.typed[0] if server else super().convert(value, param, ctx)
+        server = self._server_name(value) if isinstance(value, str) else None
+        return server or super().convert(value, param, ctx)
 
     def get_invalid_choice_message(
         self, value: object, ctx: click.Context | None

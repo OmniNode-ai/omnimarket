@@ -43,6 +43,12 @@ def server_and_models(
     return url, models or (pick_server_model(url, interactive=interactive),)
 
 
+def typed_server_name(word: str) -> str | None:
+    """The name of the model server a person means by ``word``, as it is typed first."""
+    server = typed_server(word)
+    return server.typed[0] if server else None
+
+
 def choose_server(word: str, *, interactive: bool) -> str:
     """The address of a model server on this computer (OMN-26620 AC190).
 
@@ -75,7 +81,6 @@ def choose_server(word: str, *, interactive: bool) -> str:
                 for s in found
             ),
         )
-    chosen = 1
     if len(found) == 1:
         [one] = found
         ask = cli_failure.say(
