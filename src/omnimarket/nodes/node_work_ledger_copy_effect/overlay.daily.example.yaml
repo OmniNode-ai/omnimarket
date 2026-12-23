@@ -32,4 +32,31 @@ report:
 # a copy whose newest verified run is older than this raises the alert
 freshness_max_age_hours: 26
 container_engine: docker
+# The restore drill runs on the store host. Where that host has no container engine, name the engine kubectl and
+# declare the lab wrapper and namespace; the drill then runs a throwaway pod through the wrapper:
+# container_engine: kubectl
+# kubernetes:
+#   wrapper: example-kubectl-wrapper
+#   namespace: example-namespace
+# the settings store and both key stores (lab cluster Postgres pods); without this part every run raises the alert.
+# No login is named: psql and pg_dump run inside each pod over its local socket.
+stores:
+  # the kubectl that may exec into the pods, run on this ssh destination (drop kubectl_ssh_target to run it here)
+  kubectl_argv: [example-kubectl]
+  kubectl_ssh_target: control-host.example.invalid
+  namespace: example-namespace
+  # the second lab host: not the node that runs any of the three pods
+  ssh_target: store-host.example.invalid
+  directory: /srv/store-daily
+  keep: 7
+  min_free_bytes: 21474836480
+  drill_image: postgres:16-alpine
+  drill_memory_limit: 2Gi
+  timeout_seconds: 900
+  settings_store:
+    pod: example-settings-pg-0
+  key_store_dev:
+    pod: example-keys-dev-pg-0
+  key_store_stability:
+    pod: example-keys-stability-pg-0
 timeout_seconds: 900

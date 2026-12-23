@@ -74,6 +74,27 @@ requirements:
       source metered, yet read savings_measurement unknown_spend, because the source was not among the derivation''s
       input columns) -- falsifier: tests/projection/test_omn27474_run_savings_own_key.py, whose R1 fails at the
       merge base and R4 fails with backend_id among the inputs.'
+- id: req-omn27474-ac39-cloud-run-route-and-stop
+  statement: A cloud run records the models its route chose from and why its provider stopped.
+  acceptance:
+  - id: AC39
+    statement: 'AC39: a cloud run''s routing step names its route''s model list in the route''s order (none for a
+      route that names none), and its accepted attempt records the finish reason the model-call step read from the
+      provider, unless the gate was told one (cloud dev 2026-12-22T15:41Z: run c9feea41 published routing candidates []
+      and finish_reason absent, while a local run reads its candidates and stop); the model-call step sends the reason
+      only on an omnibase_core that declares it -- falsifier: tests/test_omn27474_cloud_run_candidates.py and
+      tests/unit/delegation/test_omn27474_cloud_finish_reason.py; C1 fails at the merge base, and each of F1-F5 and C1
+      fails when its part of the change is removed.'
+- id: req-omn27474-ac41-live-events-no-prompt-text
+  statement: The platform-wide live-events table never stores what was asked or what was answered.
+  acceptance:
+  - id: AC41
+    statement: 'AC41: the live-events projection, whose table has no tenant column, stores no prompt, system
+      prompt, task text, answer or answer-quoting field at any depth of an event, and never takes its summary line
+      from them, while the operational facts of the event stay (read 2026-12-22: ModelLiveEvent.from_raw stored the
+      whole delegation-request, inference-response and delegation-completed payloads verbatim) -- falsifier:
+      src/omnimarket/nodes/node_projection_live_events/tests/test_live_events_no_prompt_text_omn27474.py, 8 of its 9
+      tests red at the merge base.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -219,4 +240,23 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/projection/test_omn27474_run_savings_own_key.py
+    cwd: .
+- id: dod-omn27474-ac39-cloud-run-route-and-stop
+  description: 'AC39: a cloud run''s routing step names its route''s models in order, and its attempt records the
+    finish reason the model-call step read. C1 fails at the merge base.'
+  source: manual
+  binds_ac:
+  - AC39
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn27474_cloud_run_candidates.py tests/unit/delegation/test_omn27474_cloud_finish_reason.py
+    cwd: .
+- id: dod-omn27474-ac41-live-events-no-prompt-text
+  description: 'AC41: live-events stores no prompt or answer text at any depth, and its summary never quotes the ask.'
+  source: manual
+  binds_ac:
+  - AC41
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q src/omnimarket/nodes/node_projection_live_events/tests
     cwd: .

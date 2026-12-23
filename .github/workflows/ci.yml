@@ -21,14 +21,20 @@ on:
 # superseded run cannot publish a stale red CI Summary and a genuine standalone
 # cancellation still fails closed.
 #
-# Every non-PR event keeps its ref-scoped group and never cancels. In particular,
-# push and merge_group runs remain full independent verdicts; future schedule or
-# workflow_dispatch triggers inherit the same no-cancel posture automatically.
+# OMN-26446: a push to dev gets one group per commit. A shared ref group keeps only
+# one pending run, so a later push cancelled the run testing an earlier merge
+# (run 51093886138, the push of 3d51b168e4) and that merge got no verdict.
+#
+# Every other non-PR event keeps its ref-scoped group. No non-PR run cancels a run
+# in progress; future schedule or workflow_dispatch triggers inherit the same
+# posture automatically.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
       github.event_name == 'pull_request'
       && format('pr-{0}', github.event.pull_request.number)
+      || github.event_name == 'push' && github.ref == 'refs/heads/dev'
+      && format('dev-push-{0}', github.sha)
       || github.ref
     }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

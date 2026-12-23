@@ -11,6 +11,7 @@ store host. The script is built here from names the overlay model validated.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import subprocess
@@ -25,12 +26,16 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import
     run_command,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.models import (
+    KUBECTL_ENGINE,
     LEDGER_TABLES,
     ModelDailyManifest,
     ModelDailyOverlay,
     ModelDailyResult,
     ModelFreshnessResult,
     ModelTableFacts,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelStoreSnapshotResult,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
 
@@ -60,6 +65,14 @@ def _trigger_functions_sql(schema: str) -> str:
         "join pg_namespace n on n.oid = c.relnamespace "
         f"where n.nspname = '{schema}' and not t.tgisinternal and c.relname in ({names}));"
     )
+
+
+def _kubernetes_quantity(limit: str) -> str:
+    """A container engine's memory limit (``4g``) as the cluster's own quantity (``4Gi``)."""
+    match = re.fullmatch(r"([0-9]+)([kmg]?)", limit.lower())
+    if not match:
+        return limit
+    return match.group(1) + {"": "", "k": "Ki", "m": "Mi", "g": "Gi"}[match.group(2)]
 
 
 def source_environment(overlay: ModelDailyOverlay, login: str) -> dict[str, str]:
@@ -380,8 +393,15 @@ class ScratchRestorer:
         eng = self._o.container_engine
         if not _RUN_ID.match(run_id):
             raise CopyStepError("drill", "run id is not a plain stamp")
-        name, db = f"ledger-daily-drill-{run_id}", t.scratch_database
+        db = t.scratch_database
         run_dir = f"{t.directory}/{run_id}"
+        queries = " ".join(
+            "-c " + shlex.quote(_newest_sql(schema, table, order, key).rstrip(";"))
+            for table, order, key in LEDGER_TABLES
+        )
+        if eng == KUBECTL_ENGINE and self._o.kubernetes is not None:
+            return self._restore_in_cluster(run_id, run_dir, queries)
+        name = f"ledger-daily-drill-{run_id}"
         psql = f"{eng} exec {name} psql -U postgres -d {db} -X -At -v ON_ERROR_STOP=1"
         start = (
             f"{eng} run -d --rm --name {name} --memory {shlex.quote(t.drill_memory_limit)} "
@@ -392,10 +412,6 @@ class ScratchRestorer:
             f"for i in $(seq 1 {t.drill_timeout_seconds}); do "
             f"[ \"$({eng} logs {name} 2>&1 | grep -c 'ready to accept connections')\" -ge 2 ] && exit 0; "
             f"sleep 1; done; exit 1"
-        )
-        queries = " ".join(
-            "-c " + shlex.quote(_newest_sql(schema, table, order, key).rstrip(";"))
-            for table, order, key in LEDGER_TABLES
         )
         try:
             self._must(start)
@@ -409,21 +425,90 @@ class ScratchRestorer:
                 f"{eng} exec {name} pg_restore -U postgres -d {db} --no-owner --no-privileges "
                 f"--exit-on-error /in/{DUMP_NAME}"
             )
-            out = self._must(f"{psql} {queries}")
-            facts = []
-            for line in out.splitlines():
-                table, _, rest = line.partition("|")
-                count, _, newest = rest.partition("|")
-                facts.append(
-                    ModelTableFacts(table=table, row_count=int(count), newest=newest)
-                )
-            return tuple(facts)
+            return self._read_facts(self._must(f"{psql} {queries}"))
         except ValueError as exc:
             raise CopyStepError(
                 "drill", f"a restore read could not be parsed: {exc}"
             ) from exc
         finally:
             self._ssh(f"{eng} rm -f {name} >/dev/null 2>&1; true")
+
+    def _restore_in_cluster(
+        self, run_id: str, run_dir: str, queries: str
+    ) -> tuple[ModelTableFacts, ...]:
+        """The drill through the overlay's kubectl wrapper: a throwaway postgres pod that is always deleted."""
+        t, schema = self._o.store, self._o.source.schema_name
+        k8s = self._o.kubernetes
+        assert k8s is not None
+        kube = f"{k8s.wrapper} -n {k8s.namespace}"
+        name, db = f"ledger-daily-drill-{run_id.lower()}", t.scratch_database
+        psql = (
+            f"{kube} exec {name} -- psql -U postgres -d {db} -X -At -v ON_ERROR_STOP=1"
+        )
+        overrides = json.dumps(
+            {
+                "spec": {
+                    "containers": [
+                        {
+                            "name": name,
+                            "image": t.drill_image,
+                            "resources": {
+                                "limits": {
+                                    "memory": _kubernetes_quantity(t.drill_memory_limit)
+                                }
+                            },
+                        }
+                    ]
+                }
+            },
+            separators=(",", ":"),
+        )
+        start = (
+            f"{kube} run {name} --image {shlex.quote(t.drill_image)} --restart=Never "
+            f"--env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB={db} "
+            f"--overrides {shlex.quote(overrides)}"
+        )
+        wait = (
+            f"for i in $(seq 1 {t.drill_timeout_seconds}); do "
+            f"[ \"$({kube} logs {name} 2>&1 | grep -c 'ready to accept connections')\" -ge 2 ] && exit 0; "
+            f"sleep 1; done; exit 1"
+        )
+        try:
+            self._must(start)
+            self._must(wait)
+            self._must(f"{psql} -c {shlex.quote(f'create schema {schema}')}")
+            self._must(
+                f"{kube} exec -i {name} -- psql -U postgres -d {db} -X -q -v ON_ERROR_STOP=1 < "
+                f"{shlex.quote(run_dir + '/' + FUNCTIONS_NAME)}"
+            )
+            self._must(
+                f"{kube} exec -i {name} -- sh -c 'cat > /tmp/{DUMP_NAME}' < "
+                f"{shlex.quote(run_dir + '/' + DUMP_NAME)}"
+            )
+            self._must(
+                f"{kube} exec {name} -- pg_restore -U postgres -d {db} --no-owner --no-privileges "
+                f"--exit-on-error /tmp/{DUMP_NAME}"
+            )
+            return self._read_facts(self._must(f"{psql} {queries}"))
+        except ValueError as exc:
+            raise CopyStepError(
+                "drill", f"a restore read could not be parsed: {exc}"
+            ) from exc
+        finally:
+            self._ssh(
+                f"{kube} delete pod {name} --ignore-not-found --wait=false >/dev/null 2>&1; true"
+            )
+
+    @staticmethod
+    def _read_facts(out: str) -> tuple[ModelTableFacts, ...]:
+        facts = []
+        for line in out.splitlines():
+            table, _, rest = line.partition("|")
+            count, _, newest = rest.partition("|")
+            facts.append(
+                ModelTableFacts(table=table, row_count=int(count), newest=newest)
+            )
+        return tuple(facts)
 
 
 class DailyReporter:
@@ -436,6 +521,7 @@ class DailyReporter:
         environ: Mapping[str, str] | None = None,
     ) -> None:
         self._r = overlay.report
+        self._engine = overlay.container_engine
         self._timeout = overlay.timeout_seconds
         self._run = run
         self._environ = environ
@@ -456,6 +542,7 @@ class DailyReporter:
                 "model=none",
                 f"run={result.run_id}",
                 f"outcome={result.outcome.value}",
+                f"engine={self._engine}",
                 f"alert={'raised' if result.alert else 'none'}",
                 f"work_ledger_rows={rows}",
                 f"differences={len(result.mismatches)}",
@@ -480,6 +567,30 @@ class DailyReporter:
                 detail,
             ]
         )
+
+    def stores_row(self, result: ModelStoreSnapshotResult, now: datetime) -> str:
+        """Outcomes and counts only: a store's detail text never goes on the row."""
+        per_store = ",".join(
+            f"{s.store}:{s.outcome.value}:{s.tables}t:{s.rows}r" for s in result.stores
+        )
+        return " | ".join(
+            [
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "STATUS",
+                f"lane={self._r.lane}",
+                "src=ledger-daily-snapshot",
+                f"actor={self._r.actor}",
+                "model=none",
+                f"run={result.run_id}",
+                f"outcome={'stores-verified' if result.ok else 'stores-mismatch'}",
+                f"alert={'raised' if result.alert else 'none'}",
+                f"stores={per_store}",
+                "settings store and key store copies",
+            ]
+        )
+
+    def report_stores(self, result: ModelStoreSnapshotResult) -> None:
+        self._append(self.stores_row(result, datetime.now(UTC)))
 
     def report_freshness(self, result: ModelFreshnessResult) -> None:
         self._append(self.freshness_row(result, datetime.now(UTC)))

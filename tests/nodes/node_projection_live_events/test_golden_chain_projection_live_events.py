@@ -59,5 +59,6 @@ def test_generation_command_projects_to_queryable_correlated_event() -> None:
     assert rows[0]["type"] == "COMMAND"
     assert rows[0]["source"] == "omnimarket"
     assert rows[0]["topic"] == _GENERATION_COMMAND
-    assert rows[0]["summary"] == "Generate an email validator node"
+    # OMN-27474: a command's task text is never stored in live events.
+    assert "email validator" not in repr(rows[0])
     assert rows[0]["correlation_id"] == "corr-generation-1"

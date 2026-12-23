@@ -6,8 +6,8 @@ Shape of HandlerBusLoginExposureScheduled: handle takes the runtime tick. A tick
 nothing; the tick that is due reads the registry tags and the running images through the ports, asks the shared
 rollout decision, applies the one roll it returns, checks sign-in and answer, rolls back when the check fails, and
 writes one STATUS row (from-tag, to-tag, verdict). While a branch deploy's pin is in force the run rolls nothing and says
-which branch holds the namespace until when; a lapsed pin is removed and the run rolls as usual. A roll that leaves a workload on another tag (a Deployment the overlay
-does not carry) is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
+which branch holds the namespace until when; a lapsed pin is removed and the run rolls as usual. The applier moves a runtime
+workload the overlay does not carry along with the roll. A roll that still leaves a workload on another tag is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
 change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 
@@ -368,7 +368,7 @@ class HandlerLabRolloutScheduled:
     ) -> bool:
         """True when the namespace, read again after the apply, still asks for the very roll just applied.
 
-        A workload the overlay does not carry keeps the oldest tag, so the decision returns the same roll on every
+        A workload the roll did not move keeps the oldest tag, so the decision returns the same roll on every
         tick. A workload that moved to its own repository's newest tag changes the roll's from-tag, so it is not this.
         An unreadable namespace is not a finding.
         """

@@ -1,0 +1,295 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The real seams of the settings-store and key-store dumps (OMN-27588).
+
+Each database is a Postgres pod in the lab cluster. ``psql`` and ``pg_dump`` run inside that pod over its local
+socket, so no password is read, passed or written on any host. The dump streams from the pod through this process's
+pipe to the second lab host over ssh, and the restore drill runs in a throwaway pod that is always deleted.
+
+A store's rows and values never leave these pipes: no message built here carries a child's output or error text,
+only the step that failed and its exit code.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import subprocess
+
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import (
+    Runner,
+    run_command,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    ModelDailyStoreDumps,
+    ModelStoreManifest,
+    ModelStoreTableCount,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
+
+_SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+_RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+_DUMP = "store.dump"
+_MANIFEST = "manifest.json"
+_VERIFIED = "VERIFIED"
+
+#: One line per user table, ``T|<schema.table>|<row count>``, counted inside the caller's transaction.
+_COUNT_SQL = (
+    "select 'T|' || n.nspname || '.' || c.relname || '|' || (xpath('/row/c/text()', query_to_xml("
+    "format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text "
+    "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+    "where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') "
+    "and n.nspname not like 'pg_toast%' order by n.nspname, c.relname;"
+)
+
+
+def _parse_counts(out: str) -> tuple[ModelStoreTableCount, ...]:
+    tables = []
+    for line in out.splitlines():
+        if not line.startswith("T|"):
+            continue
+        name, _, count = line[2:].rpartition("|")
+        tables.append(ModelStoreTableCount(table=name, row_count=int(count)))
+    return tuple(tables)
+
+
+class KubeStoreDumps:
+    """Dump, restore and compare reads for the stores the overlay names."""
+
+    def __init__(
+        self, settings: ModelDailyStoreDumps, run: Runner = run_command
+    ) -> None:
+        self._s = settings
+        self._run = run
+
+    # -- command building -------------------------------------------------
+    def _kube(self, *args: str) -> str:
+        """One shell command that runs kubectl with ``args`` in the declared namespace."""
+        s = self._s
+        local = shlex.join([*s.kubectl_argv, "-n", s.namespace, *args])
+        if s.kubectl_ssh_target is None:
+            return local
+        return shlex.join([*_SSH, s.kubectl_ssh_target, local])
+
+    def _inside(self, pod: str, script: str, *, stdin: bool = True) -> str:
+        flag = ["-i"] if stdin else []
+        return self._kube("exec", *flag, pod, "--", "sh", "-c", script)
+
+    def _login(self, store: str) -> str:
+        """Shell that names the database user and database from the pod's own environment."""
+        name = self._s.database(store).database
+        database = shlex.quote(name) if name else '"${POSTGRES_DB:-$U}"'
+        return f'U="${{POSTGRES_USER:-postgres}}"; D={database}; '
+
+    def _shell(
+        self, step: str, script: str, *, bash: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        argv = ["bash" if bash else "sh", "-c", script]
+        done = self._run(argv, None, self._s.timeout_seconds)
+        if done.returncode:
+            raise CopyStepError(step, f"{step} exit {done.returncode}")
+        return done
+
+    def _on_target(self, step: str, command: str) -> str:
+        return self._shell(
+            step, shlex.join([*_SSH, self._s.ssh_target, command])
+        ).stdout
+
+    def _run_dir(self, store: str, run_id: str) -> str:
+        if not _RUN_ID.match(run_id):
+            raise CopyStepError("transfer", "run id is not a plain stamp")
+        return f"{self._s.directory}/{store}/{run_id}"
+
+    # -- reads ------------------------------------------------------------
+    def holder_node(self, store: str) -> str:
+        pod = self._s.database(store).pod
+        done = self._shell(
+            "holder",
+            self._kube("get", "pod", pod, "-o", "jsonpath={.spec.nodeName}"),
+        )
+        name = done.stdout.strip()
+        if not name:
+            raise CopyStepError("holder", "the pod's node could not be read")
+        return name
+
+    def target_host(self) -> str:
+        name = self._on_target("target", "hostname").strip()
+        if not name:
+            raise CopyStepError("target", "the second host's name could not be read")
+        return name
+
+    def free_bytes(self) -> int:
+        directory = shlex.quote(self._s.directory)
+        out = self._on_target(
+            "space",
+            f"umask 077; mkdir -p {directory} && df -B1 --output=avail {directory} | tail -n 1",
+        )
+        try:
+            return int(out.strip())
+        except ValueError as exc:
+            raise CopyStepError("space", "free space could not be read") from exc
+
+    # -- dump -------------------------------------------------------------
+    def dump(self, store: str, run_id: str) -> ModelStoreManifest:
+        pod = self._s.database(store).pod
+        run_dir = self._run_dir(store, run_id)
+        login = self._login(store)
+        psql = self._inside(
+            pod, login + 'exec psql -U "$U" -d "$D" -X -q -At -v ON_ERROR_STOP=1'
+        )
+        # the snapshot id arrives on stdin, so it is never spliced into a command line
+        pg_dump = self._inside(
+            pod,
+            login + 'read -r S; exec pg_dump -U "$U" -d "$D" -Fc -Z 6 --snapshot="$S"',
+        )
+        receive = shlex.quote(
+            f"umask 077; mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(f'{run_dir}/{_DUMP}')}"
+        )
+        send = f"{shlex.join(_SSH)} {shlex.quote(self._s.ssh_target)} {receive}"
+        script = "\n".join(
+            [
+                "set -euo pipefail",
+                "umask 077",
+                f"coproc P {{ {psql}; }}",
+                'PSQL_PID="$P_PID"',
+                'echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;" >&"${P[1]}"',
+                'echo "SELECT pg_export_snapshot();" >&"${P[1]}"',
+                'IFS= read -r -u "${P[0]}" SNAP',
+                f'echo {shlex.quote(_COUNT_SQL)} >&"${{P[1]}}"',
+                'echo "SELECT \'END\';" >&"${P[1]}"',
+                'while IFS= read -r -u "${P[0]}" LINE; do [ "$LINE" = END ] && break; echo "$LINE"; done',
+                '[ "$LINE" = END ]',
+                'T="$(mktemp -d)"',
+                "trap 'rm -rf \"$T\"' EXIT",
+                (
+                    f"printf '%s\\n' \"$SNAP\" | {pg_dump} "
+                    '| tee >(sha256sum | cut -d" " -f1 > "$T/sha") >(wc -c > "$T/n") '
+                    f"| {send}"
+                ),
+                'for i in $(seq 1 100); do [ -s "$T/sha" ] && [ -s "$T/n" ] && break; sleep 0.1; done',
+                'echo "DUMP|$(cat "$T/sha")|$(tr -d " \\n" < "$T/n")"',
+                'echo "COMMIT;" >&"${P[1]}"',
+                'echo "\\q" >&"${P[1]}"',
+                'wait "$PSQL_PID" || true',
+            ]
+        )
+        out = self._shell("dump", script, bash=True).stdout
+        sha, size = "", 0
+        for line in out.splitlines():
+            parts = line.split("|")
+            if parts[0] == "DUMP" and len(parts) == 3:
+                sha, size = parts[1], int(parts[2] or 0)
+        try:
+            return ModelStoreManifest(
+                store=store,
+                run_id=run_id,
+                tables=_parse_counts(out),
+                dump_sha256=sha,
+                dump_bytes=size,
+            )
+        except ValueError as exc:
+            # a store that yields no table was not read; its values are never quoted
+            raise CopyStepError("dump", "the dump read no table or no bytes") from exc
+
+    def digest(self, store: str, run_id: str) -> tuple[str, int]:
+        path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
+        out = self._on_target(
+            "digest",
+            f'echo "$(sha256sum < {path} | cut -d" " -f1) $(stat -c %s {path})"',
+        ).split()
+        try:
+            return out[0], int(out[1])
+        except (IndexError, ValueError) as exc:
+            raise CopyStepError("digest", "the stored dump could not be read") from exc
+
+    # -- restore drill ----------------------------------------------------
+    def restore(self, store: str, run_id: str) -> tuple[ModelStoreTableCount, ...]:
+        s = self._s
+        path = shlex.quote(f"{self._run_dir(store, run_id)}/{_DUMP}")
+        name = f"store-drill-{store.replace('_', '-')}-{run_id.lower()}"
+        overrides = json.dumps(
+            {
+                "spec": {
+                    "containers": [
+                        {
+                            "name": name,
+                            "image": s.drill_image,
+                            "resources": {"limits": {"memory": s.drill_memory_limit}},
+                        }
+                    ]
+                }
+            },
+            separators=(",", ":"),
+        )
+        start = self._kube(
+            "run",
+            name,
+            f"--image={s.drill_image}",
+            "--restart=Never",
+            "--env=POSTGRES_HOST_AUTH_METHOD=trust",
+            f"--overrides={overrides}",
+        )
+        # the image's init server listens on the socket only, so a TCP answer is the final server
+        ready = self._inside(name, "pg_isready -h 127.0.0.1", stdin=False)
+        wait = (
+            f"for i in $(seq 1 {s.timeout_seconds}); do {ready} >/dev/null 2>&1 && exit 0; "
+            "sleep 1; done; exit 1"
+        )
+        create = self._inside(name, "createdb -U postgres scratch", stdin=False)
+        restore = self._inside(
+            name,
+            "exec pg_restore -U postgres -d scratch --no-owner --no-privileges --exit-on-error",
+        )
+        feed = shlex.join([*_SSH, s.ssh_target, f"cat {path}"])
+        count = self._kube(
+            "exec",
+            name,
+            "--",
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "scratch",
+            "-X",
+            "-q",
+            "-At",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            _COUNT_SQL,
+        )
+        try:
+            self._shell("restore-start", start)
+            self._shell("restore-wait", wait)
+            self._shell("restore-create", create)
+            self._shell("restore", f"set -o pipefail; {feed} | {restore}", bash=True)
+            return _parse_counts(self._shell("restore-count", count).stdout)
+        except ValueError as exc:
+            raise CopyStepError(
+                "restore-count", "a restored count could not be read"
+            ) from exc
+        finally:
+            remove = self._kube(
+                "delete", "pod", name, "--ignore-not-found", "--wait=false"
+            )
+            self._run(["sh", "-c", remove], None, s.timeout_seconds)
+
+    # -- keep -------------------------------------------------------------
+    def mark_verified(self, manifest: ModelStoreManifest) -> None:
+        run_dir = self._run_dir(manifest.store, manifest.run_id)
+        body = shlex.quote(manifest.model_dump_json())
+        self._on_target(
+            "mark",
+            f"umask 077; printf '%s\\n' {body} > {shlex.quote(f'{run_dir}/{_MANIFEST}')} && "
+            f"date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(f'{run_dir}/{_VERIFIED}')}",
+        )
+
+    def prune(self, store: str) -> int:
+        directory = f"{self._s.directory}/{store}"
+        out = self._on_target("prune", f"ls -1 {shlex.quote(directory)}")
+        runs = sorted(n for n in out.split() if _RUN_ID.match(n))
+        doomed = runs[: -self._s.keep] if len(runs) > self._s.keep else []
+        for name in doomed:
+            self._on_target("prune", f"rm -rf {shlex.quote(f'{directory}/{name}')}")
+        return len(doomed)

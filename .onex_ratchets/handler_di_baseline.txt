@@ -1826,7 +1826,7 @@ src/omnimarket/nodes/node_rescue_patch_review_effect/handlers/adapter_compute_re
 src/omnimarket/nodes/node_rescue_patch_review_effect/handlers/handler_rescue_patch_scan.py 1
 src/omnimarket/nodes/node_resume_session_compute/handlers/handler_resume_session_compute.py 3
 src/omnimarket/nodes/node_retention_cleanup/handlers/handler_cache_tree_retention.py 2
-src/omnimarket/nodes/node_retention_cleanup/handlers/handler_file_retention.py 6
+src/omnimarket/nodes/node_retention_cleanup/handlers/handler_file_retention.py 5
 src/omnimarket/nodes/node_retention_cleanup/handlers/handler_retention_cleanup.py 6
 src/omnimarket/nodes/node_retention_cleanup/handlers/handler_retention_ledger_rows.py 4
 src/omnimarket/nodes/node_retired_model_reference_check_effect/__main__.py 1
@@ -2168,7 +2168,7 @@ src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5_run.py 2
 src/omnimarket/nodes/node_work_ledger_append_effect/local_serve.py 2
 src/omnimarket/nodes/node_work_ledger_copy_effect/adapters/adapters_snapshot.py 1
-src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 2
+src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_snapshot.py 4
 src/omnimarket/nodes/node_work_ledger_copy_effect/schedule.py 1
