@@ -46,6 +46,8 @@ event_bus:
   - onex.evt.omnimarket.host-reconcile-evaluated.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-reconcile-evaluate.v1
+  callers:
+    - path: src/omnimarket/nodes/node_host_reconcile_effect/__main__.py
 externally_consumed_topics:
 - onex.evt.omnimarket.host-reconcile-evaluated.v1
 metadata:
