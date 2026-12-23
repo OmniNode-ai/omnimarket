@@ -108,6 +108,10 @@ steps:
     node: node_pr_landing_lab_prover_effect
     command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
     role: replaces the controller's lab step (OMN-27689); starts, probes and reaps the per-repository lab prover, the proof recorded through node_lab_proof_record_compute and judged by node_lab_proof_judge_compute; its state travels in the request and result, held in the store
+  - id: ledger_relay
+    node: node_pr_landing_ledger_relay_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
+    role: replaces the controller's post-decision ledger writes (OMN-27687) - the escalation lane request and the gate report of escalation_actions, the park evidence of escalate_operator and the parent note of tell_parents; observed beside the script, no cutover
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1

@@ -6,7 +6,7 @@
 
 The host installer renders the unit (``rsd-arm-outcomes-systemd`` in ``node_host_installer_registry_units``). One pass reads the rows from
 ``history_margin_days`` before the baseline window (both from the contract's config) through the bus-fed reader, and reads the PR watcher state
-at the path the contract's ``scheduled_report`` block names under the registry root when that file exists (a source not read prints ``unread``). It reads no ledger file. The printed lines (header, baseline, one per arm, comparison) replace the file the contract's ``scheduled_report``
+at the path the contract's ``scheduled_report`` block names under the registry root when that file exists (a source not read prints ``unread``). It reads no ledger file. The printed lines (header, baseline, one per arm, comparison, one per RSD version, the version verdict) replace the file the contract's ``scheduled_report``
 block names under the registry root. A run that fails leaves the last report in place, whose first line says when it was made, and records its
 exit code in ``last-run.json`` in the state directory. ``--probe`` is the installer's start check: it prints ``probe_ok`` and reads and writes nothing.
 """

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One image a CronJob pins, and the alarm last raised about old pins (OMN-28116)."""
+"""One image a CronJob pins, a merged change it lacks, and the alarm last raised about either (OMN-28116)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,18 @@ class ModelCronJobPin(BaseModel):
     cronjob: str = Field(min_length=1)
     image: str = Field(min_length=1)
     tag: str = Field(min_length=1)
+    nodes: tuple[str, ...] = ()
+    """The omnimarket nodes the container's command and arguments name."""
+
+
+class ModelMergedChange(BaseModel):
+    """One commit merged to the dev branch."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sha: str = Field(min_length=7)
+    merged_at: datetime
+    subject: str
 
 
 class ModelPinAlarm(BaseModel):
@@ -29,4 +41,4 @@ class ModelPinAlarm(BaseModel):
     raised_at: datetime
 
 
-__all__: list[str] = ["ModelCronJobPin", "ModelPinAlarm"]
+__all__: list[str] = ["ModelCronJobPin", "ModelMergedChange", "ModelPinAlarm"]
