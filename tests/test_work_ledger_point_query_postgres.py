@@ -483,7 +483,8 @@ def _seed_live_counts(conn: Any, schema: str) -> None:
 
     Every state entity has its own log row, as the projection writer leaves them.
     Message ``i`` was opened ``i`` minutes before NOW, so the newest are inside a
-    24 hour window; every message is addressed to ``lane-t``. Claim ``i`` belongs to
+    24 hour window; every message and hold is addressed to ``lane-t`` (``to=lane-t``
+    in the raw row). Claim ``i`` belongs to
     ``lane-<i % 60>``; closed entities close after they open.
     """
     with conn.cursor() as cursor:
@@ -513,9 +514,11 @@ def _seed_live_counts(conn: Any, schema: str) -> None:
             closed = "NULL" if is_open else "opened + interval '5 minutes'"
             scope_sql = f"'{scope}'" if scope else "NULL"
             raw = (
-                f'to_char(opened, \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') || \' | {row_type} | '
+                f"to_char(opened AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') || ' | {row_type} | "
                 f"lane=' || ({lane_expr}) || ' | id={prefix}' || i"
             )
+            if scope:
+                raw += f" || ' | to={scope}'"
             cursor.execute(
                 f"""
                 INSERT INTO {schema}.work_ledger_rows
@@ -585,6 +588,13 @@ def test_point_query_postgres_timed_loop_live_counts_inbox_window(
         limit=50,
     )
     assert result.page_size == 50
+    # Messages are opened i minutes before NOW, so the 24 hour window holds
+    # i <= 1440 and its 50 oldest open entries are i = 1391..1440; asserting
+    # them proves the timed read returned entries, not an empty answer.
+    assert result.matched == 50
+    assert {
+        line.split("id=")[1].split()[0] for line in result.lines if "MSG id=" in line
+    } == {f"mo{i}" for i in range(1391, 1441)}
     assert p95 <= 1.0, f"inbox window p95 {p95:.3f}s over 1.0s"
 
 
