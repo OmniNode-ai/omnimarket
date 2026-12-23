@@ -669,7 +669,8 @@ class _ReconcilePass:
                 workspace_root=str(self.root),
                 scripts_dir=str(self.scripts),
                 rerun_command=f"python -m omnimarket.nodes.node_host_reconcile_effect --omni-home {self.root}",
-                receipt_path=self.receipt_path(),
+                # The evaluator always prints a receipt line, so say when there is none.
+                receipt_path=self.receipt_path() or "none requested",
                 facts=facts,
             )
         )
@@ -1298,9 +1299,7 @@ class _ReconcilePass:
         for surface in self.surfaces:
             self.say(f"  {surface.surface}: {surface.verdict} ({surface.detail})")
         for line in decisions.verdict_lines:
-            # The evaluator always emits its receipt line; with no receipt it names nothing.
-            if path or line.strip() != "receipt:":
-                self.say(line)
+            self.say(line)
         if decisions.failures:
             try:
                 if self.request.alert_command:

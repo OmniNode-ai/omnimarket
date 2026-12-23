@@ -94,7 +94,8 @@ def test_check_leaves_root_identical(
         command(root, "check")
     )
     assert tree_snapshot(root) == before
-    assert not any("receipt:" in line for line in result.diagnostics)
+    receipt_lines = [line for line in result.diagnostics if "receipt:" in line]
+    assert receipt_lines == (["  receipt: none requested"] if behind else [])
 
 
 def test_check_leaves_root_identical_and_writes_a_requested_receipt(

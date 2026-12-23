@@ -44,7 +44,7 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: "dod-omn26880-check-writes-no-receipt"
-    description: "A check with no receipt requested leaves the registry root byte-identical, writes no default check receipt and names no receipt in its verdict lines."
+    description: "A check with no receipt requested leaves the registry root byte-identical, writes no default check receipt and names no receipt file in its verdict lines."
     source: "manual"
     checks:
       - check_type: "test_passes"
