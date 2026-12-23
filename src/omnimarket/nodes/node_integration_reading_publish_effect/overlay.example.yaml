@@ -9,3 +9,5 @@ kafka_bootstrap: null
 event_bus_lane: null
 event_kafka_bootstrap: null
 projection_id: integration
+# A publication over this share of the bus producer limit logs a warning naming its size, the limit and the share.
+size_warning_share: 0.8

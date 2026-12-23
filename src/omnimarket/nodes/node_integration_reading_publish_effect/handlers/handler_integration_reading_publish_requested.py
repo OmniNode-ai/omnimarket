@@ -18,12 +18,13 @@ from typing import Any
 
 import yaml
 
-from omnimarket.handlers.floor_projection import envelope_key
+from omnimarket.handlers.floor_projection import publish_envelope
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
 from omnimarket.models.floor_projection import (
+    DEFAULT_SIZE_WARNING_SHARE,
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionPublishOverlay,
     ModelFloorProjectionPublishResult,
@@ -54,16 +55,23 @@ def _runtime_block() -> dict[str, Any]:
 class RuntimeBusEnvelopePublisher:
     """One publication of an envelope on the topic, over the bus the runtime hands the handler."""
 
-    def __init__(self, bus: Any, topic: str) -> None:
+    def __init__(
+        self,
+        bus: Any,
+        topic: str,
+        size_warning_share: float = DEFAULT_SIZE_WARNING_SHARE,
+    ) -> None:
         self._bus = bus
         self._topic = topic
+        self._size_warning_share = size_warning_share
 
     async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
         """Keyed so a compacted topic keeps the newest publication of each projection, every part of it."""
-        await self._bus.publish(
+        await publish_envelope(
+            self._bus,
             self._topic,
-            key=envelope_key(self._topic, envelope),
-            value=envelope.model_dump_json().encode("utf-8"),
+            envelope,
+            size_warning_share=self._size_warning_share,
         )
 
 
@@ -107,7 +115,9 @@ class HandlerIntegrationReadingPublishRequested:
                 entries=len(projection.rows),
                 reason=f"integration_overlay_unreadable: {exc}"[:500],
             )
-        publisher = RuntimeBusEnvelopePublisher(self._bus, _runtime_block()["topic"])
+        publisher = RuntimeBusEnvelopePublisher(
+            self._bus, _runtime_block()["topic"], overlay.size_warning_share
+        )
         handler = IntegrationReadingPublishPass(
             publisher=publisher,
             producer=f"{NODE}:{self._environ.get('HOSTNAME', '') or os.uname().nodename}",
