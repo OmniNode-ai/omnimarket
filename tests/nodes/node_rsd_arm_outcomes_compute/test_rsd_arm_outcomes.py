@@ -557,7 +557,7 @@ def test_a_comparison_with_twenty_tickets_in_each_arm_is_reportable() -> None:
     prs: list[ModelPrFact] = []
     reopens: list[ModelReopenFact] = []
     picked: dict[str, int] = {"rsd": 0, "control": 0}
-    n = 28200
+    n = 29200
     while min(picked.values()) < 20:
         n += 1
         arm = "control" if n % 5 == 0 else "rsd"
@@ -684,9 +684,10 @@ def test_a_ticket_first_claimed_before_the_baseline_window_is_in_no_group() -> N
 def test_the_report_is_deterministic_and_prints_each_arm_and_the_comparison() -> None:
     first, second = _result(), _result()
     assert first.model_dump_json() == second.model_dump_json()
-    assert len(first.lines) == 1 + 3 + 1
+    assert len(first.lines) == 1 + 3 + 1 + 3 + 1
     assert first.lines[1].startswith("arm=baseline n=2")
-    assert first.lines[-1].startswith("primary outcome")
+    assert first.lines[4].startswith("primary outcome")
+    assert first.lines[-1].startswith("rsd versions verdict")
 
 
 def test_the_node_entry_point_is_the_handler() -> None:
