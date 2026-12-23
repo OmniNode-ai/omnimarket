@@ -5143,6 +5143,13 @@ jobs:
           uv run python -m omnimarket.nodes.node_overlay_main_load_check_effect \
             --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
             --pins-file "$OVERLAYS_CHECKOUT/$OVERLAYS_PINS_FILE"
+      # OMN-25548: the batch ingest client proof overlay and the door lab overlay on that checkout's main are loaded together and joined.
+      # These tests read OVERLAY_DOCUMENTS_ROOT and fail without it, because this step asks for their marker; the Tests splits
+      # hold no checkout, do not ask for it, and deselect them.
+      - name: The batch ingest client and door overlay documents join (OMN-25548)
+        env:
+          OVERLAY_DOCUMENTS_ROOT: ${{ github.workspace }}/${{ env.OVERLAYS_CHECKOUT }}/${{ env.OVERLAYS_DOCUMENTS_DIR }}
+        run: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_overlay_join.py tests/nodes/node_gateway_batch_ingest_effect/test_deadline_join.py -m "overlay_documents or unit" -q --no-cov -p no:cacheprovider
       # OMN-26490: omnimarket 6569 added a node while overlays main held no document for it, and the dev runtime refused the node
       # at its first tick. The check is the same node (added-nodes command): it judges only the node directories this pull request
       # adds against its base (the first parent of the merge commit), never the backlog, and refuses one that requires an overlay
