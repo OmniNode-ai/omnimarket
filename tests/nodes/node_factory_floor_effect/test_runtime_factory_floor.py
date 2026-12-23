@@ -34,7 +34,7 @@ LEDGER_KINDS = frozenset(load_contract(CONTRACT).runtime.ledger_kinds)
 COMPUTE_CONTRACT = NODES / "node_factory_floor_compute/contract.yaml"
 NOW = datetime(2026, 10, 31, 12, 0, 0, tzinfo=UTC)
 
-MANIFEST = {
+MANIFEST: dict[str, Any] = {
     "title": "Wave plan (tasks)",
     "epic": "OMN-100",
     "tasks": [

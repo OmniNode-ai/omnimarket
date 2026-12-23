@@ -145,9 +145,12 @@ def test_merged_running_cli_binds_the_count_reader(
     )
 
     bound: list[object] = []
-    monkeypatch.setattr(
-        runtime, "bind_merged_running_reader", lambda: bound.append(1) or _Reader()
-    )
+
+    def bind() -> _Reader:
+        bound.append(1)
+        return _Reader()
+
+    monkeypatch.setattr(runtime, "bind_merged_running_reader", bind)
     assert runtime.main(_argv(world, "--plan", "beta/plans/2026-10-")) == 0
     assert bound == [1]
     document = json.loads(
