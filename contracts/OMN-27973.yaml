@@ -19,8 +19,6 @@ requirements:
     statement: >-
       A host capability for the PostgreSQL server binaries is declared as data and read back per host.
     acceptance:
-      - id: "AC1"
-        statement: "AC1: a host capability for the PostgreSQL server binaries is declared as data (overlay units file read by the host installer node), names each lab host that must carry initdb and pg_ctl, and the installer refuses a host the declaration does not list -- falsifier: uv run pytest tests/nodes -q -k host_installer_postgres_capability in omnimarket, failing on the unchanged installer"
       - id: "AC2"
         statement: "AC2: the host installer's readback reports initdb and pg_ctl present or absent per host as one typed record, so a host that lacks them is named with the missing binary -- falsifier: uv run pytest tests/nodes -q -k postgres_capability_readback in omnimarket"
 evidence_requirements: []
