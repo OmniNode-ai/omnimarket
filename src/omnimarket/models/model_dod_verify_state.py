@@ -23,6 +23,11 @@ from omnimarket.models.model_criteria_drift import (
 )
 from omnimarket.models.model_local_done_gate_receipt import ModelLocalDoneGateReceipt
 
+# The opening of a check message that a local Done gate phase bound ended, and the phase that reads the ticket;
+# readers of a verdict match them to tell an unanswered ticket read from a slow check.
+PHASE_BOUND_MARKER = "GATE_PHASE_BOUND_EXCEEDED:"
+PHASE_TICKET_READ = "ticket_read"
+
 
 class EnumEvidenceCheckStatus(StrEnum):
     """Status of a single evidence check."""
