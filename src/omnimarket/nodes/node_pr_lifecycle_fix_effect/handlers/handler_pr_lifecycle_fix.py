@@ -594,11 +594,8 @@ class HandlerPrLifecycleFix:
             )
             # A refused start dispatched nothing, so no fix was applied and the
             # sweep counts the PR as skipped (OMN-27589).
-            if isinstance(routed, ModelPolishDispatchRefused):
-                fix_action = routed.describe()
-            else:
-                fix_action = routed
-                fix_applied = True
+            fix_applied = not isinstance(routed, ModelPolishDispatchRefused)
+            fix_action = routed if isinstance(routed, str) else routed.describe()
             # OMN-14173 fail-closed accounting: the autobind arm's success is
             # measured by the EFFECT (a pushed OCC companion + Evidence-Source
             # patch), never by the call returning. Re-read GitHub to confirm.
@@ -769,37 +766,26 @@ class HandlerPrLifecycleFix:
                     repo, pr, command.ticket_id
                 )
                 if isinstance(fallback, ModelPolishDispatchRefused):
-                    return fallback, _DelegationInfo(
-                        delegated=True,
-                        model=self._delegation_model_name,
-                        outcome=EnumDelegationOutcome.ESCALATED,
-                        cost_usd=0.0,
-                    )
+                    return fallback, self._delegated(EnumDelegationOutcome.ESCALATED)
                 action = (
                     f"delegated fix failed permanently ({exc}); "
                     f"escalated to agent: {fallback}"
                 )
-                return action, _DelegationInfo(
-                    delegated=True,
-                    model=self._delegation_model_name,
-                    outcome=EnumDelegationOutcome.ESCALATED,
-                    cost_usd=0.0,
-                )
+                return action, self._delegated(EnumDelegationOutcome.ESCALATED)
             action = (
                 f"delegated fix failed ({exc}); strike {new_strikes}/"
                 f"{TWO_STRIKE_THRESHOLD}, no push — will retry or escalate next tick"
             )
-            return action, _DelegationInfo(
-                delegated=True,
-                model=self._delegation_model_name,
-                outcome=EnumDelegationOutcome.GATE_FAILED,
-                cost_usd=0.0,
-            )
+            return action, self._delegated(EnumDelegationOutcome.GATE_FAILED)
 
-        return action, _DelegationInfo(
+        return action, self._delegated(EnumDelegationOutcome.ACCEPTED)
+
+    def _delegated(self, outcome: EnumDelegationOutcome) -> _DelegationInfo:
+        """The record of one attempt on the delegation route."""
+        return _DelegationInfo(
             delegated=True,
             model=self._delegation_model_name,
-            outcome=EnumDelegationOutcome.ACCEPTED,
+            outcome=outcome,
             cost_usd=0.0,
         )
 

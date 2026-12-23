@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 import pytest
@@ -24,6 +25,9 @@ from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_command impo
     EnumPrBlockReason,
     ModelPrLifecycleFixCommand,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 REPO = "OmniNode-ai/omnimarket"
 
@@ -70,7 +74,7 @@ def _adapter(
     return adapter_module.PrPolishDispatchAdapter(
         state_dir=tmp_path,
         spawner=spawner,
-        settings_store=_Store(document),  # type: ignore[arg-type]
+        settings_store=cast("ProtocolOverlayStore", _Store(document)),
     )
 
 
@@ -89,8 +93,8 @@ async def test_five_dispatches_at_a_cap_of_two_start_two_processes(
 
     assert len(spawner.started) == 2
     assert [_refused(r) for r in results] == [False, False, True, True, True]
-    refusal = results[2]
-    assert (refusal.pr_number, refusal.cap, refusal.live_workers) == (3, 2, 2)  # type: ignore[union-attr]
+    reported = [getattr(results[2], f) for f in ("pr_number", "cap", "live_workers")]
+    assert reported == [3, 2, 2]
     assert len(list((tmp_path / "pr-polish").iterdir())) == 2
 
 
@@ -184,8 +188,8 @@ async def test_the_sweep_counts_a_refused_start_as_skipped(tmp_path: Path) -> No
         )
         results = (
             await orchestrator.HandlerPrLifecycleOrchestrator._dispatch_fix_parallel(
-                sweep,  # type: ignore[arg-type]
-                fix_prs=records,  # type: ignore[arg-type]
+                cast(Any, sweep),
+                fix_prs=cast(Any, records),
                 correlation_id=uuid4(),
                 dry_run=False,
                 max_parallel=20,
