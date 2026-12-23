@@ -614,6 +614,9 @@ class ModelRetentionKept(_Frozen):
         "already_gone",
         "class_held_elsewhere",
         "still_removing",
+        "not_removable",
+        "scan_budget_spent",
+        "changed_under_pass",
     ]
 
 
