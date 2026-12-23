@@ -27,6 +27,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
     EnumComparisonState,
     EnumRsdArm,
+    EnumRsdVersionVerdict,
     ModelArmReport,
     ModelBlockedOutcome,
     ModelComparison,
@@ -34,6 +35,7 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcome
     ModelRsdArmOutcomesConfig,
     ModelRsdArmOutcomesRequest,
     ModelRsdArmOutcomesResult,
+    ModelRsdVersionReport,
 )
 
 PRIMARY_OUTCOME = (
@@ -54,6 +56,15 @@ _ARMS_IN_ORDER = (
     EnumRsdArm.CONTROL,
 )
 _LISTED_VIOLATIONS = 50
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# The rsd= values the lane runner writes (omnimarket's rsd_version settings), in the order the lines print.
+_VERSIONS = ("control", "1.1", "2")
+_BASE_VERSION = "1.1"
+_NEW_VERSION = "2"
+_PR_RE = re.compile(r"(?:[A-Za-z0-9_.-]+/)?([A-Za-z0-9_.-]+)#([0-9]+)")
+_READY_RE = re.compile(r"READY\b")
+
+_PrKey = tuple[str, int]
 
 
 def _stamp(at: datetime | None) -> str:
@@ -150,6 +161,207 @@ def _number(ticket: str) -> int:
     return int(ticket.removeprefix("OMN-"))
 
 
+def _prs_named(cell: str) -> tuple[_PrKey, ...]:
+    """The pull requests a pr= cell names, as (repository without its owner, number)."""
+    return tuple((repo, int(number)) for repo, number in _PR_RE.findall(cell))
+
+
+class _Job(BaseModel):
+    """One CLAIM, the TERMINAL that closed it and the hand-offs its lane sent."""
+
+    lane: str
+    ticket: str
+    claimed_at: AwareDatetime
+    claim: dict[str, str]
+    ended_at: AwareDatetime | None = None
+    end: dict[str, str] = {}
+    handoffs: dict[_PrKey, datetime] = {}
+    handed_off: bool = False  # a hand-off MSG, whether or not it names a pull request
+
+    def version(self) -> str:
+        return self.claim.get("rsd") or self.end.get("rsd", "")
+
+    def named(self) -> tuple[_PrKey, ...]:
+        cells = (self.claim.get("pr", ""), self.end.get("pr", ""))
+        found = [key for cell in cells for key in _prs_named(cell)]
+        return tuple(dict.fromkeys([*found, *self.handoffs]))
+
+
+def _jobs(rows: Sequence[_Row], recipient: str) -> list[_Job]:
+    """Every job of the rows in CLAIM order. A TERMINAL ends the CLAIM its closes-CLAIM cell names, else its lane's newest open one."""
+    jobs: list[_Job] = []
+    by_lane: dict[str, list[_Job]] = defaultdict(list)
+    for row in rows:
+        lane = row.cells.get("lane") or row.cells.get("from", "")
+        tickets = row.tickets()
+        if row.kind == "CLAIM" and tickets:
+            job = _Job(lane=lane, ticket=tickets[0], claimed_at=row.at, claim=row.cells)
+            jobs.append(job)
+            by_lane[lane].append(job)
+        elif row.kind == "TERMINAL":
+            still_open = [j for j in by_lane[lane] if j.ended_at is None]
+            if not still_open:
+                continue
+            named = row.cells.get("closes-CLAIM", "")
+            job = next(
+                (j for j in still_open if j.claimed_at.strftime(_STAMP) == named),
+                still_open[-1],
+            )
+            job.ended_at, job.end = row.at, row.cells
+        elif row.kind == "MSG" and row.cells.get("to") == recipient and by_lane[lane]:
+            job = by_lane[lane][-1]
+            job.handed_off = True
+            for key in _prs_named(row.cells.get("pr", "")):
+                job.handoffs.setdefault(key, row.at)
+    return jobs
+
+
+def _ready(job: _Job) -> dict[_PrKey, datetime]:
+    """The pull requests a job handed over as ready, each with its hand-off instant.
+
+    A version job is ready when its TERMINAL says rsd-check=READY; the control runs no check, so its hand-off is what counts.
+    """
+    if job.version() == "control":
+        if not (job.handed_off or job.end.get("outcome") == "handed-off"):
+            return {}
+    elif not _READY_RE.match(job.end.get("rsd-check", "")):
+        return {}
+    ready = dict(job.handoffs)
+    if job.ended_at is not None:
+        for key in _prs_named(job.end.get("pr", "")):
+            ready.setdefault(key, job.ended_at)
+    return ready
+
+
+def _version_reports(
+    jobs: Sequence[_Job],
+    request: ModelRsdArmOutcomesRequest,
+    cfg: ModelRsdArmOutcomesConfig,
+) -> tuple[ModelRsdVersionReport, ...]:
+    """One report per RSD version. The standing and rollout tickets' jobs are in none, as in the arms."""
+    excluded = {*cfg.standing_tickets, *cfg.rollout_tickets}
+    mine = [j for j in jobs if j.version() in _VERSIONS and j.ticket not in excluded]
+    source = request.pull_requests
+    facts: dict[_PrKey, ModelPrFact] = {
+        (p.repository.rsplit("/", 1)[-1], p.number): p
+        for p in (source.pull_requests if source else ())
+    }
+    # one pull request counts once, for the version whose job first handed it over (ready) or first named it (merged)
+    ready: dict[_PrKey, tuple[datetime, _Job]] = {}
+    for job in mine:
+        for key, at in _ready(job).items():
+            if key not in ready or at < ready[key][0]:
+                ready[key] = (at, job)
+    owner: dict[_PrKey, str] = {}
+    for job in mine:
+        for key in job.named():
+            owner.setdefault(key, job.version())
+    window = timedelta(hours=cfg.version_return_window_hours)
+    # a later job on the same pull request is a fix, whatever its version; a review job is not
+    later: dict[_PrKey, list[_Job]] = defaultdict(list)
+    for job in jobs:
+        if job.claim.get("work-kind") != "review":
+            for key in job.named():
+                later[key].append(job)
+    reports: list[ModelRsdVersionReport] = []
+    for version in _VERSIONS:
+        of_version = [j for j in mine if j.version() == version]
+        handed = {k: v for k, v in ready.items() if v[1].version() == version}
+        came_back = pending = reds_unread = 0
+        for key, (at, job) in handed.items():
+            fact = facts.get(key)
+            reds = None if fact is None else fact.reds_after_handoff
+            reds_unread += reds is None
+            fixed = any(
+                other is not job and at < other.claimed_at <= at + window
+                for other in later[key]
+            )
+            # the red-after-hand-off fact carries no instant, so any red counts as a return
+            if fixed or (reds or 0) > 0:
+                came_back += 1
+            elif at + window > request.now:
+                pending += 1
+        settled = len(handed) - pending
+        minutes = sum(
+            _hours(j.ended_at - j.claimed_at) * 60
+            for j in of_version
+            if j.ended_at is not None
+        )
+        merged: int | None = None
+        if source is not None:
+            merged = 0
+            for key, holder in owner.items():
+                fact = facts.get(key)
+                if holder == version and fact and fact.merged_at:
+                    merged += fact.merged_at <= request.now
+        share = came_back / settled if settled else None
+        per_merged = minutes / merged if merged else None
+        report = ModelRsdVersionReport(
+            version=version,
+            n_tickets=len({j.ticket for j in of_version}),
+            n_jobs=len(of_version),
+            open_jobs=sum(j.ended_at is None for j in of_version),
+            ready_prs=len(handed),
+            came_back=came_back,
+            share=share,
+            pending_window=pending,
+            reds_unread=reds_unread,
+            merged_prs=merged,
+            job_minutes=minutes,
+            minutes_per_merged_pr=per_merged,
+            line="",
+        )
+        reports.append(report.model_copy(update={"line": _version_line(report, cfg)}))
+    return tuple(reports)
+
+
+def _version_line(r: ModelRsdVersionReport, cfg: ModelRsdArmOutcomesConfig) -> str:
+    share = _UNREAD if r.share is None else f"{r.share:.4f}"
+    merged = _UNREAD if r.merged_prs is None else str(r.merged_prs)
+    if r.minutes_per_merged_pr is not None:
+        per_merged = f"{r.minutes_per_merged_pr:.1f}"
+    else:
+        per_merged = _UNREAD if r.merged_prs is None else "none-merged"
+    return (
+        f"rsd={r.version} tickets={r.n_tickets} jobs={r.n_jobs} open_jobs={r.open_jobs} | ready_prs={r.ready_prs} "
+        f"came_back_{cfg.version_return_window_hours:g}h={r.came_back} share={share} pending_window={r.pending_window} "
+        f"reds_unread={r.reds_unread} | merged_prs={merged} job_min={r.job_minutes:.1f} min_per_merged_pr={per_merged}"
+    )
+
+
+def _version_verdict(
+    reports: Sequence[ModelRsdVersionReport], cfg: ModelRsdArmOutcomesConfig
+) -> tuple[EnumRsdVersionVerdict, str]:
+    """Whether version 2 is kept, against 1.1. No verdict below the minimum ready pull requests of each, or over an unread source."""
+    by_version = {r.version: r for r in reports}
+    base, new = by_version[_BASE_VERSION], by_version[_NEW_VERSION]
+    settled = [r.ready_prs - r.pending_window for r in (base, new)]
+    verdict = EnumRsdVersionVerdict.NONE
+    if (
+        min(settled) >= cfg.version_min_ready_prs
+        and base.share is not None
+        and new.share is not None
+        and base.minutes_per_merged_pr is not None
+        and new.minutes_per_merged_pr is not None
+    ):
+        points = round((base.share - new.share) * 100, 6)
+        ceiling = round(
+            base.minutes_per_merged_pr * (1 + cfg.version_max_minutes_rise_share), 6
+        )
+        keep = (
+            points >= cfg.version_min_share_drop_points
+            and round(new.minutes_per_merged_pr, 6) <= ceiling
+        )
+        verdict = EnumRsdVersionVerdict.KEEP_2 if keep else EnumRsdVersionVerdict.DROP_2
+    line = (
+        f"rsd versions verdict | verdict={verdict.value} | settled ready pull requests {_BASE_VERSION}={settled[0]} "
+        f"{_NEW_VERSION}={settled[1]} of {cfg.version_min_ready_prs} needed | version {_NEW_VERSION} is kept only if its share is at least "
+        f"{cfg.version_min_share_drop_points:g} points lower than {_BASE_VERSION}'s and its minutes per merged pull request are no more "
+        f"than {cfg.version_max_minutes_rise_share:.0%} higher"
+    )
+    return verdict, line
+
+
 class HandlerRsdArmOutcomes:
     """The per-arm report: hand-offs, lane-hours, merges, reds, spend, reopens, blocked outcomes and the primary outcome."""
 
@@ -159,9 +371,21 @@ class HandlerRsdArmOutcomes:
         standing = {t for t in tickets if t in cfg.standing_tickets}
         # the rollout's own build work (the ticket of this comparison and its children) is in neither arm: its lanes were briefed by hand, before the assignment ran
         rollout = {t for t in tickets if t in cfg.rollout_tickets} - standing
-        groups, violations, history_excluded, notes = self._groups(
-            tickets, standing | rollout, cfg, request.rows.covers_from
+        jobs = _jobs(
+            tuple(r for r in parse_rows(request.rows.rows) if r.at <= request.now),
+            cfg.handoff_recipient,
         )
+        # the January comparison judges one process: a ticket any of whose CLAIMs runs version 2 is in neither arm
+        version2 = {j.ticket for j in jobs if j.claim.get("rsd") == _NEW_VERSION}
+        version2 -= standing | rollout
+        groups, violations, history_excluded, notes = self._groups(
+            tickets,
+            standing | rollout | version2,
+            cfg,
+            request.rows.covers_from,
+        )
+        versions = _version_reports(jobs, request, cfg)
+        verdict, verdict_line = _version_verdict(versions, cfg)
         prs = self._pr_index(request)
         arm_of = {name: arm for arm, names in groups.items() for name in names}
         reports = tuple(
@@ -193,7 +417,7 @@ class HandlerRsdArmOutcomes:
             f"| pull requests read {_stamp(request.pull_requests.read_at if request.pull_requests else None)} "
             f"covering from {_stamp(request.pull_requests.covers_from if request.pull_requests else None)} (a merge before it reads as not merged) "
             f"| intent to treat: tickets whose only lanes are arm=none {notes['none_only']}, rsd-number tickets with no rsd-check cell on a TERMINAL {notes['rsd_undelivered']}, control-number tickets whose rows carry an rsd cell {notes['control_contaminated']}, tickets with no arm cell {notes['unassigned']} "
-            f"| standing tickets excluded {len(standing)}, rollout tickets excluded {len(rollout)} | tickets too near the rows' start to tell a first claim {history_excluded} | assignment violations {len(violations)}"
+            f"| standing tickets excluded {len(standing)}, rollout tickets excluded {len(rollout)}, version 2 tickets excluded {len(version2)} | tickets too near the rows' start to tell a first claim {history_excluded} | assignment violations {len(violations)}"
         )
         return ModelRsdArmOutcomesResult(
             now=request.now,
@@ -209,7 +433,16 @@ class HandlerRsdArmOutcomes:
             control_contaminated=notes["control_contaminated"],
             arms=reports,
             comparison=comparison,
-            lines=(header, *(r.line for r in reports), comparison.line),
+            version2_excluded=len(version2),
+            versions=versions,
+            version_verdict=verdict,
+            lines=(
+                header,
+                *(r.line for r in reports),
+                comparison.line,
+                *(v.line for v in versions),
+                verdict_line,
+            ),
         )
 
     # ------------------------------------------------------------------ the rows
