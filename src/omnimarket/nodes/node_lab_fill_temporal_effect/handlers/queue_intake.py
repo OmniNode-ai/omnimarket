@@ -14,7 +14,7 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from itertools import takewhile
+from itertools import dropwhile, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -318,6 +318,31 @@ _PYTEST_COMMAND = re.compile(r"\bpytest\b([^,;`]*)")
 _K_FILTER = re.compile(r"(?:^|\s)-k(?=[\s=\w'\"])")
 _TESTS_ROOTS = frozenset({"tests", "tests/", "./tests", "./tests/"})
 _NARROWER_PATH = re.compile(r"^(?:\./)?tests/.|\.py\b|::")
+#: The first words of a falsifier a lane can run in its checkout; any other first word is prose or a live read.
+_CHECKOUT_COMMANDS = frozenset(
+    {
+        "actionlint",
+        "bash",
+        "cd",
+        "env",
+        "git",
+        "grep",
+        "mypy",
+        "npm",
+        "npx",
+        "pre-commit",
+        "pytest",
+        "python",
+        "python3",
+        "rg",
+        "ruff",
+        "sh",
+        "shellcheck",
+        "test",
+        "uv",
+    }
+)
+_ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _ROW_CELLS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 _PUBLIC_EXEMPT = ("fix-site:", "creates:", "Evidence", ">")
 
@@ -435,9 +460,18 @@ def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
 
 
 def _outruns_lane(criterion: str) -> bool:
-    """An ``integrated:`` criterion, or a falsifier running the whole tests tree behind only a ``-k`` filter."""
+    """Whether one lane cannot show the criterion.
+
+    It is ``integrated:``, its falsifier starts with no command a lane can run in its checkout, or it runs the whole
+    tests tree behind only a ``-k`` filter. A criterion with no ``falsifier:`` is not judged by its first word.
+    """
     if criterion.lower().startswith("integrated:"):
         return True
+    _, marker, falsifier = criterion.rpartition("falsifier:")
+    if marker:
+        words = dropwhile(_ENV_ASSIGNMENT.match, falsifier.split())
+        if next(words, "").strip("`'\",;") not in _CHECKOUT_COMMANDS:
+            return True
     for command in _PYTEST_COMMAND.findall(criterion.partition("falsifier:")[2]):
         words = command.split()
         if (
@@ -473,7 +507,8 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
         )
     return [
         f"CRITERIA-FIT {ticket} `proves:` names {', '.join(stuck)}, which one lane cannot show: an `integrated:` "
-        f"criterion, or a falsifier running pytest over the whole tests tree behind only a -k filter; fix: {fix}"
+        "criterion, a falsifier that starts with no command a lane can run in its checkout, or one running pytest "
+        f"over the whole tests tree behind only a -k filter; fix: {fix}"
     ]
 
 
