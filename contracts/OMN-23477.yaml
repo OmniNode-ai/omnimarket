@@ -55,12 +55,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC4
-  ac_bindings:
-  - label: AC4
-    criterion_hash: 3487838b18b816e60dd059d770ca853e216388e1e92b8182bc727a901a67fcd7
-    proposed_by: lane=q-5wlogallow-0412c
-    accepted_by: "landing-L69269"
-    accepted_at: '2026-12-23T06:53:59Z'
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_read_fills_on_miss.py -q --no-cov -n 0 -p no:randomly -k store_record_without_file
