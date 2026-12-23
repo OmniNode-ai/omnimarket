@@ -498,7 +498,8 @@ class GitQueryMirror:
                     {"prs": sorted(published | {pr_number})},
                 )
             for file in self._pending_files(mirror):
-                if file.record.payload.get("pr_number") == pr_number:
+                event = ModelMirrorPrMerged.model_validate(file.record.payload)
+                if event.pr_number == pr_number:
                     self._merge_spool(mirror).ack(file.path)
         return True
 
