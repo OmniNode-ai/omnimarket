@@ -4,6 +4,9 @@ title: The fill program's meeting points with other pieces are each tested from 
 summary: The floor fill orchestrator meets the lane process effect, the lane start entry, the floor_fill_state table, the ticket seam and the overlay keys. Each meeting point has a test that reads both sides and fails when either changes shape; the ticket seam's method pin follows dev's current shape, which now includes the start criteria read.
 is_seam_ticket: true
 interface_change: false
+delivers:
+- AC1
+- AC2
 interfaces_touched: []
 requirements:
 - id: req-omn23495-fill-seams
@@ -42,6 +45,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_seams.py -q --no-cov -n 0 -p no:randomly -k test_ticket_seam_methods_are_pinned
+    cwd: .
+- id: dod-omn23495-ac1-other-sides
+  description: The seam file reads the ticket effect's result model, every binding of the ticket seam and the store's bulk read. On origin/dev source no test matches the selection, so the check fails there.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_seams.py -q --no-cov -n 0 -p no:randomly -k "ticket_effect_answers or ticket_binding or bulk_read"
     cwd: .
 - id: dod-omn23495-integration-proof
   description: The pushed head ran the fill orchestrator's tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
