@@ -79,6 +79,7 @@ from textual.containers import (
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
+from textual.driver import Driver
 from textual.notifications import Notification, SeverityLevel
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
@@ -4854,6 +4855,9 @@ class ModelTuiSelection(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     entries: tuple[ModelCatalogEntry, ...] = ()
+    #: Written in the settings file, while a run asks what is added in onex: only
+    #: the Models page shows these (OMN-26620 AC189).
+    not_used: tuple[ModelCatalogEntry, ...] = ()
     #: (provider, model) tried first, when one is chosen.
     first: tuple[str, str] | None = None
     #: The server the first model runs on, for a model added by URL.
@@ -4909,6 +4913,7 @@ def server_models(rows: list[dict[str, object]]) -> dict[str, list[tuple[str, st
                 isinstance(item, dict)
                 and item.get("model")
                 and item.get("base_url")
+                and not item.get("not_used")
                 # A failed model's server is left to the re-check, which keeps
                 # to its five minutes (AC97 point 7).
                 and not _failed_its_test(item)
@@ -4946,7 +4951,7 @@ def selected_models(
     first = (str(chosen["provider"]), str(chosen["first_model"])) if chosen else None
     first_url = str(chosen["first_url"]) if chosen and chosen.get("first_url") else None
     seen = {entry_key(e) for e in entries}
-    listed = {e.provider for e in entries}
+    listed = {e.provider for e in entries if not e.kept_in}
     named: list[tuple[str, str, str]] = []
     # A result belongs to its own backend. A row without one is matched by the
     # endpoint it was sent to; the oldest rows, with neither, by a provider and
@@ -5009,7 +5014,8 @@ def selected_models(
                 entries.append(entry)
                 seen.add(key)
     return ModelTuiSelection(
-        entries=tuple(entries),
+        entries=tuple(e for e in entries if not e.not_used),
+        not_used=tuple(e for e in entries if e.not_used),
         first=first,
         first_url=first_url,
         connections=tuple(named),
@@ -6837,7 +6843,13 @@ class ModelPickScreen(_TabbedScreen[None]):
         leaves it out too (AC97).
         """
         entries = self._selection.entries
-        failed = [e for e in entries if e.status in ("failed", "unavailable")]
+        # One of the settings file may be asked whatever its last test said (AC189),
+        # so it is never under Skipped; its row still says it is not working.
+        failed = [
+            e
+            for e in entries
+            if e.status in ("failed", "unavailable") and not e.kept_in
+        ]
         rest = [e for e in entries if e not in failed]
         order = list(self._routes())
         numbered: list[ModelCatalogEntry] = []
@@ -6870,7 +6882,8 @@ class ModelPickScreen(_TabbedScreen[None]):
     def _order_line(self, numbered: Sequence[ModelCatalogEntry]) -> str:
         """Whose order the numbers are, in one line (AC73)."""
         if not numbered:
-            return ""
+            kept = [e for e in self._selection.entries if e.kept_in]
+            return _say("model_line_file") if len(kept) > 1 else ""
         if self._selection.first is None:
             return _say("model_line_auto")
         if numbered[0] != self._pick():
@@ -6971,13 +6984,17 @@ class ModelPickScreen(_TabbedScreen[None]):
         if not self.query("#models"):
             return  # not composed yet, or taken down: nothing to show it in
         numbered, rest, failed = self._ordered()
+        not_used = self._selection.not_used
         self._numbered = len(numbered)
         table = self.query_one("#models", ModelTable)
         table.compact = self._compact()
         table.set_page(
-            [*numbered, *rest, *failed],
+            [*numbered, *rest, *failed, *not_used],
             ranks={entry_key(e): n for n, e in enumerate(numbered, start=1)},
-            skipped={entry_key(e) for e in failed},
+            below=[
+                ("model_skipped", {entry_key(e) for e in failed}),
+                ("model_not_used", {entry_key(e) for e in not_used}),
+            ],
             line=self._order_line(numbered),
         )
         self._show_details()
@@ -7028,7 +7045,16 @@ class ModelPickScreen(_TabbedScreen[None]):
             last_test=last,
             context=context,
             price=price,
+            kept_in=entry.kept_in,
         )
+
+    def _kept_in_file(self, entry: ModelCatalogEntry) -> bool:
+        """Say where a model of the settings file is changed (AC189)."""
+        if not entry.kept_in:
+            return False
+        said = _say("local_kept_edit", model=entry.model_id, file=entry.kept_in)
+        self._note(said, "warning")
+        return True
 
     def _compact(self) -> bool:
         """Narrow and short: the Details sit under the list, out of sight."""
@@ -7161,6 +7187,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         entry = self.query_one("#models", ModelTable).current()
         if self._busy or entry is None:
             return
+        if entry in self._selection.not_used and self._kept_in_file(entry):
+            return
         provider, label = entry.provider, _label(entry.provider)
 
         self._run(
@@ -7172,6 +7200,8 @@ class ModelPickScreen(_TabbedScreen[None]):
     def _chosen(self, event: ModelTable.Chosen) -> None:
         """Enter: only a Ready model can be 1st (AC74)."""
         entry = event.entry
+        if self._kept_in_file(entry):
+            return
         if entry.status != "ready":
             word = (
                 "model_failing_first"
@@ -7285,7 +7315,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         question says so."""
         table = self.query_one("#models", ModelTable)
         entry = table.current()
-        if self._busy or entry is None:
+        if self._busy or entry is None or self._kept_in_file(entry):
             return
         if cast("OnexTui", self.app).delegation_on and _removes_last_runnable(
             self._selection.entries, (entry,)
@@ -10915,6 +10945,10 @@ def _theme_ansi(name: str, theme: Theme | None = None) -> bool:
     return bool(theme.ansi) if theme is not None else False
 
 
+#: How long onex may take to end by itself once its window has closed (AC186).
+_HUNG_UP_SECONDS = 5
+
+
 class OnexTui(ToastApp):
     """The onex terminal UI."""
 
@@ -11261,16 +11295,42 @@ class OnexTui(ToastApp):
         yield menu.more
         yield Static(id="status")
 
+    def get_driver_class(self) -> type[Driver]:
+        """Textual's own driver, on a terminal whose window may close (AC186)."""
+        chosen = super().get_driver_class()
+        if chosen.__name__ != "LinuxDriver":  # Windows, or named by the environment
+            return chosen
+        from omnimarket.nodes.node_onex_setup_effect.tui_terminal import TerminalDriver
+
+        return TerminalDriver
+
     def _watch_hangup(self) -> None:
         """Closing the terminal (SIGHUP) or ending the process (SIGTERM) stops the
-        running task, as Esc does, and then the TUI exits (OMN-26620 AC121)."""
+        running task, as Esc does, and then the TUI exits (OMN-26620 AC121). The
+        window is watched as well: no signal may come, or the loop be busy (AC186)."""
         loop = asyncio.get_running_loop()
         for caught in (signal.SIGHUP, signal.SIGTERM):
             with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
                 loop.add_signal_handler(caught, self._hung_up)
 
-    def _hung_up(self) -> None:
+        def closed() -> None:
+            self._end_soon()
+            with contextlib.suppress(RuntimeError):  # the loop has ended already
+                loop.call_soon_threadsafe(self._hung_up)
+
+        watch = getattr(self._driver, "watch_window", None)
+        if watch is not None:  # there is none on Windows, or without a terminal
+            watch(closed)
+
+    @staticmethod
+    def _end_soon() -> None:
+        from omnimarket.nodes.node_onex_setup_effect.tui_terminal import end_after
+
+        end_after(_HUNG_UP_SECONDS)
         stop_running()
+
+    def _hung_up(self) -> None:
+        self._end_soon()
         self.cancel_task()
         self.exit(0)
 
@@ -11466,12 +11526,10 @@ class OnexTui(ToastApp):
                     "success" if on else "muted",
                 )
             )
-        handled, kept = self.usage.handled_today, self.usage.kept_today
-        if self.usage_was_read and handled is not None and kept is not None:
+        tasks = self.usage.tasks_today
+        if self.usage_was_read and tasks is not None:
             failed = self.usage.failed_today or 0
-            parts.append(
-                (shell_say("strip_tasks_today", count=handled + kept + failed), "muted")
-            )
+            parts.append((shell_say("strip_tasks_today", count=tasks), "muted"))
             if failed:  # OMN-26620 AC143: the failures are told apart, in amber
                 parts.append((shell_say("strip_tasks_failed", count=failed), "warning"))
         roles = {role for _, role in parts}
