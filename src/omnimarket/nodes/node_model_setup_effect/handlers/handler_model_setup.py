@@ -1641,6 +1641,7 @@ class HandlerModelSetup:
         local_entries = (
             self._local_url_entries() if provider == LOCAL_URL_PROVIDER else []
         )
+        wanted: dict[str, Any] | None = None
         if provider == LOCAL_URL_PROVIDER and url:
             endpoint = f"{local_base_url(url)}/v1/chat/completions"
             local_entries = [
@@ -1662,16 +1663,14 @@ class HandlerModelSetup:
         results = self._read_results() if set_up else {}
         recorded = results.get(result_key)
         last = _recorded_test(recorded)
-        own_tests = {
-            f"local:{e['backend_id']}": _own_test(
-                e, results.get(f"local:{e['backend_id']}")
-            )
-            for e in local_entries
-        }
+        # One for each entry: two blocks of an edited file can share an id.
+        own_tests = [
+            _own_test(e, results.get(f"local:{e['backend_id']}")) for e in local_entries
+        ]
         if provider == LOCAL_URL_PROVIDER:
             models = tuple(str(e["model_name"]) for e in local_entries)
-            if result_key in own_tests:  # the one model asked for
-                last = own_tests[result_key]
+            if wanted:  # the one model asked for
+                last = _own_test(wanted, recorded)
             else:
                 # The first model's test or, when it has none (OMN-26620 AC182),
                 # another model's: a failure before a pass. The provider's record
@@ -1679,7 +1678,7 @@ class HandlerModelSetup:
                 # a model with no record of its own (AC185).
                 tests = [
                     own or _own_test(e, recorded)
-                    for e, own in zip(local_entries, own_tests.values(), strict=True)
+                    for e, own in zip(local_entries, own_tests, strict=True)
                 ]
                 ranked = sorted(
                     (test for test in tests[1:] if test),
@@ -1747,9 +1746,9 @@ class HandlerModelSetup:
                     model=str(e["model_name"]),
                     base_url=_entry_base(e),
                     backend_id=str(e["backend_id"]),
-                    last_test=own_tests[f"local:{e['backend_id']}"],
+                    last_test=own,
                 )
-                for e in local_entries
+                for e, own in zip(local_entries, own_tests, strict=True)
                 if e.get("endpoint_url")
             ),
         )

@@ -23,6 +23,8 @@ Failure modes:
       or for none when the settings file writes the address with one slash more.
   S11 after a reorder, an older pass hides that every local model fails now, so
       the list says it works and the last key can be removed.
+  S12 a block copied by hand in the settings file keeps the first one's id, and the
+      list stops with an error, or shows one model's test as the other's.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from tests.unit.cli.test_local_failed_skip_omn26620 import (
     _HANDLER,
     _backends,
     _key,
+    _local_row,
     _models,
     _Pinned,
     _test_local,
@@ -282,6 +285,24 @@ def test_ac185_a_failed_task_is_recorded_on_its_own_server(
     )
     assert kept is not None
     assert (kept.backend_id, kept.endpoint) == ("local-url-2", own)
+
+
+def test_ac185_two_blocks_with_one_id_keep_their_own_tests(
+    server: str, pinned: _Pinned, state: Path
+) -> None:
+    """S12."""
+    _two_models(server)
+    _test_local(pinned)
+    path = state / "bifrost_overrides.yaml"
+    data = yaml.safe_load(path.read_text("utf-8"))
+    data["backends"] = [{**b, "backend_id": "local-url"} for b in data["backends"]]
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert f"({_A})" in _listed()
+    tests = {m["model"]: m["last_test"] for m in _local_row()["local_models"]}
+    assert set(tests) == {_A, _B}
+    assert tests[_A] is not None
+    assert tests[_A]["model"] == _A
+    assert tests[_B] is None  # the one stored test under that id is the other's
 
 
 def test_ac185_an_older_pass_does_not_hide_that_every_model_fails_now(
