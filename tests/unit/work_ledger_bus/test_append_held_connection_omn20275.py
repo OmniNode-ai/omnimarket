@@ -16,7 +16,11 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
-from asyncpg.exceptions import ConnectionDoesNotExistError, UndefinedColumnError
+from asyncpg.exceptions import (
+    ConnectionDoesNotExistError,
+    InternalClientError,
+    UndefinedColumnError,
+)
 
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
 from omnimarket.models.work_ledger_append import EnumLedgerAppendMode
@@ -94,6 +98,10 @@ class _Connection:
         self.statements.append((kind, sql))
         if self.db.faults and self.db.faults[0][0] == kind:
             _, what = self.db.faults.pop(0)
+            if what == "drop-unnamed":
+                # What asyncpg raised on a real server for a session ended between two statements.
+                self.end()
+                raise InternalClientError("another operation is in progress")
             if what == "drop":
                 self.end()
                 raise ConnectionDoesNotExistError("connection was closed mid-operation")
@@ -263,6 +271,19 @@ def test_a_connection_that_drops_mid_append_is_reopened_once_and_the_row_lands_o
     dropped = [r for r in caplog.records if "connection dropped" in r.getMessage()]
     assert len(dropped) == 1
     assert str(request.request_id) in dropped[0].getMessage()
+
+
+def test_a_drop_the_client_reports_as_its_own_protocol_error_is_still_a_drop(
+    db: _Database,
+) -> None:
+    serve = _serve(db)
+    db.faults = [("commit", "drop-unnamed")]
+
+    answer = _append(serve, _request())
+
+    assert answer.status is EnumWorkLedgerAppendStatus.ACCEPTED
+    assert [s for s, _ in db.rows] == [1]
+    assert len(db.opened) == 2
 
 
 def test_a_commit_that_landed_and_lost_its_reply_is_answered_duplicate_not_written_twice(

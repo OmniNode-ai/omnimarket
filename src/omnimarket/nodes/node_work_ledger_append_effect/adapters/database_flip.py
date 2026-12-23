@@ -124,6 +124,8 @@ HELD_SESSION: tuple[tuple[str, str], ...] = (
 _UNAVAILABLE_SQLSTATE = ("08", "53", "57", "40")
 # The server ended the session: shut down or terminated, or left idle in a transaction.
 _SESSION_ENDED_SQLSTATE = ("57P01", "57P02", "57P05", "25P03")
+# How long the loop runs after an unclassed fault on the held connection, to see whether the peer has closed it.
+_DROP_SETTLE_S = 0.05
 
 _ROW_START = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+?)\s*(?:\||$)"
@@ -246,7 +248,21 @@ class _HeldStep:
 
     def run[T](self, coro: Coroutine[Any, Any, T]) -> T:
         with _unavailable_as_retry():
-            return self._loop.run_until_complete(coro)
+            try:
+                return self._loop.run_until_complete(coro)
+            except Exception as exc:
+                # A session ended between two statements can surface as the client's own protocol error,
+                # which names no fault of the connection; the closed connection does.
+                if _is_unavailable(exc) or not self._closed():
+                    raise
+                raise LedgerStoreUnavailableError(type(exc).__name__) from exc
+
+    def _closed(self) -> bool:
+        is_closed = getattr(self.conn, "is_closed", None)
+        if is_closed is None:
+            return False
+        self._loop.run_until_complete(asyncio.sleep(_DROP_SETTLE_S))
+        return bool(is_closed())
 
     async def begin(self, lock_key: str) -> None:
         await self._tx.start()
