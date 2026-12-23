@@ -21,14 +21,20 @@ on:
 # superseded run cannot publish a stale red CI Summary and a genuine standalone
 # cancellation still fails closed.
 #
-# Every non-PR event keeps its ref-scoped group and never cancels. In particular,
-# push and merge_group runs remain full independent verdicts; future schedule or
-# workflow_dispatch triggers inherit the same no-cancel posture automatically.
+# OMN-26446: a push to dev gets one group per commit. A shared ref group keeps only
+# one pending run, so a later push cancelled the run testing an earlier merge
+# (run 51093886138, the push of 3d51b168e4) and that merge got no verdict.
+#
+# Every other non-PR event keeps its ref-scoped group. No non-PR run cancels a run
+# in progress; future schedule or workflow_dispatch triggers inherit the same
+# posture automatically.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
       github.event_name == 'pull_request'
       && format('pr-{0}', github.event.pull_request.number)
+      || github.event_name == 'push' && github.ref == 'refs/heads/dev'
+      && format('dev-push-{0}', github.sha)
       || github.ref
     }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -675,6 +681,19 @@ jobs:
             REF="HEAD~1"
           fi
           uv run python scripts/validation/validate_contract_overlay_boundary.py --changed-since "$REF"
+      # OMN-28118: SYNC with pre-commit hook 'contract-lab-surface'. A node the change touches whose contract leaves open where
+      # the lab can see it run is refused here, before the landing lab proof spends a slot on it.
+      - name: Contract lab surface gate (changed nodes)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            git fetch origin "$BASE_REF" --no-tags
+            REF="origin/$BASE_REF"
+          else
+            REF="HEAD~1"
+          fi
+          uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface --changed-since "$REF"
       # SYNC: OMN-10926 — delegation env read scanner in enforce mode (Wave 2)
       # Fails CI if any delegation/LLM/bifrost module adds a new os.environ/os.getenv read.
       - name: Delegation env read scanner (enforce)
@@ -4966,7 +4985,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/hardcoded-model-config-reusable.yml
     with:
-      core_ref: 18a7f14ef3f62bbd4fa346840262b22608988b90
+      # OMN-28020: the commit of the core dev tag the hook rev below names.
+      core_ref: c0b38edbe005433ded0e31522e18d9cb3d87f278
 
   # Canonical-file-shape ratchet (OMN-20304). Operator ruling 2026-10-01: no
   # new scripts, plugins or exceptions in any repository. Refuses a new code

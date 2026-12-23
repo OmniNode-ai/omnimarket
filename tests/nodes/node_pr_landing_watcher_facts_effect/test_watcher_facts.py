@@ -101,6 +101,7 @@ def _entry(
             "state": state,
             "draft": draft,
             "head_sha": head,
+            "base": "dev",
             "node_id": f"PR_{number}",
             "created_at": "2026-11-09T22:25:22Z",
         },
@@ -124,6 +125,9 @@ def _entry(
 def _state(last_tick: str = STAMP) -> dict[str, object]:
     return {
         "last_tick": last_tick,
+        "branches": {
+            f"{r}@dev": {"sha": "b" * 40} for r in ("omnimemory", "omnimarket")
+        },
         "prs": {
             "omnimemory#1": _entry("omnimemory", 1, "1" * 40),
             "omnimemory#2": _entry(

@@ -88,6 +88,7 @@ SELECTED_SHARED_FILES = (
             "omnimarket/__init__.py",
             "omnimarket/nodes/__init__.py",
             "omnimarket/models/__init__.py",
+            "omnimarket/models/model_cli_help_lines.py",
             "omnimarket/protocols/__init__.py",
             "omnimarket/handlers/__init__.py",
             "omnimarket/handlers/container/__init__.py",

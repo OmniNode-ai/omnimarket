@@ -38,6 +38,9 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
     ModelLedgerSettings,
     ModelOwnerRoute,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.placement_outage import (
+    PlacementOutageEpisodes,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     LedgerAppendError,
     LedgerReadError,
@@ -147,8 +150,10 @@ class HandlerLabAlarmDeliver:
         state: ProtocolDeliveryStateStore,
         clock: Callable[[], datetime],
         ledger_reader: ProtocolAlarmLedgerReader | None = None,
+        placement_outage: PlacementOutageEpisodes | None = None,
     ) -> None:
         self._overlay = overlay
+        self._placement_outage = placement_outage
         # The ledger is the episode memory of last resort: a FRICTION row of the same class, condition and
         # subject inside the dedupe window is never appended again, whatever the state store holds.
         self._ledger_reader = ledger_reader
@@ -163,7 +168,31 @@ class HandlerLabAlarmDeliver:
         self, request: ModelLabAlarmDeliveryRequest
     ) -> ModelLabAlarmDeliveryResult:
         with self._lock:
-            return self._handle(request)
+            if not request.placement_attempts:
+                return self._handle(request)
+            return self._handle_outage(request)
+
+    def _handle_outage(
+        self, request: ModelLabAlarmDeliveryRequest
+    ) -> ModelLabAlarmDeliveryResult:
+        """Deliver what the placement attempts amount to, then start the episode's five whys lane."""
+        outage = self._placement_outage
+        if outage is None:
+            return ModelLabAlarmDeliveryResult(
+                correlation_id=request.correlation_id,
+                condition=request.condition,
+                outcome=EnumDeliveryOutcome.FAILED,
+                deliveries=(),
+                cleared=(),
+                retried=(),
+                state_kept=False,
+                failure="placement-outage: the overlay has no placement_outage block",
+            )
+        if not request.write:
+            return self._handle(request.model_copy(update={"placement_attempts": ()}))
+        now = self._clock()
+        result = self._handle(outage.derive(request, now))
+        return outage.finish(result, now)
 
     def _handle(
         self, request: ModelLabAlarmDeliveryRequest
@@ -506,6 +535,7 @@ def events_for(
                 "channel": d.channel.value,
                 "ledger": d.ledger.value,
                 "owner": d.owner.value,
+                "five_whys": d.five_whys.value,
             },
         )
         for d in result.deliveries

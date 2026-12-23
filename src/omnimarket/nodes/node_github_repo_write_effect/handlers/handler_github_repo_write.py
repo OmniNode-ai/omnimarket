@@ -100,7 +100,7 @@ import os
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -164,6 +164,7 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
+    has_unbound_evidence,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -182,6 +183,7 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteCompleted,
     ModelRepoWriteConfig,
     ModelRepoWriteFailed,
+    ModelRepoWriteLabParity,
     ModelRepoWriteRequest,
     ModelRepoWriteRunner,
     ModelRepoWriteRunnerGroup,
@@ -198,6 +200,14 @@ from omnimarket.nodes.node_github_repo_write_effect.protocols import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.commit_status import (
     commit_status_request,
+)
+from omnimarket.nodes.node_github_repo_write_effect.services.lab_parity import (
+    compare_request,
+    manifest_request,
+    missing_statements,
+    pr_files_request,
+    required_statements,
+    supply_statements,
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.org_secret import (
     ModelOrgSecretPlan,
@@ -355,6 +365,8 @@ class _Run:
         self.statuses: list[int] = []
         self.quota: ModelGithubQuotaReading | None = None
         self.variable_plan: _VariablePlan | None = None
+        self.lab_parity_manifest = handler.lab_parity_manifest
+        self.lab_parity_limits = handler.lab_parity_limits
         self.org_secret_plan: ModelOrgSecretPlan | None = None
         # Keyed digest of the value this run sealed (never the value).
         self.org_secret_digest: str | None = None
@@ -686,6 +698,24 @@ class HandlerGithubRepoWriteEffect:
                     "carries a refuse marker; no call made",
                 )
         return _VariablePlan(value=source_value, source_value=source_value)
+
+    def lab_parity_limits(self) -> ModelRepoWriteLabParity:
+        """The contract's list limits; read only once a manifest path is known."""
+        if self._config.lab_parity is None:
+            raise ValueError("the write config declares no lab_parity limits")
+        return self._config.lab_parity
+
+    def lab_parity_manifest(self) -> tuple[str | None, str | None]:
+        """The overlay's manifest path, and why none could be read."""
+        if self._config.lab_parity is None:
+            return None, "lab parity not checked: the config declares no list limits"
+        try:
+            if self._write_overlay is None:
+                self._write_overlay = load_overlay()
+        except NodeOverlayError as exc:
+            return None, f"lab parity not checked: {exc}"
+        parity = self._write_overlay.lab_parity
+        return (None if parity is None else parity.manifest_path), None
 
     async def _org_secret_rotated(
         self, request: ModelRepoWriteRequest, key: tuple[str, str, str]
@@ -1231,6 +1261,16 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
     notes: tuple[str, ...] = ()
     if await _repo_runs_hosted_gate(run, base):
         notes = await _pr_create_contract_precondition(run)
+    body = c.body or ""
+    head_ref = c.expected_head_sha or head
+    body, parity_notes = await _lab_parity_body(
+        run,
+        body,
+        lambda: _compared_files(run, base, head_ref),
+        base=base,
+        head=head_ref,
+    )
+    notes += parity_notes
     created = (
         await run.send(
             create_pull_request_request(
@@ -1238,7 +1278,7 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
                 title=title,
                 head=head,
                 base=base,
-                body=c.body or "",
+                body=body,
                 draft=bool(c.draft),
             )
         )
@@ -1301,9 +1341,10 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             notes = (note,)
     for ticket in tickets:
         text = await _read_contract(run, ticket, sha)
+        # A known gated repository costs the base read only for an unbound item.
         base_text = (
             await _read_contract(run, ticket, base)
-            if gated and text is not None
+            if text is not None and (gated or has_unbound_evidence(text))
             else None
         )
         failure = contract_prerequisite(
@@ -1312,6 +1353,7 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             base_text=base_text,
             parent_tickets=parents if gated else None,
             cited=tickets,
+            refuse_carried=gated,
         )
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
@@ -1366,6 +1408,28 @@ async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
         fields["body"] = c.body
     if c.base is not None and c.base != _str_at(pr, "base", "ref"):
         fields["base"] = c.base
+    current = str(pr.get("body") or "")
+    head_sha = _str_at(pr, "head", "sha") or ""
+    base = c.base or _str_at(pr, "base", "ref") or ""
+    # A retarget changes the file list, so it is read against the new base.
+    retargeted = "base" in fields
+    body, notes = await _lab_parity_body(
+        run,
+        current if c.body is None else c.body,
+        lambda: (
+            _compared_files(run, base, head_sha)
+            if retargeted
+            else _pr_files(run, number)
+        ),
+        base=base,
+        head=head_sha,
+    )
+    # The published body decides: a replayed edit that omits the supplied
+    # statements must not write them away.
+    if body != current:
+        fields["body"] = body
+    else:
+        fields.pop("body", None)
     changed = bool(fields)
     if fields:
         await run.send(edit_pull_request_request(c.repo, number, fields))
@@ -1381,7 +1445,102 @@ async def _pr_edit(run: _Run) -> ModelRepoWriteCompleted:
         replayed=not changed,
         html_url=_str_at(pr, "html_url"),
         head_sha=_str_at(pr, "head", "sha"),
+        notes=notes,
     )
+
+
+# --- lab parity (OMN-18257) ----------------------------------------------------
+
+
+def _filenames(run: _Run, entries: object) -> list[str]:
+    if not isinstance(entries, list) or not all(
+        isinstance(e, dict) and isinstance(e.get("filename"), str) for e in entries
+    ):
+        raise run.refused(
+            EnumRepoWriteRefusal.LAB_PARITY_UNREADABLE,
+            "the changed-file list is unreadable; nothing published",
+        )
+    return [str(e["filename"]) for e in entries]
+
+
+async def _compared_files(run: _Run, base: str, head: str) -> list[str] | None:
+    """The files ``head`` changes against ``base``; None when the list is cut."""
+    response = await run.send(compare_request(run.command.repo, base, head))
+    files = _filenames(run, (response.body or {}).get("files"))
+    return None if len(files) >= run.lab_parity_limits().compare_files else files
+
+
+async def _pr_files(run: _Run, number: int) -> list[str] | None:
+    """Every page of a PR's changed files; None when the list is cut."""
+    request: ModelGithubHttpRequest | None = pr_files_request(run.command.repo, number)
+    files: list[str] = []
+    for _ in range(run.lab_parity_limits().pull_file_pages):
+        if request is None:
+            break
+        response = await run.send(request)
+        files += _filenames(run, (response.body or {}).get("value"))
+        request = next_page_request(response)
+    cut = request is not None or len(files) >= run.lab_parity_limits().pull_files
+    return None if cut else files
+
+
+async def _read_manifest(
+    run: _Run, path: str, ref: str
+) -> ModelGithubHttpResponse | None:
+    """The manifest at ``ref``, or None when that ref carries none."""
+    response = await run.send(
+        manifest_request(run.command.repo, path, ref), allow_not_found=True
+    )
+    return None if response.status == 404 else response
+
+
+async def _lab_parity_body(
+    run: _Run,
+    body: str,
+    read_changed: Callable[[], Awaitable[list[str] | None]],
+    *,
+    base: str,
+    head: str,
+) -> tuple[str, tuple[str, ...]]:
+    """``body`` carrying every statement the changed files require.
+
+    A repository is under lab parity when ``base`` carries the manifest the
+    overlay names; any other costs that one read, and with no path configured
+    nothing is read. The gate reads the manifest from the merge of head into
+    base, so a change that touches it is read at its head. A manifest that
+    cannot be read is refused before anything is published.
+    """
+    path, unconfigured = run.lab_parity_manifest()
+    if path is None:
+        return body, () if unconfigured is None else (unconfigured,)
+    response = await _read_manifest(run, path, base)
+    if response is None:
+        return body, ()
+    changed = await read_changed()
+    ref = base
+    if changed is not None and path in changed:
+        ref = head
+        response = await _read_manifest(run, path, head)
+        if response is None:
+            return body, ()
+    content = _str_at(response.body, "content")
+    try:
+        if content is None or _str_at(response.body, "encoding") != "base64":
+            raise ValueError("the manifest content is unreadable")
+        text = base64.b64decode("".join(content.split()), validate=True).decode()
+        statements = required_statements(text, changed)
+    except (binascii.Error, ValueError) as exc:
+        raise run.refused(
+            EnumRepoWriteRefusal.LAB_PARITY_UNREADABLE,
+            f"{path} at {ref}: {exc}; nothing published",
+        ) from None
+    missing = missing_statements(body, statements)
+    if not missing:
+        return body, ()
+    note = f"lab parity: supplied {len(missing)} manifest statement(s) in the body"
+    if changed is None:
+        note += " (file list cut short: every uncovered surface is named)"
+    return supply_statements(body, missing), (note,)
 
 
 async def _pr_ready(run: _Run) -> ModelRepoWriteCompleted:

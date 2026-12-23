@@ -16,7 +16,9 @@ node_version:
   major: 1
   minor: 0
   patch: 0
-description: Host-local reconciliation with content-proven surfaces and dispatch floor eligibility.
+description: Host-local reconciliation with content-proven surfaces and dispatch floor eligibility. A unit installed
+  from a branch checkout is re-rendered onto the canonical clone once the branch's change is on the dev branch, and a
+  drift line names each unit still on another tree with the merged changes it lacks (OMN-22171).
 retirement:
   retired_repositories:
   - onex_change_control

@@ -49,6 +49,20 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 )
 
 
+class NotFinishedError(OSError):
+    """A command that did not answer in time; what it started may still be going on."""
+
+
+def use_idle_io() -> None:
+    """Put this pass, and every program it starts, behind all other work on the disk (OMN-28183).
+
+    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
+    A host with no ``ionice`` (macOS) keeps its own order.
+    """
+    if shutil.which("ionice"):
+        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
+
+
 def _run(
     argv: list[str], *, timeout_s: float, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -63,7 +77,9 @@ def _run(
             env=env,
         )
     except subprocess.TimeoutExpired:
-        raise OSError(f"{argv[0]} {argv[1]}: no answer in {timeout_s:.0f} s") from None
+        raise NotFinishedError(
+            f"{argv[0]} {argv[1]}: no answer in {timeout_s:.0f} s"
+        ) from None
     except FileNotFoundError:
         raise OSError(f"{argv[0]}: not installed") from None
 
@@ -93,13 +109,32 @@ class CiHostStatePort(Protocol):
     def is_idle(self, container: str) -> bool | None:  # None = state could not be read
         ...
 
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        """No job runs, or one began at most ``setup_seconds`` ago and has not reached a step of its own."""
+        ...
+
 
 class CiHostRemovePort(Protocol):
     """Remove a path under the home of a runner container user."""
 
     def remove(
-        self, container: str, user: str, home_relative_path: str
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
     ) -> None:  # raises OSError on failure
+        ...
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:  # raises OSError on failure
+        """Rename direct entries of a mounted folder into ``aside``, a path under the same folder."""
         ...
 
 
@@ -350,6 +385,26 @@ class DockerCiHostState:
             return None
         return all("Runner.Worker" not in line for line in proc.stdout.splitlines())
 
+    def between_jobs(self, container: str, setup_seconds: int) -> bool:
+        """False too when the state could not be read: an unread runner is never touched."""
+        try:
+            proc = _run(
+                ["docker", "top", container, "-eo", "pid,etimes,args"],
+                timeout_s=self.timeout_s,
+            )
+        except OSError:
+            return False
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return False
+        for line in proc.stdout.splitlines():
+            if "Runner.Worker" not in line:
+                continue
+            _, _, rest = line.strip().partition(" ")
+            age, _, _ = rest.strip().partition(" ")
+            if not age.isdigit() or int(age) > setup_seconds:
+                return False
+        return True
+
 
 class DockerCiHostRemove:
     """Remove one path under a runner container user's home, as that user, after refusing unsafe paths.
@@ -360,7 +415,13 @@ class DockerCiHostRemove:
     def __init__(self, timeout_s: float) -> None:
         self.timeout_s = timeout_s
 
-    def remove(self, container: str, user: str, home_relative_path: str) -> None:
+    def remove(
+        self,
+        container: str,
+        user: str,
+        home_relative_path: str,
+        timeout_s: float | None = None,
+    ) -> None:
         path = home_relative_path
         parts = [part for part in path.split("/") if part]
         if not path or path.startswith("/"):
@@ -378,9 +439,49 @@ class DockerCiHostRemove:
                 container,
                 "sh",
                 "-c",
-                'rm -rf -- "$HOME/$1"',
+                'if command -v ionice >/dev/null; then exec ionice -c3 rm -rf -- "$HOME/$1"; fi; rm -rf -- "$HOME/$1"',
                 "sh",
                 path,
+            ],
+            timeout_s=timeout_s or self.timeout_s,
+        )
+        if proc.returncode != 0:
+            raise OSError(proc.stderr[:200])
+
+    def set_aside(
+        self,
+        container: str,
+        user: str,
+        container_root: str,
+        names: Sequence[str],
+        aside: str,
+    ) -> None:
+        """Rename the named direct entries into a new folder under ``aside``, as the runner's user.
+
+        Both paths are in one mount, so each move is a rename and takes no longer for a large entry. A name that is gone is skipped.
+        """
+        for path in (container_root, aside):
+            if not path or path.startswith("/") or os.path.normpath(path) != path:
+                raise OSError(f"{path!r} is not a plain path relative to the home")
+        for name in names:
+            if not name or "/" in name or name in (".", ".."):
+                raise OSError(f"{name!r} is not the name of a direct entry")
+        proc = _run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                user,
+                container,
+                "sh",
+                "-c",
+                'root="$HOME/$1"; aside="$HOME/$2"; shift 2; '
+                'mkdir -p -- "$aside" && dest="$(mktemp -d "$aside/XXXXXX")" || exit 1; '
+                'for name in "$@"; do [ ! -e "$root/$name" ] || mv -- "$root/$name" "$dest/" || exit 1; done',
+                "sh",
+                container_root,
+                aside,
+                *names,
             ],
             timeout_s=self.timeout_s,
         )

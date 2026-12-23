@@ -12,6 +12,7 @@ import yaml
 
 from omnimarket.models.broker_acl import (
     EnumTopicDirection,
+    ModelBrokerAclWriteMove,
     ModelContractTopicUse,
 )
 
@@ -91,3 +92,45 @@ def load_topic_uses(
         except (ValueError, OSError, yaml.YAMLError) as error:
             raise ValueError(f"{path}: {error}") from error
     return tuple(sorted(uses, key=lambda u: (u.node, u.direction.value, u.topic)))
+
+
+def parse_write_moves(text: str) -> tuple[ModelBrokerAclWriteMove, ...]:
+    """The moves one contract declares under broker_acl_write_moves; each entry is exactly one `from` and one `to` topic."""
+    loaded = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    if not isinstance(loaded, dict):
+        raise ValueError("contract must be a mapping")
+    block = loaded.get("broker_acl_write_moves", [])
+    if not isinstance(block, list):
+        raise ValueError("broker_acl_write_moves must be a list")
+    moves: list[ModelBrokerAclWriteMove] = []
+    for entry in block:
+        if not isinstance(entry, dict) or set(entry) != {"from", "to"}:
+            raise ValueError("a broker_acl_write_moves entry holds from and to only")
+        if entry["from"] == entry["to"]:
+            raise ValueError(
+                "a broker_acl_write_moves entry names two different topics"
+            )
+        moves.append(
+            ModelBrokerAclWriteMove(
+                node=loaded.get("name"), from_topic=entry["from"], to_topic=entry["to"]
+            )
+        )
+    return tuple(moves)
+
+
+def load_write_moves(
+    nodes_root: Path | None = None,
+) -> tuple[ModelBrokerAclWriteMove, ...]:
+    """Every declared move of every contract under the root; a contract that does not parse raises with its path."""
+    root = (
+        nodes_root
+        if nodes_root is not None
+        else Path(str(resources.files("omnimarket.nodes")))
+    )
+    moves: list[ModelBrokerAclWriteMove] = []
+    for path in sorted(root.rglob("contract.yaml")):
+        try:
+            moves.extend(parse_write_moves(path.read_text(encoding="utf-8")))
+        except (ValueError, OSError, yaml.YAMLError) as error:
+            raise ValueError(f"{path}: {error}") from error
+    return tuple(moves)

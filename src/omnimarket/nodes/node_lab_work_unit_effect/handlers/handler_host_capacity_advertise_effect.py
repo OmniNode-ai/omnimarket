@@ -56,6 +56,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     DISK_WATERMARK_PAGE_TOOL,
+    DISK_WATERMARK_VOLUME_TOOL_PREFIX,
     RUN_ROOT_WRITABLE_TOOL_PREFIX,
     HostReading,
     LocalHostReader,
@@ -68,13 +69,23 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
 )
 
 
-def _watermark_level(host_name: str) -> str | None:
-    """The level in this host's disk watermark reading file (OMN-23390); None when no watermark is deployed for it."""
+def _watermark_tools(host_name: str) -> tuple[str, ...]:
+    """The disk watermark pseudo-tools of this host's reading file: none below the page mark (or with no watermark deployed,
+    OMN-23390), else the page flag and one line per volume past its mark (OMN-28162)."""
     from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
         read_level,
+        read_paged_volumes,
     )
 
-    return read_level(host_name)
+    if read_level(host_name) != "page":
+        return ()
+    return (
+        DISK_WATERMARK_PAGE_TOOL,
+        *(
+            f"{DISK_WATERMARK_VOLUME_TOOL_PREFIX}{line}"
+            for line in read_paged_volumes(host_name)
+        ),
+    )
 
 
 class HandlerHostCapacityAdvertiseEffect:
@@ -85,14 +96,14 @@ class HandlerHostCapacityAdvertiseEffect:
         reader: ProtocolHostReader | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         limits: Callable[[], ModelHostCapacityLimits] = load_host_capacity_limits,
-        watermark: Callable[[str], str | None] | None = None,
+        watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
         self._limits = limits
-        self._watermark = watermark or _watermark_level
+        self._watermark = watermark
         self._run_root = run_root
         self._registry_root = registry_root
 
@@ -111,8 +122,7 @@ class HandlerHostCapacityAdvertiseEffect:
         declared = load_lane_toolchain_table().advertised
         reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
-        if self._watermark(request.host_name) == "page":
-            tools.add(DISK_WATERMARK_PAGE_TOOL)
+        tools.update(self._watermark(request.host_name))
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")

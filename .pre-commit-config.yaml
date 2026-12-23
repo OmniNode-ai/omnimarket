@@ -239,7 +239,7 @@ repos:
   # hardcoded-model-config in .github/workflows/ci.yml, whose core_ref is the commit this tag names; keep
   # them equal (tests/ci/test_omn26651_hardcoded_model_config_wiring.py).
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261219161842-18a7f14ef3f6
+    rev: dev-20261221092308-c0b38edbe005
     hooks:
       - id: check-hardcoded-model-config-compute
         require_serial: true
@@ -1077,6 +1077,22 @@ repos:
           )$
         stages: [pre-commit]
 
+      # OMN-22949: a public repository's scheduled job must run on a hosted label,
+      # because the lab runner groups take no public repository and a run that
+      # names them never starts. CI runs the same test in the required pytest job.
+      - id: scheduled-public-self-hosted
+        name: Scheduled workflows of this public repository run on hosted runners
+        language: system
+        entry: uv run pytest tests/nodes/node_workflow_routing_scan_compute -q -n 0 --no-cov -k scheduled_public_self_hosted
+        pass_filenames: false
+        files: >-
+          (?x)^(
+            \.github/workflows/.*\.ya?ml
+            |src/omnimarket/nodes/node_workflow_routing_scan_compute/.*
+            |tests/nodes/node_workflow_routing_scan_compute/.*
+          )$
+        stages: [pre-commit]
+
       # OMN-18349. The Layer-2 probe paces itself from three declarations it
       # does not own -- the corpus case count, the delegate-skill orchestrator's
       # handler execution budget, and the entry tier's declared serving
@@ -1721,6 +1737,20 @@ repos:
         language: system
         entry: uv run python scripts/validation/validate_contract_overlay_boundary.py
         files: ^src/omnimarket/nodes/[^/]+/contract\.yaml$
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+
+      # OMN-28118: a touched node's contract says where the lab can see it run (a consumer topic, no topic and no profile,
+      # or a lab_proof_surface block naming how it runs outside the runtime and what proves it). A node that declares a
+      # profile or a publish topic with nothing consuming it and no lab_proof_surface is refused here, before the landing lab
+      # proof spends a slot to refuse it. Scoped to the node directories the staged files touch, so no baseline exists.
+      # SYNC with ci.yml step "Contract lab surface gate (changed nodes)".
+      - id: contract-lab-surface
+        name: Contract lab surface (OMN-28118)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
+        files: ^src/omnimarket/nodes/[^/]+/
         pass_filenames: true
         require_serial: true
         stages: [pre-commit]

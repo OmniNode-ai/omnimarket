@@ -15,8 +15,10 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelCronJobPin,
     ModelDeploymentReadiness,
     ModelLabBranchPin,
+    ModelPinAlarm,
     ModelProvenBuild,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
@@ -36,9 +38,27 @@ class ProtocolWorkloadReader(Protocol):
 
 
 class ProtocolRolloutApplier(Protocol):
-    def apply(self, roll: ModelRoll) -> None: ...
+    def apply(self, roll: ModelRoll, factory_image: str | None = None) -> None: ...
 
     def roll_back(self, roll: ModelRoll) -> None: ...
+
+
+class ProtocolCronJobPinReader(Protocol):
+    def read_pins(self, namespace: str) -> tuple[ModelCronJobPin, ...]: ...
+
+
+class ProtocolFactoryImage(Protocol):
+    """The factory image of one build: its reference, or why there is none to pass to the apply."""
+
+    def resolve(self, tag: str) -> tuple[str | None, str]: ...
+
+
+class ProtocolPinAlarmHold(Protocol):
+    """The last old-pin alarm, kept between runs."""
+
+    def read(self) -> ModelPinAlarm | None: ...
+
+    def write(self, alarm: ModelPinAlarm | None) -> None: ...
 
 
 class ProtocolRolloutCheck(Protocol):
@@ -90,11 +110,17 @@ class LabRolloutPorts:
     pin: ProtocolBranchPin | None = None
     proven: ProtocolProvenBuild | None = None
     follows: ProtocolProvenBuild | None = None
+    pins: ProtocolCronJobPinReader | None = None
+    factory: ProtocolFactoryImage | None = None
+    pin_alarm: ProtocolPinAlarmHold | None = None
 
 
 __all__: list[str] = [
     "LabRolloutPorts",
     "ProtocolBranchPin",
+    "ProtocolCronJobPinReader",
+    "ProtocolFactoryImage",
+    "ProtocolPinAlarmHold",
     "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",
     "ProtocolRollHold",

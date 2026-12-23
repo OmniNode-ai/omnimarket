@@ -18,12 +18,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from pydantic import BaseModel, ConfigDict
+
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
+from omnimarket.handlers.handler_lab_fill_live_tickets import (
+    LabFillLiveReadError,
+    linear_post,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -31,6 +38,13 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
+)
+from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
+    HandlerGoalScopeAdmission,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
+    GoalReadError,
+    LiveGoalAdmissionSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
@@ -50,7 +64,35 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_
 
 NODE = "node_pr_landing_watcher_facts_effect"
 PROBE_FLAG = "--probe"
+WRITE_LOGINS_OVERLAY_ID = "node_github_repo_write_effect"
+_log = logging.getLogger(__name__)
 PROBE_STATUS = "probe_ok"
+
+
+class _WriteLogins(BaseModel):
+    """The one key this node reads of the repository write node's document."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    comment_author_logins: tuple[str, ...] = ()
+
+
+def read_write_logins() -> frozenset[str]:
+    """The declared write logins; empty (no writer treatment) when unreadable."""
+    try:
+        document = load_structured_overlay(WRITE_LOGINS_OVERLAY_ID, _WriteLogins)
+    except (NodeOverlayError, ValueError) as exc:
+        _log.warning("write logins unreadable: %s", type(exc).__name__)
+        return frozenset()
+    return frozenset(document.comment_author_logins)
+
+
+def _linear_read(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+    """One Linear GraphQL read with the environment's LINEAR_API_KEY."""
+    try:
+        return linear_post(query, variables)
+    except LabFillLiveReadError as exc:
+        raise GoalReadError(str(exc)) from None
 
 
 def run_once(
@@ -79,6 +121,11 @@ def run_once(
         sink=sink,
         publisher=publisher,
         now=now,
+        goal_admission=LiveGoalAdmissionSource(
+            admission=HandlerGoalScopeAdmission().handle,
+            post=_linear_read,
+            write_logins=read_write_logins,
+        ),
     ).handle(request)
     line: dict[str, object] = {
         "status": result.status.value,
@@ -87,6 +134,7 @@ def run_once(
     if result.status is EnumWatcherFactsStatus.WRITTEN and result.written:
         chain.success({"prs": result.written.prs})
         line.update(
+            goal_held=len(result.written.goal_held),
             tick=result.written.tick,
             prs=result.written.prs,
             repositories=list(result.written.repositories),

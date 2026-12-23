@@ -264,6 +264,83 @@ def test_ac3_a_mac_bound_brief_citing_a_scratch_path_is_not_refused(host: str) -
     assert row_verdict("OMN-1", "pkg", "-", brief, host=host, **_kw()) == ()
 
 
+READING_AC = "- [ ] AC1: the door refuses an unsited row -- falsifier: pytest -k door"
+READING = f"kind: analysis\nproves: AC1\nticket-criteria: OMN-1\n> {READING_AC}"
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "Context: Merged change not yet seen running.",
+        "Task: Read the change where it runs and record each reading.",
+        "Task: seen running needs a run line, row or log of the changed path.",
+        "Task: read whether AC1 is running on the lab.",
+        "Task: read whether the criterion is running; if nothing triggers it, name the trigger.",
+    ],
+)
+def test_reading_names_trigger_missing_is_refused(ask: str) -> None:
+    [refusal] = _verdict(f"{READING}\n{ask}", live_criteria={READING_AC})
+    assert refusal.startswith("READING-NO-TRIGGER OMN-1")
+    assert "name the command, event or schedule" in refusal
+    assert "`trigger: command|event|schedule <name>`" in refusal
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "trigger: command onex run-node node_x",
+        "trigger: event onex.cmd.pkg.thing-requested.v1",
+        "- trigger: schedule lab-dev-build cron",
+    ],
+)
+def test_reading_names_trigger_declared_is_accepted(trigger: str) -> None:
+    brief = f"{READING}\nContext: not yet seen running.\n{trigger}"
+    assert _verdict(brief, live_criteria={READING_AC}) == ()
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "trigger: command",
+        "trigger: command none",
+        "trigger: schedule TBD",
+        "> trigger: command onex run-node node_x",
+        "```\ntrigger: command onex run-node node_x\n```",
+        "Task: name the trigger to declare.",
+    ],
+)
+def test_reading_names_trigger_empty_or_quoted_is_refused(trigger: str) -> None:
+    brief = f"{READING}\nContext: not yet seen running.\n{trigger}"
+    result = _verdict(brief, live_criteria={READING_AC})
+    assert [r.split()[0] for r in result] == ["READING-NO-TRIGGER"]
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        # reads no running state
+        f"{READING}\nTask: classify the refusals of the last day.",
+        # names no criterion label: a multi-change reading unit
+        "kind: analysis\nIntegration reading unit; NOT SEEN with the blocker.",
+        "kind: analysis\nproves: each cited change reads RUN SEEN\nwhether it is seen running",
+        # the running words sit only in the ticket quote
+        f"{READING}\n> seen running on the lab",
+        # a code line is not a reading
+        f"kind: code\n{SITE}\n{QUOTE}\nnot yet seen running",
+    ],
+)
+def test_reading_names_trigger_other_lines_are_not_refused(brief: str) -> None:
+    result = _verdict(brief, live_criteria={READING_AC} | CRITERIA)
+    assert not _has(result, "READING-NO-TRIGGER")
+
+
+def test_reading_names_trigger_batch_load_refuses_the_stored_form() -> None:
+    brief = f"{READING}\nContext: not yet seen running.".replace("\n", "\\n")
+    rows = [["q-1", "OMN-1", "pkg", "-", "-", brief, "sonnet"]]
+    [(_, refusals)] = batch_verdicts(rows, **_kw(live_criteria={READING_AC}))
+    assert [r.split()[0] for r in refusals] == ["READING-NO-TRIGGER"]
+
+
 REPORT = "five-whys-fix-lines-door-refused-2026-12-17.md"
 CODE_NEW_PR = f"kind: code\nown-pr=new\n{SITE}\n{QUOTE_ONLY}\nproves: AC1"
 APPENDS_DECLARED = f"appends-criterion: AC2\n{APPEND}"
@@ -314,3 +391,140 @@ def test_five_whys_appends_batch_load_refuses_the_stored_form() -> None:
     rows = [["q-1", "OMN-1", "pkg", "-", "-", brief, "sonnet"]]
     [(_, refusals)] = batch_verdicts(rows, **_kw())
     assert [r.split()[0] for r in refusals] == ["CRITERIA-FIT"]
+
+
+INTEGRATED_AC = "- [ ] AC1: integrated: queue-load on a running host refuses the line"
+WHOLE_TREE_AC = (
+    "AC1: the send runs first -- falsifier: uv run pytest tests -q -k append_first"
+)
+FILE_AC = (
+    "AC1: the door refuses -- falsifier: uv run pytest tests/nodes/test_door.py -q"
+    " -k door, failing at the merge base"
+)
+
+
+def _proving(criterion: str, head: str = "kind: code") -> tuple[str, ...]:
+    brief = f"{head}\n{SITE}\nticket-criteria: OMN-1\n> {criterion}\nproves: AC1"
+    return _verdict(brief, live_criteria=frozenset({criterion}))
+
+
+@pytest.mark.parametrize(
+    "criterion",
+    [
+        INTEGRATED_AC,
+        "AC1: Integrated: at the exact head, a load stores nothing",
+        WHOLE_TREE_AC,
+        "AC1: red first -- falsifier: `uv run pytest tests/ -k append_first`",
+        "AC1: red first -- falsifier: pytest -k append_first ./tests, failing at base",
+    ],
+)
+def test_unprovable_in_lane_is_refused_naming_the_label(criterion: str) -> None:
+    result = _proving(criterion)
+    assert len(result) == 1
+    assert result[0].startswith("CRITERIA-FIT OMN-1")
+    for text in ("AC1", "prove a lane-provable criterion", "append one"):
+        assert text in result[0]
+
+
+@pytest.mark.parametrize(
+    "criterion",
+    [
+        FILE_AC,
+        "AC1: red first -- falsifier: uv run pytest tests/nodes/node_x -q -k door",
+        "AC1: red first -- falsifier: uv run pytest tests/test_door.py::test_it",
+        # the whole tree with no -k filter is not the shape the criterion names
+        "AC1: the suite passes -- falsifier: uv run pytest tests -q",
+        # the word sits in the text, not at the start of the criterion
+        "AC1: the door logs integrated: true -- falsifier: pytest tests/test_a.py",
+    ],
+)
+def test_unprovable_in_lane_pre_merge_criterion_is_accepted(criterion: str) -> None:
+    assert _proving(criterion) == ()
+
+
+@pytest.mark.parametrize("criterion", [INTEGRATED_AC, WHOLE_TREE_AC])
+def test_unprovable_in_lane_analysis_and_undeclared_kind_are_accepted(
+    criterion: str,
+) -> None:
+    assert _proving(criterion, head="kind: analysis") == ()
+    assert _proving(criterion, head="fix it") == ()
+
+
+def test_unprovable_in_lane_names_only_the_unprovable_proved_label() -> None:
+    other = INTEGRATED_AC.replace("AC1", "AC2")
+    brief = (
+        f"kind: code\n{SITE}\nticket-criteria: OMN-1\n> {FILE_AC}\n> {other}\n"
+        "proves: AC1"
+    )
+    live = frozenset({FILE_AC, other})
+    assert _verdict(brief, live_criteria=live) == ()
+    [refusal] = _verdict(f"{brief}, AC2", live_criteria=live)
+    assert "names AC2," in refusal
+    [with_append] = _verdict(
+        f"{brief}, AC2\nappends-criterion: AC3\n{APPEND}", live_criteria=live
+    )
+    assert "names AC2," in with_append
+
+
+def test_unprovable_in_lane_batch_load_refuses_the_stored_form() -> None:
+    brief = (
+        f"kind: code\n{SITE}\nticket-criteria: OMN-1\n> {WHOLE_TREE_AC}\nproves: AC1"
+    )
+    rows = [["q-1", "OMN-1", "pkg", "-", "-", brief.replace("\n", "\\n"), "sonnet"]]
+    [(_, refusals)] = batch_verdicts(rows, **_kw(live_criteria={WHOLE_TREE_AC}))
+    assert [r.split()[0] for r in refusals] == ["CRITERIA-FIT"]
+
+
+# Criteria as tickets wrote them: the falsifier is a log line to read, a count or a comparison of times.
+PROSE_ACS = [
+    "AC1: the writer writes rows -- falsifier: the integration test asserts N rows after N workflows and no "
+    '"Projection handler wrote zero rows" log line',
+    "AC1: one reaper run line per run names the flagged and deletable counts, and REAPER_POLICY_MISSING when the "
+    "overlay holds no policy -- falsifier: the dev runtime log read after the build holds zero lines for the node",
+    "AC1: one observed automatic update: a newer omnidash commit is picked up and served with no manual action "
+    "-- falsifier: the status file sha before and after differ and the later sha equals the omnidash origin tip "
+    "of that branch read through the canonical clone sync, with the switch time later than the commit time",
+]
+
+
+@pytest.mark.parametrize("criterion", PROSE_ACS)
+def test_falsifier_without_a_repo_command_alone_is_refused(criterion: str) -> None:
+    [refusal] = _proving(criterion)
+    assert refusal.startswith("CRITERIA-FIT OMN-1")
+    for text in ("names AC1,", "no command a lane can run", "append one"):
+        assert text in refusal
+
+
+def test_falsifier_without_a_repo_command_is_split_from_a_runnable_one() -> None:
+    other = PROSE_ACS[1].replace("AC1", "AC2")
+    brief = (
+        f"kind: code\n{SITE}\nticket-criteria: OMN-1\n> {FILE_AC}\n> {other}\n"
+        "proves: AC1, AC2"
+    )
+    [refusal] = _verdict(brief, live_criteria=frozenset({FILE_AC, other}))
+    assert "one code line with `proves: AC1`" in refusal
+    assert "one proving line with `proves: AC2`" in refusal
+
+
+@pytest.mark.parametrize(
+    "falsifier",
+    [
+        "uv run pytest tests/test_a.py -q",
+        "`uv run pytest tests/test_a.py -q`, failing at the merge base",
+        "pytest tests/test_a.py",
+        "env -u PYTHONPATH uv run --frozen pytest tests/test_a.py -q",
+        "ONEX_STATE_DIR=/tmp/state uv run pytest tests/test_a.py",
+        "python3 -m pytest tests/test_a.py -q",
+        "grep -c 'ticket-criteria' src/pkg/mod.py prints 0",
+        "`git diff --name-only origin/dev -- .github` prints a line",
+        "bash scripts/check.sh exits non-zero",
+    ],
+)
+def test_falsifier_without_a_repo_command_leaves_commands_accepted(
+    falsifier: str,
+) -> None:
+    assert _proving(f"AC1: the door refuses -- falsifier: {falsifier}") == ()
+
+
+def test_falsifier_without_a_repo_command_leaves_analysis_lines_accepted() -> None:
+    assert _proving(PROSE_ACS[0], head="kind: analysis") == ()

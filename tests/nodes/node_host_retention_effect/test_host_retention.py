@@ -373,6 +373,7 @@ def test_a_runner_that_is_busy_or_unread_is_never_touched(
 
     assert big.exists()
     assert remover.calls == []
+    assert remover.requests == []
     assert [k.reason for k in result.kept] == [reason]
 
 
@@ -496,7 +497,7 @@ def test_the_container_remove_adapter_runs_exactly_one_rm_as_the_runner_user_and
             "ci-runner-1",
             "sh",
             "-c",
-            'rm -rf -- "$HOME/$1"',
+            'if command -v ionice >/dev/null; then exec ionice -c3 rm -rf -- "$HOME/$1"; fi; rm -rf -- "$HOME/$1"',
             "sh",
             f"{CONTAINER_WORK}/big; echo pwned",
         ]

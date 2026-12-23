@@ -258,11 +258,10 @@ def read_live_p0() -> dict[str, Any]:
         read_p0,
     )
     from omnimarket.nodes.node_standup_milestone_effect.runtime_standup_milestone import (
-        ENV_KEYS,
+        inherited_env,
     )
 
-    given = process_environment()
-    env = {k: given[k] for k in ENV_KEYS if k in given}
+    env = inherited_env(process_environment())
     try:
         return read_p0(env)
     except Exception as exc:

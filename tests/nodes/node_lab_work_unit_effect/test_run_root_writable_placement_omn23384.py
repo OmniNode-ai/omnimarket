@@ -54,7 +54,7 @@ def _advertise(run_root: Path) -> ModelHostCapacityAdvertisement:
     handler = HandlerHostCapacityAdvertiseEffect(
         reader=_Reader(),
         now=lambda: NOW,
-        watermark=lambda _host: None,
+        watermark=lambda _host: (),
         run_root=lambda: run_root,
     )
     return handler.handle(

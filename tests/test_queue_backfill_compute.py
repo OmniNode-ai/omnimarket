@@ -15,6 +15,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    split_lines,
+)
 from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
     HandlerQueueBackfill,
 )
@@ -473,3 +476,26 @@ def test_reading_answer_is_ignored_while_a_pull_request_is_not_terminal() -> Non
     row = tracker_row("R1", "STALLED", "OMN-4055", reading_answer="done")
     result = run(tracker_rows=[row])
     assert [line.ticket for line in result.lines] == ["OMN-4055"]
+
+
+def test_a_sprint_ticket_with_a_site_and_a_criterion_gives_a_line_the_queue_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-28003 AC5: a sprint line with no fix-site and no criteria quote is refused by the queue's intake."""
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    declared = ticket(
+        "OMN-9001",
+        fix_site="omnimarket@dev:src/omnimarket/__init__.py",
+        repo="omnimarket",
+        criteria=["AC1: it works -- falsifier: f"],
+    )
+    result = HandlerQueueBackfill().handle(
+        ModelQueueBackfillRequest.model_validate(
+            {"sprint_tickets": [declared], "read_at": "2026-12-22T02:00:00Z"}
+        )
+    )
+    (line,) = result.lines
+    assert line.repo == "omnimarket"
+    accepted, refused = split_lines(line.tsv, require_read_at=True)
+    assert list(accepted) == [line.lane]
+    assert refused == ()

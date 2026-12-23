@@ -12,9 +12,15 @@ lifecycle: experimental
 node_type: effect
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
-description: Sets one declared key of one overlay in the settings store, refusing an undeclared key, and waits for the store's reply to its write; the store leaves one audit row naming who set it with the previous and the new value.
+description: Sets or removes one declared key of one overlay in the settings store, refusing an undeclared key, and waits for the store's reply to its write; the store leaves one audit row naming who set it with the previous and the new value.
 # What the node puts on the bus is the write; the handler's own output_model below is the result the command returns.
 output_model: omnimarket.models.overlay_store.ModelOverlayStoreWrite
+lab_proof_surface:
+  runs_by: command
+  reason: "An operator runs it as onex settings set or remove; the node publishes its write and subscribes to no topic of its own."
+  substitute_proof:
+    how: "The node's own tests and the settings command tests at the change's exact head on a lab host"
+    host_classes: [lab]
 handler:
   module: omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set
   class: HandlerOverlaySettingSet
@@ -40,7 +46,12 @@ event_bus:
   publish_topics:
     # The write: node_projection_overlay_store stores it as the overlay's current version, with its audit row, when the
     # revision it names is the current one.
-    - onex.evt.omnimarket.overlay-store-loaded.v1
+    # OMN-26635: a set is a command to the store, so the store attaches at boot and is there to answer it.
+    - onex.cmd.omnimarket.overlay-store-write-requested.v1
+# OMN-24005: the write moved topics (OMN-26635). The coverage check refuses a moved publish topic with no entry here, and the
+# broker reconcile gives every login holding WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.evt.omnimarket.overlay-store-loaded.v1, to: onex.cmd.omnimarket.overlay-store-write-requested.v1}
 # OMN-18013 sink declaration: no node contract subscribes to the audit row, which node_projection_overlay_store publishes
 # from the table row of the committed write; it is read from the topic by operators and audit tooling.
 externally_consumed_topics:
@@ -50,8 +61,8 @@ externally_consumed_topics:
 broker_acl_grants:
   - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
     grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-loaded.v1, operation: WRITE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-loaded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: DESCRIBE}
       - {resource_type: GROUP, pattern: PREFIXED, name: node_overlay_setting_set_effect.reply, operation: READ}
@@ -65,6 +76,93 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
+  # ``document``; after that one quantity of a container the record already holds is set on its own.
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.requests.cpu"
+    path: "{environment}/{node}/{container}/requests/cpu"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.requests.memory"
+    path: "{environment}/{node}/{container}/requests/memory"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.limits.cpu"
+    path: "{environment}/{node}/{container}/limits/cpu"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  - overlay_id: runtime_resources
+    loader_asserted: false
+    key: "{environment}.{node}.{container}.limits.memory"
+    path: "{environment}/{node}/{container}/limits/memory"
+    document_model: "omnimarket.models.runtime_resources.model_runtime_resources_settings:ModelRuntimeResourcesSettings"
+  # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
+  # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
+  # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
+  - overlay_id: node_beta_board_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_beta_board_effect.models.model_beta_board:ModelBetaBoardOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_beta_board_effect
+    loader_asserted: false
+    key: probes.{probe}.repository
+    path: "probes/[id={probe}]/repository"
+    document_model: "omnimarket.nodes.node_beta_board_effect.models.model_beta_board:ModelBetaBoardOverlay"
+  - overlay_id: node_delegation_check_transition_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression:ModelRegressionSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_delegation_check_transition_effect
+    loader_asserted: false
+    key: checks.{check}.repository
+    path: "checks/[check_id={check}]/repository"
+    document_model: "omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression:ModelRegressionSettings"
+  - overlay_id: node_product_floor_verdict_compute_mvp_launch
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_product_floor_verdict_compute_mvp_launch
+    loader_asserted: false
+    key: readings.{reading}.source.repo
+    path: "readings/[id={reading}]/source/repo"
+    document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  - overlay_id: node_product_floor_verdict_compute_mvp_launch
+    loader_asserted: false
+    key: scenarios.{scenario}.source.repo
+    path: "scenarios/[id={scenario}]/source/repo"
+    document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
+  # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
+  - overlay_id: node_lab_alarm
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_alarm.overlay:ModelLabAlarmOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_lab_alarm
+    loader_asserted: false
+    key: delegation_chain_canary.repository
+    path: delegation_chain_canary/repository
+    document_model: "omnimarket.nodes.node_lab_alarm.overlay:ModelLabAlarmOverlay"
   # OMN-24028: ``loader_asserted: false`` marks an overlay node_overlay_store_load_effect does not list (its overlay_ids), so only a set
   # writes it and its record is as old as the last set; the live-record age bound below applies to the listed settings only. List an
   # overlay with the loader and drop the line, and the bound applies to it.
@@ -243,6 +341,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
+  # runtime start; with no record the contract's values hold.
+  - overlay_id: delegation_reaper
+    loader_asserted: false
+    key: bound
+    path: bound
+    document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
+    first_document: {}
+    whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
@@ -419,6 +526,15 @@ settable_settings:
     key: hosts
     path: hosts
     document_model: "omnimarket.models.model_omnidash_host:ModelOmnidashHostOverlay"
+    first_document: {}
+  # OMN-28078: the address of the projection API that serves pull request state, read by the reading's piece 9 and by `onex pr-state`.
+  # Both read it from the store first, so the address moves with one set and no file edit. A first set creates the record. A declared
+  # setting holds no secret: an address and a port.
+  - overlay_id: node_pr_state_read_effect
+    loader_asserted: false
+    key: projection_api_url
+    path: projection_api_url
+    document_model: "omnimarket.models.node_overlays.model_node_overlays:ModelPrStateReadOverlay"
     first_document: {}
   # OMN-28102: the per-host commit signing rows of a lab lane (the private key path the host holds and the committer address of the account
   # that registered its public half). The landing worker's signing lines read this document from the store first, so a row is set here
@@ -1120,6 +1236,26 @@ settable_settings:
     key: keycloak.admin_base_url
     path: keycloak/admin_base_url
     document_model: "omnimarket.nodes.node_auth_provision_effect.overlay:ModelAuthProvisionOverlay"
+  # OMN-28154: the memory pilot's question sets left the package, so the folder its run reads (pilot_dir) and the digest of that
+  # folder's frozen listing (frozen_hash) are store settings. The overlay has required keys with no default, so `overlay` takes the
+  # whole document and the first set creates the record; pilot_dir and frozen_hash then move one value each. No value is a secret.
+  - overlay_id: node_memory_pilot_effect
+    loader_asserted: false
+    key: overlay
+    path: overlay
+    document_model: "omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot:ModelMemoryPilotOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_memory_pilot_effect
+    loader_asserted: false
+    key: pilot_dir
+    path: pilot_dir
+    document_model: "omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot:ModelMemoryPilotOverlay"
+  - overlay_id: node_memory_pilot_effect
+    loader_asserted: false
+    key: frozen_hash
+    path: frozen_hash
+    document_model: "omnimarket.nodes.node_memory_pilot_effect.models.model_memory_pilot:ModelMemoryPilotOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

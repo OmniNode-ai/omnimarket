@@ -3,8 +3,7 @@ ticket_id: OMN-28005
 title: RSD arm assignment with a one-in-five control and a per-arm outcomes report
 summary: node_rsd_arm_outcomes_compute reports, per RSD arm and for the 14-day baseline of the current process, the hand-offs, reds, time to merge, lane-hours, spend, reopens, blocked outcomes and the pre-registered primary outcome with n. The lane brief that assigns the arm is in the internal plugin under the same ticket. node_rsd_arm_facts_compute produces the merge facts and the reopen facts that report reads, from the PR watcher state, the ledger hand-off rows and a ticket's recorded state changes.
 delivers:
-- AC5
-- AC6
+- AC12
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -19,6 +18,21 @@ requirements:
     statement: 'AC6: the same node reports a 14-day baseline of tickets claimed before 2026-12-20T23:26Z, counts an arm that has no data as unread and never as zero, and states no verdict below the pre-registered minimum n -- falsifier: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py -q'
 - id: req-omn28005-arm-facts
   statement: A pure compute node reads recorded watcher, ledger and ticket-history facts and writes the pull request source and the reopen source in the shapes the outcomes node reads, classifying each merged pull request green, red or unknown with its evidence, and never writing an unestablished fact as green or as zero.
+- id: req-omn28005-job-scope
+  statement: A job's scope is set when the job is made, from its queue line's proves labels.
+  acceptance:
+  - id: AC10
+    statement: "AC10: queue-load records a line's proves: labels as the job's delivers list, a change of that list after the lane's CLAIM is refused and the lane ends outcome=needs-split, and one read lists the ticket's open labels each with the job that holds it or owner NONE -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_job_scope.py -q, failing at the merge base"
+- id: req-omn28005-daily-trigger
+  statement: A declared daily host unit runs the arm outcomes report over the comparison window and keeps its printed lines where the next reader finds them.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: a declared daily trigger runs node_rsd_arm_outcomes_compute over the ledger rows of the comparison window and keeps its printed baseline and per-arm lines where the next reader finds them, and the node contract no longer says it never runs on a timer -- falsifier: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_daily_trigger.py -q, failing at the merge base'
+- id: req-omn28005-checkout-falsifier
+  statement: A proved criterion whose falsifier starts with no command a lane can run in its checkout outruns the lane.
+  acceptance:
+  - id: AC12
+    statement: 'AC12: queue-load counts a proved criterion whose falsifier starts with no command a lane can run in its checkout as outrunning the lane, so a code line naming it beside a runnable one is told to split it out and a code line naming only such criteria is refused CRITERIA-FIT -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k falsifier_without_a_repo_command'
 evidence_requirements:
 - kind: tests
   description: The node's focused test file.
@@ -87,6 +101,18 @@ dod_evidence:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/pyproject.toml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "node_rsd_arm_facts_compute = " > /dev/null'
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-ac9-daily-trigger
+  description: The pytest cases check the declared unit against the installer registry, render its daily timer, run the tick over rows of a stand-in ledger read and keep the printed lines. Fail at the merge base, which has no tick module or unit. The second check is the hosted deploy probe of the unit's start check, which reads and writes nothing.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes_daily_trigger.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+  - check_type: command
+    check_value: uv run --locked python -m omnimarket.nodes.node_rsd_arm_outcomes_compute.runtime_rsd_arm_outcomes_tick --probe
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28005-integration-proof
   description: On a lab host, at the pushed sha, the node's test file runs through the lab work unit. It binds no acceptance criterion; the Lab line of the pull request carries the reading.
   source: manual
@@ -106,4 +132,36 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py::test_the_install_is_the_recorded_claim_of_the_first_labelled_lab_start_and_the_rsd_arm_counts_tickets_first_claimed_after_it -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-ac10-job-scope
+  description: The pytest cases store a line's proves labels as its delivers list, refuse a changed list after the CLAIM, read each open label with its holder, and name the split of a mixed line. Written red first; they fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_job_scope.py -q --no-cov -p no:randomly
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-job-scope-deploy-probe
+  description: 'Deploy probe, runnable on the hosted runner with no lab route: the pushed head carries the queue-scope verb, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -qF '"queue-scope"' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-ac12-checkout-falsifier
+  description: The pytest cases quote criteria whose falsifier is a log line, a count of records or a comparison of times, refuse a code line naming only such a criterion, split it from a runnable one, and accept commands and analysis lines. Written red first; the refusal and split cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k falsifier_without_a_repo_command --no-cov -p no:randomly
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28005-checkout-falsifier-deploy-probe
+  description: 'Deploy probe, runnable on the hosted runner with no lab route: the pushed head declares the command words, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: grep -qF '_CHECKOUT_COMMANDS = frozenset(' src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py
     cwd: ${OMNI_HOME}/omnimarket

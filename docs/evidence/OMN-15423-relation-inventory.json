@@ -9313,6 +9313,7 @@
         "node_branch_deploy_orchestrator",
         "node_build_delegation_checks",
         "node_claude_token_pool_effect",
+        "node_delegate_skill_orchestrator",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
         "node_delegation_completion_rate_effect",
@@ -9336,10 +9337,12 @@
         "node_hook_cloud_send_effect",
         "node_host_down_reading_effect",
         "node_host_drain_effect",
+        "node_host_drift_check_effect",
         "node_host_introspection_announce_effect",
         "node_host_observability_install_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
+        "node_install_canary_effect",
         "node_item_owner_dispatch_effect",
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
@@ -9362,8 +9365,10 @@
         "node_remote_lane_start_orchestrator",
         "node_retention_cleanup",
         "node_runtime_bus_forward_effect",
+        "node_runtime_resources_render_compute",
         "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
+        "node_silent_failure_alarm_effect",
         "node_sprint_closer_effect",
         "node_stability_gateway_key_provision_effect",
         "node_stability_lane_refresh_effect",
@@ -13068,7 +13073,8 @@
         "node_projection_delegation"
       ],
       "authoritative_sources": [
-        "src/omnimarket/nodes/node_projection_delegation/migrations/0070_delegation_quality_weekly_view.sql"
+        "src/omnimarket/nodes/node_projection_delegation/migrations/0070_delegation_quality_weekly_view.sql",
+        "src/omnimarket/nodes/node_projection_delegation/migrations/0073_delegation_quality_weekly_view_length_guard.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
