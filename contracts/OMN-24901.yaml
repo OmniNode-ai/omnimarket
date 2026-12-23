@@ -11,6 +11,7 @@ summary: 'The unit reader of node_worktree_reconcile_effect raised UnitSnapshotE
   NOT RUNNING line of an integration pass batch.'
 delivers:
 - AC8
+- AC10
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -46,6 +47,11 @@ requirements:
       with their read_at values'
   - id: AC7
     statement: 'AC7: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+- id: req-omn24901-relation-inventory
+  statement: The checked-in application relation inventory is what the generator derives from the source.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: the checked-in application relation inventory matches what the generator derives from the source -- falsifier: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q fails at the merge base and passes at the PR head'
 - id: req-omn24901-step-interpreter
   statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
   acceptance:
@@ -81,6 +87,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_worktree_reconcile_gone_env.py -q -k still_raises --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24901-ac10-relation-inventory
+  description: The committed relation inventory matches the generator's output, including node_pr_lifecycle_fix_effect.
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24901-integration-proof-h051
   description: At the pushed revision the h051 lab worker runs the gone-environment-file tests, and the installed reconcile unit's next tick on h051 exits 0 with the three failed transient units still present.
