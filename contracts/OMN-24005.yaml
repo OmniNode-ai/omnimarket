@@ -72,12 +72,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC5
-  ac_bindings:
-  - label: AC5
-    criterion_hash: 84e0b1f954ec77cabb730b554aabef307e53bbd4faf52fc03238b37394ef9f62
-    proposed_by: lane=q-movedwrite-2100c
-    accepted_by: landing-L69035
-    accepted_at: '2026-12-22T23:44:30Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py tests/nodes/node_broker_acl_reconcile_effect/test_moved_write_rows.py -q -p no:randomly --no-cov -k moved_write
