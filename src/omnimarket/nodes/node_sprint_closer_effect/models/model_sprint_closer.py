@@ -146,6 +146,18 @@ class ModelSprintCloserPlan(BaseModel):
     retry_initial_seconds: int = 10
 
 
+class ModelSprintCloserTicketList(BaseModel):
+    """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...]
+    batch_width: int = Field(ge=1, description="Tickets read at once.")
+    run_budget_seconds: int = Field(
+        ge=1, description="No batch starts after this long."
+    )
+
+
 class ModelSprintCloserRunResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -153,3 +165,7 @@ class ModelSprintCloserRunResult(BaseModel):
     trigger: str
     seen_running_marks: tuple[str, ...] = ()
     outcomes: tuple[ModelTicketOutcome, ...] = ()
+    not_reached: tuple[str, ...] = Field(
+        default=(),
+        description="Tickets no batch started before the run budget ran out; the next run reads them first.",
+    )

@@ -29,8 +29,11 @@ class ModelE2eBuildCompleted(BaseModel):
     cost_event_keys: tuple[str, ...] = ()
     completed_at: datetime | None = None
     dry_run: bool = Field(
-        default=False,
-        description="True makes the PR lifecycle start command non-acting (no arm, no merge).",
+        default=True,
+        description=(
+            "False makes the PR lifecycle start command acting; an event that does not say "
+            "dry_run false gives a dry run (no arm, no merge)."
+        ),
     )
     ci_poll_timeout_seconds: int = Field(default=DEFAULT_CI_TIMEOUT_SECONDS, ge=1)
     ci_poll_interval_seconds: int = Field(default=DEFAULT_CI_INTERVAL_SECONDS, ge=1)
