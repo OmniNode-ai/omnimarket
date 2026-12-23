@@ -1,0 +1,301 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+
+"""OMN-21313 AC4: provenance names the source of the endpoint a rung actually calls.
+
+The routing overlay's ``local_endpoints`` are bound after the
+``BIFROST_OVERLAY_PATH`` file and win over it (OMN-23871). The field provenance
+must then name ``local_endpoints`` for every field that declaration supplied,
+and keep naming the file for the fields only the file supplied.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+import yaml
+
+import omnimarket
+from omnimarket.adapters.llm.bifrost import (
+    config_loader_bifrost_delegation as loader,
+)
+from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
+    load_bifrost_delegation_config,
+)
+from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+    load_bifrost_backends_with_provenance,
+    resolve_delegation_backend,
+)
+from omnimarket.handlers.routing.local_endpoint_bindings import (
+    LOCAL_ENDPOINTS_OVERLAY_SOURCE,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
+    HandlerLlmDelegationCall,
+)
+
+pytestmark = pytest.mark.unit
+
+CONTRACT = (
+    Path(omnimarket.__file__).resolve().parent / "configs" / "bifrost_delegation.yaml"
+)
+_HANDLER_MODULE = (
+    "omnimarket.nodes.node_llm_delegation_call_effect.handlers"
+    ".handler_llm_delegation_call"
+)
+_BACKEND = "local-coder"
+_DECLARED_MODEL = "declared-model"
+_FILE_MODEL = "file-model"
+_FILE_TIMEOUT_MS = 111000
+
+
+class _Rung(ThreadingHTTPServer):
+    """A loopback model server that records the chat POSTs it receives."""
+
+    def __init__(self, served_model: str) -> None:
+        super().__init__(("127.0.0.1", 0), _RungHandler)
+        self.served_model = served_model
+        self.posts: list[dict[str, Any]] = []
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}/v1/chat/completions"
+
+
+class _RungHandler(BaseHTTPRequestHandler):
+    server: _Rung
+
+    def _reply(self, body: dict[str, Any]) -> None:
+        payload = json.dumps(body).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self) -> None:
+        self._reply({"data": [{"id": self.server.served_model}]})
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        self.server.posts.append(json.loads(self.rfile.read(length)))
+        self._reply(
+            {
+                "model": self.server.served_model,
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 1,
+                    "total_tokens": 2,
+                },
+            }
+        )
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return None
+
+
+def _serve(served_model: str) -> Iterator[_Rung]:
+    server = _Rung(served_model)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def declared_rung() -> Iterator[_Rung]:
+    yield from _serve(_DECLARED_MODEL)
+
+
+@pytest.fixture
+def file_rung() -> Iterator[_Rung]:
+    yield from _serve(_FILE_MODEL)
+
+
+def _bind_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, endpoint_url: str
+) -> Path:
+    path = tmp_path / "bifrost_overrides.yaml"
+    row = {
+        "backend_id": _BACKEND,
+        "endpoint_url": endpoint_url,
+        "model_name": _FILE_MODEL,
+        "timeout_ms": _FILE_TIMEOUT_MS,
+    }
+    path.write_text(yaml.safe_dump({"backends": [row]}), encoding="utf-8")
+    monkeypatch.setenv("BIFROST_CONTRACT_PATH", str(CONTRACT))
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(path))
+    return path
+
+
+def _declare_local_endpoint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint_url: str,
+    model_name: str = _DECLARED_MODEL,
+) -> None:
+    path = tmp_path / "routing_overlay.yaml"
+    row = {
+        "backend_id": _BACKEND,
+        "provider": "local",
+        "tier": "local",
+        "endpoint_url": endpoint_url,
+        "model_name": model_name,
+    }
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "delegation_routing_overlay.v1",
+                "local_endpoints": {"backends": [row]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DELEGATION_ROUTING_OVERLAY_PATH", str(path))
+
+
+def _resolve() -> ModelResolvedDelegationBackend:
+    """Resolve from the environment bindings, as the in-process dispatch does."""
+    # Explicit None: this suite's conftest replaces the keyword default with an
+    # absent path, which would hide the BIFROST_OVERLAY_PATH binding.
+    return resolve_delegation_backend(
+        "research", backend_id=_BACKEND, overlay_path=None
+    )
+
+
+def _call(backend: ModelResolvedDelegationBackend) -> Any:
+    request = ModelLlmDelegationCallRequest(
+        request_id="req-omn21313",
+        correlation_id="corr-omn21313",
+        causation_id="caus-omn21313",
+        model_id=backend.model_id,
+        model_id_source=backend.model_id_source,
+        endpoint_ref=backend.endpoint_ref,
+        prompt="summarise this",
+        prompt_hash="",
+        task_type="research",
+        model_tier="local",
+        provider=backend.backend_id,
+        timeout_seconds=30.0,
+    )
+    with patch(f"{_HANDLER_MODULE}._is_endpoint_healthy", return_value=True):
+        return HandlerLlmDelegationCall()(request)
+
+
+def test_the_rung_calls_the_declared_endpoint_and_provenance_names_its_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+) -> None:
+    file_path = _bind_file(tmp_path, monkeypatch, file_rung.url)
+    _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+
+    backend = _resolve()
+    result = _call(backend)
+
+    assert result.success is True, result.error_message
+    assert len(declared_rung.posts) == 1
+    assert file_rung.posts == []
+    assert LOCAL_ENDPOINTS_OVERLAY_SOURCE in backend.model_id_source
+    assert str(file_path) not in backend.model_id_source
+
+    merged, provenance = load_bifrost_backends_with_provenance()
+    row = next(b for b in merged if b["backend_id"] == _BACKEND)
+    for field_name in ("endpoint_url", "model_name"):
+        record = provenance.source_for(_BACKEND, field_name)
+        assert record is not None
+        assert record.value == row[field_name]
+        assert record.source_ref == LOCAL_ENDPOINTS_OVERLAY_SOURCE
+
+    # The file still wins the field only it declares, and is still named for it.
+    timeout = provenance.source_for(_BACKEND, "timeout_ms")
+    assert timeout is not None
+    assert row["timeout_ms"] == _FILE_TIMEOUT_MS
+    assert timeout.source_ref == str(file_path)
+
+
+def test_a_refused_call_names_the_declared_source_in_its_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+) -> None:
+    """The attempt's error message is the text a delegation receipt carries."""
+    file_path = _bind_file(tmp_path, monkeypatch, file_rung.url)
+    _declare_local_endpoint(
+        tmp_path, monkeypatch, declared_rung.url, model_name="not-served-model"
+    )
+
+    result = _call(_resolve())
+
+    assert result.success is False
+    message = result.error_message or ""
+    assert LOCAL_ENDPOINTS_OVERLAY_SOURCE in message
+    assert str(file_path) not in message
+    assert declared_rung.posts == []
+    assert file_rung.posts == []
+
+
+def test_with_no_declared_endpoint_the_file_is_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    file_rung: _Rung,
+) -> None:
+    file_path = _bind_file(tmp_path, monkeypatch, file_rung.url)
+    monkeypatch.delenv("DELEGATION_ROUTING_OVERLAY_PATH", raising=False)
+
+    backend = _resolve()
+
+    assert backend.endpoint_ref == file_rung.url
+    assert str(file_path) in backend.model_id_source
+    _, provenance = load_bifrost_backends_with_provenance()
+    record = provenance.source_for(_BACKEND, "endpoint_url")
+    assert record is not None
+    assert record.source_ref == str(file_path)
+
+
+def test_the_bifrost_loader_provenance_names_the_declared_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_rung: _Rung,
+    file_rung: _Rung,
+) -> None:
+    """The record the canonical loader builds for its shadow warning agrees."""
+    file_path = _bind_file(tmp_path, monkeypatch, file_rung.url)
+    _declare_local_endpoint(tmp_path, monkeypatch, declared_rung.url)
+
+    with patch.object(
+        loader,
+        "warn_overlay_shadowed_authoritative_fields",
+        wraps=loader.warn_overlay_shadowed_authoritative_fields,
+    ) as warn:
+        config = load_bifrost_delegation_config(
+            config_path=CONTRACT, overlay_path=file_path
+        )
+
+    bound = next(b for b in config.backends if b.backend_id == _BACKEND)
+    assert bound.endpoint_url == declared_rung.url
+    (provenance,) = warn.call_args.args
+    for field_name in ("endpoint_url", "model_name"):
+        record = provenance.source_for(_BACKEND, field_name)
+        assert record is not None
+        assert record.source_ref == LOCAL_ENDPOINTS_OVERLAY_SOURCE

@@ -56,6 +56,9 @@ from omnimarket.handlers.routing.customer_key_terminus import (
     is_customer_attributed,
 )
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
+from omnimarket.handlers.routing.local_endpoint_bindings import (
+    with_local_endpoint_provenance,
+)
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
 )
@@ -618,11 +621,15 @@ def _record_overlay_provenance(
     sibling loader module, so one input class produces one outcome no matter
     which loader a caller reached for (the OMN-16903 precedent).
     """
-    provenance = build_overlay_field_provenance(
-        committed_backends,
-        overlay_backends,
-        contract_source=contract_source,
-        overlay_source=overlay_source,
+    # OMN-21313: append_eval_arm_backends binds the routing overlay's local
+    # endpoints over every merge recorded here, so the record names them.
+    provenance = with_local_endpoint_provenance(
+        build_overlay_field_provenance(
+            committed_backends,
+            overlay_backends,
+            contract_source=contract_source,
+            overlay_source=overlay_source,
+        )
     )
     # The WARN fires on EVERY load, whether or not anybody asked for the
     # record — that is AC2, and it is why this is not gated on ``sink``.

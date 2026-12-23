@@ -37,6 +37,9 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.routing.coding_plan_parking import with_overlay_backends
+from omnimarket.handlers.routing.local_endpoint_bindings import (
+    with_local_endpoint_provenance,
+)
 from omnimarket.inference.provider_surfaces import load_provider_surfaces
 from omnimarket.models.delegation.model_bifrost_overlay_provenance import (
     AUTHORITATIVE_BACKEND_FIELDS,
@@ -609,12 +612,16 @@ def _load_merged_bifrost_data(
         # values are one value and nothing downstream can tell them apart —
         # which is why the 2026-09-18 refusal could name the literal but not
         # the file that supplied it.
+        # OMN-21313: the routing overlay's local endpoints are bound over this
+        # merge below, so the record names them for the fields they supply.
         warn_overlay_shadowed_authoritative_fields(
-            build_overlay_field_provenance(
-                data.get("backends") or [],
-                overlay_data.get("backends") or [],
-                contract_source=str(resolved),
-                overlay_source=str(overlay),
+            with_local_endpoint_provenance(
+                build_overlay_field_provenance(
+                    data.get("backends") or [],
+                    overlay_data.get("backends") or [],
+                    contract_source=str(resolved),
+                    overlay_source=str(overlay),
+                )
             )
         )
         data = deep_merge_bifrost_delegation_config(data, overlay_data)
