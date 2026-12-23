@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28193"
+title: "The receipt-gate pin advance reads private callers from a setting and moves each verifier-tag beside its gate pin"
+summary: >-
+  node_receipt_gate_pin_advance_compute plans each caller's verifier-tag in the same commit as its gate pin, and
+  node_receipt_gate_pin_advance_effect adds the callers of the private_callers setting to the public ones in the contract,
+  saying so when the setting is absent. No private repository is named in a file. This change delivers AC6 only; the
+  setting's value is set after the merge.
+delivers: ["AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28193-pin-advance-callers"
+    statement: "the pin advance reaches the private callers and moves their verifier-tag"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the receipt-gate pin advance declares the two private callers among its callers and moves each caller's verifier-tag beside its gate pin -- falsifier: uv run pytest tests/nodes/node_receipt_gate_pin_advance_compute -q -k verifier_tag fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28193-pin-advance-verifier-tag"
+    description: >-
+      The planner moves the verifier-tag beside the gate pin and never back, the private_callers setting is declared with a
+      typed document, the loader adds the stored callers and says when the setting is absent. None of it exists at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_receipt_gate_pin_advance_compute -q -k verifier_tag --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28193-pin-advance-deploy-probe"
+    description: >-
+      Deploy check: the effect node's policy loader at the pull request head reads the private_callers setting, read from the
+      repository at that sha.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_receipt_gate_pin_advance_effect/policy_source.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"private_callers\" > /dev/null'"
+  - id: "dod-omn28193-pin-advance-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the pin advance tests pass. Hosted CI cannot reach the lab, so only the local Done gate runs it.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28193 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_receipt_gate_pin_advance_compute tests/nodes/node_receipt_gate_pin_advance_effect -q --no-cov -p no:randomly"
+        cwd: "."
