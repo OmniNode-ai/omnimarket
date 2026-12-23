@@ -38,6 +38,9 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip impo
     LEDGER_NAME,
     ServeModeFollower,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.row_event_publish import (
+    BusAcceptedSink,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
     database_serve_handler,
     local_serve_handler,
@@ -47,8 +50,10 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     LocalLedgerAppendCommand,
 )
 from omnimarket.work_ledger_bus.bus import (
+    WORK_LEDGER_APPEND_NODE,
     WorkLedgerAppendHost,
     load_work_ledger_append_topics,
+    node_contract,
 )
 
 
@@ -139,6 +144,16 @@ def serve_ledger(
                 ledger_name=ledger.name if ledger else LEDGER_NAME,
                 ledger=ledger,
                 database_only=database_only,
+                # OMN-20539: row events go out on this bus and are acknowledged before the receipt.
+                accepted_sink=BusAcceptedSink(
+                    opened,
+                    asyncio.get_running_loop(),
+                    ack_timeout_s=float(
+                        node_contract(WORK_LEDGER_APPEND_NODE)["row_event_publish"][
+                            "ack_timeout_seconds"
+                        ]
+                    ),
+                ),
             )
             mode.start()
             await host.start()

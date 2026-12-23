@@ -79,6 +79,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export impo
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
     LedgerStoreUnavailableError,
+    ProtocolBusAcceptedSink,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
     JudgeHistory,
@@ -721,6 +722,7 @@ class ServeModeFollower:
         drain_timeout_s: float = 30.0,
         handover_wait_s: float = 240.0,
         environ: Mapping[str, str] | None = None,
+        accepted_sink: ProtocolBusAcceptedSink | None = None,
         export_rows: ProtocolExportRows | None = None,
         database_only: bool = False,
     ) -> None:
@@ -735,6 +737,7 @@ class ServeModeFollower:
         self._handover_wait_s = handover_wait_s
         self._environ = environ
         self._export_rows = export_rows
+        self._accepted_sink = accepted_sink
         self._store: PostgresLedgerStore | None = None
         self._task: asyncio.Task[None] | None = None
         self._resuming = False
@@ -751,7 +754,9 @@ class ServeModeFollower:
                 latest_row_types=projection_latest_row_types(),
                 window_hours=window_hours,
             )
-            sink = JournalAcceptedSink.from_environment(self._environ)
+            sink = self._accepted_sink or JournalAcceptedSink.from_environment(
+                self._environ
+            )
             self._handler.bind_bus(
                 store, ReducerBusJudge(store, ledger_name=self._ledger_name), sink
             )

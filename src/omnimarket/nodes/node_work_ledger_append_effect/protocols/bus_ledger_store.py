@@ -17,6 +17,12 @@ class LedgerStoreUnavailableError(RuntimeError):
     A request whose commit was cut off is looked up by its request id on the retry, so it lands once."""
 
 
+class RowEventUnacknowledgedError(RuntimeError):
+    """A committed row's event has no broker acknowledgement, so its command gets no receipt yet (OMN-20539).
+
+    The command's offset is withheld; its redelivery finds the row by request id and publishes again."""
+
+
 class ProtocolBusLedgerStore(Protocol):
     """What the serve appends to once it has stopped appending to the file."""
 
@@ -73,4 +79,5 @@ __all__: list[str] = [
     "ProtocolBusAcceptedSink",
     "ProtocolBusLedgerJudge",
     "ProtocolBusLedgerStore",
+    "RowEventUnacknowledgedError",
 ]

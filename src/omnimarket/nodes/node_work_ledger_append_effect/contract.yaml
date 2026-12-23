@@ -62,6 +62,17 @@ handler_routing:
       handler:
         name: "HandlerWorkLedgerJoinJ5"
         module: "omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_join_j5"
+# OMN-28118: no runtime attaches this node (see WHO HOSTS THIS NODE above), so the lab proof runs it where it is served.
+lab_proof_surface:
+  runs_by: command
+  reason: "The onex work-ledger serve process on a lab host subscribes the writer topics itself; no runtime attaches the node."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then the serve path against an isolated broker there"
+    host_classes: [lab]
+# OMN-20539: how long the serve waits for the broker to acknowledge one request's row events before it
+# withholds the receipt and the command offset.
+row_event_publish:
+  ack_timeout_seconds: 30
 descriptor:
   node_archetype: effect
   purity: effectful

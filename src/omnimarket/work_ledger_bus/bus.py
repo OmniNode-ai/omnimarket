@@ -59,6 +59,9 @@ from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_suppor
     handle_on_append_thread,
     log_terminal_refused,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    RowEventUnacknowledgedError,
+)
 from omnimarket.nodes.node_work_ledger_bus_mirror import (
     HandlerWorkLedgerBusMirror,
     ModelWorkLedgerBusMirrorRequest,
@@ -579,6 +582,13 @@ class WorkLedgerAppendHost:
                 writer_principal,
                 *self._mirror_retry if mirror else (0.0, 0.0),
             )
+        except RowEventUnacknowledgedError as exc:
+            # OMN-20539: neither a receipt nor a failure terminal; the persistence barrier withholds the
+            # offset, so the command comes again and publishes its row events again.
+            raise ProjectionNotMaterializedError(
+                f"row event not acknowledged: {exc}",
+                projection_type=WORK_LEDGER_APPEND_NODE,
+            ) from exc
         except (
             Exception
         ) as exc:  # fallback-ok: a handler crash is answered on the failure terminal
