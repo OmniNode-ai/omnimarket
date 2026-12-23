@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Temporal orchestration for the hourly prove-running batch.
 
-Every NOT RUNNING line the integration pass published is read and ends in exactly one result row: proven (carrying its
-reading), blocked (carrying its owner) or next-step (carrying the one next step). The change's own workflow writes the
-row of a change it proves or alarms on; the batch writes the row of every other line (an earlier batch already started
-it, its merge sha was unread, the pass had started its declared number, or its workflow failed). Those rows are written by ONE step at the end of the pass, so a
-pass of hundreds of answered lines is one row process and one bus append, not one of each per line. No step starts an
-agent: every step is a node command.
+Every NOT RUNNING line the integration pass published is read. A proof the pass starts ends in one result row: proven
+(carrying its reading), blocked (carrying its owner) or next-step (carrying the one next step). The change's own workflow
+writes the row of a change it proves or alarms on; the batch writes the row of a proof that failed. Every other line
+(an earlier batch already started it, its merge sha was unread, the pass had started its declared number, or the pass
+budget ended first) is only counted, in ONE summary row, so a pass writes at most the declared start cap plus one rows.
+Those are written by ONE step at the end of the pass. No step starts an agent: every step is a node command.
 """
 
 from __future__ import annotations
@@ -51,9 +51,9 @@ with workflow.unsafe.imports_passed_through():
         ModelProveRunningLinePayload,
         ModelProveRunningLinesPayload,
         ModelProveRunningLinesWritten,
+        ModelProveRunningPassSummary,
         ModelProveRunningResult,
         ModelProveRunningStartBatch,
-        ModelProveRunningUnresolvedLine,
     )
 
 BATCH_WORKFLOW_NAME = "ProveRunningBatchWorkflow"
@@ -104,23 +104,9 @@ async def prove_running_earlier(workflow_id: str) -> str:
     ).model_dump_json()
 
 
-def _unresolved_payload(
-    line: ModelProveRunningUnresolvedLine,
-) -> ModelProveRunningLinePayload:
-    """The payload of a line whose merge sha was unread, so no workflow could start for it."""
-    return ModelProveRunningLinePayload(
-        case=EnumProveRunningLineCase.UNRESOLVED,
-        key=line.key,
-        target=line.target,
-        owner=line.owner,
-        next_step=line.next_step,
-        detail=line.reason,
-    )
-
-
 @workflow.defn(name=BATCH_WORKFLOW_NAME)
 class ProveRunningBatchWorkflow:
-    """Read every NOT RUNNING line, start one proof per change, and end every line in one result row."""
+    """Read every NOT RUNNING line, start one proof per change, and count every line that gets no row of its own."""
 
     @workflow.run
     async def run(self, plan_json: str) -> str:
@@ -199,38 +185,12 @@ class ProveRunningBatchWorkflow:
                     f"stopped when its step failed: {exc.cause or exc}"[:300]
                 ) from exc
 
-        def budget_spent_payload(
-            change: ModelProveRunningChange,
-        ) -> ModelProveRunningLinePayload:
-            return ModelProveRunningLinePayload(
-                case=EnumProveRunningLineCase.PASS_BUDGET_SPENT,
-                key=change.key,
-                target=change.target,
-                owner=change.owner,
-                next_step=change.next_step,
-                workflow_id=change.workflow_id,
-                merge_sha=change.merge_sha,
-                detail=f"the hourly pass spent its {int(workflow.time() - t0)} s before this change's workflow ended; stage {stage}",
-            )
-
-        def start_cap_payload(
-            change: ModelProveRunningChange, cap: int
-        ) -> ModelProveRunningLinePayload:
-            return ModelProveRunningLinePayload(
-                case=EnumProveRunningLineCase.START_CAP,
-                key=change.key,
-                target=change.target,
-                owner=change.owner,
-                next_step=change.next_step,
-                workflow_id=change.workflow_id,
-                merge_sha=change.merge_sha,
-                detail=f"the pass starts at most {cap} proofs, oldest merge first",
-            )
-
         async def write_lines(
             lines: tuple[ModelProveRunningLinePayload, ...],
+            summary: ModelProveRunningPassSummary | None,
         ) -> list[EnumProveRunningResultKind]:
-            """The rows of ``lines``, in as many steps as keep each step input within the declared size."""
+            """The rows of ``lines`` and of ``summary``, in as many steps as keep each step input within the declared
+            size; the summary goes with the last."""
             runs: list[list[ModelProveRunningLinePayload]] = [[]]
             size = 0
             for line in lines:
@@ -247,7 +207,8 @@ class ProveRunningBatchWorkflow:
                     f"write_line_result/{index}" if index else "write_line_result",
                     plan.steps.write_line_result,
                     ModelProveRunningLinesPayload(
-                        lines=tuple(run_lines)
+                        lines=tuple(run_lines),
+                        summary=summary if index == len(runs) - 1 else None,
                     ).model_dump_json(),
                     written_at=written_at,
                     timeout=write_timeout,
@@ -326,13 +287,15 @@ class ProveRunningBatchWorkflow:
         started: dict[str, workflow.ChildWorkflowHandle[object, str]] = {}
         changes: dict[str, ModelProveRunningChange] = {}
         already_proven_or_running: list[str] = []
+        start_capped: set[str] = set()
         outcomes: dict[str, str] = {}
+        earlier_answers: dict[str, ModelProveRunningLinePayload] = {}
         answers: dict[
             str, ModelProveRunningLinePayload | EnumProveRunningResultKind
         ] = {}
 
         async def settle_earlier(child_id: str) -> None:
-            answers[child_id] = await answer_already_started(changes[child_id])
+            earlier_answers[child_id] = await answer_already_started(changes[child_id])
 
         async def settle_started(
             child_id: str, handle: workflow.ChildWorkflowHandle[object, str]
@@ -340,7 +303,7 @@ class ProveRunningBatchWorkflow:
             answers[child_id] = await finish(changes[child_id], handle, outcomes)
 
         async def run_changes(groups: ModelProveRunningHostGroups) -> None:
-            """Start at most ``max_child_starts`` proofs, oldest merge first; every other change takes its row."""
+            """Start at most ``max_child_starts`` proofs, oldest merge first; every other change is counted."""
             nonlocal stage
             grouped_changes = {
                 change.workflow_id: change
@@ -356,9 +319,7 @@ class ProveRunningBatchWorkflow:
             for change in ordered:
                 child_id = change.workflow_id
                 if len(started) >= groups.max_child_starts:
-                    answers[child_id] = start_cap_payload(
-                        change, groups.max_child_starts
-                    )
+                    start_capped.add(child_id)
                     continue
                 try:
                     started[child_id] = await workflow.start_child_workflow(
@@ -387,23 +348,28 @@ class ProveRunningBatchWorkflow:
             await workflow.wait({phase}, timeout=remaining)
             if not phase.done():
                 # What ended before the budget did stands; the cancellation ends the rest as failures that are not theirs.
-                settled = dict(answers)
+                settled, settled_earlier = dict(answers), dict(earlier_answers)
                 phase.cancel()
                 await asyncio.gather(phase, return_exceptions=True)
                 answers.clear()
                 answers.update(settled)
+                earlier_answers.clear()
+                earlier_answers.update(settled_earlier)
             else:
                 phase.result()
 
-        # Every line ends in one row. A line whose workflow did not end before the pass budget did is answered by the
-        # pass itself, as is every line of a pass that never finished reading or grouping them.
+        # A proof that ended has its row (its child's, or the batch's for one that failed). Every other line is only
+        # counted, in the pass's one summary row. A pass that read no line has no count to give and writes one row
+        # saying so.
         if grouped is None and batch is not None:
             for change in batch.changes:
                 changes.setdefault(change.workflow_id, change)
-        unreached = [c for c in changes if c not in answers]
-        for child_id in unreached:
-            answers[child_id] = budget_spent_payload(changes[child_id])
-        unresolved = batch.unresolved if batch is not None else ()
+        budget_spent = sum(
+            1
+            for c in changes
+            if c not in answers and c not in earlier_answers and c not in start_capped
+        )
+        summary: ModelProveRunningPassSummary | None = None
         pass_line: tuple[ModelProveRunningLinePayload, ...] = ()
         if batch is None:
             pass_line = (
@@ -414,33 +380,41 @@ class ProveRunningBatchWorkflow:
                     detail=f"the hourly pass {pass_reason} after {int(workflow.time() - t0)} s in {stage} and read no NOT RUNNING line",
                 ),
             )
-        rest = [
-            *started,
-            *(
-                c
-                for c in changes
-                if c not in started and c not in already_proven_or_running
-            ),
-        ]
+        else:
+            earlier = [a.earlier for a in earlier_answers.values() if a.earlier]
+            proven = sum(e.read_running for e in earlier)
+            running = sum(e.still_running for e in earlier)
+            summary = ModelProveRunningPassSummary(
+                lines_read=batch.lines_read,
+                started=len(started),
+                already_proven=proven,
+                already_ended=len(earlier_answers) - proven - running,
+                still_running=running,
+                start_cap=len(start_capped),
+                unresolved=len(batch.unresolved),
+                budget_spent=budget_spent,
+                stopped_in=stage if budget_spent else "",
+                detail=f"the hourly pass {pass_reason} after {int(workflow.time() - t0)} s"
+                if budget_spent
+                else "",
+            )
+        ended = [c for c in started if c in answers]
         answered: list[ModelProveRunningLinePayload | EnumProveRunningResultKind] = [
             *pass_line,
-            *[answers[c] for c in already_proven_or_running],
-            *[_unresolved_payload(line) for line in unresolved],
-            *[answers[c] for c in rest],
+            *[answers[c] for c in ended],
         ]
         order = [
             *(PASS_LINE_KEY for _ in pass_line),
-            *(changes[c].key for c in already_proven_or_running),
-            *(line.key for line in unresolved),
-            *(changes[c].key for c in rest),
+            *(changes[c].key for c in ended),
         ]
-        # A line the batch answers itself is one payload; every such row goes out in one step. The payloads keep the
-        # order they were gathered in: earlier starts, unresolved lines, then the new starts whose workflow failed.
+        # The rows the batch writes itself (failed proofs, then the summary) go out in one step.
         to_write = tuple(
             a for a in answered if isinstance(a, ModelProveRunningLinePayload)
         )
         written_kinds: list[EnumProveRunningResultKind] = (
-            await write_lines(to_write) if to_write else []
+            await write_lines(to_write, summary)
+            if to_write or summary is not None
+            else []
         )
         kinds = [
             written_kinds.pop(0) if isinstance(a, ModelProveRunningLinePayload) else a
@@ -459,4 +433,5 @@ class ProveRunningBatchWorkflow:
             lines_read=batch.lines_read if batch is not None else 0,
             results_written=len(results),
             results=results,
+            summary=summary,
         ).model_dump_json()
