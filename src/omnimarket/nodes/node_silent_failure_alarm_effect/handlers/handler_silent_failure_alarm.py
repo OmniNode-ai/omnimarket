@@ -30,7 +30,6 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 
 from omnimarket.handlers.alarm_post_policy_source import (
@@ -92,6 +91,7 @@ from .alarm_io import (
     BusAlarmLedger,
     count_healthy_tick,
     lab_wide_sends,
+    log_tails,
     one_line,
     read_controller,
 )
@@ -117,17 +117,7 @@ from .closer_record_reader import (
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
-from .failed_delivery import (
-    FAILED_DELIVERY,
-    DeliveryReader,
-    alarm_texts,
-    cursor_file,
-    episode_name,
-    read_failed,
-    read_since_of,
-    write_cursor,
-)
-from .failed_delivery_reader import read_delivery_results
+from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
@@ -170,7 +160,6 @@ _JOB_EXIT = re.compile(r"^\s*last exit code\s*=\s*(-?\d+)\s*$", re.MULTILINE)
 _JOB_INTERVAL = re.compile(r"^\s*run interval\s*=\s*(\d+) seconds\s*$", re.MULTILINE)
 _JOB_STDOUT = re.compile(r"^\s*stdout path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _JOB_STDERR = re.compile(r"^\s*stderr path\s*=\s*(\S.*?)\s*$", re.MULTILINE)
-_LOG_TAIL_LINES = 60
 _HOST_CELL = re.compile(r"^h\d+$")
 # A host timer (host-drift) writes drift-pass rows that name its host. It runs no session, so it
 # sends no hook event; its rows are not lanes and prove nothing about capture (OMN-22778). A
@@ -202,32 +191,6 @@ def watcher_state_path(options: ModelSilentFailureAlarmOptions) -> Path:
 
 def _minutes(now: datetime, at: datetime | None) -> str:
     return "absent" if at is None else f"{(now - at).total_seconds() / 60:.0f}m"
-
-
-def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
-    """The last lines of the job's stdout and stderr logs, quoted for a lane on another host."""
-    parts: list[str] = []
-    for name, raw in (("stdout", episode.stdout_path), ("stderr", episode.stderr_path)):
-        if not raw:
-            continue
-        path = Path(raw)
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            parts.append(
-                f"{name} ({path}) could not be read: {one_line(exc, 'unreadable')}\n"
-            )
-            continue
-        tail = "\n".join(lines[-_LOG_TAIL_LINES:])
-        parts.append(
-            f"{name} ({path}), last {_LOG_TAIL_LINES} lines:\n\n```text\n{tail}\n```\n"
-        )
-    if not parts:
-        return (
-            f"launchd names no stdout or stderr path; read `launchctl print "
-            f"gui/{uid}/{episode.label}` for the job's paths.\n"
-        )
-    return "\n".join(parts)
 
 
 # Gates the controller holds a PR on because the PR itself has to change; lower-case substrings of a deferral's detail.
@@ -664,10 +627,14 @@ class HandlerSilentFailureAlarm:
                         "recorded_at": _stamp(now),
                         "attempts": 1,
                     }
-        verdicts[FAILED_DELIVERY] = self._raise_failed_deliveries(
+        verdicts[FAILED_DELIVERY] = raise_failed_deliveries(
             now,
             request.apply,
             sends_lab_wide,
+            options=options,
+            reader=self._delivery_reader,
+            ledger=self._ledger,
+            deliver=self._deliver,
             opened=opened,
             pending=pending,
             delivered_log=delivered_log,
@@ -940,106 +907,6 @@ class HandlerSilentFailureAlarm:
             rows=tuple(rows),
             capture_repairs=capture.repairs,
         )
-
-    def _raise_failed_deliveries(
-        self,
-        now: datetime,
-        apply: bool,
-        sends_lab_wide: bool,
-        *,
-        opened: dict[str, dict[str, object]],
-        pending: dict[str, dict[str, object]],
-        delivered_log: dict[str, dict[str, object]],
-        alarms: list[str],
-        rows: list[str],
-        raised_now: set[str],
-        warnings: list[str],
-    ) -> str:
-        """Raise each new cause of a failed lab alarm delivery once, and close the causes that ended (OMN-26619)."""
-        options = self._options
-        declared = options.delivery_results
-        if declared is None:
-            return "UNCONFIGURED"
-        if not sends_lab_wide:
-            return "not-sender"
-        reader = self._delivery_reader or partial(
-            read_delivery_results,
-            bus_lane=declared.bus_lane,
-            workspace_root=declared.workspace_root,
-        )
-        cursor = cursor_file(options.delivery_state_file)
-        reading = read_failed(reader, read_since_of(cursor, now))
-        if reading.problem:
-            warnings.append(
-                "silent_failure_alarm: the lab alarm delivery results are unread: "
-                f"{reading.problem}"
-            )
-        ticket = options.alarm_class_tickets.get(FAILED_DELIVERY)
-        for cause, count in sorted(reading.causes.items()):
-            name = episode_name(cause)
-            if name in opened:
-                opened[name]["healthy_ticks"] = 0
-                continue
-            cells, alert = alarm_texts(cause, count, reading.since, ticket)
-            row = f"{_stamp(now)} | {cells}"
-            alarms.append(name)
-            rows.append(row)
-            if not apply:
-                continue
-            appended, detail = self._ledger.append(row)
-            if not appended:
-                warnings.append(
-                    f"silent_failure_alarm: {name} ledger append failed: {detail}"
-                )
-            opened[name] = {"started": _stamp(now), "healthy_ticks": 0}
-            raised_now.add(name)
-            category = "failed_delivery_alarm"
-            delivered, detail, ref = self._deliver(category, alert)
-            if delivered:
-                pending.pop(name, None)
-                delivered_log[name] = {"at": _stamp(now), "message_ref": ref}
-            else:
-                warnings.append(
-                    f"silent_failure_alarm: {name} alert not delivered: {detail}"
-                )
-                pending[name] = {
-                    "category": category,
-                    "alert": alert,
-                    "recorded_at": _stamp(now),
-                    "attempts": 1,
-                }
-        # An unread reading says nothing about whether a cause ended.
-        if reading.state == "UNREAD":
-            return reading.state
-        ended = {episode_name(cause) for cause in reading.causes}
-        for name in sorted(opened):
-            if not name.startswith(f"{FAILED_DELIVERY}.") or name in ended:
-                continue
-            current = opened[name]
-            if count_healthy_tick(current, True) < HEALTHY_TICKS_TO_RESOLVE:
-                continue
-            minutes = _open_minutes(now, current)
-            row = (
-                f"{_stamp(now)} | STATUS | lane={LANE} | {ticket_cell(ticket)} | "
-                f"actor=launchd:{LANE} | episode={_episode_id(name, current)} | "
-                f"resolved={FAILED_DELIVERY} | open_minutes={minutes} | "
-                f"{name} alarm resolved after {minutes} minutes open"
-            )
-            rows.append(row)
-            if not apply:
-                continue
-            appended, detail = self._ledger.append(row)
-            if appended:
-                del opened[name]
-            else:
-                warnings.append(
-                    f"silent_failure_alarm: {name} resolved row append failed: {detail}"
-                )
-        if apply:
-            problem = write_cursor(cursor, now)
-            if problem:
-                warnings.append(f"silent_failure_alarm: {problem}")
-        return reading.state
 
     def _drainer_command(
         self, request: ModelSilentFailureAlarmRequest
@@ -1404,7 +1271,7 @@ class HandlerSilentFailureAlarm:
                 f"Label: {episode.label}\n"
                 f"Cause: {episode.cause}\n"
                 f"streak: {episode.streak}\nlast exit: {episode.last_exit}\n\n"
-                f"{_log_tails(episode, options.uid)}\n"
+                f"{log_tails(episode, options.uid)}\n"
                 f"{task}; "
                 f"cite episode={episode.episode} in your CLAIM. A cause that lives only on the "
                 f"operator host (a credential, a login, a missing file) is reported in your final "

@@ -17,11 +17,23 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
 
-from .alarm_io import STAMP_FORMAT, one_line, parse_stamp
+from ..models import ModelSilentFailureAlarmOptions
+from ..protocols import ProtocolAlarmLedger
+from .alarm_io import (
+    HEALTHY_TICKS_TO_RESOLVE,
+    STAMP_FORMAT,
+    count_healthy_tick,
+    episode_id,
+    one_line,
+    open_minutes,
+    parse_stamp,
+)
+from .failed_delivery_reader import read_delivery_results
 
 FAILED_DELIVERY = "failed-delivery"
 _LANE = "silent-failure-alarm"
@@ -151,6 +163,109 @@ def alarm_texts(
     return cells, f"LAB ALARM DELIVERY FAILED {count} results: {finding}; fix: {fix}"
 
 
+def raise_failed_deliveries(
+    now: datetime,
+    apply: bool,
+    sends_lab_wide: bool,
+    *,
+    options: ModelSilentFailureAlarmOptions,
+    reader: DeliveryReader | None,
+    ledger: ProtocolAlarmLedger,
+    deliver: Callable[[str, str], tuple[bool, str, str | None]],
+    opened: dict[str, dict[str, object]],
+    pending: dict[str, dict[str, object]],
+    delivered_log: dict[str, dict[str, object]],
+    alarms: list[str],
+    rows: list[str],
+    raised_now: set[str],
+    warnings: list[str],
+) -> str:
+    """Raise each new cause of a failed lab alarm delivery once, and close the causes that ended (OMN-26619)."""
+    declared = options.delivery_results
+    if declared is None:
+        return "UNCONFIGURED"
+    if not sends_lab_wide:
+        return "not-sender"
+    reader = reader or partial(
+        read_delivery_results,
+        bus_lane=declared.bus_lane,
+        workspace_root=declared.workspace_root,
+    )
+    cursor = cursor_file(options.delivery_state_file)
+    reading = read_failed(reader, read_since_of(cursor, now))
+    if reading.problem:
+        warnings.append(
+            "silent_failure_alarm: the lab alarm delivery results are unread: "
+            f"{reading.problem}"
+        )
+    ticket = options.alarm_class_tickets.get(FAILED_DELIVERY)
+    for cause, count in sorted(reading.causes.items()):
+        name = episode_name(cause)
+        if name in opened:
+            opened[name]["healthy_ticks"] = 0
+            continue
+        cells, alert = alarm_texts(cause, count, reading.since, ticket)
+        row = f"{now.strftime(STAMP_FORMAT)} | {cells}"
+        alarms.append(name)
+        rows.append(row)
+        if not apply:
+            continue
+        appended, detail = ledger.append(row)
+        if not appended:
+            warnings.append(
+                f"silent_failure_alarm: {name} ledger append failed: {detail}"
+            )
+        opened[name] = {"started": now.strftime(STAMP_FORMAT), "healthy_ticks": 0}
+        raised_now.add(name)
+        category = "failed_delivery_alarm"
+        delivered, detail, ref = deliver(category, alert)
+        if delivered:
+            pending.pop(name, None)
+            delivered_log[name] = {"at": now.strftime(STAMP_FORMAT), "message_ref": ref}
+        else:
+            warnings.append(
+                f"silent_failure_alarm: {name} alert not delivered: {detail}"
+            )
+            pending[name] = {
+                "category": category,
+                "alert": alert,
+                "recorded_at": now.strftime(STAMP_FORMAT),
+                "attempts": 1,
+            }
+    # An unread reading says nothing about whether a cause ended.
+    if reading.state == "UNREAD":
+        return reading.state
+    ended = {episode_name(cause) for cause in reading.causes}
+    for name in sorted(opened):
+        if not name.startswith(f"{FAILED_DELIVERY}.") or name in ended:
+            continue
+        current = opened[name]
+        if count_healthy_tick(current, True) < HEALTHY_TICKS_TO_RESOLVE:
+            continue
+        minutes = open_minutes(now, current)
+        row = (
+            f"{now.strftime(STAMP_FORMAT)} | STATUS | lane={_LANE} | {ticket_cell(ticket)} | "
+            f"actor=launchd:{_LANE} | episode={episode_id(name, current)} | "
+            f"resolved={FAILED_DELIVERY} | open_minutes={minutes} | "
+            f"{name} alarm resolved after {minutes} minutes open"
+        )
+        rows.append(row)
+        if not apply:
+            continue
+        appended, detail = ledger.append(row)
+        if appended:
+            del opened[name]
+        else:
+            warnings.append(
+                f"silent_failure_alarm: {name} resolved row append failed: {detail}"
+            )
+    if apply:
+        problem = write_cursor(cursor, now)
+        if problem:
+            warnings.append(f"silent_failure_alarm: {problem}")
+    return reading.state
+
+
 __all__ = [
     "FAILED_DELIVERY",
     "DeliveryReader",
@@ -158,6 +273,7 @@ __all__ = [
     "alarm_texts",
     "cursor_file",
     "episode_name",
+    "raise_failed_deliveries",
     "read_failed",
     "read_since_of",
     "write_cursor",
