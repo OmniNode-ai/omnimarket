@@ -125,6 +125,9 @@ terminal_event: onex.evt.omnimarket.claude-code-hook-adapted.v1
 # the hook emit journal under the event type additive.miss, which the emit registry declares
 # node-owned because this node, not a hook script, writes it.
 published_events:
+  - event_type: CompactionRestoreRequested
+    topic: onex.cmd.omnimarket.compaction-restore-requested.v1
+    description: "The restore measure command of one compaction restore, journalled under compaction.restore.requested."
   - event_type: AdditivePackMissed
     topic: onex.evt.omnimarket.additive-pack-missed.v1
     description: "One additive call that injected nothing for want of a package: profile, reason (timeout, unavailable, unverified, over_cap) and elapsed_ms."
