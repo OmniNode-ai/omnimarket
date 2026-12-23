@@ -28,11 +28,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
-  ac_bindings:
-  - label: AC1
-    criterion_hash: a616b06e6b6f22f4b1ef71759553658f10c59f11060195c9758f4c77ad7cdcc6
-    accepted_by: q-sprint-omn-22982
-    accepted_at: '2026-12-23T02:56:11Z'
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/chain/test_piece16_chain.py -q --no-cov
@@ -42,11 +37,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
-  ac_bindings:
-  - label: AC2
-    criterion_hash: 60db3f7c4dff5455f95e47d21739f0395f3f87d9962dc8c6d37965a89f453c61
-    accepted_by: q-sprint-omn-22982
-    accepted_at: '2026-12-23T02:56:11Z'
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/chain/test_piece16_chain.py -q --no-cov -k mutation
