@@ -263,6 +263,13 @@ def _recorded_exchanges() -> list[dict[str, Any]]:
     return loaded
 
 
+def _asked(method: str, path: str, body: object) -> tuple[str, str, object]:
+    """What a request asks about: its variables, not the text of a GraphQL query."""
+    if isinstance(body, dict) and "query" in body:
+        body = body.get("variables")
+    return method, path, body
+
+
 class _Transport:
     def __init__(self) -> None:
         self.calls = 0
@@ -280,9 +287,10 @@ class _Transport:
             wire["path"] == "/graphql" and query.startswith("query")
         )
         if self.case is None:
-            first = [wire["method"], wire["path"], wire.get("body")]
+            first = _asked(wire["method"], wire["path"], wire.get("body"))
             self.case = next(
-                (c for c in _recorded_exchanges() if c["first"] == first), None
+                (c for c in _recorded_exchanges() if _asked(*c["first"]) == first),
+                None,
             )
             if self.case is None:
                 raise RuntimeError(
