@@ -24,6 +24,9 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubRequest,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.handlers.handler_pr_landing_orchestrator import (
+    HandlerPrLandingOrchestrator,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     EnumPrLandingFactState,
     ModelPrLandingGateFacts,
@@ -35,6 +38,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingre
     ModelPrLandingGithubCompletedIngress,
     ModelPrLandingGoalJudgedIngress,
     ModelPrLandingMergedIngress,
+    ModelPrLandingObservedPrompt,
     ModelPrLandingReconcileCommand,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
@@ -300,3 +304,22 @@ async def admit_goal(
         }
     )
     assert requests_in(await handler.handle(judged)) == []
+
+
+class GoalAdmittedHandler(HandlerPrLandingOrchestrator):
+    """The handler, with the watcher facts node admitting every observed head.
+
+    For tests of other rules: an arm needs a fresh judgment (OMN-20866).
+    """
+
+    async def handle(self, message: Any) -> Any:
+        emitted = await super().handle(message)
+        if isinstance(message, ModelPrLandingObservedPrompt):
+            await admit_goal(
+                self,
+                message.repository,
+                message.pr_number,
+                message.head_sha,
+                at=message.observed_at,
+            )
+        return emitted
