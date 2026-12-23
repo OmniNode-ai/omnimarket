@@ -66,6 +66,7 @@ def test_recorded_wrong_close_is_left(
             "uv run pytest tests/test_one.py -q in omnimarket",
             "uv run pytest tests/test_one.py -q",
         ),
+        ("uv run pytest tests/test_one.py -q fails", "uv run pytest tests/test_one.py"),
     ],
 )
 def test_a_passing_test_run_the_falsifier_names_closes(
@@ -96,6 +97,11 @@ def test_a_passing_test_run_the_falsifier_names_closes(
             "uv run pytest tests/test_one.py",
         ),
         ("uv run pytest -q", "uv run pytest tests/test_one.py"),
+        (
+            "uv run pytest tests/test_one.py fails to show the row",
+            "uv run pytest tests/test_one.py",
+        ),
+        ("uv run pytest tests -k name", "uv run pytest tests/test_one.py -k name"),
         # a test run the check did not make
         ("uv run pytest tests/test_other.py", "uv run pytest tests/test_one.py"),
         ("uv run pytest tests/test_one.py", "uv run pytest tests/test_one.py -k one"),

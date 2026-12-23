@@ -74,6 +74,8 @@ _ABOUT_THE_RUN = tuple(
         r"and (?:passes|green) (?:at|on) (?:the )?(?:branch )?(?:head|branch)",
         r"exits 0",
         r"passes",
+        # "falsifier: <command> fails" at the end of the line names no further demand.
+        r"(?:fails|failing|goes red|is red)$",
     )
 )
 _IN_REPOSITORY = re.compile(rf"in ({_REPOSITORY})(?![\w-])")
