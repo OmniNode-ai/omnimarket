@@ -95,6 +95,10 @@ input_subscriptions:
   operation: host_hygiene.unit_completed
 - topic: onex.evt.omnimarket.lab-work-unit-failed.v1
   operation: host_hygiene.unit_failed
+# OMN-28213 AC3 adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-28213
+  criterion: AC3
 runtime_dispatch:
   # `onex run-node` is this command's producer; declared so the topic graph sees a sender.
   command_topic: onex.cmd.omnimarket.host-hygiene-run-requested.v1
