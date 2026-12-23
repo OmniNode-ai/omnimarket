@@ -73,6 +73,10 @@ published_events:
 runtime_dispatch:
   external_trigger: true
   command_topic: onex.cmd.omnimarket.install-requested.v1
+  # An operator or a host unit runs the served or one-shot form of this node's module.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_install_request_effect serve|publish|owed
+    owner: OmniNode Platform Team
   terminal_events:
     success: onex.evt.omnimarket.install-request-completed.v1
     failure: onex.evt.omnimarket.install-request-failed.v1

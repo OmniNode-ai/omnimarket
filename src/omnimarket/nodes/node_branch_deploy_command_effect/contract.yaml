@@ -69,6 +69,9 @@ terminal_event: onex.evt.omnimarket.branch-deploy-command-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.branch-deploy-command-requested.v1
+  # The branch deploy orchestrator publishes this command topic (its contract lists it under publish_topics and names this node).
+  callers:
+    - path: src/omnimarket/nodes/node_branch_deploy_orchestrator/contract.yaml
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_BRANCH_DEPLOY_PRINCIPAL}"

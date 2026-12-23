@@ -176,6 +176,8 @@ event_bus:
     - onex.evt.omnimarket.host-install-step.v1
     - onex.evt.omnimarket.branch-deploy-completed.v1
 
+# Consumers of the three request topics below: node_branch_deploy_command_effect, node_branch_deploy_probe_effect and
+# node_branch_deploy_slot_effect, each subscribed to its own topic.
 published_events:
   - event_type: "BranchDeployCommandRequest"
     topic: onex.cmd.omnimarket.branch-deploy-command-requested.v1
