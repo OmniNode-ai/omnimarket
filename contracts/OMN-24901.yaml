@@ -25,6 +25,11 @@ requirements:
   - id: AC2
     statement: 'AC2: an installed unit, a worktree unit and an active transient unit with a missing required environment file still raise UnitSnapshotError -- falsifier: uv run pytest tests/test_worktree_reconcile_gone_env.py
       -q -k still_raises fails when the skip is widened to them'
+- id: req-omn24901-relation-inventory
+  statement: The checked-in application relation inventory is what the generator derives from the source.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: the checked-in application relation inventory matches what the generator derives from the source -- falsifier: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q fails at the merge base and passes at the PR head'
 - id: req-omn24901-prove-running
   statement: Each merged change is proven running where it belongs by one durable workflow whose every step is one of our nodes, ending in a STATUS row or an alarm row.
   acceptance:
@@ -47,11 +52,6 @@ requirements:
       with their read_at values'
   - id: AC7
     statement: 'AC7: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
-- id: req-omn24901-relation-inventory
-  statement: The checked-in application relation inventory is what the generator derives from the source.
-  acceptance:
-  - id: AC10
-    statement: 'AC10: the checked-in application relation inventory matches what the generator derives from the source -- falsifier: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q fails at the merge base and passes at the PR head'
 - id: req-omn24901-step-interpreter
   statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
   acceptance:
