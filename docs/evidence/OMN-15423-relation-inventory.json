@@ -9367,6 +9367,7 @@
         "node_queue_status_readings_effect",
         "node_remote_lane_start_orchestrator",
         "node_retention_cleanup",
+        "node_rsd_handover_check_effect",
         "node_runtime_bus_forward_effect",
         "node_runtime_resources_render_compute",
         "node_settings_store_acl_apply_effect",
