@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC18"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -229,4 +229,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_no_host_run_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac5-host-hygiene-caller-once"
+    description: >-
+      Two merges each added a caller_owed block to node_host_hygiene_orchestrator's contract, so dev held the key twice.
+      The all-contracts read and the read of that node's one block both fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_node_contracts_unique_keys_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
