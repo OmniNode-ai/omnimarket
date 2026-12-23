@@ -23,7 +23,8 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn24955-ac4-no-alarm-file
-  description: The pull request body carries a Lab line, and no changed file of the pull request has alarm, routing or muting in its path.
+  description: The pull request body carries a Lab line, and no changed file of the pull request has alarm, routing or muting in its path. The read route test also runs, so the verifier executes
+    the changed code; it does not prove AC2.
   source: manual
   binds_ac:
   - AC4
@@ -32,6 +33,9 @@ dod_evidence:
     check_value: "gh pr view omn-24955-ledger-read-command --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq '^Lab: '"
   - check_type: command
     check_value: git diff --name-only origin/dev...HEAD > /tmp/omn24955-files.txt && test -s /tmp/omn24955-files.txt && ! grep -Eiq 'alarm|routing|mut(e|ing)' /tmp/omn24955-files.txt
+    cwd: .
+  - check_type: test_passes
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_reading_writer_effect/test_read_command_removed_onex_script_omn24955.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn24955-integration-proof
   description: Run the read route test through lab placement at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
