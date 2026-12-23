@@ -29,14 +29,17 @@ output_model:
   module: omnimarket.nodes.node_rsd_read_first_effect.models.model_read_first
   description: NOTHING-CHANGED or PROCEED with its reason, and each command's exit code and output tail.
 
-# The contract defaults. The settings store's record of this node (overlay id node_rsd_read_first_effect,
-# shape in overlay.example.yaml) replaces each field it holds; with no store or no record these stand. Every runner must be a pytest invocation:
-# the handler counts the tests that ran from pytest's own report.
-settings_defaults:
-  time_limit_seconds: 540
-  allowed_runners:
-    - [uv, run, pytest]
-    - [uv, run, python, -m, pytest]
+# The contract defaults, declared as the overlay's defaults: no overlay file is needed (OMN-23963). The settings
+# store's record of this node (shape in overlay.example.yaml) replaces each field it holds; with no store or no
+# record these stand. Every runner must be a pytest invocation: the handler counts the tests that ran from
+# pytest's own report.
+overlay:
+  node: node_rsd_read_first_effect
+  defaults:
+    time_limit_seconds: 540
+    allowed_runners:
+      - [uv, run, pytest]
+      - [uv, run, python, -m, pytest]
 
 descriptor:
   node_archetype: effect

@@ -84,7 +84,7 @@ def load_read_first_settings(
     contract = yaml.safe_load(
         resources.files(_PACKAGE).joinpath("contract.yaml").read_text(encoding="utf-8")
     )
-    default = ModelReadFirstSettings.model_validate(contract["settings_defaults"])
+    default = ModelReadFirstSettings.model_validate(contract["overlay"]["defaults"])
     # The process's own inputs name the settings store; no setting of this node is read from them.
     env = scrub_git_location_env() if environ is None else environ
     chosen = store if store is not None else resolve_declared_overlay_store(env)
