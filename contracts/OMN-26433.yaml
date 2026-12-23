@@ -80,6 +80,14 @@ dod_evidence:
         check_value: "uv run pytest tests/test_golden_chain_pr_create_refusal_alert.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: dod-ac5-router-raises-refusal-alarm
+    description: "the failure alarm router, which the runtime tick runs, raises one pr-create-refusal alarm for each cause within ten minutes of the first lane row that names it"
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_failure_alarm_router_effect/test_alarmwire_replay.py -k refusal_alarm -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
   - id: dod-omn26433-reader-interpreter-read-command
     description: "the ledger rows reader takes the first executable interpreter of ONEX_LEDGER_READER_PYTHON, ONEX_LEDGER_BUS_READ_COMMAND, ONEX_LEDGER_BUS_APPEND_COMMAND and the dispatch venv, and refuses naming each skipped candidate when none is usable"
     source: manual
