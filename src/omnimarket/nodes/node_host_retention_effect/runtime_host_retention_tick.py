@@ -28,6 +28,9 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
     HandlerHostRetention,
     RefusalError,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
+    use_idle_io,
+)
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetentionRequest,
 )
@@ -231,6 +234,8 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
         write_tick_heartbeat(args.state_dir, code=EXIT_INDETERMINATE, line=line)
         sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
         return EXIT_INDETERMINATE
+    if handler is None:
+        use_idle_io()
     classes = tuple(args.classes) if args.classes else _DEFAULT_CLASSES
     lane_run_roots_only = not args.classes
     try:

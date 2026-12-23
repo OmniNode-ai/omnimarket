@@ -554,6 +554,7 @@ def run_tick(
         overlay=declared,
         host=host,
         events_path=root / load_schedule().state_directory / declared.events_file,
+        login_board=login_board_for(host, declared, user_home),
     )
     return handler.handle(ModelClaudeTokenRotationRequest(host=host, dry_run=dry_run))
 

@@ -10,10 +10,20 @@ from typing import Any
 
 from .handlers.handler_install_canary import (
     HandlerInstallCanary,
+    HandlerInstallCanaryScheduled,
     ModelInstallCanaryRequest,
     ModelInstallCanaryResult,
     canary_unit_repos,
 )
+
+__all__ = [
+    "HandlerInstallCanary",
+    "HandlerInstallCanaryScheduled",
+    "ModelInstallCanaryRequest",
+    "ModelInstallCanaryResult",
+    "NodeInstallCanaryEffect",
+    "canary_unit_repos",
+]
 
 
 class NodeInstallCanaryEffect:
