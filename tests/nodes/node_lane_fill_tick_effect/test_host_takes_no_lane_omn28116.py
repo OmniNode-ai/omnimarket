@@ -73,6 +73,7 @@ class _Lab:
             ).model_dump_json(),
         )
         self.claims = [_claim("q-old", "host-a", T0 - timedelta(minutes=5))]
+        self.held: list[ModelOpenClaim] = []
         self.running = 3
         self.hosts_unread = False
         self.fail_delivery = False
@@ -90,7 +91,13 @@ class _Lab:
         # host-b takes a lane on every pass.
         claims = (*self.claims, _claim("q-other", "host-b", self.at))
         names = frozenset(f"r{i}" for i in range(self.running))
-        return ModelLaneRows(claimed=names, running=names, remote_claims=claims)
+        names |= {claim.lane for claim in self.held}
+        return ModelLaneRows(
+            claimed=names,
+            running=names,
+            remote_claims=(*claims, *self.held),
+            open_claims=tuple(self.held),
+        )
 
     def _settle(self, lanes: ModelLaneRows, /) -> ModelLaneSettlement:
         return ModelLaneSettlement(live=len(lanes.running), running=lanes.running)
@@ -172,21 +179,33 @@ def test_a_host_refused_for_every_line_is_alarmed_once_after_30_minutes(
     assert [r.condition for r in lab.raised()] == [CONDITION]
     alarm = lab.raised()[0].alarms[0]
     assert alarm.subject == "host-a"
-    assert "no lane for 30 minutes" in alarm.detail
+    assert "host-a has had no lane for 30 minutes" in alarm.detail
     assert "last lane 2026-12-22T19:55:00Z" in alarm.detail
     assert "host-b" not in alarm.detail
-    assert "HOST-IDLE host-a has taken no lane" in capsys.readouterr().out
+    assert "HOST-IDLE host-a has had no lane" in capsys.readouterr().out
     lab.run(40)
     lab.run(100)
     assert len(lab.raised()) == 1, "one alarm until the host takes a lane"
 
 
-def test_the_install_probe_is_no_lane_taken(lab: _Lab) -> None:
+@pytest.mark.parametrize("lane", ["install-probe-1", "stall-host-drift-1"])
+def test_a_lane_sent_past_the_refusal_is_no_lane_taken(lab: _Lab, lane: str) -> None:
     for minute in (0, 10, 20):
         lab.run(minute)
-    lab.claims.append(_claim("install-probe-1", "host-a", T0 + timedelta(minutes=25)))
+    lab.claims.append(_claim(lane, "host-a", T0 + timedelta(minutes=25)))
     lab.run(30)
     assert len(lab.raised()) == 1
+
+
+def test_a_host_whose_lane_still_runs_is_not_idle(lab: _Lab) -> None:
+    lab.held = [_claim("q-long", "host-a", T0 - timedelta(hours=2))]
+    for minute in (0, 30, 60, 90):
+        lab.run(minute)
+    lab.held = []
+    lab.run(100)
+    assert lab.raised() == [], "the idle time counts from when the lane was last seen"
+    lab.run(120)
+    assert [r.condition for r in lab.raised()] == [CONDITION]
 
 
 def test_a_lane_taken_ends_the_alarm_and_the_next_stop_raises_it_again(

@@ -131,11 +131,14 @@ floor_backfill:
 
 # A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
 # 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is
-# alarmed after_s after its newest lane, or after lines began to wait when that is later: three passes of the 600 s schedule.
+# alarmed after_s after it last took or held a lane, or after lines began to wait when that is later: three passes of the 600 s
+# schedule. not_from_queue names the lanes other dispatchers send past a refusal: 24 install probes and 3 drift lanes claimed the
+# refused host in those hours. A replay of that day without the "held" half alarmed the two hosts whose few slots long lanes filled.
 host_idle:
   after_s: 1800
-  probe_prefixes:
+  not_from_queue:
     - install-probe-
+    - stall-host-drift-
 host_idle_decision:
   handler:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle

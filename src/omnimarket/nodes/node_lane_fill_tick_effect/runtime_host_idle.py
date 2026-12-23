@@ -9,17 +9,17 @@ must not end another's alarm.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.models.lab_alarm_delivery import EnumDeliveryCondition
-from omnimarket.models.lane_settlement import ModelLaneHosts, ModelOpenClaim
+from omnimarket.models.lane_settlement import ModelLaneHosts
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
 )
@@ -42,48 +42,45 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
 
 CONDITION_PREFIX = "lane_host_takes_no_lane"
 STATE_FILE = "host-idle.json"
-_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
-def _load(path: Path) -> tuple[datetime | None, dict[str, datetime]]:
-    """When lines began to wait and the hosts alarmed; an absent or broken file is a first pass."""
+class _Kept(BaseModel):
+    """What one pass leaves for the next; a file that does not read as this is a first pass."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    waiting_since: datetime | None = None
+    #: When each host last took a lane of the queue or was seen to hold one.
+    seen_at: dict[str, datetime] = Field(default_factory=dict)
+    alarmed: dict[str, datetime] = Field(default_factory=dict)
+
+
+def _load(path: Path) -> _Kept:
     try:
-        kept: Mapping[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-        since = kept["waiting_since"]
-        return (
-            _time(since) if since else None,
-            {str(host): _time(at) for host, at in kept["alarmed"].items()},
-        )
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None, {}
+        return _Kept.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _Kept()
 
 
-def _time(text: str) -> datetime:
-    return datetime.strptime(text, _STAMP).replace(tzinfo=UTC)
-
-
-def _save(path: Path, since: datetime | None, alarmed: Mapping[str, datetime]) -> None:
+def _save(path: Path, kept: _Kept) -> None:
     scratch = path.with_name(f".{path.name}.tmp")
-    scratch.write_text(
-        json.dumps(
-            {
-                "waiting_since": f"{since:{_STAMP}}" if since else "",
-                "alarmed": {host: f"{at:{_STAMP}}" for host, at in alarmed.items()},
-            }
-        ),
-        encoding="utf-8",
-    )
+    scratch.write_text(kept.model_dump_json(), encoding="utf-8")
     scratch.replace(path)
 
 
-def _taken(
-    claims: tuple[ModelOpenClaim, ...], probe_prefixes: tuple[str, ...]
+def _seen(
+    reading: ModelFloorBackfillRequest,
+    before: Mapping[str, datetime],
+    at: datetime,
+    not_from_queue: tuple[str, ...],
 ) -> dict[str, datetime]:
-    taken: dict[str, datetime] = {}
-    for claim in claims:
-        if not claim.lane.startswith(probe_prefixes):
-            taken[claim.host] = max(claim.at, taken.get(claim.host, claim.at))
-    return taken
+    seen = dict(before)
+    for claims, when in ((reading.remote_claims, None), (reading.running_claims, at)):
+        for claim in claims:
+            if not claim.lane.startswith(not_from_queue):
+                moment = when or claim.at
+                seen[claim.host] = max(moment, seen.get(claim.host, moment))
+    return seen
 
 
 def host_watch(
@@ -110,16 +107,18 @@ def host_watch(
             return result.model_copy(
                 update={"unread": (*result.unread, f"lane-hosts: {exc}"[:200])}
             )
-        since, alarmed = _load(state_file)
+        kept = _load(state_file)
+        alarmed = dict(kept.alarmed)
         at = now().astimezone(UTC)
+        seen = _seen(reading, kept.seen_at, at, settings.not_from_queue)
         plan = decision.handle(
             ModelHostIdleRequest(
                 now=at,
                 after_s=settings.after_s,
                 hosts=hosts,
                 waiting=reading.pending > 0 and reading.count < reading.floor,
-                waiting_since=since,
-                taken_at=_taken(reading.remote_claims, settings.probe_prefixes),
+                waiting_since=kept.waiting_since,
+                taken_at=seen,
                 alarmed=alarmed,
             )
         )
@@ -146,7 +145,10 @@ def host_watch(
             if not failure:
                 alarmed[alarm.host] = at
             said.append(f"{alarm.detail}{_undelivered(failure)}")
-        _save(state_file, plan.waiting_since, alarmed)
+        _save(
+            state_file,
+            _Kept(waiting_since=plan.waiting_since, seen_at=seen, alarmed=alarmed),
+        )
         return result.model_copy(update={"host_alarms": tuple(said)})
 
     return keep

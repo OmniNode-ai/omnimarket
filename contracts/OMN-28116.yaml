@@ -55,7 +55,7 @@ requirements:
     statement: "a placement host that takes no lane while lines wait raises its own alarm"
     acceptance:
       - id: "AC15"
-        statement: "AC15: a lab fill pass raises one delivered alarm naming the host when a placement host has taken no lane for 30 minutes while lines waited and the count was under the floor, and raises it again only after that host took a lane; the hourly install probe does not count as a lane taken -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q fails at the merge base and passes on the change"
+        statement: "AC15: a lab fill pass raises one delivered alarm naming the host when a placement host has neither taken nor held a lane of the queue for 30 minutes while lines waited and the count was under the floor, and raises it again only after that host took a lane; lanes other dispatchers send past a refusal (the install probe, a host drift lane) do not count -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -154,8 +154,9 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28116-ac15-host-takes-no-lane"
     description: >-
-      A host refused for every line while another took lanes is alarmed once after 30 minutes, the install probe is no lane
-      taken, a lane taken ends the alarm, and nothing is alarmed while no line waits or the lab is at its floor.
+      A host refused for every line while another took lanes is alarmed once after 30 minutes. Lanes sent past the refusal do
+      not count, a held lane does, a lane taken ends the alarm, and nothing is alarmed while no line waits or the lab is at
+      its floor.
     source: manual
     binds_ac: ["AC15"]
     checks:

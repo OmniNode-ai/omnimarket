@@ -81,8 +81,9 @@ class ModelFloorBackfillRequest(BaseModel):
     claimed_tickets: tuple[str, ...] = ()
     #: The refusal that ended the pass after it read the count; such a pass derives nothing.
     refusal: str = ""
-    #: The newest CLAIM of each remote lane, for the host alarm (OMN-28116 AC15).
+    #: The newest CLAIM of each remote lane, and those whose lane still runs, for the host alarm (OMN-28116 AC15).
     remote_claims: tuple[ModelOpenClaim, ...] = ()
+    running_claims: tuple[ModelOpenClaim, ...] = ()
 
 
 class ModelFloorSnapshot(BaseModel):

@@ -4,8 +4,8 @@
 
 Pure. The floor alarm counts lanes over the whole lab, so a host that placement refuses for every line is not seen while the
 others run some: on 2026-12-22 one host of 80 cores stood without a lane from 20:00Z to 00:27Z and only a person's hourly
-check found it. A host's idle time counts from its newest lane or from when lines began to wait, whichever is later, so a
-host is never alarmed for a quiet queue or a full lab.
+check found it. A host's idle time counts from when it last took or held a lane or from when lines began to wait, whichever is
+later, so a host is never alarmed for a quiet queue, a full lab or slots that long lanes fill.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ class HandlerHostIdle:
                 ModelHostIdleAlarm(
                     host=host,
                     detail=(
-                        f"{host} has taken no lane for {minutes} minutes while lines waited; last lane {last}; "
+                        f"{host} has had no lane for {minutes} minutes while lines waited; last lane {last}; "
                         "the admission line of a lane placed since then says why placement refuses it"
                     ),
                 )

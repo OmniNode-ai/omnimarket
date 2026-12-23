@@ -26,8 +26,8 @@ class ModelHostIdleSettings(BaseModel):
 
     #: A host that took no lane for this long, while lines waited, is alarmed.
     after_s: int = Field(ge=1)
-    #: Lane name prefixes that are no work: the hourly install probe claims a host that placement refuses for every line.
-    probe_prefixes: tuple[str, ...]
+    #: Lane name prefixes of other dispatchers, whose lanes reach a host that refuses every line of the queue.
+    not_from_queue: tuple[str, ...]
 
 
 class ModelHostIdleRequest(BaseModel):
@@ -43,7 +43,7 @@ class ModelHostIdleRequest(BaseModel):
     waiting: bool
     #: When the unbroken run of such passes began; None when the last pass was not one.
     waiting_since: datetime | None = None
-    #: Each host's newest CLAIM of a lane that is work.
+    #: When each host last took a lane of the queue or was seen to hold one.
     taken_at: Mapping[str, datetime] = Field(default_factory=dict)
     #: The hosts alarmed and not yet seen to take a lane, with the time of the alarm.
     alarmed: Mapping[str, datetime] = Field(default_factory=dict)
