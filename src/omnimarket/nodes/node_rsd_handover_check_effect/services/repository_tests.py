@@ -26,6 +26,8 @@ ADJACENCY = Path("scripts/ci/test_selection_adjacency.yaml")
 DURATIONS = Path("config/test_file_durations.json")
 # The cost of a test file with no record, as in the selector's policy (untimed_file_seconds).
 _UNTIMED_S = 4.22
+# What importing one more test file costs beside its recorded seconds, which hold only its tests.
+_IMPORT_S = 3.0
 # Files a test may name without testing them: tests themselves, contracts and time records.
 _NOT_NAMED = ("tests/", "contracts/", "config/test_file_durations")
 
@@ -151,7 +153,7 @@ def plan_tests(
     direct: list[str] = []
     spent = 0.0
     for path in sorted(named - left, key=lambda p: (seconds.get(p, _UNTIMED_S), p)):
-        spent += seconds.get(path, _UNTIMED_S)
+        spent += seconds.get(path, _UNTIMED_S) + _IMPORT_S
         if spent > direct_seconds:
             left.add(path)
         else:

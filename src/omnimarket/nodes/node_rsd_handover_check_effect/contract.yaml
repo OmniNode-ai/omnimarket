@@ -56,7 +56,8 @@ metadata:
 #   time_limit_s         one whole check. Measured on 2026-12-23 over 28 changes: about one minute
 #                        on the fast lab host, at most seven on the slow ones under load.
 #   workers              commands at a time; a lab job may use four processors.
-#   direct_test_seconds  recorded seconds of the tests that name a changed file.
+#   direct_test_seconds  seconds of the tests that name a changed file, quickest first: each file's
+#                        recorded seconds and three for its import.
 #   heavy_test_seconds   recorded seconds above which one test file is left to CI: a lab host's
 #                        processor takes two to five times the recorded time.
 #   repositories         per repository, the hooks of the stage no commit runs, the checks CI runs as
