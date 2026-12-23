@@ -50,6 +50,10 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.superseded-run-sweep-completed.v1
+  # The landing controller runs this once per repository on every tick; its code is in another repository.
+  on_demand:
+    command: onex node node_superseded_run_cancel_effect --input <request.json> --output receipt
+    owner: the landing controller
 
 descriptor:
   node_archetype: effect
