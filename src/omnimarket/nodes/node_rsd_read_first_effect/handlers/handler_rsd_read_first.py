@@ -4,6 +4,7 @@
 
 Every doubt answers PROCEED: the job then does its work as it would have. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
+A command written without backticks is cut from the prose after it, and one that cannot be cut without doubt is not run.
 """
 
 from __future__ import annotations
@@ -66,6 +67,9 @@ _ATTACHED = ("-k", "-m", "-n", "-r", "-p")
 _DROPPED_ENV = ("VIRTUAL_ENV", "PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS")
 _TAIL_LINES = 20
 _TAIL_CHARS = 2000
+# A word of a plain command: quoted parts stay whole; a comma, an opening parenthesis or a lone quote ends it.
+_WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"',(])+|\S""")
+_PROSE_WORDS = frozenset(["fails", "failing", "passes", "which", "where", "with"])
 
 
 class _ProceedError(Exception):
@@ -100,10 +104,75 @@ def load_read_first_settings(
     return default.model_copy(update=override.model_dump(exclude_none=True))
 
 
+def _test_runners(
+    runners: tuple[tuple[str, ...], ...],
+) -> list[tuple[str, ...]]:
+    return [tuple(r) for r in runners if "pytest" in r]
+
+
+def _left_out(rest: str) -> bool:
+    """Whether the text after a cut looks like it still belongs to the command, or holds another one."""
+    words = [word.strip("\"'.,;:()") for word in rest.split()]
+    if "pytest" in words:
+        return True
+    after = (word.lstrip(",(") for word in rest.split())
+    skipped = _PROSE_WORDS | {"", "--", "and"}
+    first = next((word for word in after if word not in skipped), "")
+    return (
+        first.startswith("-")
+        or "/" in first
+        or "::" in first
+        or first.rstrip(".,;)").endswith(".py")
+    )
+
+
+def _plain_command(
+    label: str, falsifier: str, runners: tuple[tuple[str, ...], ...]
+) -> str | None:
+    """The command a falsifier without backticks starts with, or ``None`` when it starts with no allowed runner."""
+    opening = tuple(falsifier.split())
+    lengths = [len(r) for r in _test_runners(runners) if opening[: len(r)] == tuple(r)]
+    if not lengths:
+        return None
+    doubt = _ProceedError(
+        f"{label}: the command cannot be cut from the prose without doubt"
+    )
+    words = list(_WORD.finditer(falsifier))
+    end = 0
+    previous = ""
+    for index, match in enumerate(words):
+        word = match.group()
+        spaced = match.start() == 0 or falsifier[match.start() - 1].isspace()
+        if word in ('"', "'"):
+            raise doubt
+        if word == ",":
+            if falsifier[match.end() : match.end() + 1].strip():
+                raise doubt
+            break
+        if word == "(":
+            if not spaced:
+                raise doubt
+            break
+        following = words[index + 1].group() if index + 1 < len(words) else ""
+        if (
+            word in _PROSE_WORDS
+            or word == "--"
+            or (word in ("on", "at") and following == "the")
+        ):
+            if previous in _VALUED:
+                raise doubt
+            break
+        end, previous = match.end(), word
+    if _left_out(falsifier[end:]):
+        raise doubt
+    return falsifier[:end]
+
+
 def _quoted_criteria(
     request: ModelReadFirstRequest,
+    runners: tuple[tuple[str, ...], ...],
 ) -> list[tuple[str, tuple[str, ...]]]:
-    """Each requested label with the backtick commands of its falsifier."""
+    """Each requested label with the commands of its falsifier: its backtick spans, else the plain one it starts with."""
     try:
         text = Path(request.criteria_file).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
@@ -123,7 +192,11 @@ def _quoted_criteria(
         if len(matching) != 1:
             count = "no" if not matching else "more than one"
             raise _ProceedError(f"{label}: {count} quoted criterion line")
-        spans = tuple(re.findall(r"`([^`]+)`", matching[0].falsifier or ""))
+        falsifier = matching[0].falsifier or ""
+        spans = tuple(re.findall(r"`([^`]+)`", falsifier))
+        if not spans and "`" not in falsifier:
+            plain = _plain_command(label, falsifier, runners)
+            spans = (plain,) if plain else ()
         if not spans:
             raise _ProceedError(f"{label}: no runnable command in the falsifier")
         found.append((label, spans))
@@ -174,9 +247,7 @@ def _argv(
         argv = shlex.split(command)
     except ValueError:
         argv = []
-    prefixes = [
-        r for r in runners if "pytest" in r and tuple(argv[: len(r)]) == tuple(r)
-    ]
+    prefixes = [r for r in _test_runners(runners) if tuple(argv[: len(r)]) == r]
     if not prefixes:
         raise _ProceedError(f"{label}: `{command}` is not an allowed test runner")
     rest = iter(argv[max(len(r) for r in prefixes) :])
@@ -296,7 +367,7 @@ class HandlerRsdReadFirst:
             limit = settings.time_limit_seconds or 0.0
             deadline = time.monotonic() + limit
             worktree = Path(request.worktree).resolve()
-            criteria = _quoted_criteria(request)
+            criteria = _quoted_criteria(request, settings.allowed_runners or ())
             head = _default_branch_head(worktree, deadline)
             # Every command is checked before any runs.
             runs = [

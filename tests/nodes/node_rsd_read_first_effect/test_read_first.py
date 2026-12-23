@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ from omnimarket.nodes.node_rsd_read_first_effect.handlers.handler_rsd_read_first
 )
 from omnimarket.nodes.node_rsd_read_first_effect.models import (
     EnumReadFirstVerdict,
+    ModelReadFirstReading,
     ModelReadFirstRequest,
     ModelReadFirstResult,
 )
@@ -111,6 +113,7 @@ def _run(
     *,
     repo: Path | None = None,
     time_limit: float = 120,
+    runners: tuple[tuple[str, ...], ...] = RUNNERS,
 ) -> ModelReadFirstResult:
     repo = repo or _worktree(tmp_path)
     criteria = tmp_path / "criteria.txt"
@@ -122,7 +125,10 @@ def _run(
         worktree=str(repo),
     )
     store = _store(
-        {"time_limit_seconds": time_limit, "allowed_runners": [list(RUNNERS[0])]}
+        {
+            "time_limit_seconds": time_limit,
+            "allowed_runners": [list(runner) for runner in runners],
+        }
     )
     with pytest.MonkeyPatch.context() as patch:
         _declare(patch, store)
@@ -290,3 +296,129 @@ def test_already_met_command_line_reads_the_override(
 
     assert code == 0
     assert capsys.readouterr().out.startswith("RSD-READ-FIRST NOTHING-CHANGED")
+
+
+_RECORDED = {
+    "uv run pytest tests/nodes/x/test_y.py -q, failing at the merge base": (
+        "uv run pytest tests/nodes/x/test_y.py -q"
+    ),
+    "uv run pytest tests/k8s -q -k render_landing fails at the merge base, and on the change passes": (
+        "uv run pytest tests/k8s -q -k render_landing"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "command"),
+    [
+        *_RECORDED.items(),
+        ("uv run pytest tests/k8s passes on the change", "uv run pytest tests/k8s"),
+        ("uv run pytest tests/k8s -q which is red today", "uv run pytest tests/k8s -q"),
+        (
+            "uv run pytest tests/k8s -q where the node is new",
+            "uv run pytest tests/k8s -q",
+        ),
+        (
+            "uv run pytest tests/k8s -q with the new renderer",
+            "uv run pytest tests/k8s -q",
+        ),
+        ("uv run pytest tests/k8s -q on the change", "uv run pytest tests/k8s -q"),
+        ("uv run pytest tests/k8s -q at the merge base", "uv run pytest tests/k8s -q"),
+        ("uv run pytest tests/k8s -q (red today)", "uv run pytest tests/k8s -q"),
+        ("uv run pytest tests/k8s -q -- red today", "uv run pytest tests/k8s -q"),
+        (
+            'uv run pytest tests/k8s -k "render and (a or b)" fails today',
+            'uv run pytest tests/k8s -k "render and (a or b)"',
+        ),
+        (
+            "uv run python -m pytest tests/k8s -q",
+            "uv run python -m pytest tests/k8s -q",
+        ),
+    ],
+)
+def test_already_met_plain_falsifier_command_is_cut_before_the_prose(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    falsifier: str,
+    command: str,
+) -> None:
+    """The runner is replaced: what is asserted is the argv taken from the line."""
+    repo = _worktree(tmp_path)
+    for name in ("tests/nodes/x/test_y.py", "tests/k8s/test_render.py"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("def test_render_landing():\n    pass\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "targets")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ran: list[list[str]] = []
+
+    def passing(
+        label: str,
+        text: str,
+        argv: list[str],
+        worktree: Path,
+        report: Path,
+        deadline: float,
+        limit: float,
+    ) -> ModelReadFirstReading:
+        ran.append(argv)
+        report.write_text('<testsuites><testsuite tests="1"/></testsuites>')
+        return ModelReadFirstReading(
+            label=label, command=text, exit_code=0, output_tail=""
+        )
+
+    monkeypatch.setattr(handler_rsd_read_first, "_run", passing)
+    result = _run(
+        tmp_path,
+        _line("AC1", falsifier),
+        repo=repo,
+        runners=(("uv", "run", "pytest"), ("uv", "run", "python", "-m", "pytest")),
+    )
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+    assert [r.command for r in result.readings] == [command]
+    assert ran == [shlex.split(command)]
+
+
+def test_already_met_plain_falsifier_runs_real_pytest(tmp_path: Path) -> None:
+    lines = _line(
+        "AC1",
+        "python -m pytest tests/test_done.py -q -s -k built, failing at the merge base",
+    )
+    result = _run(tmp_path, lines)
+
+    assert result.verdict is EnumReadFirstVerdict.NOTHING_CHANGED, result.reason
+    assert "built-marker" in result.readings[0].output_tail
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "needle"),
+    [
+        # A second file or option after the cut would be left out of the run.
+        ("python -m pytest tests/test_done.py -k built, tests/test_other.py", "cut"),
+        ("python -m pytest tests/test_done.py -k built with -m slow", "cut"),
+        # A second command after the cut would not be run.
+        (
+            "python -m pytest tests/test_done.py -k built, and python -m pytest tests/b",
+            "cut",
+        ),
+        # A stop word where an option's value belongs.
+        ("python -m pytest tests/test_done.py -k passes", "cut"),
+        # A comma or parenthesis inside a word.
+        ("python -m pytest tests/test_done.py::test_built[a,b]", "cut"),
+        ("python -m pytest tests/test_done.py -k built(x)", "cut"),
+        # An unclosed quote.
+        ("python -m pytest tests/test_done.py -k 'built fails", "cut"),
+        # Prose that no stop word ends is read as an argument and refused.
+        ("python -m pytest tests/test_done.py -k built exits 0", "missing file exits"),
+        ("python -m pytest tests/test_done.py && touch x", "&&"),
+        ("python -m pytest tests/test_absent.py fails today", "missing file"),
+        ("python -m pytest tests/test_done.py -q -k absent_name, red", "no test"),
+        ("python -m pytest fails at the merge base", "names no test file"),
+        ("run python -m pytest tests/test_done.py", "no runnable command"),
+    ],
+)
+def test_proceed_plain_falsifier_in_doubt(
+    tmp_path: Path, falsifier: str, needle: str
+) -> None:
+    _assert_proceed(_run(tmp_path, _line("AC1", falsifier)), "AC1", needle)
