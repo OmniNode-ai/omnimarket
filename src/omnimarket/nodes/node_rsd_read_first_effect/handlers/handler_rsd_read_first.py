@@ -1,0 +1,334 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Run each criterion's falsifier on the default branch head, and read it as met only when a test ran and passed.
+
+Every doubt answers PROCEED: the job then does its work as it would have. A command is never given to a shell; it is
+split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import signal
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Mapping
+from importlib import resources
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
+from omnimarket.nodes.node_rsd_read_first_effect.models import (
+    EnumReadFirstVerdict,
+    ModelReadFirstReading,
+    ModelReadFirstRequest,
+    ModelReadFirstResult,
+    ModelReadFirstSettings,
+)
+from omnimarket.occ_criterion_units import DEFAULT_CRITERION_POLICY, criterion_units
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+NODE_NAME = "node_rsd_read_first_effect"
+_PACKAGE = f"omnimarket.nodes.{NODE_NAME}"
+
+_FLAGS = frozenset(
+    [
+        "-q",
+        "--quiet",
+        "-v",
+        "-vv",
+        "--verbose",
+        "-x",
+        "--exitfirst",
+        "-s",
+        "--no-cov",
+        "--no-header",
+        "-l",
+        "--strict-markers",
+    ]
+)
+_VALUED = frozenset(
+    ["-k", "-m", "-n", "--tb", "--maxfail", "-r", "--timeout", "--dist", "-p"]
+)
+_ATTACHED = ("-k", "-m", "-n", "-r", "-p")
+_DROPPED_ENV = ("VIRTUAL_ENV", "PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+_TAIL_LINES = 20
+_TAIL_CHARS = 2000
+
+
+class _ProceedError(Exception):
+    """The one reason the job goes on to do its work."""
+
+
+def load_read_first_settings(
+    environ: Mapping[str, str] | None = None,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelReadFirstSettings:
+    """The contract defaults, each field replaced by the settings store's when its record holds one.
+
+    ``store`` is the injected store; with none, the process's declared store. No store, or no record of this node,
+    leaves the contract default. A declared store that cannot be built or does not answer raises.
+    """
+    contract = yaml.safe_load(
+        resources.files(_PACKAGE).joinpath("contract.yaml").read_text(encoding="utf-8")
+    )
+    default = ModelReadFirstSettings.model_validate(contract["settings_defaults"])
+    # The process's own inputs name the settings store; no setting of this node is read from them.
+    env = scrub_git_location_env() if environ is None else environ
+    chosen = store if store is not None else resolve_declared_overlay_store(env)
+    if chosen is None:
+        return default
+    override = load_store_setting(
+        NODE_NAME,
+        ModelReadFirstSettings,
+        env,
+        store=chosen,
+        default=ModelReadFirstSettings(),
+    )
+    return default.model_copy(update=override.model_dump(exclude_none=True))
+
+
+def _quoted_criteria(
+    request: ModelReadFirstRequest,
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Each requested label with the backtick commands of its falsifier."""
+    try:
+        text = Path(request.criteria_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise _ProceedError(
+            f"the criteria file could not be read ({type(exc).__name__})"
+        ) from None
+    tickets = re.findall(r"(?m)^\W*ticket-criteria:\s*(\S+)", text)
+    if tickets and request.ticket not in tickets:
+        raise _ProceedError(
+            f"the criteria file quotes no criterion of {request.ticket}"
+        )
+    body = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in text.splitlines())
+    units = criterion_units(f"## Acceptance criteria\n{body}", DEFAULT_CRITERION_POLICY)
+    found: list[tuple[str, tuple[str, ...]]] = []
+    for label in request.labels:
+        matching = [u for u in units if (u.label or "").lower() == label.lower()]
+        if len(matching) != 1:
+            count = "no" if not matching else "more than one"
+            raise _ProceedError(f"{label}: {count} quoted criterion line")
+        spans = tuple(re.findall(r"`([^`]+)`", matching[0].falsifier or ""))
+        if not spans:
+            raise _ProceedError(f"{label}: no runnable command in the falsifier")
+        found.append((label, spans))
+    return found
+
+
+def _git(worktree: Path, deadline: float, *args: str) -> str | None:
+    seconds = max(deadline - time.monotonic(), 1.0)
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(worktree), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=scrub_git_location_env(),
+            timeout=seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _default_branch_head(worktree: Path, deadline: float) -> str:
+    status = _git(
+        worktree, deadline, "status", "--porcelain", "--untracked-files=normal"
+    )
+    if status != "":
+        raise _ProceedError("the worktree is not clean, or git could not read it")
+    head = _git(worktree, deadline, "rev-parse", "HEAD")
+    default = _git(
+        worktree, deadline, "rev-parse", "--verify", "refs/remotes/origin/HEAD"
+    )
+    if head is None or head != default:
+        raise _ProceedError(
+            "the worktree is not at the default branch head (origin/HEAD)"
+        )
+    return head
+
+
+def _argv(
+    label: str,
+    command: str,
+    runners: tuple[tuple[str, ...], ...],
+    worktree: Path,
+) -> list[str]:
+    """The command as an argv, or the reason it is not run."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        argv = []
+    prefixes = [
+        r for r in runners if "pytest" in r and tuple(argv[: len(r)]) == tuple(r)
+    ]
+    if not prefixes:
+        raise _ProceedError(f"{label}: `{command}` is not an allowed test runner")
+    rest = iter(argv[max(len(r) for r in prefixes) :])
+    paths = 0
+    for arg in rest:
+        if arg in _FLAGS:
+            continue
+        name, separator, value = arg.partition("=")
+        if arg.startswith(_ATTACHED) and len(arg) > 2:
+            name, value = arg[:2], arg[2:].removeprefix("=")
+        elif name in _VALUED and not separator:
+            value = next(rest, "")
+        if name in _VALUED:
+            if not value or (name == "-p" and not value.startswith("no:")):
+                raise _ProceedError(f"{label}: argument {arg} is not allowed")
+            continue
+        path = PurePosixPath(arg.split("::", 1)[0])
+        if arg.startswith("-") or path.is_absolute() or ".." in path.parts:
+            raise _ProceedError(f"{label}: argument {arg} is not allowed")
+        if not (worktree / path).exists():
+            raise _ProceedError(f"{label}: the falsifier names a missing file {path}")
+        paths += 1
+    if not paths:
+        raise _ProceedError(f"{label}: the command names no test file")
+    return argv
+
+
+def _run(
+    label: str,
+    command: str,
+    argv: list[str],
+    worktree: Path,
+    report: Path,
+    deadline: float,
+    limit: float,
+) -> ModelReadFirstReading:
+    stopped = f"{label}: stopped at the time limit of {limit:g}s"
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _ProceedError(stopped)
+    env = scrub_git_location_env()
+    for name in _DROPPED_ENV:
+        env.pop(name, None)
+    env |= {"UV_FROZEN": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    log = report.with_suffix(".log")
+    with log.open("wb") as out:
+        try:
+            process = subprocess.Popen(
+                [*argv, f"--junitxml={report}", "-p", "no:cacheprovider"],
+                cwd=worktree,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise _ProceedError(
+                f"{label}: the runner could not start ({type(exc).__name__})"
+            ) from None
+        try:
+            code = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            raise _ProceedError(stopped) from None
+        finally:
+            # The whole group: `uv run` leaves pytest running when only its own process is stopped.
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    return ModelReadFirstReading(
+        label=label,
+        command=command,
+        exit_code=code,
+        output_tail="\n".join(lines[-_TAIL_LINES:])[-_TAIL_CHARS:],
+    )
+
+
+def _judge(reading: ModelReadFirstReading, report: Path) -> None:
+    """Raise unless pytest's own report says tests ran, none was skipped and none failed."""
+    label = reading.label
+    if reading.exit_code == 5:
+        raise _ProceedError(f"{label}: the falsifier selects no test")
+    if reading.exit_code != 0:
+        raise _ProceedError(
+            f"{label}: exit {reading.exit_code} from `{reading.command}`"
+        )
+    try:
+        suites = list(ET.parse(report).getroot().iter("testsuite"))
+        tests, skipped, failures, errors = (
+            sum(int(suite.get(name, "0")) for suite in suites)
+            for name in ("tests", "skipped", "failures", "errors")
+        )
+    except (OSError, ET.ParseError, ValueError):
+        raise _ProceedError(f"{label}: no test report was written") from None
+    if tests == 0:
+        raise _ProceedError(f"{label}: the falsifier selects no test")
+    if skipped:
+        raise _ProceedError(f"{label}: {skipped} selected test(s) were skipped")
+    if failures or errors:
+        raise _ProceedError(f"{label}: the test report holds a failure")
+
+
+class HandlerRsdReadFirst:
+    """NOTHING-CHANGED only when every named criterion's falsifier ran tests and all passed."""
+
+    def handle(self, request: ModelReadFirstRequest) -> ModelReadFirstResult:
+        readings: list[ModelReadFirstReading] = []
+        head = ""
+        try:
+            try:
+                settings = load_read_first_settings()
+            except Exception as exc:  # any settings failure is one fact: do the work
+                raise _ProceedError(
+                    f"the settings could not be read ({type(exc).__name__})"
+                ) from None
+            limit = settings.time_limit_seconds or 0.0
+            deadline = time.monotonic() + limit
+            worktree = Path(request.worktree).resolve()
+            criteria = _quoted_criteria(request)
+            head = _default_branch_head(worktree, deadline)
+            # Every command is checked before any runs.
+            runs = [
+                (
+                    label,
+                    command,
+                    _argv(label, command, settings.allowed_runners or (), worktree),
+                )
+                for label, commands in criteria
+                for command in commands
+            ]
+            with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
+                for index, (label, command, argv) in enumerate(runs):
+                    report = Path(scratch) / f"report-{index}.xml"
+                    reading = _run(
+                        label, command, argv, worktree, report, deadline, limit
+                    )
+                    readings.append(reading)
+                    _judge(reading, report)
+            if _default_branch_head(worktree, deadline) != head:
+                raise _ProceedError("the default branch head moved during the run")
+        except _ProceedError as proceed:
+            return ModelReadFirstResult(
+                verdict=EnumReadFirstVerdict.PROCEED,
+                ticket=request.ticket,
+                head=head,
+                reason=" ".join(str(proceed).split()),
+                readings=tuple(readings),
+            )
+        return ModelReadFirstResult(
+            verdict=EnumReadFirstVerdict.NOTHING_CHANGED,
+            ticket=request.ticket,
+            head=head,
+            readings=tuple(readings),
+        )
