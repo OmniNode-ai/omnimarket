@@ -35,6 +35,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
     judge,
     repaired,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
+    ENV_STEP_KEY,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
@@ -337,7 +340,12 @@ def _run(
     sub = parser.add_subparsers(dest="verb", required=True)
     for verb in fill.VERBS:
         fill.add_arguments(sub.add_parser(verb), verb)
-    return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
+    return fill.run_verb(
+        parser.parse_args(argv),
+        store=store,
+        placement_check=lambda _line: (),
+        environ=environ,
+    )
 
 
 def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
@@ -358,7 +366,7 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
-    step = {fill.ENV_STEP_KEY: "run-1/plan"}
+    step = {ENV_STEP_KEY: "run-1/plan"}
     assert _run(["queue-plan", *root], store, step) == fill.EXIT_INPUT_UNAVAILABLE
     assert "placement-settings" in capsys.readouterr().err
 
@@ -381,7 +389,7 @@ def test_a_load_with_no_umbrella_tickets_anywhere_exits_69(
     with pytest.raises(NodeOverlayError):
         umbrella.umbrella_tickets({})
     store = InMemoryFloorStateStore()
-    step = {fill.ENV_STEP_KEY: "run-1/load"}
+    step = {ENV_STEP_KEY: "run-1/load"}
     assert _run(["queue-load", "--file", str(source), *root], store, step) == (
         fill.EXIT_INPUT_UNAVAILABLE
     )
@@ -440,7 +448,7 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     ]
     environ = {
         cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
-        fill.ENV_STEP_KEY: "run-1/plan",
+        ENV_STEP_KEY: "run-1/plan",
     }
     store = InMemoryFloorStateStore()
     queue_file = tmp_path / "queue.tsv"
@@ -899,7 +907,7 @@ def _plan_after(
             assert queue.reopen("q-a", "crashed")
     environ = {
         cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
-        fill.ENV_STEP_KEY: "run-1/plan",
+        ENV_STEP_KEY: "run-1/plan",
         **(extra_env or {}),
     }
     capsys.readouterr()
@@ -1286,11 +1294,11 @@ def test_the_queue_plan_run_again_reads_fewer_windows_than_the_first(
     )
     assert _run(["queue-load", "--file", str(source), *root], store, {}) == 0
     assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
-    environ = {cfg["command_env"]: command, fill.ENV_STEP_KEY: "run-1/plan"}
+    environ = {cfg["command_env"]: command, ENV_STEP_KEY: "run-1/plan"}
     assert _run(["queue-plan", *root], store, environ) == 0
     cold = len(_calls(log))
     log.unlink()
-    environ[fill.ENV_STEP_KEY] = "run-2/plan"
+    environ[ENV_STEP_KEY] = "run-2/plan"
     assert _run(["queue-plan", *root], store, environ) == 0
     warm = len(_calls(log))
     capsys.readouterr()

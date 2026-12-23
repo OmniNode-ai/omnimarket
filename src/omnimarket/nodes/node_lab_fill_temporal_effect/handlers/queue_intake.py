@@ -197,10 +197,15 @@ def watcher_open_changes_reader(environ: Mapping[str, str]) -> OpenChanges:
     path = environ.get(WATCHER_STATE_ENV, "").strip()
     try:
         state = json.loads(Path(path).read_text()) if path else {}
-        operator = str(state.get("operator") or "")
-        prs = dict(state.get("prs") or {})
+        return open_changes_from_snapshot(state)
     except (OSError, ValueError, AttributeError, TypeError):
         return lambda _ticket, _repo: ()
+
+
+def open_changes_from_snapshot(state: Mapping[str, Any]) -> OpenChanges:
+    """Use the same watcher generation as the rest of this admission decision."""
+    operator = str(state.get("operator") or "")
+    prs = dict(state.get("prs") or {})
 
     def open_changes(ticket: str, repo: str) -> tuple[str, ...]:
         mark = re.compile(rf"(?<![\w-]){re.escape(ticket)}(?!\d)", re.IGNORECASE)

@@ -154,6 +154,11 @@ lane_queue:
     # The bus reader queues its callers: one read took 11 to 44 s whatever its window, and some passed the reader's own 60 s.
     command_args: ["--timeout", "150"]
     timeout_seconds: 170
+  # The deployment supplies the placement reader as argv. Use the reviewed installed checker with its overlay roots.
+  # Missing shared inputs or an unreadable provider stop queue-load with exit 69 before any record is written.
+  placement_check:
+    command_env: ONEX_QUEUE_PLACEMENT_CHECK_COMMAND
+    timeout_seconds: 30
   # A line continuing a pull request that is merged or closed cannot place: the runner starts it from the request's head branch,
   # which no longer exists (exit 70, 18 of 102 leased lines, 2026-12-15). The plan step reads each waiting line's request here and
   # retires the line before it leases: merged is done, closed is refused with its reason. The watcher's state answers both; the

@@ -17,6 +17,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ModelLaneQueueLine,
     ModelLaneQueueSettings,
     split_lines,
 )
@@ -101,6 +102,12 @@ def test_an_empty_setting_refuses_nothing() -> None:
 def test_the_door_reads_the_frozen_repositories_from_the_queue_settings(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    checked: list[str] = []
+
+    def check(line: ModelLaneQueueLine) -> tuple[str, ...]:
+        checked.append(line.lane)
+        return ()
+
     def run(verb: str, text: str) -> int:
         source = tmp_path / f"{verb}.txt"
         source.write_text(text, encoding="utf-8")
@@ -109,7 +116,9 @@ def test_the_door_reads_the_frozen_repositories_from_the_queue_settings(
         for name in fill.VERBS:
             fill.add_arguments(sub.add_parser(name), name)
         argv = [verb, "--file", str(source), "--registry-root", str(tmp_path)]
-        return fill.run_verb(parser.parse_args(argv), store=store, environ={})
+        return fill.run_verb(
+            parser.parse_args(argv), store=store, environ={}, placement_check=check
+        )
 
     store = InMemoryFloorStateStore()
     settings = {
@@ -129,3 +138,4 @@ def test_the_door_reads_the_frozen_repositories_from_the_queue_settings(
     assert run("queue-load", second) == fill.EXIT_LINE_REFUSED
     said = capsys.readouterr()
     assert "REPO-FROZEN: old-plugin" in said.out + said.err
+    assert checked == ["q-fix"]

@@ -77,6 +77,7 @@ class _Door:
         code = fill.run_verb(
             args,
             store=self.store,
+            placement_check=lambda _line: (),
             environ={cfg["command_env"]: f"{sys.executable} {reader}"},
         )
         out = self.capsys.readouterr().out

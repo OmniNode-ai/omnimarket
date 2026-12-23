@@ -3,6 +3,7 @@ ticket_id: OMN-27841
 title: The lab queue-load verb refuses a line whose ticket lists no criterion its change proves, naming the fix the placement door names
 summary: row_verdict, and so batch_verdicts, refuses a code line that quotes its ticket's criteria and carries neither a proves line naming a quoted label nor an appends-criterion line with the append-criteria verb, with a CRITERIA-FIT refusal naming the ticket, the missing or unquoted label and both fixes. It also refuses a code line with own-pr=new that cites a five whys report and carries no appends-criterion line (AC6). It refuses a code line whose proves line names an integrated criterion or a whole-tree pytest -k falsifier (AC7). AC5 is delivered by the install on the lab runtime after the merge.
 delivers:
+- AC9
 - AC8
 - AC1
 - AC2
@@ -18,6 +19,8 @@ requirements:
 - id: req-omn27841-criteria-fit
   statement: A queue line the placement door refuses for CRITERIA-FIT is refused when the line is loaded, with the fix named.
   acceptance:
+  - id: AC9
+    statement: 'AC9: queue-load refuses a line that the placement check of the same brief would refuse (shrink-only baseline, frozen repository without its ruling, open pull request on the declared site or ticket), by running that one check and no copy of it, and the refusal carries its fix line -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k intake_placement_parity, failing at the merge base'
   - id: AC8
     statement: 'AC8: queue-load refuses a kind: analysis line that reads whether a criterion is running and names no command, event or schedule that makes the path run, and the refusal says to name one -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q -k reading_names_trigger, failing at the merge base'
   - id: AC1
@@ -43,6 +46,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn27841-intake-placement-parity
+  description: Queue intake runs the placement check before storage and returns its original fix for each refused line.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k intake_placement_parity
+    cwd: .
 - id: dod-omn27841-reading-names-trigger
   description: The reading names trigger tests pass at the pushed head; the refusal cases were written red first and fail at the merge base.
   source: manual
@@ -82,7 +94,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27841 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py -q --no-cov
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27841 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_row_verdict.py tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py tests/unit/nodes/node_lab_fill_temporal_effect/test_owed_criteria_lines.py -k "test_queue_intake_row_verdict or intake_placement_parity" -q --no-cov -n 0 -p no:randomly --refuse-skips
     cwd: .
 - id: dod-omn27841-five-whys-appends
   description: The five whys appends tests pass at the pushed head; the refusal cases were written red first and fail at the merge base.
