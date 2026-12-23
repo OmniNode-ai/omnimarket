@@ -112,18 +112,11 @@ def _coerce_correlation_id(correlation_id: str | UUID | None) -> UUID:
         ) from exc
 
 
-def _validate_task_type(task_type: str) -> str:
-    allowed = declared_request_values("task_type")
-    if task_type not in allowed:
-        raise ValueError(f"task_type must be one of {allowed}, got {task_type!r}")
-    return task_type
-
-
-def _validate_source(source: str) -> str:
-    allowed = declared_request_values("source")
-    if source not in allowed:
-        raise ValueError(f"source must be one of {allowed}, got {source!r}")
-    return source
+def _validate_declared(field: str, value: str) -> str:
+    allowed = declared_request_values(field)
+    if value not in allowed:
+        raise ValueError(f"{field} must be one of {allowed}, got {value!r}")
+    return value
 
 
 def build_delegation_payload(
@@ -162,8 +155,8 @@ def build_delegation_payload(
     cid = _coerce_correlation_id(correlation_id)
     payload: dict[str, Any] = {
         "prompt": prompt,
-        "task_type": _validate_task_type(task_type),
-        "source": _validate_source(source),
+        "task_type": _validate_declared("task_type", task_type),
+        "source": _validate_declared("source", source),
         "wait": wait,
         "correlation_id": str(cid),
         "metadata": dict(metadata or {}),
@@ -436,8 +429,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        task_type = _validate_task_type(args.task_type)
-        source = _validate_source(args.adapter_source)
+        task_type = _validate_declared("task_type", args.task_type)
+        source = _validate_declared("source", args.adapter_source)
         correlation_id = _coerce_correlation_id(args.correlation_id)
     except ValueError as exc:
         sys.stdout.write(json.dumps({"ok": False, "error": str(exc)}, indent=2) + "\n")
