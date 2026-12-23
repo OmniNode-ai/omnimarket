@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import re
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
@@ -101,6 +101,21 @@ def parse_rows(lines: Iterable[str]) -> tuple[_Row, ...]:
             )
         )
     return tuple(sorted(rows, key=lambda r: r.at))
+
+
+def short_history_days(
+    rows: Sequence[_Row], since: datetime, now: datetime, floor: int
+) -> tuple[date, ...]:
+    """The whole UTC days after ``since``'s and before ``now``'s that hold fewer than ``floor`` rows.
+
+    The ledger takes thousands of rows a day, so such a day was not read: a ticket first claimed on it would be read as
+    first claimed later, and counted in the wrong group (OMN-28005).
+    """
+    held = Counter(row.at.astimezone(UTC).date() for row in rows)
+    first = since.astimezone(UTC).date() + timedelta(days=1)
+    whole = (now.astimezone(UTC).date() - first).days
+    days = (first + timedelta(days=offset) for offset in range(whole))
+    return tuple(day for day in days if held[day] < floor)
 
 
 class _Ticket(BaseModel):
