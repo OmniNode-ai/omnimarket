@@ -39,6 +39,9 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.advisory-red-alarm-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.advisory-red-alarm-requested.v1
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_advisory_red_alarm_compute --state-file <watcher state> --rows <rows.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.advisory-red-alarm-requested.v1
