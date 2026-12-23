@@ -48,6 +48,10 @@ event_bus:
     # revision it names is the current one.
     # OMN-26635: a set is a command to the store, so the store attaches at boot and is there to answer it.
     - onex.cmd.omnimarket.overlay-store-write-requested.v1
+# OMN-24005: the write moved topics (OMN-26635). The coverage check refuses a moved publish topic with no entry here, and the
+# broker reconcile gives every login holding WRITE or DESCRIBE on `from` the same row on `to`, additions only.
+broker_acl_write_moves:
+  - {from: onex.evt.omnimarket.overlay-store-loaded.v1, to: onex.cmd.omnimarket.overlay-store-write-requested.v1}
 # OMN-18013 sink declaration: no node contract subscribes to the audit row, which node_projection_overlay_store publishes
 # from the table row of the committed write; it is read from the topic by operators and audit tooling.
 externally_consumed_topics:

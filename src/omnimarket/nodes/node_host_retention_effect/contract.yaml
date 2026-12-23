@@ -91,6 +91,8 @@ overlay:
   file: overlay.yaml
   environment_pin: ONEX_HOST_RETENTION_OVERLAY
   model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention.ModelHostRetentionOverlay
+# One pass at a time holds the folder of an age class (a lock on the folder, OMN-28183): a second unit that owns the same folder
+# keeps the class as class_held_elsewhere and ends clean, and an entry its owner removed meanwhile counts as already_gone.
 # What an overlay may not exceed. A declared root whose last component is not named here is refused, so an overlay cannot make
 # this node remove from anywhere else; a runner mount's container root must sit under one of the allowed container roots.
 retention_bounds:
@@ -125,6 +127,7 @@ retention_bounds:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}
     git-v1/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
+    git-v2/checkouts: {depth: 2, keep_linked: false, marker_suffix: ".ok"}
     # uv's sdists buckets (`<bucket>/<kind>/<hash>`, kind one of editable, git, path): a source build uv redoes when it is missing; no hard link
     # into a virtual environment guards an entry, so the changed-within-keep_days and live-process guards are the only ones.
     sdists-v9: {depth: 2, keep_linked: false}

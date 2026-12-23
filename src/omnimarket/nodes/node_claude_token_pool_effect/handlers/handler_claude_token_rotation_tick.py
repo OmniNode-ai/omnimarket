@@ -28,6 +28,11 @@ pool's draw order, and this tick resets that order every few minutes. So the spr
 each pin their token first in the draw (a pool ``pin``, kept through every reorder until ``release``),
 beside writing the login the runner falls back on. An operator's assign pin is never spread away.
 
+A host's login should be a pool label that no other host's login uses (OMN-27904). The tick reads the
+other hosts' labels from the login board: a swap or a spread takes a label no other host is on first,
+and under the spread rule a usable login that a host earlier in the overlay's list is also on is moved
+to a free label. An operator's assigned login is not moved.
+
 No result, event, line or file this writes carries a token: labels and states only.
 """
 
@@ -86,6 +91,7 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_ro
 )
 from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_rotation_ports import (
     ProtocolLimitProbe,
+    ProtocolLoginBoard,
     ProtocolLoginFile,
     ProtocolMarksSource,
 )
@@ -173,6 +179,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         events_path: Path,
         now: Callable[[], datetime] = _utc_now,
         limit_probe: ProtocolLimitProbe | None = None,
+        login_board: ProtocolLoginBoard | None,
     ) -> None:
         super().__init__(
             pool=pool,
@@ -186,6 +193,8 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         #: The pool's own headless probe. Wired by the runtime only on the marks-source host with the overlay's
         #: ``limit_recheck`` block; ``None`` means the tick re-tests no limited mark.
         self._limit_probe = limit_probe
+        #: Where each host's tick says which label its login is. ``None``: no other host's label is known.
+        self._board = login_board
 
     def handle(
         self, request: ModelClaudeTokenRotationRequest
@@ -257,9 +266,16 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
             "revokes_confirmed": revokes_confirmed,
             "revokes_rechecked_kept": revokes_rechecked_kept,
         }
+        elsewhere = self._held_elsewhere(request.host)
         if state == "usable":
+            if held is not None and not (
+                pooled.pinned_by == "assign" and pooled.pinned == held.label
+            ):
+                moved = self._unshare(request, base, held, entries, elsewhere)
+                if moved is not None:
+                    return moved
             spread = (
-                self._spread(request, base, held, entries)
+                self._spread(request, base, held, entries, elsewhere)
                 if held is not None
                 and self._overlay.spread is not None
                 and self._overlay.spread.enabled
@@ -293,8 +309,11 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
             if not by_label[label].limited and not by_label[label].revoked
         ]
         usable = [e for e in usable if held is None or e.label != held.label]
-        shift = rank % len(usable) if usable else 0
-        candidates = usable[shift:] + usable[:shift]
+        # a label no other host is on comes first; a shared one is still better than a dead login
+        candidates = [
+            *self._rotated([e for e in usable if e.label not in elsewhere], rank),
+            *self._rotated([e for e in usable if e.label in elsewhere], rank),
+        ]
         if request.dry_run:
             to_label = candidates[0].label if candidates else None
             return ModelClaudeTokenRotationResult(
@@ -358,6 +377,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         base: dict[str, Any],
         held: ModelClaudeTokenPoolEntry,
         entries: tuple[ModelClaudeTokenPoolEntry, ...],
+        elsewhere: dict[str, set[str]],
     ) -> ModelClaudeTokenRotationResult | None:
         """Spread a usable login that has been in use longer than the overlay's bound.
 
@@ -379,21 +399,100 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
         candidates = [
             e
             for e in entries
-            if e.label != held.label and not e.limited and not e.revoked and e.uses == 0
+            if e.label != held.label
+            and e.label not in elsewhere
+            and not e.limited
+            and not e.revoked
+            and e.uses == 0
         ]
         if not candidates:
             return None
-        labels = sorted(e.label for e in candidates)
-        shift = base["rank"] % len(labels)
-        ordered = labels[shift:] + labels[:shift]
+        ordered = self._rotated(sorted(e.label for e in candidates), base["rank"])
+        return self._move(
+            request,
+            base,
+            ordered,
+            reason="spread",
+            planned=f"would spread {base['from_label']} -> ",
+            done=f"spread login {base['from_label']} -> ",
+        )
+
+    def _unshare(
+        self,
+        request: ModelClaudeTokenRotationRequest,
+        base: dict[str, Any],
+        held: ModelClaudeTokenPoolEntry,
+        entries: tuple[ModelClaudeTokenPoolEntry, ...],
+        elsewhere: dict[str, set[str]],
+    ) -> ModelClaudeTokenRotationResult | None:
+        """Move off a label a host earlier in the overlay's list is also on, to a label no other host is on.
+
+        Only the later host moves, so two hosts on one label never both leave it. ``None`` when the spread
+        rule is off, no earlier host is on the label, or no usable label is free.
+        """
+        spread = self._overlay.spread
+        if spread is None or not spread.enabled:
+            return None
+        ranks = (self._overlay.rank(h) for h in elsewhere.get(held.label, ()))
+        if not any(r is not None and r < base["rank"] for r in ranks):
+            return None
+        free = sorted(
+            e.label
+            for e in entries
+            if e.label != held.label
+            and e.label not in elsewhere
+            and not e.limited
+            and not e.revoked
+        )
+        return self._move(
+            request,
+            base,
+            self._rotated(free, base["rank"]),
+            reason="shared",
+            planned=f"would move shared login {base['from_label']} -> ",
+            done=f"moved shared login {base['from_label']} -> ",
+        )
+
+    def _held_elsewhere(self, host: str) -> dict[str, set[str]]:
+        """Label -> the OTHER hosts whose fresh login record names it; empty without a readable board."""
+        records = self._board.read() if self._board is not None else None
+        # three ticks, as the status view reads it: one missed tick is not yet a stale record
+        bound = 3 * self._overlay.schedule.interval_seconds
+        held: dict[str, set[str]] = {}
+        for record in records or ():
+            if (
+                record.host == host
+                or record.label is None
+                or (self._now() - record.at).total_seconds() > bound
+            ):
+                continue
+            held.setdefault(record.label, set()).add(record.host)
+        return held
+
+    @staticmethod
+    def _rotated[T](items: list[T], rank: int) -> list[T]:
+        shift = rank % len(items) if items else 0
+        return items[shift:] + items[:shift]
+
+    def _move(
+        self,
+        request: ModelClaudeTokenRotationRequest,
+        base: dict[str, Any],
+        ordered: list[str],
+        *,
+        reason: Literal["spread", "shared"],
+        planned: str,
+        done: str,
+    ) -> ModelClaudeTokenRotationResult | None:
+        """Move a usable login to the first of ``ordered`` the pool can read, and pin it in the draw."""
+        if not ordered:
+            return None
         if request.dry_run:
             return ModelClaudeTokenRotationResult(
                 **base,
                 outcome="planned",
                 to_label=ordered[0],
-                lines=(
-                    f"{request.host}: would spread {base['from_label']} -> {ordered[0]}",
-                ),
+                lines=(f"{request.host}: {planned}{ordered[0]}",),
             )
         for label in ordered:
             secret = self._pool.secret(label)
@@ -404,7 +503,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
                 host=request.host,
                 from_label=base["from_label"],
                 to_label=label,
-                reason="spread",
+                reason=reason,
                 at=self._now(),
             )
             # The record comes first: a journal that cannot be written stops the spread before the
@@ -428,9 +527,7 @@ class HandlerClaudeTokenRotation(HandlerClaudeTokenRotationBase):
                 outcome="spread",
                 to_label=label,
                 events=(event,),
-                lines=(
-                    f"{request.host}: spread login {base['from_label']} -> {label}",
-                ),
+                lines=(f"{request.host}: {done}{label}",),
             )
         return None
 

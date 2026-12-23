@@ -79,6 +79,7 @@ from omnimarket.models.model_ticket_io import (
     ModelCreateTicketResult,
     ModelTicketBatchEntry,
     ModelTicketSearchEntry,
+    ModelTicketStateTransition,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
@@ -186,6 +187,17 @@ query GetIssueChain($identifier: String!) {
     identifier
     parent { identifier }
     project { id name }
+  }
+}
+"""
+
+_ISSUE_STATE_HISTORY_QUERY = """
+query GetIssueStateHistory($identifier: String!, $after: String) {
+  issue(id: $identifier) {
+    history(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { createdAt fromState { name type } toState { name type } }
+    }
   }
 }
 """
@@ -500,6 +512,14 @@ def search_filter(
             ]
         }
     return out
+
+
+class TicketHistoryReaderProtocol(Protocol):
+    """Reads one ticket's state transitions, oldest first."""
+
+    def read_state_history(
+        self, ticket_id: str
+    ) -> list[ModelTicketStateTransition]: ...
 
 
 class TicketStateResolverProtocol(Protocol):
@@ -843,6 +863,45 @@ class LinearTicketHttpGateway:
             str(project.get("name") or ""),
         )
 
+    def read_state_history(self, ticket_id: str) -> list[ModelTicketStateTransition]:
+        """Every state transition of ``ticket_id``, oldest first, over all history pages.
+
+        Linear's history also records changes that move no state (both states null); those are
+        not transitions. Anything that leaves the list possibly incomplete raises: an unknown
+        ticket, a missing page, a cursor that does not advance or a transition with one side.
+        """
+        transitions: list[ModelTicketStateTransition] = []
+        after: str | None = None
+        while True:
+            data = self._post(
+                _ISSUE_STATE_HISTORY_QUERY, {"identifier": ticket_id, "after": after}
+            )
+            issue = (data.get("data") or {}).get("issue")
+            history = issue.get("history") if isinstance(issue, dict) else None
+            if not isinstance(history, dict):
+                raise LookupError(f"{ticket_id} has no readable history")
+            for node in history["nodes"]:
+                before, moved_to = node["fromState"], node["toState"]
+                if before is None and moved_to is None:
+                    continue
+                if before is None or moved_to is None:
+                    raise LookupError(f"{ticket_id} has a transition with one state")
+                transitions.append(
+                    ModelTicketStateTransition(
+                        from_state=before["name"],
+                        from_type=before["type"],
+                        to_state=moved_to["name"],
+                        to_type=moved_to["type"],
+                        at=node["createdAt"],
+                    )
+                )
+            page = history["pageInfo"]
+            if not page["hasNextPage"]:
+                return sorted(transitions, key=lambda t: t.at)
+            if not page["endCursor"] or page["endCursor"] == after:
+                raise RuntimeError(f"{ticket_id} history cursor did not advance")
+            after = str(page["endCursor"])
+
     def resolve_state_id(self, ticket_id: str, state: str) -> str:
         """Return the id of workflow state ``state`` on ``ticket_id``'s own team."""
         data = self._post(
@@ -952,6 +1011,16 @@ class HandlerCreateTicket:
         if self._injectable_tracker is not None:
             # The caller supplied the read transport and no chain reader: no live Linear call is made behind it.
             raise RuntimeError("no chain reader is injected beside the tracker")
+        return LinearTicketHttpGateway(self._linear_api_key())
+
+    def _get_history_reader(self) -> TicketHistoryReaderProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "read_state_history"
+        ):
+            return cast(TicketHistoryReaderProtocol, self._injectable_client)
+        if self._injectable_tracker is not None:
+            # As for the chain: no live Linear call is made behind an injected read transport.
+            raise RuntimeError("no history reader is injected beside the tracker")
         return LinearTicketHttpGateway(self._linear_api_key())
 
     def _get_state_resolver(self) -> TicketStateResolverProtocol:
@@ -1279,6 +1348,7 @@ class HandlerCreateTicket:
 
         issue = _run_coroutine(_get)
         chain = self._chain_of(str(issue.identifier))
+        history, history_unread_reason = self._history_of(str(issue.identifier))
         return ModelCreateTicketResult(
             status="read",
             operation=EnumTicketOperation.READ,
@@ -1292,6 +1362,9 @@ class HandlerCreateTicket:
             parent_id=chain[0] if chain else "",
             project_id=chain[1] if chain else "",
             project_name=chain[2] if chain else "",
+            state_history_read=history is not None,
+            state_history=history,
+            state_history_unread_reason=history_unread_reason,
             description_body=str(issue.description or ""),
             description_sha256_before=_sha256(str(issue.description or "")),
             description_sha256_after=_sha256(str(issue.description or "")),
@@ -1306,6 +1379,16 @@ class HandlerCreateTicket:
             return self._get_chain_reader().read_chain(ticket_id)
         except Exception:
             return None
+
+    def _history_of(
+        self, ticket_id: str
+    ) -> tuple[list[ModelTicketStateTransition] | None, str]:
+        """``(transitions, "")``, or ``(None, exception type name)`` when they were not read."""
+        try:
+            return self._get_history_reader().read_state_history(ticket_id), ""
+        except Exception as exc:
+            # The type name alone: exception text can carry adapter headers.
+            return None, type(exc).__name__
 
     def _read_batch(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         """Read every requested ticket through one client; an unreadable one is marked unread.

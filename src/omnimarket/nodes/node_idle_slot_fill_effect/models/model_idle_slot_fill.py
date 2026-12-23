@@ -7,7 +7,7 @@ Frozen dataclasses, not pydantic: the request carries callables and the tick pas
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,8 @@ from omnimarket.models.model_backlog_item import (
 )
 from omnimarket.models.stop_gate import ModelStopGateFacts
 
+from .model_idle_slot_fill_overlay import ModelFillPriorityOverlay
+
 
 @dataclass(frozen=True)
 class ModelBacklogSources:
@@ -43,6 +45,8 @@ class ModelBacklogSources:
     experiments: Callable[[], list[dict[str, Any]]] | None = None
     ledger_tickets: Callable[[], tuple[set[str], dict[str, str]]] | None = None
     ticket_rule: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    # OMN-24520: the ledger's TERMINAL rows of the last ``hours`` hours, raising when the ledger cannot be read
+    ticket_terminals: Callable[[int], Sequence[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,11 @@ class ModelIdleSlotFillRequest:
     # selects no lane for that engine or repository and the skip names the stop and its swarm lane; a class
     # in ``observe`` refuses nothing. None: no gate is installed.
     stop_gate: ModelStopGateFacts | None = None
+    # OMN-24520: the send order (None keeps the backlog order) and {ticket: why it is not sent}; with
+    # ``ticket_held_unread`` set the holds could not be read and no item that names a ticket is sent.
+    priority: ModelFillPriorityOverlay | None = None
+    ticket_held: Mapping[str, str] = field(default_factory=dict)
+    ticket_held_unread: str = ""
 
 
 @dataclass(frozen=True)

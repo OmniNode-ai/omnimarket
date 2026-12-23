@@ -14,13 +14,16 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
+from omnimarket.lab_work.bus import ModelLabWorkCommandFailure
 from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
@@ -35,7 +38,11 @@ from omnimarket.models.model_host_hygiene_orchestrator import (
 )
 from omnimarket.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
+    ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
+)
+from omnimarket.models.schedule_trigger.model_schedule_trigger import (
+    ModelScheduleRunEvent,
 )
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.dispatch_host_hygiene import (
     DispatchHostHygieneUnits,
@@ -162,32 +169,68 @@ def test_s2_every_receipt_status_of_the_serve_maps_to_a_typed_outcome(
     assert result.outcome is EXPECTED_OUTCOME[status]
 
 
-def _module_and_flags(argv: tuple[str, ...]) -> tuple[str, list[str]]:
+RECEIPT_ROUTES = (
+    ("host_hygiene.unit_completed", "success", ModelLabWorkUnitReceipt),
+    ("host_hygiene.unit_failed", "failure", ModelLabWorkCommandFailure),
+)
+
+
+@pytest.mark.parametrize(("operation", "terminal", "model"), RECEIPT_ROUTES)
+def test_s2_the_receipt_routes_consume_what_the_lab_work_serve_publishes(
+    operation: str, terminal: str, model: type
+) -> None:
+    serve = _contract("node_lab_work_unit_effect")
+    topic = serve["runtime_dispatch"]["terminal_events"][terminal]
+    published = {e["topic"]: e["event_type"] for e in serve["published_events"]}
+    assert ROUTES[operation]["topic"] == topic
+    assert topic in ORCHESTRATOR["event_bus"]["subscribe_topics"]
+    assert published[topic] == model.__name__
+    spec = ROUTES[operation]["event_model"]
+    assert getattr(importlib.import_module(spec["module"]), spec["name"]) is model
+
+
+def _module_and_args(argv: tuple[str, ...]) -> tuple[str, list[str]]:
     index = argv.index("-m")
-    return argv[index + 1], [w for w in argv[index + 2 :] if w.startswith("--")]
+    return argv[index + 1], list(argv[index + 2 :])
 
 
 def test_s3_each_cleanups_module_exists_and_the_hygiene_entry_point_accepts_its_flags(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for cleanup in OVERLAY.cleanups:
-        module, flags = _module_and_flags(cleanup.argv)
+        module, args = _module_and_args(cleanup.argv)
         assert importlib.util.find_spec(f"{module}.__main__") is not None, module
         if module.endswith("node_lab_disk_hygiene_effect"):
             entry = importlib.import_module(f"{module}.runtime_lab_disk_hygiene_tick")
-            words = list(cleanup.argv[cleanup.argv.index(module) + 1 :])
             words = [
                 OVERLAY.hosts[0].registry_root if w == "{registry_root}" else w
-                for w in words
+                for w in args
             ]
             assert entry.main([*words, "--probe"]) == 0
             assert "probe_ok" in capsys.readouterr().out
-        if module.endswith("node_retention_cleanup"):
-            main = importlib.import_module(f"{module}.__main__").main
-            monkeypatch.setattr(sys, "argv", ["prog", *flags, "--help"])
-            with pytest.raises(SystemExit) as stop:
-                main()
-            assert stop.value.code == 0
+        elif module.endswith("node_retention_cleanup"):
+            # --help exits 0 before argparse rejects an unknown flag, so parse the
+            # real argv and record the request in place of running the cleanup.
+            entry = importlib.import_module(f"{module}.__main__")
+            requests: list[Any] = []
+
+            def _record(request: Any, sink: list[Any] = requests) -> Any:
+                sink.append(request)
+                return SimpleNamespace(
+                    model_dump_json=lambda **_: "{}",
+                    status=SimpleNamespace(value="ok"),
+                )
+
+            monkeypatch.setattr(
+                entry,
+                "NodeRetentionCleanup",
+                lambda _handle=_record: SimpleNamespace(handle=_handle),
+            )
+            monkeypatch.setattr(sys, "argv", ["prog", *args])
+            entry.main()
+            assert [r.include_files for r in requests] == [True]
+        else:
+            pytest.fail(f"no seam check for the cleanup module {module}")
 
 
 def test_s4_the_schedule_run_topic_is_the_one_the_schedule_reducer_consumes() -> None:
@@ -197,6 +240,22 @@ def test_s4_the_schedule_run_topic_is_the_one_the_schedule_reducer_consumes() ->
     assert (
         ScheduleGate(NODE, declaration=OVERLAY).declaration().job_id == OVERLAY.job_id
     )
+
+
+def test_s4_the_schedule_reducer_consumes_the_model_the_orchestrator_emits() -> None:
+    reducer = _contract("node_schedule_run_reducer")
+    emitted = ScheduleGate(NODE, declaration=OVERLAY).run_event(
+        tick_id="t1",
+        scheduled_for=datetime(2026, 1, 1, tzinfo=UTC),
+        fired_at=datetime(2026, 1, 1, tzinfo=UTC),
+        outcome="completed",
+    )
+    (route,) = reducer["handler_routing"]["handlers"]
+    consumed = {reducer["handler"]["input_model"], route["event_model"]}
+    assert type(emitted) is ModelScheduleRunEvent
+    assert consumed == {
+        f"{ModelScheduleRunEvent.__module__}.{ModelScheduleRunEvent.__name__}"
+    }
 
 
 def test_s5_the_decision_compute_contract_names_the_models_the_orchestrator_passes() -> (

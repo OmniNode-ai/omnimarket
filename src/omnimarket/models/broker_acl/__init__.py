@@ -5,6 +5,7 @@
 from omnimarket.models.broker_acl.model_broker_acl_coverage import (
     ModelBrokerAclCoverageRequest,
     ModelBrokerAclCoverageResult,
+    ModelBrokerAclWriteMove,
 )
 from omnimarket.models.broker_acl.model_broker_acl_derive import (
     EnumTopicDirection,
@@ -47,6 +48,7 @@ __all__ = [
     "ModelBrokerAclRenderResult",
     "ModelBrokerAclRow",
     "ModelBrokerAclScopeOverlay",
+    "ModelBrokerAclWriteMove",
     "ModelContractTopicUse",
     "ModelNodePrincipal",
     "ModelNodeRole",
