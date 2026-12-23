@@ -17,7 +17,7 @@ requirements:
 evidence_requirements:
 - kind: tests
   description: The node's reader over an in-memory store, and a set over the loopback broker. No lab store is touched.
-  command: uv run pytest tests/nodes/node_mcp_server_effect/test_allow_list_from_settings_store_omn26836.py -q --no-cov --refuse-skips
+  command: uv run pytest tests/nodes/node_mcp_server_effect/test_tool_names_from_settings_store_omn26836.py -q --no-cov --refuse-skips
 emergency_bypass:
   enabled: false
   justification: ''
@@ -30,7 +30,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_mcp_server_effect/test_allow_list_from_settings_store_omn26836.py -q --no-cov --refuse-skips
+    check_value: uv run pytest tests/nodes/node_mcp_server_effect/test_tool_names_from_settings_store_omn26836.py -q --no-cov --refuse-skips
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn26836-integration-proof
   description: 'The lab store holds the ticket''s five names for node_mcp_server_effect. It reads the lab settings store, which a hosted runner cannot, so only the local Done gate runs it. Pending until this change is deployed and the value is set; AC1 is not met for the ticket until this passes.'
