@@ -19,15 +19,14 @@ from typing import Any
 
 import pytest
 
-from omnimarket.handlers.claim_index import ClaimStoreIncompleteError
+from omnimarket.handlers.ledger_rows_unreadable_error import (
+    LedgerRowsUnreadableError,
+)
 from omnimarket.nodes.node_lab_stack_reaper_effect import (
     runtime_lab_stack_reaper as cli,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
     handler_lab_stack_reaper as reaper,
-)
-from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
-    lab_stack_claim_read as claim_read,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
     lab_stack_reaper_leases as leases,
@@ -39,7 +38,9 @@ from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.handler_lab_stack_re
     HandlerLabStackReaper,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers.lab_stack_support import (
+    Appender,
     Completed,
+    Runner,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.models import (
     ModelLabStackReaperRequest,
@@ -94,6 +95,7 @@ class Env:
         self.list_rc = 0
         self.ps_rc = 0
         self.append_rc = 0
+        self.read_error: Exception | None = None
         self.write_rows([row("CLAIM"), row("TERMINAL", B, closes=A)])
         self.store.add(PROJECT, "worker", A, "one", ())
 
@@ -101,14 +103,34 @@ class Env:
         self.ledger.write_text("\n".join(rows) + "\n", encoding="utf-8")
         os.utime(self.ledger, (NOW.timestamp(), NOW.timestamp()))
 
+    def append(self, text: str) -> tuple[bool, str]:
+        self.rows.append(text)
+        return (not self.append_rc, "append failed" if self.append_rc else "")
+
+    def claim_rows(self) -> tuple[str, ...]:
+        """The bus reader double: the scratch rows this test wrote, unread when absent."""
+        if self.read_error is not None:
+            raise self.read_error
+        if not self.ledger.is_file():
+            raise LedgerRowsUnreadableError("the rows loader exited 69")
+        return tuple(
+            line
+            for line in self.ledger.read_text(encoding="utf-8").splitlines()
+            if line.split(" | ")[1:2] in (["CLAIM"], ["TERMINAL"])
+        )
+
+    def handler(
+        self, run: Runner | None = None, append: Appender | None = None
+    ) -> HandlerLabStackReaper:
+        return HandlerLabStackReaper(
+            run or self.run,
+            claim_rows=self.claim_rows,
+            append=append or self.append,
+        )
+
     def run(self, argv: Sequence[str]) -> Completed:
         argv = list(argv)
         self.calls.append(argv)
-        if "--append" in argv:
-            self.rows.append(argv[argv.index("--append") + 1])
-            return Completed(
-                self.append_rc, "", "append failed" if self.append_rc else ""
-            )
         if argv[:2] == ["docker", "-H"]:
             argv = ["docker", *argv[3:]]
         if argv[:3] == ["docker", "compose", "ls"]:
@@ -150,7 +172,6 @@ class Env:
             ModelLabStackReaperRequest(
                 "reap",
                 lease_dir=self.store.directory,
-                ledger=self.ledger,
                 census=self.census,
                 now=NOW,
                 execute=True,
@@ -159,10 +180,10 @@ class Env:
         ).model_copy(update=overrides)
 
     def reap(self, **overrides: Any) -> ModelLabStackReaperResult:
-        return HandlerLabStackReaper(self.run).handle(self.request(**overrides))
+        return self.handler().handle(self.request(**overrides))
 
     def lease(self, **overrides: Any) -> ModelLabStackReaperResult:
-        return HandlerLabStackReaper(self.run).handle(
+        return self.handler().handle(
             self.request(
                 verb="lease",
                 project=PROJECT,
@@ -285,7 +306,7 @@ def test_terminal_clock_order_is_irrelevant(env: Env, terminal_stamp: str) -> No
     "rows",
     [
         [row("CLAIM"), row("TERMINAL", B)],
-        [row("TERMINAL", B, closes=A)],
+        [row("TERMINAL", B, closes=A), row("CLAIM", lane="other")],
         [row("CLAIM"), row("TERMINAL", B, lane="other", closes=A)],
     ],
 )
@@ -313,15 +334,6 @@ def test_live_lane_on_same_carrier_ticket_does_not_own_this_stack(env: Env) -> N
     result = env.reap()
     assert result.ok
     assert result.projects[0].decision == "removed"
-
-
-def test_stale_ledger_view_refuses_before_docker(env: Env) -> None:
-    os.utime(env.ledger, (NOW.timestamp() - 901, NOW.timestamp() - 901))
-    result = env.reap()
-    assert result.decision == "refused"
-    assert "stale" in result.alarms[0]
-    assert not any(call[0] == "docker" for call in env.calls)
-    assert env.store.path(PROJECT, "json").exists()
 
 
 def test_transient_failure_is_retried_in_the_same_pass(env: Env) -> None:
@@ -470,18 +482,23 @@ def test_unreadable_lease_directory_refuses_entire_pass(
 
 
 @pytest.mark.parametrize(
-    "failure", [OSError("unreadable"), ClaimStoreIncompleteError("missing archive")]
+    "failure", [OSError("unreadable"), LedgerRowsUnreadableError("reader not moved")]
 )
 def test_unreadable_claim_store_refuses_entire_pass(
-    env: Env, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    env: Env, failure: Exception
 ) -> None:
-    def sources(*args: object, **kwargs: object) -> list[object]:
-        raise failure
-
-    monkeypatch.setattr(claim_read, "window_sources", sources)
+    env.read_error = failure
     result = env.reap()
     assert result.decision == "refused"
     assert result.alarms
+    assert not env.downs
+
+
+def test_an_answer_with_no_claim_row_refuses_pass(env: Env) -> None:
+    env.write_rows([row("TERMINAL", B, closes=A)])
+    result = env.reap()
+    assert result.decision == "refused"
+    assert "no CLAIM row" in result.alarms[0]
     assert not env.downs
 
 
@@ -591,12 +608,11 @@ def test_cli_exit_codes_and_default_dry_run(
 ) -> None:
     monkeypatch.setattr(
         "omnimarket.nodes.node_lab_stack_reaper_effect.runtime_lab_stack_reaper.HandlerLabStackReaper",
-        lambda: HandlerLabStackReaper(env.run),
+        env.handler,
     )
-    # CLI uses wall time; keep its scratch ledger fresh.
-    os.utime(env.ledger, None)
     args = ["--lease-dir", str(env.store.directory), "--census", str(env.census)]
     assert main(["reap", "--ledger", str(env.ledger), *args]) == 0
+    assert main(["reap", *args]) == 0
     assert env.downs == []
     env.store.path(PROJECT, "fence").touch()
     assert (
@@ -607,7 +623,7 @@ def test_cli_exit_codes_and_default_dry_run(
         main(["reap", "--ledger", str(env.ledger), "--interval-min", "21", *args]) == 1
     )
     with pytest.raises(SystemExit) as error:
-        main(["reap"])
+        main([])
     assert error.value.code == 2
 
 
@@ -683,7 +699,7 @@ def test_sigkill_leaves_leases_for_recovery_and_next_pass_alarms(env: Env) -> No
                 os.kill(os.getpid(), signal.SIGKILL)
             return env.run(argv)
 
-        HandlerLabStackReaper(killed_runner).handle(env.request())
+        env.handler(killed_runner).handle(env.request())
         os._exit(99)
     _, status = os.waitpid(child, 0)
     assert os.WIFSIGNALED(status)
@@ -730,31 +746,22 @@ def test_lease_directory_default_uses_environment_then_path_home(
     )
 
 
-def test_fresh_snapshot_recovers_the_installed_stale_ledger_failure(env: Env) -> None:
-    payload = json.dumps(
-        {
-            "at": NOW.isoformat(),
-            "census": env.census.read_text(),
-            "sources": [{"name": "ledger.md", "text": env.ledger.read_text()}],
-        }
-    )
+def test_the_snapshot_supplies_the_census_and_claims_come_from_the_reader(
+    env: Env,
+) -> None:
+    payload = json.dumps({"at": NOW.isoformat(), "census": env.census.read_text()})
     env.census.unlink()  # The scheduled pass must use its snapshot, not a host-volume open.
-    os.utime(env.ledger, (0, 0))
-    assert not env.reap().ok
-    env.calls.clear()
 
     def run(argv: Sequence[str]) -> Completed:
-        if list(argv)[:1] == ["read-ledger-host"]:
+        if list(argv) == ["read-census-host"]:
             return Completed(0, payload, "")
         return env.run(argv)
 
-    result = HandlerLabStackReaper(run).handle(
-        env.request(ledger_snapshot_command=("read-ledger-host",))
+    result = env.handler(run).handle(
+        env.request(ledger_snapshot_command=("read-census-host",))
     )
     assert result.ok, result.line()
     assert env.downs
-    appends = [call for call in env.calls if "--append" in call]
-    assert all(str(env.ledger) in call for call in appends)
 
 
 @pytest.mark.parametrize(
@@ -763,23 +770,18 @@ def test_fresh_snapshot_recovers_the_installed_stale_ledger_failure(env: Env) ->
         "{}",
         "[]",
         "not json",
-        json.dumps({"at": "2026-10-01T00:00:00+00:00", "sources": []}),
-        json.dumps({"at": NOW.isoformat(), "sources": []}),
-        json.dumps(
-            {"at": NOW.isoformat(), "sources": [{"name": "../escape", "text": "x"}]}
-        ),
+        json.dumps({"at": "2026-10-01T00:00:00+00:00", "census": "lanes: {}"}),
+        json.dumps({"at": NOW.isoformat()}),
     ],
 )
-def test_unreadable_snapshot_never_falls_back_to_a_stale_file(
-    env: Env, payload: str
-) -> None:
+def test_unreadable_snapshot_refuses_before_docker(env: Env, payload: str) -> None:
     def run(argv: Sequence[str]) -> Completed:
-        if list(argv)[:1] == ["read-ledger-host"]:
+        if list(argv) == ["read-census-host"]:
             return Completed(0, payload, "")
         return env.run(argv)
 
-    result = HandlerLabStackReaper(run).handle(
-        env.request(ledger_snapshot_command=("read-ledger-host",))
+    result = env.handler(run).handle(
+        env.request(ledger_snapshot_command=("read-census-host",))
     )
     assert not result.ok
     assert not env.downs
@@ -834,7 +836,7 @@ def run_harness(
 
     root = env.ledger.parent / "ticket-worktrees"
     root.mkdir(exist_ok=True)
-    result = HandlerLabStackReaper(run).handle(
+    result = env.handler(run).handle(
         env.request(
             harnesses=True,
             worktree_roots=(root,),
@@ -1031,18 +1033,6 @@ def test_ancient_claim_does_not_override_a_present_ticket_worktree(env: Env) -> 
     assert not removed
 
 
-def test_snapshot_does_not_make_a_missing_evidence_target_optional(env: Env) -> None:
-    result = HandlerLabStackReaper(env.run).handle(
-        env.request(
-            ledger=None,
-            ledger_snapshot_command=("read-ledger-host",),
-        )
-    )
-    assert not result.ok
-    assert not env.downs
-    assert not env.calls
-
-
 @pytest.mark.parametrize(
     "inventory",
     [
@@ -1081,7 +1071,6 @@ def test_missing_or_invalid_ticket_inventory_refuses_before_docker(
         {
             "at": NOW.isoformat(),
             "census": env.census.read_text(),
-            "sources": [{"name": "ledger.md", "text": env.ledger.read_text()}],
             "ticket_inventory": inventory,
         }
     )
@@ -1091,7 +1080,7 @@ def test_missing_or_invalid_ticket_inventory_refuses_before_docker(
             return Completed(0, payload, "")
         return env.run(argv)
 
-    result = HandlerLabStackReaper(run).handle(
+    result = env.handler(run).handle(
         env.request(
             ledger_snapshot_command=("read-ledger-host",),
             ticket_inventory_required=True,
@@ -1246,7 +1235,7 @@ def test_a_container_gone_between_listing_and_inspection_does_not_refuse(
             return Completed(0, json.dumps(harness_container(Labels={})) + "\n", "")
         return env.run(argv)
 
-    result = HandlerLabStackReaper(run).handle(env.request(harnesses=True))
+    result = env.handler(run).handle(env.request(harnesses=True))
     assert result.decision == "completed", result.line()
     assert not any("docker inspect failed" in alarm for alarm in result.alarms)
 
@@ -1267,7 +1256,7 @@ def test_a_dead_container_the_daemon_cannot_inspect_does_not_refuse(env: Env) ->
             return Completed(0, json.dumps(harness_container(Labels={})) + "\n", "")
         return env.run(argv)
 
-    result = HandlerLabStackReaper(run).handle(env.request(harnesses=True))
+    result = env.handler(run).handle(env.request(harnesses=True))
     assert result.decision == "completed", result.line()
 
 
@@ -1280,7 +1269,7 @@ def test_an_inspection_failure_for_a_present_container_still_refuses(env: Env) -
             return Completed(1, "", "error: daemon unavailable")
         return env.run(argv)
 
-    result = HandlerLabStackReaper(run).handle(env.request(harnesses=True))
+    result = env.handler(run).handle(env.request(harnesses=True))
     assert result.decision == "refused"
     assert any("docker inspect failed" in alarm for alarm in result.alarms)
 
@@ -1291,9 +1280,7 @@ def test_an_inspection_failure_for_a_present_container_still_refuses(env: Env) -
 def _declared_request(
     tmp_path: Path, census: Path | None
 ) -> ModelLabStackReaperRequest:
-    return ModelLabStackReaperRequest(
-        "reap", ledger=tmp_path / "ledger.md", census=census
-    )
+    return ModelLabStackReaperRequest("reap", census=census)
 
 
 def test_the_census_declares_the_protected_projects(tmp_path: Path) -> None:
@@ -1371,22 +1358,20 @@ def test_a_compose_file_under_another_users_home_is_foreign() -> None:
     assert support.foreign_config_paths(["/srv/stack/compose.yaml"], "me") == []
 
 
-def test_the_ledger_append_command_is_the_configured_writer(tmp_path: Path) -> None:
-    ledger = tmp_path / "ledger.md"
-    assert support.append_argv(ledger, "row", {})[-3:] == [
-        str(ledger),
-        "--append",
-        "row",
-    ]
-    assert support.append_argv(ledger, "row", {})[0] == "onex-ledger"
-    configured = {support.APPEND_COMMAND_ENV: "python3 -m some.writer"}
-    assert support.append_argv(ledger, "row", configured)[:3] == [
-        "python3",
-        "-m",
-        "some.writer",
-    ]
-    seam = {support.APPEND_TOOL_ENV: "fake_writer.py"}
-    assert support.append_argv(ledger, "row", seam)[1:2] == ["fake_writer.py"]
+def test_a_row_is_appended_over_the_bus_as_the_reaper_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def append(row: str, **kwargs: Any) -> tuple[bool, str]:
+        sent.append({"row": row, **kwargs})
+        return True, ""
+
+    monkeypatch.setattr(support, "append_row_via_bus", append)
+    assert support.append_over_bus("row") == (True, "")
+    assert support.append_over_bus("row") == (True, "")
+    assert [call["lane"] for call in sent] == ["lab-stack-reaper"] * 2
+    assert sent[0]["request_id"] == sent[1]["request_id"]
 
 
 # OMN-19998: a lab-run job started `onex setup`'s stack from its own run directory and ended
@@ -1421,7 +1406,7 @@ class OrphanEnv:
         return self.env.run(argv)
 
     def reap(self, **overrides: Any) -> ModelLabStackReaperResult:
-        return HandlerLabStackReaper(self.run).handle(self.env.request(**overrides))
+        return self.env.handler(self.run).handle(self.env.request(**overrides))
 
 
 def test_stack_of_a_removed_lab_run_directory_is_removed(
