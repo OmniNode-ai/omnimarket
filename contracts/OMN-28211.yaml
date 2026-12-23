@@ -1,0 +1,51 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28211"
+title: "The landing controller and the superseded-run sweep read GitHub on the reader App"
+summary: >-
+  The controller-tick step of node_landing_temporal_workflow can put the gh read-routing shim and the reader token command in the
+  tick's environment. The contract ships with it off. This change delivers AC1 only.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28211-tick-read-routing"
+    statement: "the controller tick's environment routes reads through the shim only when the node contract turns it on"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the landing controller tick command built by node_landing_temporal_workflow puts the read-routing shim and the reader token command in the tick's environment when its contract turns read routing on, and leaves writes and admin-only reads on the login -- falsifier: uv run pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q, failing at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28211-tick-read-routing"
+    description: >-
+      With routing on, the tick sees the shim first on PATH and both routing variables; off, or with no shim or command, it sees
+      what was installed. Writes and admin-only reads stay on the login by the shim's own classification, which this repo does not
+      hold. The on cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28211-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: no topic, migration or image is added and routing ships off. Reads the checked-out head's step command.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'def with_read_routing(' src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py"
+        cwd: "."
+  - id: "dod-omn28211-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the step's routing cases pass. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_temporal_workflow/test_tick_read_routing.py -q --no-cov -p no:randomly"
+        cwd: "."

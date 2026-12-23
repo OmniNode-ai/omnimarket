@@ -114,5 +114,15 @@ landing_temporal:
     before_timeout_seconds: 120
     step_timeout_seconds: 1800
     execution_timeout_seconds: 1900
+    # OMN-28211: route the tick's GitHub REST reads to the reader App through the gh read-routing shim. When enabled,
+    # the shim's directory (relative to the tick's home) goes first on the tick's PATH and the two routing variables are
+    # set; the shim keeps writes and admin-only reads on the login. The token command is the tick environment's
+    # GH_READ_TOKEN_CMD, else token_command here. Without the shim or a command the tick runs as installed.
+    # Keep enabled false until the controller takes the shim off the PATH of the processes it starts: they inherit the
+    # tick's environment, and the shim refuses their PR-state reads.
+    read_routing:
+      enabled: false
+      shim_directory: .local/share/omni/lane-bin
+      token_command: ""
     steps:
       decide: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "controller-tick"]

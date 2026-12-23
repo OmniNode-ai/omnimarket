@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import subprocess
 import sys
@@ -79,6 +80,9 @@ ENV_ACT_ARGV = "ONEX_LANDING_PASS_ACT_ARGV"
 ENV_STEP_STATE_DIR = "ONEX_LANDING_PASS_STEP_STATE_DIR"
 ENV_ACT_STATE_DIR = "ONEX_LANDING_PASS_ACT_STATE_DIR"
 ENV_TICK_COMMAND = "ONEX_LANDING_CONTROLLER_TICK_COMMAND"
+# The two variables the gh read-routing shim reads.
+ENV_READ_ROUTING = "ONEX_GH_READ_ROUTING"
+ENV_READ_TOKEN_CMD = "GH_READ_TOKEN_CMD"
 
 
 def contract_config() -> dict[str, Any]:
@@ -327,6 +331,32 @@ def tick_environment(command: ModelLandingControllerTickCommand) -> dict[str, st
     return {**merged, **command.env}
 
 
+def with_read_routing(
+    env: Mapping[str, str], routing: Mapping[str, Any], worker_home: str = ""
+) -> dict[str, str]:
+    """``env`` with the read-routing shim first on ``PATH`` and both routing variables set, when the contract turns
+    routing on and the host has the shim and a token command; otherwise ``env`` as it is.
+
+    The shim's directory is declared relative to the tick's ``HOME``, else the worker's (``worker_home``). The token command is the tick environment's own, else
+    the contract's. A routing variable the host set to anything but ``1`` keeps routing off.
+    """
+    out = dict(env)
+    if not routing.get("enabled") or out.get(ENV_READ_ROUTING, "1") != "1":
+        return out
+    declared = str(routing.get("shim_directory") or "")
+    token_cmd = out.get(ENV_READ_TOKEN_CMD) or str(routing.get("token_command") or "")
+    home = out.get("HOME") or worker_home
+    if not declared or not token_cmd or not home:
+        return out
+    directory = Path(home) / declared
+    if not os.access(directory / "gh", os.X_OK):
+        return out
+    out["PATH"] = os.pathsep.join(filter(None, [str(directory), out.get("PATH", "")]))
+    out[ENV_READ_ROUTING] = "1"
+    out[ENV_READ_TOKEN_CMD] = token_cmd
+    return out
+
+
 def _run_quiet(
     argv: tuple[str, ...], command: ModelLandingControllerTickCommand, timeout: int
 ) -> int:
@@ -351,7 +381,11 @@ def _receipt_lines(path: Path) -> list[str]:
 
 
 def run_controller_tick(
-    command: ModelLandingControllerTickCommand, tick_timeout: int, before_timeout: int
+    command: ModelLandingControllerTickCommand,
+    tick_timeout: int,
+    before_timeout: int,
+    read_routing: Mapping[str, Any] | None = None,
+    worker_home: str = "",
 ) -> ModelLandingControllerTickReading:
     """Run the before steps (a failure is counted, never stops the tick), then the tick with its declared environment,
     working directory and log files, and read the receipt it appended."""
@@ -371,7 +405,9 @@ def run_controller_tick(
         try:
             code = subprocess.run(
                 command.argv,
-                env=tick_environment(command),
+                env=with_read_routing(
+                    tick_environment(command), read_routing or {}, worker_home
+                ),
                 cwd=command.cwd,
                 stdout=out,
                 stderr=err,
@@ -411,6 +447,8 @@ def cmd_controller_tick(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
             command,
             tick_timeout=int(tick["tick_timeout_seconds"]),
             before_timeout=int(tick["before_timeout_seconds"]),
+            read_routing=tick.get("read_routing"),
+            worker_home=environ.get("HOME", ""),
         )
         decision = HandlerLandingControllerTickAnswer().handle(reading)
         if not decision.decided_at:
