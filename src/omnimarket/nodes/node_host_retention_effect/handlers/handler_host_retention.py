@@ -47,6 +47,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     LaneReceiptsPort,
     NotFinishedError,
     PreCommitStorePort,
+    RemovalDeniedError,
     UvCacheInUseError,
     read_references_portable,
 )
@@ -429,6 +430,31 @@ def _gone(entry: Path) -> bool:
     return not os.path.lexists(entry)
 
 
+def _lost_inside(entry: Path, exc: OSError) -> bool:
+    """A file of the entry vanished under the pass; the entry itself is still there."""
+    return (
+        isinstance(exc, FileNotFoundError)
+        and exc.filename is not None
+        and not _gone(entry)
+        and (
+            not os.path.isabs(str(exc.filename))
+            or str(exc.filename).startswith(f"{entry}{os.sep}")
+        )
+    )
+
+
+def _remove_entry(entry: Path, uid: int) -> None:
+    """``_remove``, again when another program removed a file of the entry first (OMN-28189); the third loss is raised."""
+    for _ in range(2):
+        try:
+            _remove(entry, uid)
+            return
+        except FileNotFoundError:
+            if _gone(entry):
+                raise
+    _remove(entry, uid)
+
+
 @contextlib.contextmanager
 def _held_folder(root: Path, dry_run: bool) -> Iterator[bool]:
     """Hold ``root`` for one pass: false when another pass of this host holds it (OMN-28183).
@@ -603,6 +629,9 @@ def _age_class(
                 if _gone(entry):
                     out.keep(age.name, path, "already_gone")
                     continue
+                if _lost_inside(entry, exc):
+                    out.keep(age.name, path, "changed_under_pass")
+                    continue
                 out.errors.append(f"{entry}: evidence {describe_error(exc)}")
                 continue
         if age.archive and dest is not None:
@@ -616,11 +645,14 @@ def _age_class(
                 if _gone(entry):
                     out.keep(age.name, path, "already_gone")
                     continue
+                if _lost_inside(entry, exc):
+                    out.keep(age.name, path, "changed_under_pass")
+                    continue
                 out.errors.append(f"{entry}: archive {describe_error(exc)}")
                 continue
             out.archived_one(age.name)
         try:
-            _remove(entry, uid)
+            _remove_entry(entry, uid)
         except OSError as exc:
             if _gone(entry):
                 out.keep(age.name, path, "already_gone")
@@ -703,6 +735,12 @@ def _disposable_entries(
     return sorted(found, key=lambda item: (-item[1], item[0].name))
 
 
+def _leave_denied(denied: RemovalDeniedError, out: _Pass) -> None:
+    """Name what another user holds and leave it: the runner's own user cannot remove it, and nothing here runs as root."""
+    for path in denied.paths:
+        out.keep(RUNNER_WORK, path, "not_removable")
+
+
 def _clear_leftovers(
     group: ModelRunnerGroup,
     runner_id: str,
@@ -724,6 +762,8 @@ def _clear_leftovers(
                 aside,
                 bounds.runner_aside_remove_seconds,
             )
+        except RemovalDeniedError as exc:
+            _leave_denied(exc, out)
         except OSError as exc:
             out.errors.append(f"{host_root}: {describe_error(exc)}")
 
@@ -818,6 +858,9 @@ def _remove_set_aside(
             # The removal goes on in the container, and the next pass removes what is left of it.
             out.keep(RUNNER_WORK, str(one.host_root), "still_removing")
             continue
+        except RemovalDeniedError as exc:
+            _leave_denied(exc, out)
+            continue
         except OSError as exc:
             out.errors.append(f"{one.host_root}: {describe_error(exc)}")
             continue
@@ -893,6 +936,9 @@ def _runner_mount(
                 ports.runner_remove.remove(
                     container, group.container_user, container_path
                 )
+            except RemovalDeniedError as exc:
+                _leave_denied(exc, out)
+                continue
             except OSError as exc:
                 out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
