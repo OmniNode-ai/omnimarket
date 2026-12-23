@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27754"
+title: "The host net unit installer second-resolver change lands under its own ticket, not the landing-controller umbrella"
+summary: >-
+  The installer's resolved drop-in takes its resolver addresses from the declared setting lab_fallback_dns_hosts through
+  the file render rule fallback-dns. The overlay declaration of which lab hosts use it, the install on the hosts and the
+  reading of each host's resolvers are not delivered here.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27754-ac1"
+    statement: "the older pull request is read, recorded and closed or retitled"
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the change over origin/dev that omnimarket#8003 holds is read and recorded, and the pull request is either closed with a comment naming the merged pull request that supersedes it or retitled with this ticket's id and rebased so its diff over dev adds nothing #8043 already holds -- falsifier: onex scm pr-view OmniNode-ai/omnimarket#8003 shows state CLOSED with that comment, or a title naming this ticket and a diff over origin/dev with no second resolved drop-in kind"
+  - id: "req-omn27754-ac2"
+    statement: "the rendered resolved drop-in takes its second resolver from the declared setting"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the rendered net units for a lab host carry a systemd-resolved drop-in naming a second resolver taken from the declared lab fallback DNS setting -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_resolved.py -q"
+  - id: "req-omn27754-ac3"
+    statement: "each lab host lists the fallback resolver after the install"
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: integrated: after the install, each lab host lists the fallback resolver beside its first one -- falsifier: resolvectl dns on each lab host prints one fallback resolver address on its link, read once per host after the installer ran"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27754-ac2-resolvers-from-setting"
+    description: >-
+      The installer renders the drop-in from the declared setting it reads itself: two different declared resolver lists
+      give two different files, and a host the setting does not name, or no declared setting, is refused with nothing
+      written. The four new tests fail at the merge base with render-not-supported.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_resolved.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27754-deploy-contract-render-rule"
+    description: >-
+      Reads the node contract at the pushed commit from the hosting repository, not from the working tree, and requires the
+      fallback-dns render rule in it. It binds no acceptance criterion; the host run is in the Lab line.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_installer_net_units/contract.yaml?ref=$(git rev-parse HEAD)\" -H 'Accept: application/vnd.github.raw' | grep -q '__FALLBACK_DNS__'"
+        cwd: "."

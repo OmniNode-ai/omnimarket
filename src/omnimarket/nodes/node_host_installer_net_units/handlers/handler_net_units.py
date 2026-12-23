@@ -22,6 +22,8 @@ default.
 no value, or a value with no placeholder, is refused. The ``__GPU_MEMORY_UTILIZATION__`` placeholder is computed from the
 unit's ``gpu_budget`` measurements. A unit that declares ``serving: true`` must have a ``Restart=`` line in its systemd
 unit file whose value is in the contract's ``restart_policies``; this check runs before the sha256 pin check.
+``render: fallback-dns`` fills ``__FALLBACK_DNS__`` with the resolvers the declared setting ``lab_fallback_dns_hosts``
+lists for the request's host; an unreadable setting or a host it does not name is refused.
 A file entry may carry its payload inline via ``content`` instead of a ``source`` file name; the bytes are the UTF-8
 encoding of that string and the same rendering, pin and serving checks apply.
 
@@ -55,6 +57,10 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+)
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitsOverlay,
 )
@@ -67,6 +73,9 @@ from omnimarket.models.secret_store.model_secret_store_request import (
 )
 from omnimarket.models.secret_store.model_secret_store_result import (
     EnumSecretStoreOutcome,
+)
+from omnimarket.nodes.node_host_installer_net_units.models.model_lab_fallback_dns import (
+    ModelLabFallbackDnsOverlay,
 )
 from omnimarket.nodes.node_host_installer_net_units.models.model_net_units import (
     ModelGpuBudget,
@@ -438,6 +447,8 @@ class HandlerNetUnits:
                 )
             if str(render) == "values":
                 data = self.render_values(source, entry, plan, item, data, rule)
+            elif str(render) == "fallback-dns":
+                data = self.render_fallback_dns(request, source, plan, item, data, rule)
             else:
                 placeholder = str(rule["placeholder"]).encode()
                 if placeholder not in data:
@@ -525,6 +536,39 @@ class HandlerNetUnits:
         plan.rendered = text
         item.rendered = True
         return text.encode("utf-8")
+
+    def render_fallback_dns(
+        self,
+        request: ModelNetUnitsRequest,
+        source: str,
+        plan: UnitPlan,
+        item: FilePlan,
+        data: bytes,
+        rule: dict[str, Any],
+    ) -> bytes:
+        """Fill the placeholder with the resolvers the declared lab fallback DNS setting lists for this host."""
+        placeholder = str(rule["placeholder"]).encode()
+        if placeholder not in data:
+            raise RefusalError(
+                "template-lacks-placeholder",
+                f"{source} has no {rule['placeholder']}",
+            )
+        try:
+            setting = load_structured_overlay(
+                str(self.contract["name"]), ModelLabFallbackDnsOverlay, files=False
+            )
+        except NodeOverlayError as exc:
+            raise RefusalError("fallback-dns-setting-unreadable", str(exc)) from None
+        for host in setting.lab_fallback_dns_hosts:
+            if host.name == request.host_name:
+                data = data.replace(placeholder, " ".join(host.servers).encode())
+                plan.rendered = data.decode("utf-8")
+                item.rendered = True
+                return data
+        raise RefusalError(
+            "fallback-dns-host-not-declared",
+            f"lab_fallback_dns_hosts does not name host {request.host_name!r}",
+        )
 
     def fill_secrets(self, entry: dict[str, Any], data: bytes) -> bytes:
         """Fill every declared ``__SECRET_<NAME>__`` placeholder from the secret store.

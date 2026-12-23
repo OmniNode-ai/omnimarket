@@ -81,6 +81,10 @@ unit_kinds:
 render:
   interface:
     placeholder: __INTERFACE__
+  # `render: fallback-dns` fills this placeholder with the space-joined resolvers that the declared setting
+  # `lab_fallback_dns_hosts` (overlay `node_host_installer_net_units`) lists for the request's host.
+  fallback-dns:
+    placeholder: __FALLBACK_DNS__
   # `render: values` fills every placeholder of the payload (`__NAME__`) from the entry's `values` map; a placeholder with
   # no value, or a value with no placeholder, is refused. `gpu_budget_placeholder` is the one placeholder that is computed:
   # from the unit's `gpu_budget` measurements (see `serving_unit`), never typed.

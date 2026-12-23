@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from omnimarket.nodes.node_host_installer_net_units.handlers.handler_net_units import (
@@ -158,3 +159,74 @@ def test_resolved_dropin_without_the_conf_suffix_is_refused(tmp_path: Path) -> N
     result = handler(FakeHost(), tmp_path / "fs").handle(request(overlay))
     assert result.status == "refused"
     assert result.reason == "destination-not-allowed"
+
+
+# AC2 (OMN-27754): the resolver addresses come from the declared lab fallback DNS setting, not from the unit's own text.
+TEMPLATE = "[Resolve]\nDNS=__FALLBACK_DNS__\n"
+
+
+def rendered_document() -> dict[str, Any]:
+    document = fixture_document()
+    document["units"]["fallback-dns"]["files"] = [
+        {
+            "content": TEMPLATE,
+            "destination": DESTINATION,
+            "mode": "0644",
+            "render": "fallback-dns",
+        }
+    ]
+    return document
+
+
+def install_from_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: dict[str, Any] | None
+) -> tuple[Any, Path]:
+    """Install through the handler's own setting read: no store is declared, so the declared overlay root answers."""
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
+    root = tmp_path / "declared"
+    (root / "node_host_installer_net_units").mkdir(parents=True)
+    if setting is not None:
+        (root / "node_host_installer_net_units" / "overlay.yaml").write_text(
+            yaml.safe_dump(setting)
+        )
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
+    overlay = make_overlay(tmp_path / "overlay", rendered_document())
+    fs = tmp_path / "fs"
+    return handler(FakeHost(), fs).handle(request(overlay)), fs / DESTINATION.lstrip(
+        "/"
+    )
+
+
+def declared(name: str, *servers: str) -> dict[str, Any]:
+    return {"lab_fallback_dns_hosts": [{"name": name, "servers": list(servers)}]}
+
+
+@pytest.mark.parametrize("servers", [("198.51.100.7",), ("203.0.113.5", "192.0.2.9")])
+def test_resolved_dropin_names_the_resolvers_the_setting_declares_for_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, servers: tuple[str, ...]
+) -> None:
+    result, written = install_from_setting(
+        tmp_path, monkeypatch, declared("pool-a", *servers)
+    )
+    assert result.status == "success", result.stderr
+    assert written.read_text() == f"[Resolve]\nDNS={' '.join(servers)}\n"
+
+
+def test_resolved_dropin_for_a_host_the_setting_does_not_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, written = install_from_setting(
+        tmp_path, monkeypatch, declared("pool-b", "198.51.100.7")
+    )
+    assert result.status == "refused"
+    assert result.reason == "fallback-dns-host-not-declared"
+    assert not written.exists()
+
+
+def test_resolved_dropin_with_no_declared_setting_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, written = install_from_setting(tmp_path, monkeypatch, None)
+    assert result.status == "refused"
+    assert result.reason == "fallback-dns-setting-unreadable"
+    assert not written.exists()
