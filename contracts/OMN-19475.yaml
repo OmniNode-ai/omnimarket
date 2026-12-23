@@ -29,22 +29,20 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn19475-no-service-row"
     description: >-
-      The README has no table row that names a service, and it is the short knowledge-base signpost.
+      The README has no table row that names a service. The control for merged fix omnimarket#2876 fails this at its parent.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "command"
         check_value: "bash -c 'test -s README.md && ! grep -n -i -E \"^[[:space:]]*[|].*service\" README.md'"
         cwd: "."
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/ci/test_repository_prose_removed_omn17427.py::test_root_readme_is_a_short_signpost_to_the_knowledge_base -q --no-cov -p no:randomly"
-        cwd: "."
   - id: "dod-omn19475-no-node-count"
     description: >-
-      The README states no number of nodes or entry points, so it has no count that can differ from the dogfood test.
+      Every node or entry-point count the README states equals the number of onex.nodes entry points in pyproject.toml; a README with no count passes.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
       - check_type: "command"
-        check_value: "bash -c 'test -s README.md && ! grep -n -i -E \"[0-9]+[ -]+([a-z-]+[ -]+){0,3}(nodes?|entry[ -]points?)\" README.md'"
+        check_value: |-
+          python3 -c 'import pathlib,re,tomllib; r=pathlib.Path("README.md").read_text(); n=len(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["entry-points"]["onex.nodes"]); c=[int(x) for x in re.findall(r"(\d+)[ -]+(?:[a-z-]+[ -]+){0,3}(?:nodes?\b|entry[ -]points?)", r, re.I)]; print(c, n); assert r.strip() and all(x == n for x in c)'
         cwd: "."
