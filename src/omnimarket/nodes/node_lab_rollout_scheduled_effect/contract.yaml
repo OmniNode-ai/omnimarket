@@ -52,6 +52,7 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
@@ -94,6 +95,11 @@ config:
   lab_merged_lag:
     clone_name: omnimarket
     ref: refs/remotes/origin/dev
+  # The failed-roll alarm (OMN-27589): the alert library the silent failure alarm sends through, under the registry root
+  # (ONEX_ALERT_CHANNEL_LIB names another), and the bound of one send.
+  lab_rollout_alarm:
+    alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
+    send_timeout_seconds: 60
   # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
   # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
   # must be able to patch before the image is passed (OMN-28116).

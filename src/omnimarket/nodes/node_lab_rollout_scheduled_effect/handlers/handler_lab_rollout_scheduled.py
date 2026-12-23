@@ -58,6 +58,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines i
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
     ModelCronJobPin,
+    ModelFailedRollAlarmRequest,
     ModelLabBranchPin,
     ModelLabRolloutSettings,
     ModelMergedChange,
@@ -95,6 +96,7 @@ class HandlerLabRolloutScheduled:
         self._held: ModelRoll | None = None
         self._pin_alarm: ModelPinAlarm | None = None
         self._lag_alarm: ModelPinAlarm | None = None
+        self._run_row: ModelRolloutStatusRow | None = None
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -150,15 +152,39 @@ class HandlerLabRolloutScheduled:
                 request, "failed", "the rollout ports are not bound: nothing was read"
             )
         watch_failure = self._watch_pins(ports, overlay, now)
+        self._run_row = None
         event = self._rollout(request, ports, overlay, now)
-        if watch_failure:
-            return event.model_copy(
-                update={
-                    "outcome": "failed",
-                    "detail": f"{event.detail}; {watch_failure}",
-                }
-            )
+        for problem in (watch_failure, self._alarm(ports, overlay, now)):
+            if problem:
+                event = event.model_copy(
+                    update={
+                        "outcome": "failed",
+                        "detail": f"{event.detail}; {problem}",
+                    }
+                )
         return event
+
+    def _alarm(
+        self, ports: LabRolloutPorts, overlay: ModelLabRolloutSettings, now: datetime
+    ) -> str:
+        """Hand this run's roll row to the failed-roll alarm; return why it could not do its work, if anything."""
+        if ports.alarm is None:
+            return ""
+        try:
+            result = ports.alarm.handle(
+                ModelFailedRollAlarmRequest(
+                    namespace=overlay.namespace, row=self._run_row, at=now
+                )
+            )
+        except Exception as exc:
+            return f"the failed-roll alarm could not run: {type(exc).__name__}"
+        return result.problem
+
+    def _send_row(self, row: ModelRolloutStatusRow) -> None:
+        """Write the roll's row, keeping it for the alarm whether or not the write lands."""
+        assert self._ports is not None
+        self._run_row = row
+        self._ports.status.write(row)
 
     def _watch_pins(
         self,
@@ -545,9 +571,7 @@ class HandlerLabRolloutScheduled:
                 detail if wrote else f"{detail}; no STATUS row written",
             )
         try:
-            ports.status.write(
-                self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail)
-            )
+            self._send_row(self._row(overlay, roll, EnumRolloutVerdict.ROLLED, detail))
         except Exception as exc:
             return self._event(
                 request,
@@ -667,9 +691,8 @@ class HandlerLabRolloutScheduled:
         verdict: EnumRolloutVerdict,
         detail: str,
     ) -> bool:
-        assert self._ports is not None
         try:
-            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+            self._send_row(self._row(overlay, roll, verdict, detail))
         except Exception:
             return False
         return True
@@ -700,9 +723,8 @@ class HandlerLabRolloutScheduled:
         )
 
     def _write_unrolled(self, overlay: ModelLabRolloutSettings, detail: str) -> bool:
-        assert self._ports is not None
         try:
-            self._ports.status.write(
+            self._send_row(
                 ModelRolloutStatusRow(
                     namespace=overlay.namespace,
                     from_tag="unknown",
@@ -743,7 +765,7 @@ class HandlerLabRolloutScheduled:
                 f"{cause}; the rollback failed: {type(exc).__name__}{self._named(exc)}"
             )
         try:
-            self._ports.status.write(self._row(overlay, roll, verdict, detail))
+            self._send_row(self._row(overlay, roll, verdict, detail))
         except Exception as exc:
             detail += f"; the STATUS row was not written: {type(exc).__name__}"
         return self._event(request, "failed", detail)
