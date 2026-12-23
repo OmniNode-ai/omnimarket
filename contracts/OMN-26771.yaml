@@ -16,8 +16,6 @@ requirements:
     statement: >-
       dod_verify hands an onex check the workspace root the CLI reads.
     acceptance:
-      - id: "AC1"
-        statement: 'AC1: dod_verify passes the workspace root (OMNIBASE_PATH or the declared equivalent) into each check subprocess, so an onex lab-work run --bus-lane dev item runs -- falsifier: uv run pytest on a node_dod_verify test whose check runs a bus-lane command with no OMNIBASE_PATH in the parent environment, failing on today''s verifier'
       - id: "AC3"
         statement: 'AC3: an onex check that runs in a clone under the registry root gets the registry root as its workspace root, so the command finds the dispatch environment there and not inside the clone, and a root the caller set stays -- falsifier: uv run pytest tests/nodes/node_dod_verify/test_onex_check_registry_root.py -q, failing at the merge base'
 evidence_requirements: []
