@@ -66,6 +66,9 @@ _READY_RE = re.compile(r"READY\b")
 # A job whose work was already done says so on its TERMINAL; a line the check before sending ends has no job, only a STATUS row.
 _NO_CHANGE_RE = re.compile(r"NO-CHANGE\b")
 _ALREADY_MET_STATE = "already-met"
+# The answers of the check before hand-over, as a job's TERMINAL writes them in rsd-handover=. CANNOT-CHECK says nothing about
+# the change, so it is counted apart from NOT-READY.
+_HANDOVER_RE = re.compile(r"(READY|NOT-READY|CANNOT-CHECK)\b")
 
 _PrKey = tuple[str, int]
 
@@ -316,6 +319,11 @@ def _version_reports(
             for j in no_change
             if j.ended_at is not None
         )
+        handover = Counter(
+            match[1]
+            for j in of_version
+            if (match := _HANDOVER_RE.match(j.end.get("rsd-handover", "")))
+        )
         merged: int | None = None
         if source is not None:
             merged = 0
@@ -340,6 +348,9 @@ def _version_reports(
             minutes_per_merged_pr=per_merged,
             found_done=len(no_change) + len(ended_lines),
             found_done_job_minutes=found_minutes,
+            handover_ready=handover["READY"],
+            handover_not_ready=handover["NOT-READY"],
+            handover_cannot_check=handover["CANNOT-CHECK"],
             line="",
         )
         reports.append(report.model_copy(update={"line": _version_line(report, cfg)}))
@@ -357,7 +368,9 @@ def _version_line(r: ModelRsdVersionReport, cfg: ModelRsdArmOutcomesConfig) -> s
         f"rsd={r.version} tickets={r.n_tickets} jobs={r.n_jobs} open_jobs={r.open_jobs} | ready_prs={r.ready_prs} "
         f"came_back_{cfg.version_return_window_hours:g}h={r.came_back} share={share} pending_window={r.pending_window} "
         f"reds_unread={r.reds_unread} | merged_prs={merged} job_min={r.job_minutes:.1f} min_per_merged_pr={per_merged} "
-        f"| found_done={r.found_done} found_done_job_min={r.found_done_job_minutes:.1f}"
+        f"| found_done={r.found_done} found_done_job_min={r.found_done_job_minutes:.1f} "
+        f"| handover_ready={r.handover_ready} handover_not_ready={r.handover_not_ready} "
+        f"handover_cannot_check={r.handover_cannot_check}"
     )
 
 

@@ -139,6 +139,8 @@ async def test_pr_writes_are_sent_as_the_writer_app(monkeypatch, operation):
         "runner_list",
         "runner_remove",
         "runner_group_get",
+        "runner_group_member_add",
+        "runner_group_member_list",
         "org_secret_set",
         "commit_status_create",
         "required_context_apply",

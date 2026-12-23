@@ -10,7 +10,7 @@ contract_version:
   patch: 0
 node_version: 1.0.0
 description: >-
-  Read the milestone every standup leads with, as the standup_milestone overlay declares it (OMN-26999). For each step of the declared path it runs the step's read-only checks (an HTTP health or status page, the latest scheduled result of an existing smoke workflow, a probe state on the published beta board) and reports works, fails with the check's own plain reason, not built, or an error entry when a reading failed. A missing, unreadable or check-less setting is reported loudly as unconfigured, never replaced by a guess. It also counts the merged changes of the window whose ticket sits under the milestone's blocking roots (the only work a standup may group), reads the recorded date from the caller's ledger reading (a date is never required), and classifies the live state of the pull requests a draft would name under Still blocked from the caller's readings of the PR watcher's state. Changes nothing anywhere.
+  Read the milestone every standup leads with, as the standup_milestone overlay declares it (OMN-26999). For each step of the declared path it runs the step's read-only checks (an HTTP health or status page, the latest scheduled result of an existing smoke workflow, a probe state on the published beta board) and reports works, fails with the check's own plain reason, not built, or an error entry when a reading failed. A missing, unreadable or check-less setting is reported loudly as unconfigured, never replaced by a guess. It also counts the merged changes of the window whose ticket sits under the milestone's blocking roots (the only work a standup may group), reads the recorded date from the caller's ledger reading (a date is never required), and classifies the live state of the pull requests a draft would name under Still blocked from the caller's readings of the PR watcher's state. Its lines end with the newest RSD version row of the ledger (OMN-28205). Changes nothing anywhere.
 input_model:
   name: ModelStandupMilestoneRequest
   module: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone
@@ -22,6 +22,14 @@ handler:
   class: HandlerStandupMilestone
   input_model: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone.ModelStandupMilestoneRequest
   output_model: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone.ModelStandupMilestoneResult
+# The output ends with the newest RSD version row of the ledger (state=rsd-versions, written daily by
+# node_rsd_arm_outcomes_compute's tick), or says none was written within this many hours (OMN-28205).
+rsd_versions_row:
+  max_age_hours: 26
+  # the lane node_rsd_arm_outcomes_compute writes the row as (its ledger_append.lane); the read asks for that lane only
+  row_lane: rsd-arm-outcomes
+  # the store read took 70 s with the lane filter and over 100 s without it on a lab host
+  read_timeout_seconds: 150
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -40,6 +48,7 @@ descriptor:
   - reads each HTTP check's URL with one GET
   - reads each workflow-run check's newest scheduled run through gh
   - reads the Linear ancestors of the tickets the merged changes cite, with the LINEAR_API_KEY of the environment
+  - reads the newest RSD version row through the caller's ledger reader
   - writes nothing
 metadata:
   transport_type: HTTP
