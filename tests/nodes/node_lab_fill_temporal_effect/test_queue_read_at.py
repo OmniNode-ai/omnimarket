@@ -46,7 +46,12 @@ def _run(argv: list[str], store: InMemoryFloorStateStore) -> int:
     sub = parser.add_subparsers(dest="verb", required=True)
     for verb in fill.VERBS:
         fill.add_arguments(sub.add_parser(verb), verb)
-    return fill.run_verb(parser.parse_args(argv), store=store, environ={})
+    return fill.run_verb(
+        parser.parse_args(argv),
+        store=store,
+        placement_check=lambda _line: (),
+        environ={},
+    )
 
 
 def _load(tmp_path: Path, brief: str, store: InMemoryFloorStateStore) -> int:

@@ -81,6 +81,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     start_until,
     task_text,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_brief import (
+    PlacementCheck,
+    PlacementInputError,
+    queue_load_readers,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     controller_kept_out_reader,
     delivers_of,
@@ -949,6 +954,7 @@ def _answer(
     queue: HandlerFloorFillWorkQueue,
     env: Mapping[str, str],
     now: Callable[[], datetime],
+    placement_check: PlacementCheck | None,
 ) -> str:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
     if args.verb == "queue-plan":
@@ -1008,12 +1014,18 @@ def _answer(
             sys.stderr.write(f"lane-queue P0-UNPLACED {left.lane}: {left.reason}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
+        changes, check = (
+            queue_load_readers(config, env, now)
+            if placement_check is None
+            else (watcher_open_changes_reader(env), placement_check)
+        )
         lines, refused = split_lines(
             _file_text(args.file),
             controller_kept_out_reader(env),
             require_read_at=True,
-            open_changes=watcher_open_changes_reader(env),
+            open_changes=changes,
             dev_read_prefix=_dev_read_prefix(queue),
+            placement_check=check,
         )
         lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
         added = queue.enqueue_documents(lines, held=args.held)
@@ -1088,6 +1100,7 @@ def run_verb(
     *,
     store: ProtocolFloorStateStore | None = None,
     environ: Mapping[str, str] | None = None,
+    placement_check: PlacementCheck | None = None,
 ) -> int:
     config = load_queue_config(args.registry_root)
 
@@ -1110,13 +1123,14 @@ def run_verb(
             queue,
             process_environment() if environ is None else environ,
             now,
+            placement_check,
         )
     except LoadRefusedError as exc:
         sys.stdout.write(exc.answer + "\n")
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError) as exc:
+    except (LaneQueueInputError, PlacementInputError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:
