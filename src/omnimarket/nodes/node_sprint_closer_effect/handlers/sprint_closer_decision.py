@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Turn one ticket's evidence into the closer's decision: the verdict, the action and the comment it writes.
 
-The action follows the verdict and the assignee: an owner's eligible ticket is set Done, a collaborator's eligible
-ticket gets an evidence comment and keeps its state, a ticket left gets a comment naming what is missing. The
-fingerprint covers the verdict and the reasons (not the actor or the time), so a scheduled run writes no second
+The action follows the verdict and the assignee: an owner's eligible ticket is set Done; an eligible ticket whose
+assignee is a collaborator, or was not read, gets an evidence comment and keeps its state; a ticket left gets a comment
+naming what is missing. The fingerprint covers the verdict and the reasons (not the actor or the time), so a scheduled run writes no second
 comment while nothing has changed.
 """
 
@@ -45,11 +45,15 @@ def render_comment(
     action: EnumCloserAction,
     fp: str,
 ) -> str:
+    held_for = (
+        f"This ticket is assigned to {ev.assignee}, so its state is left for them."
+        if ev.assignee
+        else "No assignee was read for this ticket, so its state is not changed."
+    )
     head = {
         EnumCloserAction.SET_DONE: "Set Done: every acceptance criterion has a passing check or reading.",
         EnumCloserAction.COMMENT_EVIDENCE: (
-            "Every acceptance criterion has a passing check or reading. This ticket is assigned to "
-            f"{ev.assignee or 'a collaborator'}, so its state is left for them."
+            f"Every acceptance criterion has a passing check or reading. {held_for}"
         ),
         EnumCloserAction.COMMENT_MISSING: "Left open: not every acceptance criterion has a passing check or reading.",
         EnumCloserAction.NO_CHANGE: "No change.",
@@ -73,10 +77,11 @@ class SprintCloserDecision:
     def handle(self, request: ModelTicketEvidence) -> ModelTicketDecision:
         el = decide_eligibility(request)
         if el.verdict is EnumCloserVerdict.CLOSE:
+            # Only an assignee that was read, and is an owner's, lets the state change.
             action = (
-                EnumCloserAction.COMMENT_EVIDENCE
-                if request.is_collaborator
-                else EnumCloserAction.SET_DONE
+                EnumCloserAction.SET_DONE
+                if request.assignee and not request.is_collaborator
+                else EnumCloserAction.COMMENT_EVIDENCE
             )
         else:
             action = EnumCloserAction.COMMENT_MISSING

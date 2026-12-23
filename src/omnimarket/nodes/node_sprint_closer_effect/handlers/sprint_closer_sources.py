@@ -54,6 +54,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision 
     FINGERPRINT_PREFIX,
     SprintCloserDecision,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
+    parse_falsifiers,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -125,6 +128,19 @@ def only_retryable_unrun(checks: Sequence[ModelCheckResult]) -> bool:
     )
 
 
+def _check_repositories(
+    item: Mapping[str, object], state: Mapping[str, object]
+) -> tuple[str, ...]:
+    """The repositories a check ran in: its product clones, else the repository whose clone held the contract."""
+    clones = item.get("product_clones")
+    roots = [
+        str(c.get("repo_root") or "")
+        for c in (clones if isinstance(clones, list) else [])
+        if isinstance(c, Mapping)
+    ] or [str(state.get("contract_repository") or "")]
+    return tuple(dict.fromkeys(r.rstrip("/").split("/")[-1] for r in roots if r))
+
+
 def map_dod_checks(
     state: dict[str, object],
 ) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
@@ -140,6 +156,7 @@ def map_dod_checks(
         )
         detail = " ".join(str(item.get("message") or "").split())[:300]
         binds = item.get("binds_ac")
+        commands = item.get("test_commands")
         checks.append(
             ModelCheckResult(
                 evidence_id=str(item.get("evidence_id", "")),
@@ -147,6 +164,11 @@ def map_dod_checks(
                 binds=tuple(str(b) for b in binds) if isinstance(binds, list) else (),
                 detail="" if mapped is EnumCheckStatus.PASS else detail,
                 retry_cause=_retry_cause(item),
+                proof_class=str(item.get("proof_class") or ""),
+                test_commands=tuple(str(c) for c in commands)
+                if isinstance(commands, list)
+                else (),
+                repositories=_check_repositories(item, state),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
@@ -615,6 +637,7 @@ class LiveSprintCloserSources:
             is_collaborator=name is not None and name not in plan.owner_assignees,
             criteria=criteria,
             criteria_ticked=ticked,
+            falsifiers=parse_falsifiers(issue.description),
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
@@ -629,12 +652,23 @@ class LiveSprintCloserSources:
         )
         commented = False
         state_set: str | None = None
-        if not plan.dry_run and decision.comment:
-            self.linear.comment(ticket_id, decision.comment)
-            commented = True
-        if not plan.dry_run and decision.action is EnumCloserAction.SET_DONE:
-            self.linear.set_done(ticket_id)
-            state_set = "Done"
+        unread_back: str | None = None
+        if not plan.dry_run:
+            comment = decision.comment
+            if decision.action is EnumCloserAction.SET_DONE:
+                # The state changes first. A refused change raises here; a change that does not read back as Done
+                # leaves no comment, so no comment ever says Done for a ticket that is not.
+                self.linear.set_done(ticket_id)
+                read_back = self.linear.read_issue(ticket_id).state
+                if read_back == "Done":
+                    state_set = "Done"
+                else:
+                    comment = None
+                    unread_back = f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}"
+                    logger.warning("%s: %s", ticket_id, unread_back)
+            if comment:
+                self.linear.comment(ticket_id, comment)
+                commented = True
         return ModelTicketOutcome(
             ticket_id=ticket_id,
             assignee=name,
@@ -645,6 +679,7 @@ class LiveSprintCloserSources:
             commented=commented,
             state_set=state_set,
             dry_run=plan.dry_run,
+            error=unread_back,
             integration_rows_error=rows_error,
         )
 
