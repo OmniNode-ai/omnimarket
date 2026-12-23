@@ -360,3 +360,20 @@ def test_the_strict_unit_nodes_are_workflow_steps_that_replace_a_controller_step
             (NODES / node / "contract.yaml").read_text(encoding="utf-8")
         )["runtime_dispatch"]["command_topic"]
         assert declared == topic
+
+
+def test_the_criteria_hold_node_is_the_step_that_replaces_the_controller_criteria_hold() -> (
+    None
+):
+    """OMN-27677: the step is present, names its node and the command topic that node's own contract declares."""
+    rows = _workflow()["steps"]
+    assert isinstance(rows, list)
+    steps = {s["id"]: s for s in rows}
+    step = steps.get("criteria_hold")
+    assert step is not None, "the landing workflow has no criteria_hold step"
+    assert step["node"] == "node_pr_landing_criteria_hold_compute"
+    assert step["command_topic"] == (
+        "onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1"
+    )
+    assert "criteria_check" in steps, "the criteria hold has no read step before it"
+    assert list(steps).index("criteria_check") < list(steps).index("criteria_hold")
