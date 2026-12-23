@@ -34,8 +34,9 @@ _FIX_SITE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?fix-site:[ \t]*`?(?P<site>[^@\s`]+@[^:\s`]+:[^\s`]+)`?[ \t]*$",
     re.MULTILINE,
 )
+#: Checkbox lines only: the brief check compares a quote with these, never with a plain repeat of a criterion.
 _CRITERION = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]+)?(?:\[(?P<mark>[ xX])\][ \t]*)?(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
+    r"^[ \t]*[-*][ \t]*\[(?P<mark>[ xX])\][ \t]*(?P<label>AC\d+)[ \t]*:[ \t]*(?P<text>\S.*)$",
     re.MULTILINE,
 )
 _CLOSED_TYPES = frozenset({"completed", "canceled", "duplicate"})

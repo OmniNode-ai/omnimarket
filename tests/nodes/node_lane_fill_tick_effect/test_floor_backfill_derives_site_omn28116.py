@@ -198,3 +198,16 @@ def test_the_sources_are_tried_in_the_criterion_order(
     assert _site("src/omnimarket/handlers/cited_9011.py") in _brief(lab, 9011)
     node = "src/omnimarket/nodes/node_sample_effect/contract.yaml"
     assert _site(node) in _brief(lab, 9012)
+
+
+def test_a_derived_line_quotes_only_checkbox_criteria(
+    tmp_path: Path, home: Path
+) -> None:
+    """OMN-28003 AC7: the brief check compares a quote with the checkbox lines alone, so a plain repeat is left out."""
+    body = (
+        f"{_site('src/omnimarket/handlers/named_thing.py')}\n\n{CRITERION}\n"
+        "\n## Bindings\n\nAC1: `the change` does its thing -- falsifier: f at a commit"
+    )
+    lab = _run(tmp_path, home, _issue(1, description=body))
+    quoted = [line for line in _brief(lab, 1).splitlines() if line.startswith("> ")]
+    assert quoted == [f"> {CRITERION.removeprefix('- [ ] ')}"]
