@@ -1017,7 +1017,15 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 86400
-      run_timeout_s: 600
+      run_timeout_s: 900
+      run_limit_basis:
+        longest_run_s: 535
+        finished_runs: 12
+        margin: 1.5
+        limit_cuts_runs: true
+        measured: >-
+          The unit's lab host, read 2026-12-23: 12 runs finished (the early ones read a short window), the longest in 535 s,
+          and 6 runs were ended at the 600 s limit of that day, so the need may be above the longest finished run.
       run_at_load: true
       description: once a day and at load
     registry_project: omnimarket
