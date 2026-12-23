@@ -58,7 +58,8 @@ def host_table_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     table.write_text(
         "hosts:\n"
         + "".join(
-            f"  - name: {row.name}\n    target: {row.target}\n" for row in HOST_TABLE
+            f"  - name: {name}\n    target: {name}\n"
+            for name in ("worker-a", "worker-b")
         ),
         encoding="utf-8",
     )
@@ -70,7 +71,15 @@ SHA = "4c3985a451847571e2cebd06a6edf1940069946e"
 
 
 class _Reader:
-    def __init__(self, load1: float, cores: int, *, fail: bool = False) -> None:
+    def __init__(
+        self,
+        load1: float,
+        cores: int,
+        *,
+        fail: bool = False,
+        io_pressure: float | None = None,
+    ) -> None:
+        self.io_pressure = io_pressure
         self.load1, self.cores, self.fail = load1, cores, fail
 
     def read(self, tools: list[str]) -> HostReading:
@@ -80,6 +89,9 @@ class _Reader:
             cores=self.cores,
             load1=self.load1,
             mem_available_bytes=32 * 1024**3,
+            mem_total_bytes=64 * 1024**3 if self.io_pressure is not None else None,
+            cpu_psi_avg60=5.0 if self.io_pressure is not None else None,
+            io_psi_avg60=self.io_pressure,
             tools=("git", "uv"),
         )
 
@@ -344,8 +356,30 @@ def test_cli_run_exits_69_when_no_pool_host_advertises(host_table_env: Path) -> 
     assert "could_not_check" in result.output
 
 
-def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
-    monkeypatch: pytest.MonkeyPatch, host_table_env: Path
+@pytest.mark.usefixtures("host_capacity_overlay")
+@pytest.mark.parametrize(
+    ("load1", "io_pressure", "extra_args", "reason"),
+    [
+        pytest.param(25.0, None, (), "over the 0.75 load/core bar", id="load"),
+        pytest.param(
+            20.0, 45.0, (), "capacity: IO pressure 45.0% > 40%", id="capacity_refusal"
+        ),
+        pytest.param(
+            20.0,
+            45.0,
+            ("--host", "worker-a", "--read-only"),
+            "capacity: IO pressure 45.0% > 40%",
+            id="capacity_refusal_pinned",
+        ),
+    ],
+)
+def test_cli_run_exits_75_when_no_host_has_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+    host_table_env: Path,
+    load1: float,
+    io_pressure: float | None,
+    extra_args: tuple[str, ...],
+    reason: str,
 ) -> None:
     from click.testing import CliRunner
 
@@ -362,12 +396,12 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
                 bus,
                 HandlerLabWorkUnitEffect(name, runner),
                 HandlerHostCapacityAdvertiseEffect(
-                    _Reader(load, cores), registry_root=lambda: None
+                    reader, registry_root=lambda: None, watermark=lambda _: ()
                 ),
             )
-            for name, runner, load, cores in [
-                ("h202", runners[0], 25, 32),
-                ("h105", runners[1], 8, 10),
+            for name, runner, reader in [
+                ("worker-a", runners[0], _Reader(load1, 32, io_pressure=io_pressure)),
+                ("worker-b", runners[1], _Reader(8, 10)),
             ]
         ]
 
@@ -404,6 +438,7 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
             SHA,
             "--lane",
             "test-lane",
+            *extra_args,
             "--window",
             "0.1",
             "--",
@@ -414,8 +449,9 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
     )
     assert result.exit_code == cli.EXIT_NO_HOST == 75, result.output
     assert "placement: refused (over_capacity)" in result.output
-    assert "h202: over the 0.75 load/core bar" in result.output
-    assert "h105: over the 0.75 load/core bar" in result.output
+    assert f"worker-a: {reason}" in result.output
+    if not extra_args:
+        assert "worker-b: over the 0.75 load/core bar" in result.output
     assert "not running it anywhere" in result.output
     assert "lab-work: sent" not in result.output
     assert all(runner.ran == [] for runner in runners)

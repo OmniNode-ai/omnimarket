@@ -34,6 +34,7 @@ import yaml
 from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.adapters import (
     StagingGreenFile,
     TreeCheckout,
+    read_sync_state,
 )
 from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.handlers import (
     EXIT_BLOCKED,
@@ -52,6 +53,7 @@ from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models import (
     ModelProdRuntimeSyncResult,
     ModelStagingGreenReport,
     ModelSyncTarget,
+    ModelSyncWait,
 )
 from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.protocols import (
     FactUnavailableError,
@@ -273,11 +275,11 @@ class _Argo:
         application: Mapping[str, Any] | None,
         *,
         sync_ok: bool = True,
-        wait_ok: bool = True,
+        wait_ok: bool | ModelSyncWait = True,
     ) -> None:
         self.application = application
         self.sync_ok = sync_ok
-        self.wait_ok = wait_ok
+        self.wait_ok: bool | ModelSyncWait = wait_ok
         self.reads = 0
         self.syncs: list[tuple[str, str]] = []
         self.waits: list[str] = []
@@ -290,9 +292,17 @@ class _Argo:
         self.syncs.append((revision, initiated_by))
         return self.sync_ok
 
-    def wait_synced(self, revision: str, timeout_seconds: int) -> bool:
+    def wait_synced(self, revision: str, timeout_seconds: int) -> ModelSyncWait:
         self.waits.append(revision)
-        return self.wait_ok
+        if isinstance(self.wait_ok, ModelSyncWait):
+            return self.wait_ok
+        return ModelSyncWait(
+            settled=bool(self.wait_ok),
+            phase="Succeeded" if self.wait_ok else "Running",
+            sync_status="Synced" if self.wait_ok else "OutOfSync",
+            health_status="Healthy",
+            synced_revision=revision if self.wait_ok else None,
+        )
 
 
 class _World:
@@ -846,3 +856,118 @@ def test_the_report_reader_treats_a_missing_or_broken_file_as_absent(
     report = StagingGreenFile(good).report()
     assert report is not None
     assert report.verdict == "GREEN"
+
+
+def _status(
+    *,
+    phase: str = "Succeeded",
+    sync_status: str = "OutOfSync",
+    health: str = "Healthy",
+    revision: str = "1be1ac6b",
+    resources: Sequence[Mapping[str, Any]] = (),
+) -> Mapping[str, Any]:
+    """An application status in the shape Argo CD reports it."""
+    return {
+        "operationState": {"phase": phase, "syncResult": {"revision": revision}},
+        "sync": {"status": sync_status, "revision": revision},
+        "health": {"status": health},
+        "resources": list(resources),
+    }
+
+
+def test_a_prune_pending_resource_does_not_hold_a_healthy_rollout_unsettled() -> None:
+    """OMN-28219: production reported sync_failed on a rollout that had landed.
+
+    Run 51344172466 synced prod-runtime in about 100 seconds and then waited the
+    full 900 for an application-level ``Synced`` that two superseded
+    seed-keycloak-desired-clients ConfigMaps made unreachable.
+    """
+    reading = read_sync_state(
+        _status(
+            resources=[
+                {"kind": "Deployment", "name": "omninode-runtime", "status": "Synced"},
+                {
+                    "kind": "ConfigMap",
+                    "name": "seed-keycloak-desired-clients-c9mbkd76hf",
+                    "status": "OutOfSync",
+                    "requiresPruning": True,
+                },
+                {
+                    "kind": "ConfigMap",
+                    "name": "seed-keycloak-desired-clients-kbhd6g4dck",
+                    "status": "OutOfSync",
+                    "requiresPruning": True,
+                },
+            ]
+        ),
+        "1be1ac6b",
+    )
+    assert reading.settled is True
+    assert reading.blocking == ()
+    assert reading.prunable == (
+        "ConfigMap/seed-keycloak-desired-clients-c9mbkd76hf",
+        "ConfigMap/seed-keycloak-desired-clients-kbhd6g4dck",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_in_reason"),
+    [
+        (
+            _status(
+                resources=[
+                    {
+                        "kind": "Deployment",
+                        "name": "omninode-runtime",
+                        "status": "OutOfSync",
+                    }
+                ]
+            ),
+            "Deployment/omninode-runtime",
+        ),
+        (_status(phase="Running"), "operation phase Running"),
+        (_status(health="Degraded"), "health Degraded"),
+    ],
+)
+def test_a_real_fault_still_leaves_the_rollout_unsettled(
+    status: Mapping[str, Any], expected_in_reason: str
+) -> None:
+    """Widening the Synced test must not admit a rollout that did not land."""
+    reading = read_sync_state(status, "1be1ac6b")
+    assert reading.settled is False
+    assert expected_in_reason in reading.why_unsettled()
+
+
+def test_a_revision_mismatch_leaves_the_rollout_unsettled() -> None:
+    """A succeeded operation at another revision is not this rollout."""
+    reading = read_sync_state(_status(revision="deadbeef"), "1be1ac6b")
+    assert reading.settled is False
+
+
+def test_the_refusal_names_the_resources_and_whether_they_prune() -> None:
+    """A reader without cluster access must be able to tell the two cases apart."""
+    reading = read_sync_state(
+        _status(
+            phase="Running",
+            resources=[
+                {
+                    "kind": "Deployment",
+                    "name": "omninode-runtime",
+                    "status": "OutOfSync",
+                },
+                {
+                    "kind": "ConfigMap",
+                    "name": "seed-keycloak-desired-clients-c9mbkd76hf",
+                    "status": "OutOfSync",
+                    "requiresPruning": True,
+                },
+            ],
+        ),
+        "1be1ac6b",
+    )
+    reason = reading.why_unsettled()
+    assert "out of sync: Deployment/omninode-runtime" in reason
+    assert (
+        "awaiting pruning (not blocking): "
+        "ConfigMap/seed-keycloak-desired-clients-c9mbkd76hf" in reason
+    )
