@@ -136,6 +136,16 @@ class HandlerFailedRollAlarm:
     ) -> ModelFailedRollAlarmResult:
         if held.raised and held.raised_at is not None:
             since = held.raised_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+            # One message says the fault ended (OMN-26619); unsent, the state stays and the next rolled run says it.
+            problem = self._deliver(
+                f"Lab rollout recovered in namespace {row.namespace}: rolled {row.from_tag} -> {row.to_tag};"
+                f" the failed-roll alarm raised since {since} has ended",
+                now,
+            )
+            if problem:
+                return ModelFailedRollAlarmResult(
+                    problem=f"the failed-roll recovery message was not sent: {problem}"
+                )
             try:
                 self._status.write(
                     row.model_copy(
