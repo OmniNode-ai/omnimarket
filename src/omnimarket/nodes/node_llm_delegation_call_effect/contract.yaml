@@ -157,6 +157,9 @@ overlay:
   defaults:
     own_machine_runtime_id: ""
     own_machine_endpoint_url: ""
+    # OMN-28167: slots of a shared self-hosted model server that factory (house-tenant) requests never name, so a
+    # customer's request finds one free. 0 limits nothing, which is what a customer's own machine wants.
+    customer_reserved_slots: 0
 
 # OMN-28109: CPU and memory of the containers of a workload that answers with this node on a user's machine (the lab
 # customer runtime). node_runtime_resources_render_compute writes these into the manifest; the settings store's
@@ -183,6 +186,14 @@ runtime_resources:
 handler_dependencies:
   - omnimarket.protocols.protocol_process_environment.ProtocolProcessEnvironment
   - omnimarket.protocols.protocol_overlay_document.ProtocolOverlayDocument
+
+# OMN-28167: the limit on each read of a self-hosted server's /props and /slots, and how long the stored reserve and a
+# server's slot count are kept before they are read again.
+customer_slot_reserve:
+  slot_read_timeout_seconds: 2.0
+  setting_cache_seconds: 60
+  slot_count_cache_seconds: 300
+  no_slot_count_cache_seconds: 60
 
 # Transport default; a "transport" overlay document overrides runtime_profile.
 transport:

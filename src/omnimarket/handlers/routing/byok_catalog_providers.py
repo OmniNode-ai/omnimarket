@@ -450,14 +450,17 @@ def turned_on(
 
 
 def usable(status: ModelModelStatus) -> bool:
-    """Set up, still offered, and its last pinned test passed (OMN-20816 decision (a))."""
+    """Set up, still offered, and its last pinned test passed (OMN-20816 decision (a)).
+
+    One of a Local Provider's models is enough, whatever another's test said
+    (OMN-26620 AC185)."""
     from omnimarket.models.model_provider_name import RETIRED_PROVIDERS
 
+    tests = (status.last_test, *(model.last_test for model in status.local_models))
     return (
         status.set_up
         and status.provider not in RETIRED_PROVIDERS
-        and status.last_test is not None
-        and status.last_test.status == "passed"
+        and any(test is not None and test.status == "passed" for test in tests)
     )
 
 

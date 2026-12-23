@@ -187,6 +187,7 @@ SCHEDULABLE_VERBS = (
     "container-unhealthy",
     "container-restarts",
     "failed-jobs",
+    "idle-runner-waiting-job",
     "lab-pass-receipt",
     "stale-indeterminate",
     "alarm-digest",
@@ -236,6 +237,25 @@ class ModelFailedJobsSettings(BaseModel):
     #: A Job that failed longer ago than this is history a CronJob keeps, not a current failure.
     window_seconds: float = Field(gt=0)
     #: The bound on one ``kubectl get jobs``, held here as data.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelIdleRunnerSettings(BaseModel):
+    """The idle-runner-waiting-job condition (OMN-28201): which repositories and runner labels, and how long a wait alarms."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The ``owner/name`` repositories whose queued jobs are read; the first one's owner is the runner organization.
+    repositories: tuple[str, ...] = Field(min_length=1)
+    #: The runner labels that tell the pools apart; a job or runner with none of them is not judged.
+    labels: tuple[str, ...] = Field(min_length=2)
+    #: A job queued longer than this, while a runner of another label is idle, alarms.
+    wait_bound_seconds: float = Field(gt=0)
+    #: Most workflow runs listed per repository and status.
+    runs_limit: int = Field(ge=1, le=300)
+    #: Most runs whose jobs are read per repository; the GitHub limit is shared.
+    max_job_reads: int = Field(ge=1)
+    #: The bound on one read over the bus.
     timeout_seconds: float = Field(gt=0)
 
 
@@ -575,6 +595,8 @@ class ModelLabAlarmOverlay(BaseModel):
     container_restarts: ModelContainerRestartsSettings | None = None
     #: Read by the failed-jobs verbs alone; absent, the other verbs run and these refuse it themselves.
     failed_jobs: ModelFailedJobsSettings | None = None
+    #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
+    idle_runner_waiting_job: ModelIdleRunnerSettings | None = None
     lane_census: ModelLaneCensusSettings | None = None
     #: Read by the lab-pass-receipt verbs alone; absent, the overlay still loads and the other verbs run.
     lab_pass_receipt: ModelLabPassReceiptSettings | None = None
@@ -632,6 +654,7 @@ __all__ = [
     "ModelGroupDerivation",
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",
+    "ModelIdleRunnerSettings",
     "ModelLabAlarmOverlay",
     "ModelLabAlarmSchedule",
     "ModelLabAlarmScheduleHost",

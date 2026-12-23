@@ -516,9 +516,38 @@ def is_local_url_backend(backend_id: object) -> bool:
     )
 
 
+def server_of(endpoint_url: str) -> str:
+    """The base URL that a complete chat endpoint was made from."""
+    return endpoint_url.removesuffix("/v1/chat/completions")
+
+
 def _server_base(url: str) -> str:
     """A server's base URL, from its base or its complete chat endpoint."""
-    return url.rstrip("/").removesuffix("/v1/chat/completions").removesuffix("/v1")
+    return server_of(url.rstrip("/")).removesuffix("/v1")
+
+
+def own_local_test(
+    recorded: object, endpoint_url: str, model_id: str
+) -> ModelModelTestResult | None:
+    """``recorded`` when it is a test of ``model_id`` on the server at ``endpoint_url``.
+
+    The one rule routing, ``onex models list`` and the pages share. A record is kept
+    under a backend id, which the model or server that takes its place takes over,
+    so it counts only for its own (OMN-26620 AC182, AC185). A record that cannot be
+    read is none; one that names no server counts for its model.
+    """
+    if not isinstance(recorded, Mapping):
+        return None
+    try:
+        test = ModelModelTestResult.model_validate(dict(recorded))
+    except ValueError:
+        return None
+    if test.model != model_id:
+        return None
+    elsewhere = test.endpoint and _server_base(test.endpoint) != _server_base(
+        endpoint_url
+    )
+    return None if elsewhere else test
 
 
 def local_model_test_failed(
@@ -556,21 +585,10 @@ def local_model_test_failed(
             )
         except (OSError, ValueError, AttributeError, ProtocolConfigurationError):
             return False
-    if not isinstance(last_test, Mapping):
-        return False
     # The listing's own reading: what Models shows as Not tested skips nothing.
-    try:
-        record = ModelModelTestResult.model_validate(dict(last_test))
-    except ValueError:
-        return False
-    return (
-        record.status == "failed"
-        and record.model == model_id
-        # A backend id is reused after a removal, so the record must name this
-        # server; one that names none cannot be tied to it.
-        and record.endpoint is not None
-        and _server_base(record.endpoint) == base
-    )
+    test = own_local_test(last_test, endpoint_url, model_id)
+    # A failure that names no server cannot be tied to this one.
+    return test is not None and test.status == "failed" and test.endpoint is not None
 
 
 #: How old a failure must be before its server is asked again, and how long the
