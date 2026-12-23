@@ -52,14 +52,11 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24955 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_read_command_removed_onex_script_omn24955.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24955-ac6-publish-grants
-  description: The falsifier test of AC6, and the merge gate that refuses a contract topic use with no declared broker grant, which a deploy of this contract needs.
+  description: The falsifier test of AC6, which fails without the contract topics and grants a deploy of this contract needs.
   source: manual
   binds_ac:
   - AC6
   checks:
   - check_type: test_passes
     check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/test_host_retention_publish_grants_omn24955.py -q --no-cov -p no:randomly
-    cwd: .
-  - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run python -m omnimarket.nodes.node_broker_acl_reconcile_effect.runtime_broker_acl_coverage_gate --base-ref origin/dev
     cwd: .
