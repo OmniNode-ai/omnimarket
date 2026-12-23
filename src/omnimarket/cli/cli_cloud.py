@@ -240,11 +240,11 @@ def _run_environment(
     return environments.get(chosen_environment_name(saved, default)), gateways
 
 
-def _signed_in(onex_home: Path | None, environment: ModelSignInEnvironment) -> bool:
-    """Whether `onex login` saved a sign-in for ``environment``; disk only."""
+def _signed_in(onex_home: Path | None, environment_name: str) -> bool:
+    """Whether `onex login` saved a sign-in for this environment; disk only."""
     try:
         store = StoreSignInSession(onex_home=_onex_root(onex_home))
-        return store.load(environment.name) is not None
+        return store.load(environment_name) is not None
     except Exception:  # a damaged sign-in is no sign-in
         return False
 
@@ -329,7 +329,7 @@ def _resolve_credential(
         base_url is None
         and environment is not None
         and stored == _same_gateway(environment.gateway)
-        and not _signed_in(onex_home, environment)
+        and not _signed_in(onex_home, environment.name)
     ):
         # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
         # OmniNode environment for a signed-in person only, as in the onex TUI.
@@ -463,7 +463,7 @@ def cloud_login(
     click.echo(f"Stored the OmniNode API key for {base_url} (tenant '{tenant_slug}').")
     click.echo("Key written by reference to ~/.onex/credentials.json (mode 0600).")
     ours = _named_by_gateway(_same_gateway(base_url))  # one of our own gateways
-    if ours is not None and not _signed_in(onex_home, ours):
+    if ours is not None and not _signed_in(onex_home, ours.name):
         click.echo(_account_still_needed(ours))
 
 
