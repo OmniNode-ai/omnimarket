@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The controller tick's GitHub read routing (OMN-28211).
 
-When the node's contract turns it on, the tick's ``PATH`` starts with the read-routing shim's directory and the two
+When the node's contract or its settings-store overlay turns it on, the tick's ``PATH`` starts with the read-routing shim's directory and the two
 routing variables are set; the shim itself keeps writes and admin-only reads on the login. Off, or with no shim or no
 token command on the host, the tick's environment is what the installer declared.
 """
@@ -13,14 +13,30 @@ import io
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import JsonValue
 
+from omnimarket.handlers.overlay_store.snapshot_root import FileOverlaySnapshot
+from omnimarket.models.overlay_store import ModelOverlayStoreRecord, document_digest
+from omnimarket.nodes.node_landing_temporal_workflow.handlers.step_runner import (
+    run_step_process,
+)
 from omnimarket.nodes.node_landing_temporal_workflow.runtime_landing_temporal import (
+    NODE,
+    build_controller_plan,
     cmd_controller_tick,
     contract_config,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
+from tests.unit.nodes.node_overlay_setting_set.support import (
+    ACTOR,
+    build,
 )
 
 pytestmark = pytest.mark.unit
@@ -41,6 +57,25 @@ Path(os.environ["FAKE_BEFORE_SEEN"]).write_text(os.environ["PATH"], encoding="ut
 BASE_PATH = os.pathsep.join(["/usr/bin", "/bin"])
 
 
+STORE_RELPATH = ".local/state/onex/overlay-store"
+
+
+def store_setting(root: Path, document: dict[str, JsonValue]) -> None:
+    """This host's snapshot of the store holding ``document``, as the overlay store reader writes it."""
+    now = datetime.now(UTC)
+    FileOverlaySnapshot(root).write(
+        ModelOverlayStoreRecord(
+            overlay_id=NODE,
+            digest=document_digest(document),
+            document=document,
+            source_ref=f"{NODE}@test",
+            loaded_by="test",
+            loaded_at=now,
+        ),
+        written_at=now,
+    )
+
+
 def _run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -48,6 +83,7 @@ def _run(
     routing: dict[str, Any] | None,
     tick_env: dict[str, str] | None = None,
     install_shim: bool = True,
+    setting: dict[str, JsonValue] | None = None,
 ) -> dict[str, Any]:
     """One controller tick through the step's own command, answering what the fake controller saw."""
     shim_dir = tmp_path / "home" / "lane-bin"
@@ -83,7 +119,11 @@ def _run(
     environ = {
         "ONEX_LANDING_CONTROLLER_TICK_COMMAND": str(path),
         "ONEX_LANDING_PASS_STEP_STATE_DIR": str(tmp_path / "steps"),
+        "HOME": str(tmp_path / "home"),
     }
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    if setting is not None:
+        store_setting(tmp_path / "home" / STORE_RELPATH, setting)
     assert cmd_controller_tick(cfg, environ) == 0
     seen: dict[str, Any] = json.loads((tmp_path / "seen.json").read_text("utf-8"))
     seen["before_path"] = (tmp_path / "before.txt").read_text("utf-8")
@@ -152,3 +192,80 @@ def test_contract_on_stays_off_when_the_host_cannot_or_will_not_route(
 
     assert seen["PATH"] == BASE_PATH
     assert seen["ONEX_GH_READ_ROUTING"] == tick_env.get("ONEX_GH_READ_ROUTING")
+
+
+SHIPPED = {
+    "enabled": False,
+    "store_snapshot_root": f"~/{STORE_RELPATH}",
+    "shim_file": "lane-bin/gh",
+    "token_command": "",
+}
+
+
+def test_the_store_setting_turns_routing_on_over_the_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _run(
+        tmp_path,
+        monkeypatch,
+        routing=SHIPPED,
+        setting={"read_routing": {"enabled": True, "token_command": "stored-command"}},
+    )
+
+    assert seen["PATH"] == os.pathsep.join([seen["shim_dir"], BASE_PATH])
+    assert seen["GH_READ_TOKEN_CMD"] == "stored-command"
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [{"read_routing": {"enabled": False}}, {"read_routing": {"enable": True}}],
+    ids=["turned-off", "unknown-key"],
+)
+def test_the_store_setting_turns_routing_off_and_a_broken_one_never_stops_the_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: dict[str, JsonValue]
+) -> None:
+    seen = _run(
+        tmp_path,
+        monkeypatch,
+        routing={**SHIPPED, "enabled": True},
+        tick_env=TOKEN,
+        setting=setting,
+    )
+
+    assert seen["PATH"] == BASE_PATH
+    assert seen["ONEX_GH_READ_ROUTING"] is None
+
+
+async def test_the_setting_is_settable_and_a_first_set_creates_the_record() -> None:
+    handler, bus, _ = build(live={})
+    result = await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {
+                "overlay_id": NODE,
+                "key": "read_routing.enabled",
+                "value": True,
+                "actor": ACTOR,
+            }
+        )
+    )
+
+    ((_, raw),) = bus.on(result.loaded_topic)
+    assert json.loads(raw)["document"]["read_routing"]["enabled"] is True
+
+
+async def test_a_stored_controller_plan_runs_the_step_with_the_serving_interpreter() -> (
+    None
+):
+    """The schedule kept the interpreter of the checkout that created it, so a merged tick step never ran (OMN-28211)."""
+    plan = build_controller_plan(contract_config())
+
+    assert plan.steps.decide[0] == "{python}"
+    result = await run_step_process(
+        (plan.steps.decide[0], "-c", "import sys; print(sys.executable)"),
+        "",
+        step_name="decide",
+        step_key="k",
+        attempt=1,
+        base_env=dict(os.environ),
+    )
+    assert result.output == sys.executable

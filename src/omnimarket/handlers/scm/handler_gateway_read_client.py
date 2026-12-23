@@ -65,9 +65,10 @@ def read_in_process(request: ModelGithubGatewayRequest) -> GithubGatewayResult:
     """Run the gateway's dispatch here, with the credential its resolver chooses."""
     operation = request.operation.value
     try:
-        choose = partial(resolve_read_credential, operation, request.repo)
-        secret = _resolve_off_loop(choose).token
-        transport = RealGitHubReadTransport(secret.get_secret_value())
+        credential = _resolve_off_loop(
+            partial(resolve_read_credential, operation, request.repo)
+        )
+        transport = RealGitHubReadTransport(credential.token.get_secret_value())
         with caller_attribution(operation, str(request.correlation_id)):
             result = dispatch_typed(request, transport)
     except (GitHubTransportError, RuntimeError, ValueError) as exc:

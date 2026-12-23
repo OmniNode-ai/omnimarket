@@ -44,7 +44,14 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_snapshot_overlay,
+)
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.overlay_documents.model_landing_temporal_overlay import (
+    ModelLandingTemporalOverlay,
+)
 from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_controller_tick import (
     HandlerLandingControllerTickAnswer,
 )
@@ -73,6 +80,9 @@ from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_tempor
     ModelLandingPassStepInput,
     ModelLandingPassSteps,
 )
+from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
+    resolve_interpreter,
+)
 
 NODE = "node_landing_temporal_workflow"
 ENV_DECIDE_ARGV = "ONEX_LANDING_PASS_DECIDE_ARGV"
@@ -99,14 +109,12 @@ def _now() -> str:
 
 
 def _argv(template: list[str]) -> tuple[str, ...]:
-    """The contract's argv with ``{python}`` as this interpreter, so the worker runs the steps in its own venv."""
-    return tuple(
-        sys.executable if part == "{python}" else str(part) for part in template
-    )
+    """The contract's argv with ``{python}`` as this interpreter."""
+    return resolve_interpreter(tuple(str(part) for part in template))
 
 
 def build_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
-    steps = {name: _argv(list(argv)) for name, argv in cfg["steps"].items()}
+    steps = {name: tuple(argv) for name, argv in cfg["steps"].items()}
     return ModelLandingPassPlan(
         steps=ModelLandingPassSteps(**steps),
         act_enabled=bool(cfg["act_enabled"]),
@@ -302,8 +310,8 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
     tick = cfg["controller_tick"]
     return ModelLandingPassPlan(
         steps=ModelLandingPassSteps(
-            decide=_argv(list(tick["steps"]["decide"])),
-            act=_argv(list(cfg["steps"]["act"])),
+            decide=tuple(tick["steps"]["decide"]),
+            act=tuple(cfg["steps"]["act"]),
         ),
         act_enabled=False,
         act_kinds=tuple(str(k) for k in cfg["act_kinds"]),
@@ -331,14 +339,34 @@ def tick_environment(command: ModelLandingControllerTickCommand) -> dict[str, st
     return {**merged, **command.env}
 
 
+def effective_read_routing(declared: Mapping[str, Any]) -> dict[str, Any]:
+    """The contract's read-routing block with the settings store's values, from this host's snapshot, over it (OMN-28211).
+
+    A snapshot that is present and unusable turns routing off for this tick and says so: the tick then reads as it was
+    installed, on the login, and is never stopped by its own settings.
+    """
+    try:
+        stored = read_snapshot_overlay(
+            NODE,
+            ModelLandingTemporalOverlay,
+            str(declared.get("store_snapshot_root") or ""),
+        )
+    except StoreSnapshotUnusableError as exc:
+        sys.stderr.write(f"read routing off for this tick: {exc}\n")
+        return {**declared, "enabled": False}
+    if stored is None:
+        return dict(declared)
+    return {**declared, **stored.read_routing.model_dump(exclude_none=True)}
+
+
 def with_read_routing(
     env: Mapping[str, str], routing: Mapping[str, Any], worker_home: str = ""
 ) -> dict[str, str]:
     """``env`` with the read-routing shim first on ``PATH`` and both routing variables set, when the contract turns
     routing on and the host has the shim and a token command; otherwise ``env`` as it is.
 
-    The shim file is declared relative to the tick's ``HOME``, else the worker's (``worker_home``). The token command is the tick environment's own, else
-    the contract's. A routing variable the host set to anything but ``1`` keeps routing off.
+    The shim file is declared relative to the tick's ``HOME``, else the worker's (``worker_home``). The token command is
+    the tick environment's own, else the declared one. A routing variable the host set to anything but ``1`` keeps routing off.
     """
     out = dict(env)
     if not routing.get("enabled") or out.get(ENV_READ_ROUTING, "1") != "1":
@@ -447,7 +475,7 @@ def cmd_controller_tick(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
             command,
             tick_timeout=int(tick["tick_timeout_seconds"]),
             before_timeout=int(tick["before_timeout_seconds"]),
-            read_routing=tick.get("read_routing"),
+            read_routing=effective_read_routing(tick.get("read_routing") or {}),
             worker_home=environ.get("HOME", ""),
         )
         decision = HandlerLandingControllerTickAnswer().handle(reading)

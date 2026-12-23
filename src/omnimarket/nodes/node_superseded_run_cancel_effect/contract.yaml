@@ -62,12 +62,41 @@ descriptor:
 runtime_profiles:
   - effects
 
+# OMN-28211: the run lists and the queue reads are sent as the reader App (15,000 calls an hour), the cancels as the
+# person (5,000), because the App holds read permissions only. When the App's id or key does not resolve a read uses
+# GITHUB_TOKEN and the result's reader_identity says so; a mint that fails ends the sweep with no call and no cancel.
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-pr-reader
+    app_id_secret: ONEX_PR_READER_APP_ID
+    private_key_secret: ONEX_PR_READER_APP_PRIVATE_KEY
+    installation_id_secret: ONEX_PR_READER_INSTALLATION_ID
+    narrow_to_repository: false
+    permissions:
+      metadata: read
+      contents: read
+      pull_requests: read
+      checks: read
+      statuses: read
+      actions: read
+  personal_operations:
+    cancel_run: "Actions: Read and write (repository)"
+
 secrets:
-  # The same contract-declared ref node_ci_rerun_effect and
-  # node_pr_landing_github_effect use. No other credential.
   GITHUB_TOKEN:
-    description: "GitHub PAT or Actions token for API calls (REST + GraphQL)."
+    description: "A person's GitHub token: the cancels, and every read when the reader App's refs are absent."
     required: true
+  ONEX_PR_READER_APP_ID:
+    description: "Reader GitHub App (onexbot-pr-reader) id."
+    required: false
+  ONEX_PR_READER_APP_PRIVATE_KEY:
+    description: "Reader App signing key; never logged."
+    required: false
+  ONEX_PR_READER_INSTALLATION_ID:
+    description: "Reader App installation id; absent means discover the installation on the repository's owner."
+    required: false
 
 event_bus:
   version:

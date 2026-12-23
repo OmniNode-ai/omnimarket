@@ -53,3 +53,7 @@ class ModelSupersededRunSweepResult(BaseModel):
     not_cancelled: tuple[ModelSupersededRunSkip, ...] = ()
     unjudged_merge_group_runs: int = 0
     read_error: str | None = None
+    reader_identity: str = Field(
+        default="",
+        description="The identity the reads were sent as and why, e.g. ``app: onexbot-pr-reader``; empty when the caller supplied the transport.",
+    )

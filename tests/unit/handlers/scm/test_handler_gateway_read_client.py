@@ -15,6 +15,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
@@ -263,10 +264,10 @@ def test_reader_app_call_is_attributed_to_the_calling_node_and_operation(
     sent_tokens: list[str], tmp_path: Path
 ) -> None:
     # A caller whose frame reads as a node module, as dod_verify's does.
-    caller: dict[str, object] = {"__name__": "omnimarket.nodes.node_dod_verify.x"}
+    caller: dict[str, Any] = {"__name__": "omnimarket.nodes.node_dod_verify.x"}
     exec("def call(read, request):\n    return read(request)", caller)
 
-    caller["call"](read_in_process, _merged_pr())  # type: ignore[operator]
+    caller["call"](read_in_process, _merged_pr())
 
     [log] = (tmp_path / "omni" / "gh-usage").glob("*.jsonl")
     row = json.loads(log.read_text().splitlines()[-1])
