@@ -115,6 +115,14 @@ DEFAULT_DSN_ENV = "OMNIDASH_ANALYTICS_DB_URL"
 _POOL_MAX_SIZE = 4
 _CONNECT_TIMEOUT_SECONDS = 5.0
 _COMMAND_TIMEOUT_SECONDS = 15.0
+#: The longest one read holds a pooled connection, above the command timeout so
+#: a statement that times out and is cancelled normally ends on its own
+#: (OMN-28235).
+_HELD_LIMIT_SECONDS = 20.0
+#: How long past that the rollback of a read ended at its bound may take.
+_ROLLBACK_LIMIT_SECONDS = 2.0
+#: The longest a read waits for a free pooled connection (OMN-28235).
+_QUEUE_LIMIT_SECONDS = 30.0
 
 #: How long a relation's unique-index catalogue is answered from memory. Not
 #: for the life of the process: a unique index dropped, or left invalid, while
@@ -466,9 +474,44 @@ class ProtocolProjectionRowSource(Protocol):
     ) -> dict[str, object]: ...
 
 
+class BoundedPool:
+    """A pool no read waits on, or holds a connection of, without end (OMN-28235).
+
+    A connection whose peer stops answering, with no close reaching this
+    process, never finishes: the statement times out, and the rollback then
+    waits for a cancel reply that never comes. asyncpg puts no bound on that
+    wait, so each such read kept its pool holder, and once all were kept every
+    later read, readiness included, waited until the process was replaced. A
+    read past its bound, or timed out, drops its connection, so the holder
+    opens a new one.
+    """
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncIterator[asyncpg.Connection]:
+        # The timeout bounds the wait here and the reset at release.
+        async with self._pool.acquire(timeout=_QUEUE_LIMIT_SECONDS) as connection:
+            try:
+                # The inner bound ends the statement. The outer one ends the
+                # rollback that follows, which on a silent peer never returns.
+                async with (
+                    asyncio.timeout(_HELD_LIMIT_SECONDS + _ROLLBACK_LIMIT_SECONDS),
+                    asyncio.timeout(_HELD_LIMIT_SECONDS),
+                ):
+                    yield connection
+            except (TimeoutError, asyncio.CancelledError):
+                connection.terminate()
+                raise
+
+    async def close(self) -> None:
+        await self._pool.close()
+
+
 @asynccontextmanager
 async def _tenant_scoped_read(
-    pool: asyncpg.Pool, tenant_id: str | None
+    pool: BoundedPool, tenant_id: str | None
 ) -> AsyncIterator[asyncpg.Connection]:
     """A pooled read-only transaction with the tenant GUC set when given."""
     async with pool.acquire() as connection, connection.transaction(readonly=True):
@@ -491,7 +534,7 @@ class TableRowSource:
 
     def __init__(self, environ: dict[str, str] | None = None) -> None:
         self._environ = environ if environ is not None else dict(os.environ)
-        self._pools: dict[str, asyncpg.Pool] = {}
+        self._pools: dict[str, BoundedPool] = {}
         self._pool_lock = asyncio.Lock()
         self._column_types: dict[tuple[str, str], str] = {}
         self._relation_columns: dict[str, frozenset[str]] = {}
@@ -514,7 +557,7 @@ class TableRowSource:
         for pool in pools.values():
             await pool.close()
 
-    async def _pool(self, cfg: ProjectionTableConfig) -> asyncpg.Pool:
+    async def _pool(self, cfg: ProjectionTableConfig) -> BoundedPool:
         env = dsn_env_for(cfg)
         dsn = self._environ.get(env, "").strip()
         if not dsn:
@@ -532,7 +575,7 @@ class TableRowSource:
                     # projection boundary, DSN-injected, in a read-only
                     # transaction per read. The tag is the scanner's sanctioned
                     # per-line boundary, as in postgres_read_database.py.
-                    pool = await asyncpg.create_pool(  # no-contract-check: read-only projection boundary; DSN-injected projection API reader (OMN-20152)
+                    opened = await asyncpg.create_pool(  # no-contract-check: read-only projection boundary; DSN-injected projection API reader (OMN-20152)
                         dsn,
                         min_size=0,
                         max_size=_POOL_MAX_SIZE,
@@ -545,7 +588,7 @@ class TableRowSource:
                         "projection_database_unavailable",
                         f"could not open the database named by {env}",
                     ) from exc
-                self._pools[env] = pool
+                pool = self._pools[env] = BoundedPool(opened)
         return pool
 
     async def _cursor_type(
