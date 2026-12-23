@@ -5,7 +5,7 @@ summary: >-
   queue-place takes the read-first reading of a new version 2 code line as a lab work unit before it sends the model job, and ends
   an already-met line done with one state=already-met row. The step is off until a reading host is set. AC4 is read on the lab after
   the merge of this change and of omnimarket 8615.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +19,8 @@ requirements:
         statement: 'AC2: a PROCEED answer, a command that cannot run and a time limit each place the model job exactly as before -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_already_met.py -q -k proceed` fails at the merge base and passes on the change'
       - id: "AC3"
         statement: 'AC3: the step writes no ticket state; a NOTHING-CHANGED line appends one row with state=already-met, the ticket id and the readings, for the ticket close path to read -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_already_met.py -q -k close_path` fails at the merge base and passes on the change'
+      - id: "AC5"
+        statement: 'AC5: the check before sending runs only for a job of RSD version 2 until 40 ready pull requests per version have been read; a control job and a version 1.1 job are sent unchanged -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k presend_only_version_2` fails at the merge base and passes on the change'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -51,6 +53,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_already_met.py -q -k close_path --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28209-presend-only-version-2"
+    description: "A control job and a version 1.1 job are sent unchanged with no reading, and a version 2 job is read. These cases do not exist at the merge base."
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k presend_only_version_2 --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28209-deploy-head-content"
     description: >-

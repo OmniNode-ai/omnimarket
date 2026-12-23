@@ -116,13 +116,13 @@ def _request(
     )
 
 
-def _queue() -> HandlerFloorFillWorkQueue:
+def _queue(ticket: str = TICKET) -> HandlerFloorFillWorkQueue:
     queue = HandlerFloorFillWorkQueue(
         store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
     )
-    brief = BRIEF.replace("\n", "\\n")
+    brief = BRIEF.replace(TICKET, ticket).replace("\n", "\\n")
     queue.enqueue_documents(
-        {"q-a": f"q-a\t{TICKET}\tomnimarket\tlab\t-\t{brief}\tsonnet"}
+        {"q-a": f"q-a\t{ticket}\tomnimarket\tlab\t-\t{brief}\tsonnet"}
     )
     return queue
 
@@ -138,11 +138,12 @@ class _Run:
         *,
         host: str = "lab-a",
         split: bool = True,
+        ticket: str = TICKET,
     ) -> None:
         self.placed: list[lane_queue.ModelLaneQueueLine] = []
         self.rows: list[str] = []
         self.unit = unit
-        self.queue = _queue()
+        self.queue = _queue(ticket)
         self.store = InMemoryOverlayStore()
         monkeypatch.setattr(
             customer_path_settings,
@@ -463,3 +464,37 @@ def test_close_path_the_step_holds_no_ticket_writer() -> None:
     source = (root / "handlers" / "handler_queue_already_met.py").read_text()
     assert "linear" not in source.lower()
     assert "save_issue" not in source
+
+
+@pytest.mark.parametrize(
+    ("ticket", "version"),
+    [("OMN-15", "control"), ("OMN-13", "1.1")],
+    ids=["control", "version-1.1"],
+)
+def test_presend_only_version_2_other_versions_are_sent_unchanged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ticket: str, version: str
+) -> None:
+    run = _Run(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)), ticket=ticket)
+    (sent,) = run.placed
+    assert sent == lane_queue.ModelLaneQueueLine(
+        lane="q-a",
+        ticket=ticket,
+        repo="omnimarket",
+        host="lab",
+        pr="-",
+        brief=BRIEF.replace(TICKET, ticket),
+    )
+    assert f"rsd-version: {version}" in lane_queue.task_text(sent, rsd=SPLIT_ON)
+    assert run.unit.sent == []
+    assert run.rows == []
+    sys.stdout.write(
+        f"{ticket} rsd-version={version} outcome={run.outcome} units=0 rows=0\n"
+    )
+
+
+def test_presend_only_version_2_a_version_2_job_is_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run = _Run(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)))
+    assert len(run.unit.sent) == 1
+    assert run.placed == []
