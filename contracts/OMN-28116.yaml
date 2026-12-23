@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC15"]
+delivers: ["AC16"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -56,6 +56,11 @@ requirements:
     acceptance:
       - id: "AC15"
         statement: "AC15: a lab fill pass raises one delivered alarm naming the host when a placement host has neither taken nor held a lane of the queue for 30 minutes while lines waited and the count was under the floor, and raises it again only after that host took a lane; lanes other dispatchers send past a refusal (the install probe, a host drift lane) do not count -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac16"
+    statement: "the scheduled lab rollout names the oldest merged change each CronJob image lacks to a node it runs, with its age"
+    acceptance:
+      - id: "AC16"
+        statement: "AC16: the scheduled lab rollout reads the source commit of each watched CronJob image and raises one ledger alarm naming the CronJob, the oldest merged change to a node it runs that the image lacks and that change's age in hours, once the age passes a declared setting, so \"merged N hours ago, not running\" is read without a person -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k merged_not_running fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -162,3 +167,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q --no-cov -p no:randomly"
+  - id: "dod-omn28116-ac16-merged-not-running"
+    description: >-
+      The image revision label and the tag commit are read from a recorded registry sample, the history from a real git
+      repository; a late change raises one STATUS row naming the CronJob, node, commit and age, an unreadable CronJob is
+      named unread and the age limit is overridden from the store. All fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC16"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k merged_not_running"
+        cwd: "."

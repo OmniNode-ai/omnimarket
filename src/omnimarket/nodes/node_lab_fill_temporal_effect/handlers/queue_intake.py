@@ -231,6 +231,7 @@ def intake_problems(
     repo: str = "",
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
+    live_criteria: Collection[str] = (),
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
@@ -265,7 +266,7 @@ def intake_problems(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
-    problems.extend(_criteria_fit_refusals(ticket, brief))
+    problems.extend(_criteria_fit_refusals(ticket, brief, live_criteria))
     problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
     if pr == "-":
         problems.extend(_frozen_repo_refusals(repo, brief, frozen_repos or {}))
@@ -590,6 +591,18 @@ def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
     return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
 
 
+def labels_one_lane_cannot_show(criteria: Mapping[str, str]) -> tuple[str, ...]:
+    """The labels of ``criteria`` (label to the criterion as the ticket writes it) that CRITERIA-FIT refuses in a code
+    line's ``proves:``."""
+    out: list[str] = []
+    for label, line in criteria.items():
+        item = _norm(line).lstrip("> ")
+        found = _QUOTE_LABEL.match(item)
+        if _outruns_lane(item[found.end() :].strip() if found else item):
+            out.append(label)
+    return tuple(out)
+
+
 def _outruns_lane(criterion: str) -> bool:
     """Whether one lane cannot show the criterion.
 
@@ -643,14 +656,19 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
-    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+def _is_five_whys_repair(brief: str) -> bool:
+    """A code line on a new pull request whose own words cite a five whys report."""
     own = _own_lines(brief)
-    if not (
+    return bool(
         _KIND_CODE.search(own)
         and _OWN_PR_NEW.search(own)
         and _FIVE_WHYS_REPORT.search(own)
-    ) or _APPENDS.search(own):
+    )
+
+
+def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
+    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+    if not _is_five_whys_repair(brief) or _APPENDS.search(_own_lines(brief)):
         return []
     return [
         f"CRITERIA-FIT {ticket} takes a repair from a five whys report on a new pull request, and the line carries "
@@ -660,7 +678,41 @@ def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
+def _lines_to_put(ticket: str, brief: str, live_criteria: Collection[str]) -> str:
+    """The exact lines that answer a CRITERIA-FIT refusal; empty when no criterion label of the ticket is known.
+
+    The appended label is above every label of the live criteria and the quote. ``proves:`` names the quoted, unticked
+    labels one lane can show, and is never offered to a five whys repair, which has to append.
+    """
+    quoted = _quoted(ticket, brief)
+    known = [*live_criteria, *quoted]
+    if not any(_QUOTE_LABEL.match(_norm(item)) for item in known):
+        return ""
+    label = _next_label(known)
+    text = (
+        f"; lines to put in the brief, replacing any `proves:` line: `appends-criterion: {label}` with the first "
+        f"step `{APPEND_VERB} {ticket} --label {label} --line-file <f>`"
+    )
+    provable = dict.fromkeys(name for name, showable in _labelled(quoted) if showable)
+    if provable and not _is_five_whys_repair(brief):
+        text += (
+            f", or `proves: {', '.join(provable)}` cut to the labels this change proves"
+        )
+    return text
+
+
+def _criteria_fit_refusals(
+    ticket: str, brief: str, live_criteria: Collection[str]
+) -> list[str]:
+    """Each CRITERIA-FIT refusal, ending in the lines to put in the brief."""
+    refusals = _fit_refusals(ticket, brief)
+    if not refusals:
+        return []
+    lines = _lines_to_put(ticket, brief, live_criteria)
+    return [refusal + lines for refusal in refusals]
+
+
+def _fit_refusals(ticket: str, brief: str) -> list[str]:
     """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
     if is_read_only(brief):
         return []
@@ -832,6 +884,7 @@ def row_verdict(
             environ=environ,
             repo=repo,
             open_changes=open_changes,
+            live_criteria=live_criteria,
         ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),
