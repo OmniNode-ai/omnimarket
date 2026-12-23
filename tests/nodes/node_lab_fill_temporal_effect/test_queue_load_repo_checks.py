@@ -168,7 +168,7 @@ repos:
       - id: manual
         stages: [manual]
       # A format check.
-      - id: not-a-ratchet
+      - id: format-only
         files: ^src/
 """
     handler = create_handler_repo_commit_checks()
