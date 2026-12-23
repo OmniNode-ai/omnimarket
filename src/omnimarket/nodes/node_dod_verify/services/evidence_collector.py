@@ -4607,15 +4607,10 @@ class EvidenceCollector:
     def _criteria_reader(self) -> ProtocolDodTicketCriteriaReader:
         if self._ticket_reader is None:
             from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
-                TrackerCriteriaReader,
-            )
-            from omnimarket.nodes.node_dod_verify.services.linear_criteria_tracker import (
-                linear_project_tracker,
+                contract_ticket_reader,
             )
 
-            self._ticket_reader = TrackerCriteriaReader(
-                lambda: linear_project_tracker(_CONTRACT_PATH)
-            )
+            self._ticket_reader = contract_ticket_reader(_CONTRACT_PATH)
         return self._ticket_reader
 
     def _contract_repo_dirs(self, dod_items: list[Any]) -> tuple[str, ...]:
