@@ -28,6 +28,8 @@ class _Pass:
     items: list[ModelRetentionItem] = field(default_factory=list)
     kept: list[ModelRetentionKept] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Declared folders that do not exist: reported, never a failure of the pass (OMN-24955).
+    absent: list[str] = field(default_factory=list)
     error_details: list[ModelRetentionError] = field(default_factory=list)
     # A free-disk cache found under its min_free_gib (the placement bar) by a real run: a tick that then frees 0 bytes failed.
     under_bar: bool = False
