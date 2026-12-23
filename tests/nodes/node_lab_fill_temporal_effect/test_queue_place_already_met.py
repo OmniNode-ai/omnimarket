@@ -417,6 +417,13 @@ def test_proceed_on_any_doubt(handler: HandlerQueueAlreadyMet) -> None:
     assert handler.handle(_request()).verdict is EnumAlreadyMet.PROCEED
 
 
+def test_proceed_from_a_handler_built_with_no_arguments() -> None:
+    result = HandlerQueueAlreadyMet().handle(_request())
+
+    assert result.verdict is EnumAlreadyMet.PROCEED
+    assert result.reason == "the step is off: no reading host is set"
+
+
 def test_proceed_when_the_run_has_no_time_for_the_reading(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

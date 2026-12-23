@@ -97,6 +97,10 @@ def clone_head(registry_root: str, repo: str, limit_seconds: int) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
+def _unread_head(repo: str) -> str | None:
+    return None
+
+
 def run_unit(argv: Sequence[str], limit_seconds: int) -> tuple[int, str] | None:
     try:
         done = subprocess.run(
@@ -146,13 +150,14 @@ class HandlerQueueAlreadyMet:
     def __init__(
         self,
         *,
-        settings: ModelAlreadyMetSettings,
-        rsd: ModelRsdSettings,
-        command: Sequence[str],
-        head_of: HeadReader,
+        settings: ModelAlreadyMetSettings | None = None,
+        rsd: ModelRsdSettings | None = None,
+        command: Sequence[str] = (),
+        head_of: HeadReader = _unread_head,
         run: UnitRunner = run_unit,
     ) -> None:
-        self._settings = settings
+        # The runtime builds a routed handler with no arguments; that one has no reading host, so it answers PROCEED.
+        self._settings = settings or ModelAlreadyMetSettings()
         self._rsd = rsd
         self._command = command
         self._head_of = head_of
@@ -176,6 +181,8 @@ class HandlerQueueAlreadyMet:
             return _proceed("not a new code line")
         if not re.fullmatch(r"OMN-\d+", request.ticket):
             return _proceed("no ticket to read")
+        if self._rsd is None:
+            return _proceed("no RSD settings are given")
         version = decide_rsd_version(
             ModelRsdVersionRequest(ticket=request.ticket, settings=self._rsd)
         ).version
