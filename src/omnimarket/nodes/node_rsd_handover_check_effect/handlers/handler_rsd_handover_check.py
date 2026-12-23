@@ -38,14 +38,14 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands import (
+    BoundedCommands,
+    CannotCheckError,
+    NotReadyError,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
     ChangeParts,
     Red,
-)
-from omnimarket.nodes.node_rsd_handover_check_effect.services.command_runner import (
-    CannotCheckError,
-    CommandRunner,
-    NotReadyError,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests import (
     plan_tests,
@@ -92,7 +92,7 @@ class HandlerRsdHandoverCheck:
         root = Path(request.worktree).resolve()
         if not root.is_dir():
             raise CannotCheckError(f"worktree is not a directory: {request.worktree}")
-        runner = CommandRunner(root, budget, request.output_tail_lines)
+        runner = BoundedCommands(root, budget, request.output_tail_lines)
         if runner.git("status", "--porcelain", "--untracked-files=normal"):
             raise CannotCheckError("worktree is not clean; commit and push first")
         if not runner.git("branch", "-r", "--contains", "HEAD"):
@@ -134,7 +134,7 @@ class HandlerRsdHandoverCheck:
     def _parts(
         self,
         request: ModelRsdHandoverCheckRequest,
-        runner: CommandRunner,
+        runner: BoundedCommands,
         parts: ChangeParts,
         base: str,
         contract: str,
@@ -211,7 +211,7 @@ class HandlerRsdHandoverCheck:
             raise refused[0]
 
     def _static_contract_checks(
-        self, ticket: str, runner: CommandRunner, rel: str, base: str
+        self, ticket: str, runner: BoundedCommands, rel: str, base: str
     ) -> None:
         root = runner.root
         text = (root / rel).read_text(encoding="utf-8")
@@ -259,7 +259,7 @@ class _PassedParts:
     message) takes them over; any change of the tree, the base or a setting starts from nothing.
     """
 
-    def __init__(self, runner: CommandRunner, base: str, settings: str) -> None:
+    def __init__(self, runner: BoundedCommands, base: str, settings: str) -> None:
         self._key = f"{runner.git('rev-parse', 'HEAD^{tree}')} {base} {settings}"
         name = runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
         self._path = runner.root / name

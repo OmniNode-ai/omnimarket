@@ -18,8 +18,8 @@ from typing import NamedTuple
 
 import yaml
 
-from omnimarket.nodes.node_rsd_handover_check_effect.services.command_runner import (
-    CommandRunner,
+from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands import (
+    BoundedCommands,
 )
 
 ADJACENCY = Path("scripts/ci/test_selection_adjacency.yaml")
@@ -103,7 +103,7 @@ def _names_of(changed: Sequence[str]) -> list[str]:
     return names
 
 
-def tests_naming(runner: CommandRunner, changed: Sequence[str]) -> set[str]:
+def tests_naming(runner: BoundedCommands, changed: Sequence[str]) -> set[str]:
     """The test files that name a changed file by its path or its module, read with ``git grep``."""
     names = _names_of(changed)
     if not names:
@@ -129,7 +129,7 @@ def tests_naming(runner: CommandRunner, changed: Sequence[str]) -> set[str]:
 
 
 def plan_tests(
-    runner: CommandRunner,
+    runner: BoundedCommands,
     changed: Sequence[str],
     declared: Sequence[str],
     *,

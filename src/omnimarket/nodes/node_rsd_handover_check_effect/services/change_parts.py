@@ -22,9 +22,9 @@ import yaml
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     ModelRsdRepositoryChecks,
 )
-from omnimarket.nodes.node_rsd_handover_check_effect.services.command_runner import (
+from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands import (
+    BoundedCommands,
     CannotCheckError,
-    CommandRunner,
 )
 
 # pytest's summary line: the test's id, which may hold spaces, then " - " and the message.
@@ -47,7 +47,7 @@ class ChangeParts:
 
     def __init__(
         self,
-        runner: CommandRunner,
+        runner: BoundedCommands,
         base: str,
         checks: ModelRsdRepositoryChecks,
         scratch: Path,

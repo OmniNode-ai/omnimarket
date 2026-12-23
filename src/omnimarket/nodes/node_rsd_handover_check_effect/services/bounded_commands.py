@@ -41,7 +41,7 @@ class NotReadyError(Exception):
         self.tail = tail
 
 
-class CommandRunner:
+class BoundedCommands:
     """Runs argument lists in the worktree; a command's whole process group dies at the time limit."""
 
     def __init__(self, root: Path, budget: DispatchBudget, tail_lines: int) -> None:
