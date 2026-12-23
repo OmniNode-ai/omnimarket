@@ -22,6 +22,7 @@ from omnimarket.handlers.ledger_outbox_drain_scheduled_tick import (
     run_outbox_drain_tick,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
     NodeOverlayError,
     NodeOverlayNotFoundError,
 )
@@ -76,9 +77,10 @@ class HandlerLedgerOutboxDrainScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not a ledger outbox drain schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None

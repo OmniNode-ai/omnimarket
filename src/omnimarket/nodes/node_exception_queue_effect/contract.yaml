@@ -79,8 +79,16 @@ handler_routing:
         module: omnimarket.nodes.node_exception_queue_effect.handlers.handler_andon_ledger_holds
         input_model: omnimarket.models.model_andon_ledger_holds.ModelAndonLedgerHoldsRequest
 terminal_event: onex.evt.omnimarket.exception-queued.v1
+# OMN-28213 AC1 adds the caller this command topic lacks.
+caller_owed:
+  ticket: OMN-28213
+  criterion: AC1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
+  callers:
+    - path: src/omnimarket/handlers/scheduled_overlay_refusal.py
+    - path: src/omnimarket/handlers/bus_binding/recovery.py
+    - path: src/omnimarket/nodes/node_host_pool_alarm_effect/handler.py
 descriptor:
   node_archetype: effect
   purity: effectful

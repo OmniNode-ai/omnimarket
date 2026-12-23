@@ -38,8 +38,10 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.ledger_row_grammar import Row, parse_row
 from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayNotFoundError,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
 )
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_runtime_tick_schedule import (
@@ -674,7 +676,7 @@ class HandlerFailureAlarmRouterScheduled:
             settings = self._request or load_structured_overlay(
                 NODE_NAME, ModelFailureAlarmRequest
             )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
         try:
