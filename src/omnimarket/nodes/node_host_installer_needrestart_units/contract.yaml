@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_host_installer_needrestart_units
+node_type: EFFECT_GENERIC
+version: 1.0.0
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Install, inspect and remove the needrestart file that keeps the daily package upgrade from restarting the lab k3s
+  agent. When an upgrade replaces a library the agent has loaded, needrestart restarts the agent, the node reads
+  NotReady and its pods start again. The one declared setting leaves onex-k3s-agent.service alone. The file is written,
+  read back and left untouched on a rerun; no service is restarted. A host without needrestart gets the file too.
+input_model:
+  name: ModelNeedrestartUnitsRequest
+  module: omnimarket.nodes.node_host_installer_needrestart_units.models.model_needrestart_units
+output_model:
+  name: ModelNeedrestartUnitsResult
+  module: omnimarket.nodes.node_host_installer_needrestart_units.models.model_needrestart_units
+handler:
+  class: HandlerNeedrestartUnits
+  name: HandlerNeedrestartUnits
+  module: omnimarket.nodes.node_host_installer_needrestart_units.handlers.handler_needrestart_units
+entrypoint:
+  name: NodeHostInstallerNeedrestartUnits
+  module: omnimarket.nodes.node_host_installer_needrestart_units.node
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - event_model:
+        name: ModelNeedrestartUnitsRequest
+        module: omnimarket.nodes.node_host_installer_needrestart_units.models.model_needrestart_units
+      handler:
+        name: HandlerNeedrestartUnits
+        module: omnimarket.nodes.node_host_installer_needrestart_units.handlers.handler_needrestart_units
+terminal_event: onex.evt.omnimarket.host-needrestart-unit-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.host-needrestart-unit-requested.v1
+event_bus:
+  subscribe_topics: [onex.cmd.omnimarket.host-needrestart-unit-requested.v1]
+  publish_topics: [onex.evt.omnimarket.host-needrestart-unit-completed.v1]
+externally_consumed_topics: [onex.evt.omnimarket.host-needrestart-unit-completed.v1]
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles: [effects]
+metadata:
+  transport_type: inmemory
+execution:
+  deterministic: false
+  side_effects: true
+command_timeout_seconds: 60
+# The declared file. needrestart loads every conf.d/*.conf on each run; a value of 0 for a service name pattern means
+# the service is listed but not restarted by itself.
+units:
+  k3s-agent-needrestart:
+    path: /etc/needrestart/conf.d/onex-k3s-agent.conf
+    mode: "0644"
+    content: |
+      # Written by node_host_installer_needrestart_units. A package upgrade must not restart the lab k3s agent.
+      $nrconf{override_rc}{qr(^onex-k3s-agent\.service$)} = 0;
+# The broker grants the node's two topics need (coverage gate): the runtime login reads the command and writes the answer.
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-needrestart-unit-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-needrestart-unit-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-needrestart-unit-completed.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-needrestart-unit-completed.v1, operation: DESCRIBE}

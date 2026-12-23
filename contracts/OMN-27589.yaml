@@ -6,7 +6,7 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds AC4 (the two nodes) and AC5 (the row names the failing step).
-delivers: ["AC4", "AC5", "AC6", "AC7", "DOD1"]
+delivers: ["AC13"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,6 +36,11 @@ requirements:
     acceptance:
       - id: "DOD1"
         statement: "DOD1: the omnimarket database readers run psql against the declared POSTGRES_HOST, POSTGRES_PORT and POSTGRES_USER, not docker exec into the removed database container; this is part of AC8, whose broker reads are not covered -- falsifier: uv run pytest tests/test_retired_docker_reader_omn27589.py -q fails at the merge base"
+  - id: "req-omn27589-ac13"
+    statement: "a declared node installs the needrestart file that leaves the k3s agent running through a package upgrade"
+    acceptance:
+      - id: "AC13"
+        statement: "AC13: a declared omnimarket node installs the needrestart file that keeps the daily package upgrade from restarting onex-k3s-agent.service, reads it back, and changes nothing on a rerun -- falsifier: uv run pytest tests/nodes/node_host_installer_needrestart_units/test_needrestart_omn27589.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -230,4 +235,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_follow_the_roll.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-needrestart-unit"
+    description: >-
+      The node writes the declared needrestart file under a temporary root, perl loads it the way needrestart does and
+      reads onex-k3s-agent.service as 0 (not restarted by itself) with one setting and no other service covered, the file
+      is read back, a rerun runs no command and leaves the file untouched, and a write the read back does not find is a
+      failure. The test file fails at the merge base, where the node does not exist.
+    source: "manual"
+    binds_ac: ["AC13"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_needrestart_units/test_needrestart_omn27589.py -q --no-cov -p no:randomly"
         cwd: "."
