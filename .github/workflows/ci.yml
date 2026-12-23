@@ -5216,7 +5216,9 @@ jobs:
       # repository's self-hosted job exports the declared_settings register; this job downloads the newest export from a
       # successful run on main, and the check trusts it only when its sha256 matches and it is under a day old.
       REGISTER_EXPORT_WORKFLOW: declared-settings-export.yml
-      REGISTER_EXPORT_ARTIFACT: declared-settings-register
+      # OMN-21261 AC14 throwaway, reverted by the next commit: no run has an artifact of this name, so the download
+      # finds none, and the export committed at the path below must not survive for the check to trust.
+      REGISTER_EXPORT_ARTIFACT: declared-settings-register-ac14-none
       REGISTER_EXPORT_FILE: .declared-settings-export/declared_settings.export.json
     steps:
       - name: Checkout this pull request

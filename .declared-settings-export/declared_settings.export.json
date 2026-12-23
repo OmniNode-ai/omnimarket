@@ -1,0 +1,10 @@
+{
+  "document": {
+    "declared_repo_variables": [
+      "example-repo AC14_MADE_UP_SETTING="
+    ]
+  },
+  "exported_at": "2026-12-23T13:00:09Z",
+  "overlay_id": "declared_settings",
+  "sha256": "8f00736c76a86722a8e2d84014f79ba00b6d60786819f7917eeb179f28d89a27"
+}
