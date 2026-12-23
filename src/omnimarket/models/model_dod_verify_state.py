@@ -590,6 +590,13 @@ class ModelDodVerifyState(BaseModel):
     contract_commit_sha: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    merged_pr_number: int | None = Field(
+        default=None,
+        strict=True,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description="PR of a verified merge event bound to this product repository and revision.",
+    )
     contract_repo_path: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

@@ -1749,9 +1749,10 @@ repos:
       - id: contract-lab-surface
         name: Contract lab surface (OMN-28118)
         language: system
-        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface
-        files: ^src/omnimarket/nodes/[^/]+/
-        pass_filenames: true
+        entry: uv run python -m omnimarket.nodes.node_lab_proof_judge_compute contract-surface --staged
+        # Git supplies the entire staged diff, including deletions omitted by pre-commit.
+        always_run: true
+        pass_filenames: false
         require_serial: true
         stages: [pre-commit]
 

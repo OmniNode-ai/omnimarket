@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """``onex ticket``: guarded Linear operations over contract-declared bus topics.
 
-Exit codes match SCM: 0 completed, 1 failed terminal, 2 usage, 69 bus
+Exit codes match SCM: 0 completed, 1 failed terminal or unconfirmed read, 2 usage, 69 bus
 unavailable, 75 no terminal (unknown outcome; read before retrying).
 """
 
@@ -33,6 +33,7 @@ from omnimarket.models.model_ticket_io import (
 )
 from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.ticket_write_io import (
+    ModelTicketWriteCompleted,
     ModelTicketWriteRequest,
 )
 
@@ -96,6 +97,31 @@ _DEFAULT_WAIT_S = {
 def ticket_group(ctx: click.Context) -> None:
     """Create, read, search, comment on or transition Linear tickets over the event bus."""
     ctx.ensure_object(dict)
+
+
+def _assignee_confirmed(
+    request: ModelTicketWriteRequest, terminal: ModelScmTerminal
+) -> bool:
+    """A legacy completion or an unmatched read cannot confirm an unassigned ticket."""
+    try:
+        reply = ModelTicketWriteCompleted.model_validate(terminal.payload)
+    except ValidationError:
+        return False
+    result = reply.result
+    return (
+        reply.correlation_id == request.correlation_id
+        and reply.idempotency_key == request.idempotency_key
+        and reply.requested_by_lane == request.requested_by_lane
+        and reply.requested_by_run == request.requested_by_run
+        and reply.operation == result.operation == request.operation
+        and not reply.replayed
+        and result.ticket_id == request.ticket_id
+        and result.status == "read"
+        and result.ok
+        and not result.dry_run
+        and result.assignee_read
+        and "assignee" in result.model_fields_set
+    )
 
 
 def _command(operation: str) -> click.Command:
@@ -211,6 +237,13 @@ def _command(operation: str) -> click.Command:
             )
             sys.exit(69)
         click.echo(terminal.model_dump_json())
+        if (
+            request.require_assignee_read
+            and not terminal.failed
+            and not _assignee_confirmed(request, terminal)
+        ):
+            click.echo("Ticket read did not confirm the assignee.", err=True)
+            sys.exit(1)
         sys.exit(1 if terminal.failed else 0)
 
     decorated = _with_bus_options(command)
@@ -276,6 +309,13 @@ def _command(operation: str) -> click.Command:
         )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
+    if operation == "read":
+        decorated = click.option(
+            "--require-assignee-read",
+            is_flag=True,
+            default=None,
+            help="Fail unless the ticket reader confirms the assignee or explicit unassignment.",
+        )(decorated)
     if operation == "comment":
         decorated = click.option("--body", default="")(decorated)
         decorated = click.option(

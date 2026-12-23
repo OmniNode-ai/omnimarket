@@ -15,7 +15,7 @@ overlay, and prints the result model as one JSON object on stdout:
 ``record-substitute``  write one substitute receipt (a node's own run on a lab host, bound to a head).
 ``contract-surface``   read the contract of each node directory the given paths (or ``--changed-since REF``) touch and refuse a
                        node whose contract leaves open where the lab can see it run (OMN-28118). Needs no deployment overlay;
-                       the pre-commit hook and the CI step run it.
+                       the hook uses ``--staged`` to read the index even when pre-commit supplies every file.
 
 Exit codes: 0 answered; 1 contract-surface refused a node; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
 """
@@ -36,6 +36,7 @@ from pydantic import BaseModel, ValidationError
 from omnimarket.handlers.adapter_lab_proof_receipt_store import (
     DirectoryReceiptStore,
 )
+from omnimarket.handlers.adapter_local_session_files import LocalSessionFiles
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
@@ -85,6 +86,7 @@ from omnimarket.nodes.node_lab_proof_judge_compute.overlay import (
     ModelLabProofJudgeOverlay,
     load_overlay,
 )
+from omnimarket.protocols.protocol_session_files import ProtocolSessionFiles
 
 
 def _store(overlay: ModelLabProofJudgeOverlay) -> DirectoryReceiptStore:
@@ -133,29 +135,75 @@ def _record_substitute(
 _NODE_PATH = re.compile(r"^src/omnimarket/nodes/(?P<node>[^/]+)/")
 
 
-def _changed_since(ref: str) -> list[str]:
-    done = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", f"{ref}...HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return done.stdout.split()
+def _git(*args: str) -> str:
+    try:
+        return subprocess.run(
+            ["git", *args], capture_output=True, check=True
+        ).stdout.decode("utf-8")
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"cannot read contract surface from git {args[0]}") from exc
 
 
-def _contract_surface(args: argparse.Namespace) -> int:
-    """Refuse a touched node whose contract says nothing the lab can use (OMN-28118); no overlay is read."""
+def _nodes(paths: Sequence[str]) -> set[str]:
+    return {m.group("node") for p in paths if (m := _NODE_PATH.match(p))}
+
+
+def _surface_nodes(args: argparse.Namespace) -> set[str]:
+    if args.staged:
+        if args.paths:
+            raise ValueError("--staged takes its paths from the index")
+        return _nodes(
+            _git("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0")
+        )
     paths = list(args.paths)
     if args.changed_since:
-        paths.extend(_changed_since(args.changed_since))
-    nodes = sorted({m.group("node") for p in paths if (m := _NODE_PATH.match(p))})
+        paths.extend(
+            _git(
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                f"{args.changed_since}...HEAD",
+            ).split("\0")
+        )
+    return _nodes(paths)
+
+
+def _tracked_contract(path: Path, *, staged: bool) -> str | None:
+    """Read the same snapshot as the diff. Only a fully removed node may disappear."""
+    directory = str(path.parent)
+    if staged:
+        listing = _git("ls-files", "--cached", "-z", "--", directory)
+    else:
+        listing = _git("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", directory)
+    if not listing:
+        return None
+    if str(path) not in listing.split("\0"):
+        raise ValueError(f"missing {path} for a node with tracked files")
+    return _git("show", f"{'' if staged else 'HEAD'}:{path}")
+
+
+def _contract_text(
+    node: str, files: ProtocolSessionFiles, args: argparse.Namespace
+) -> str | None:
+    path = Path("src/omnimarket/nodes") / node / "contract.yaml"
+    if args.staged or args.changed_since:
+        return _tracked_contract(path, staged=args.staged)
+    try:
+        return files.read_text(path, encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _contract_surface(args: argparse.Namespace, files: ProtocolSessionFiles) -> int:
+    """Check the contracts of nodes touched by the selected changes."""
     contracts = []
-    for node in nodes:
-        contract = Path("src/omnimarket/nodes") / node / "contract.yaml"
-        if contract.is_file():
+    for node in sorted(_surface_nodes(args)):
+        text = _contract_text(node, files, args)
+        if text is not None:
             contracts.append(
                 ModelNodeContractDocument(
-                    node=node, document=yaml.safe_load(contract.read_text()) or {}
+                    node=node, document=yaml.safe_load(text) or {}
                 )
             )
     handler = HandlerContractSurface()
@@ -168,7 +216,7 @@ def _contract_surface(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     if args.verb == "contract-surface":
-        return _contract_surface(args)
+        return _contract_surface(args, LocalSessionFiles())
     overlay = load_overlay()
     if args.verb == "changed-path-live":
         return _changed_path_live(overlay)
@@ -208,7 +256,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sub.add_parser(verb)
     surface = sub.add_parser("contract-surface")
     surface.add_argument("paths", nargs="*")
-    surface.add_argument("--changed-since", default="")
+    scope = surface.add_mutually_exclusive_group()
+    scope.add_argument("--changed-since", default="")
+    scope.add_argument(
+        "--staged", action="store_true", help="check staged nodes against the index"
+    )
     record = sub.add_parser("record-substitute")
     for flag in (
         "repo",

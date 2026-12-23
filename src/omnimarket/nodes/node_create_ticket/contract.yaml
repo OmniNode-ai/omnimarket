@@ -75,6 +75,10 @@ inputs:
     type: str
     description: "Ticket identifier, e.g. OMN-1234 (read, comment, transition, clear_project)"
     required: false
+  require_assignee_read:
+    type: bool
+    required: false
+    description: "Single read only. Ask for confirmation of a name or explicit null in the ticket chain."
   body:
     type: str
     description: "Comment body (comment)"
@@ -192,7 +196,10 @@ outputs:
     description: "repair_project: the tickets the listing found for the day, label and project; list_open: the project's tickets that are not completed or canceled"
   assignee:
     type: str
-    description: "Assignee name of a read ticket, empty when unassigned"
+    description: "A blank assignee alone does not establish unassignment."
+  assignee_read:
+    type: bool
+    description: "True only when the same ticket independently confirmed the name or an explicit null."
   skipped:
     type: list[str]
     description: "repair_project: id and reason for each listed ticket the recheck refused"

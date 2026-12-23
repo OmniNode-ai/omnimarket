@@ -29,6 +29,8 @@ operations:
       Read the ticket through the Linear adapter; no local stub. Also answers its parent, project
       and state history (oldest first, from Linear's issue history). A history that could not be
       read is marked unread and is never an empty list.
+      When require_assignee_read is requested, only assignee_read=true confirms
+      an explicit unassignment or a matching owner.
   - name: read_batch
     description: >
       Read up to 200 tickets in one request through one Linear client; one result per ticket in

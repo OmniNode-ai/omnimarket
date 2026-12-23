@@ -142,7 +142,9 @@ class TestDodVerifyGoldenChain:
         completed_events: list[dict[str, object]] = []
 
         async def on_command(message: object) -> None:
-            payload = json.loads(message.value)  # type: ignore[union-attr]
+            value = getattr(message, "value", None)
+            assert isinstance(value, (str, bytes, bytearray))
+            payload = json.loads(value)
             command = ModelDodVerifyStartCommand(
                 correlation_id=payload["correlation_id"],
                 ticket_id=payload["ticket_id"],
@@ -211,3 +213,34 @@ class TestDodVerifyGoldenChain:
         assert state.status == EnumDodVerifyStatus.SKIPPED
         assert state.skipped_count == 2
         assert state.failed_count == 0
+
+
+@pytest.mark.unit
+def test_completion_reader_accepts_both_wire_versions() -> None:
+    """Decode a marked result independently of the producer's rollout."""
+    from omnimarket.models.model_dod_verify_completed_event import (
+        ModelDodVerifyCompletedEvent,
+    )
+    from omnimarket.models.model_dod_verify_state import ModelDodVerifyState
+
+    handler = HandlerDodVerify()
+    state, event = handler.run_verification(
+        _make_command(),
+        [_check("dod-001", "Tests pass", EnumEvidenceCheckStatus.VERIFIED)],
+    )
+    for wire in (state.model_dump_json(), event.model_dump_json()):
+        plain = json.loads(wire)
+        assert "merged_pr_number" not in plain
+        assert ModelDodVerifyState.model_validate_json(wire).merged_pr_number is None
+        assert (
+            ModelDodVerifyCompletedEvent.model_validate_json(wire).merged_pr_number
+            is None
+        )
+        marked = json.dumps({**plain, "merged_pr_number": 71})
+        upgraded = ModelDodVerifyState.model_validate_json(marked)
+        assert upgraded.merged_pr_number == 71
+        assert (
+            ModelDodVerifyCompletedEvent.model_validate_json(marked).merged_pr_number
+            == 71
+        )
+        assert handler.make_completed_event(upgraded).merged_pr_number == 71
