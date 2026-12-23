@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import yaml
@@ -27,13 +27,7 @@ class ModelLaneCredentialMapBinding(BaseModel):
     home_relative_path: str
 
 
-class ModelLaneCredentialNames(BaseModel):
-    """The two stored names of one credential ref, as the consumer's setting gives them."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
-
-    username: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    password: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+StoredName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 
 
 class ModelLaneCredentialNamesSetting(BaseModel):
@@ -41,7 +35,10 @@ class ModelLaneCredentialNamesSetting(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="ignore", hide_input_in_errors=True)
 
-    lane_credential_names: dict[str, ModelLaneCredentialNames] = Field(min_length=1)
+    # The stored name of the username, then the stored name of the password.
+    lane_credential_names: dict[str, tuple[StoredName, StoredName]] = Field(
+        min_length=1
+    )
 
 
 def load_lane_credential_map_bindings(

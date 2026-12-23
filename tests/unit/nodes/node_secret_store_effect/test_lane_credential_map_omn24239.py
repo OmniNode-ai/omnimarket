@@ -37,14 +37,14 @@ _CONTRACT = (
 _BINDING = "lane_mirror"
 _FIELDS = ("username", "password")
 _REFS = ("lane.source.kafka.scram", "lane.dev.kafka.scram")
-# stored name by ref and field, and the made-up value the fake store holds for it
+# stored names by ref, username first, and the made-up value the fake store holds for it
 _NAMES = {
-    ref: {field: f"FIXTURE_{ref.split('.')[1]}_{field}".upper() for field in _FIELDS}
+    ref: [f"FIXTURE_{ref.split('.')[1]}_{field}".upper() for field in _FIELDS]
     for ref in _REFS
 }
 _VALUES = {
     name: f"fixture: {index} 'quoted' # not a comment"
-    for index, name in enumerate(n for names in _NAMES.values() for n in names.values())
+    for index, name in enumerate(n for names in _NAMES.values() for n in names)
 }
 
 
@@ -94,7 +94,7 @@ async def test_writes_one_entry_per_ref_and_reports_only_digests(
     assert result.status == "written"
     target = _target(home)
     assert yaml.safe_load(target.read_text(encoding="utf-8")) == {
-        ref: {field: _VALUES[name] for field, name in names.items()}
+        ref: {field: _VALUES[n] for field, n in zip(_FIELDS, names, strict=True)}
         for ref, names in _NAMES.items()
     }
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
@@ -110,7 +110,7 @@ async def test_writes_one_entry_per_ref_and_reports_only_digests(
 
 
 async def test_one_absent_name_writes_no_file(home: Path) -> None:
-    absent = _NAMES[_REFS[1]]["password"]
+    absent = _NAMES[_REFS[1]][1]
     held = {name: value for name, value in _VALUES.items() if name != absent}
 
     result = await _writer(home, held).handle(
@@ -126,8 +126,8 @@ async def test_one_absent_name_writes_no_file(home: Path) -> None:
     "section",
     [
         {},
-        {_REFS[0]: {"username": "FIXTURE_ONLY"}},
-        {_REFS[0]: {"username": "FIXTURE_ONLY", "password": "not a name"}},
+        {_REFS[0]: ["FIXTURE_ONLY"]},
+        {_REFS[0]: ["FIXTURE_ONLY", "not a name"]},
         {_REFS[0]: "FIXTURE_ONLY"},
     ],
 )

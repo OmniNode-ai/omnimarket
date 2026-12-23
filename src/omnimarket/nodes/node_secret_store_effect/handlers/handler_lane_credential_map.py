@@ -47,6 +47,9 @@ from omnimarket.nodes.node_secret_store_effect.protocols.protocol_secret_resolve
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
 
+# The two fields the forwarder reads of each entry, in the order the setting names them.
+_FIELDS = ("username", "password")
+
 # Reads the setting a binding names: the stored names of every credential ref.
 ReadLaneCredentialNames = Callable[[str], ModelLaneCredentialNamesSetting]
 
@@ -124,9 +127,7 @@ class HandlerLaneCredentialMap:
             return result("refused")
         refs = tuple(logins)
 
-        for name in sorted(
-            {n for g in logins.values() for n in (g.username, g.password)}
-        ):
+        for name in sorted({name for pair in logins.values() for name in pair}):
             try:
                 values[name] = await self._read(request, binding.folder, name)
             except Exception:
@@ -136,11 +137,8 @@ class HandlerLaneCredentialMap:
             return result("missing")
 
         document = {
-            ref: {
-                "username": values[names.username],
-                "password": values[names.password],
-            }
-            for ref, names in logins.items()
+            ref: dict(zip(_FIELDS, (values[name] for name in pair), strict=True))
+            for ref, pair in logins.items()
         }
         try:
             replace_file(

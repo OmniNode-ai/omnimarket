@@ -162,7 +162,8 @@ secret_files:
     home_relative_path: .ssh/config
 
 # Credential maps the bus forwarder reads its logins from (OMN-24239): one YAML mapping of credential ref to username and password.
-# `setting` is the settings store record whose section lane_credential_names gives the two stored names of each ref; `folder` is the
+# `setting` is the settings store record whose section lane_credential_names gives each ref its two stored names,
+# username then password; `folder` is the
 # store folder they are read from; `home_relative_path` is the file under the unit's home, in a directory under it, mode 0600. No
 # stored name, host or address is here. The request names only the binding id.
 lane_credential_maps:
