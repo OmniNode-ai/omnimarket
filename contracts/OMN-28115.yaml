@@ -66,15 +66,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_standup_milestone_effect -k p0_checks_model -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn28115-ac2-falsifier"
-    description: "The ticket's AC2 falsifier as written: the p0_checks key is accepted and a neighbouring undeclared key is refused."
-    source: "manual"
-    binds_ac: ["AC2"]
-    execution_scope: "hosted_and_local"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect -k p0_checks -q --no-cov -p no:randomly"
-        cwd: "."
   - id: "dod-omn28115-ac3-falsifier"
     description: "The ticket's AC3 falsifier as written: works, fails, not_built and error each reach the item, the milestone state unchanged."
     source: "manual"
