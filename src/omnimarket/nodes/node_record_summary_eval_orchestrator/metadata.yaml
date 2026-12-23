@@ -1,0 +1,23 @@
+name: node_record_summary_eval_orchestrator
+version: "1.0.0"
+description: "Offline paired evaluation of record-summary policies with counts, intervals and hand-labelled false accepts"
+omnibase_core_compat: ">=0.46.0,<0.47.0"
+entry_points:
+  onex.nodes:
+    node_record_summary_eval_orchestrator: "omnimarket.nodes.node_record_summary_eval_orchestrator"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies:
+  - "omnibase_core>=0.46.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["experiment", "evaluation", "orchestrator"]
+pack: "experiment"
+display_name: "Record Summary Eval Orchestrator"
+node_role: "orchestrator"

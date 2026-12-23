@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-27667
+title: An evaluation harness ranks summary policies on a frozen, paired, non-overlapping record set
+summary: A new orchestrator node checks a frozen run manifest, runs or accepts paired cells, and reports counts, intervals and hand-labelled false accepts. AC6, the lab dry run, is observed by hand and stays unbound.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+- AC5
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27667-ac1:
+    - label: AC1
+      criterion_hash: 74d4362949ee06010b759c5d2084e644e0c6aa2b88f6637d92e9b871d37c5893
+      proposed_by: lane=q-sprint-omn-27667
+    dod-omn27667-ac2:
+    - label: AC2
+      criterion_hash: 0256cde70c0d958d560118b581524e22ff223caf94be3e18c68c49a81bd71daf
+      proposed_by: lane=q-sprint-omn-27667
+    dod-omn27667-ac3:
+    - label: AC3
+      criterion_hash: 22697f7b78283a5fdf2de21e6024dacb6bf4a668e593e35ed4cb045e1265de76
+      proposed_by: lane=q-sprint-omn-27667
+    dod-omn27667-ac4:
+    - label: AC4
+      criterion_hash: 51138e5815af662b16b7f8f22448b0ee63c40aa99c1ba7e71ae7dc301d3dd63f
+      proposed_by: lane=q-sprint-omn-27667
+    dod-omn27667-ac5:
+    - label: AC5
+      criterion_hash: 1b1a2b47343549825ea266a8662572a2880bd70b1757ba854a812057cfbc9cf7
+      proposed_by: lane=q-sprint-omn-27667
+requirements:
+- id: req-omn27667-eval-harness
+  statement: Summary policies are compared on frozen, paired, non-overlapping records with hand-labelled false accepts.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: The paired differences, intervals and counts match the hand calculation -- falsifier: uv run pytest tests/nodes/node_record_summary_eval_orchestrator -q compares the 12-record fixture and the unequal-cluster fixture with the numbers written in the test and fails on any other value'
+  - id: AC2
+    statement: 'AC2: The sets cannot overlap and the execution matrix is complete -- falsifier: uv run pytest tests/nodes/node_record_summary_eval_orchestrator -q adds one development record hash to the test set and expects a refusal naming the hash, and fails on a missing, duplicate or excluded-arm cell'
+  - id: AC3
+    statement: 'AC3: The sample-size rule is exercised and the routable set decides what is ranked -- falsifier: uv run pytest tests/nodes/node_record_summary_eval_orchestrator -q expects inconclusive with required 600, cap 400 and the available count, and the literal model ranking not run: one routable model when D3 is unanswered or one backend is routable'
+  - id: AC4
+    statement: 'AC4: Raw pass, accept rate and shipped are three columns and false accept comes only from the labels -- falsifier: uv run pytest tests/nodes/node_record_summary_eval_orchestrator -q fails the JSON schema when a column or the false_accept source field is missing and fails when false_accept is computed from the extractor'
+  - id: AC5
+    statement: 'AC5: A cost field the receipt cannot supply prints not measured and no savings sentence renders without counts -- falsifier: uv run pytest tests/nodes/node_record_summary_eval_orchestrator -q expects the literal not measured for a receipt without cache_read_tokens and an error with no sentence containing saving or saves when counts are absent'
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27667-ac1
+  description: The AC1 oracle tests with the hand-written expected values.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_record_summary_eval_orchestrator/test_golden_chain_record_summary_eval.py -q --no-cov -k ac1
+    cwd: .
+- id: dod-omn27667-ac2
+  description: The AC2 oracle tests with the hand-written expected values.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_record_summary_eval_orchestrator/test_golden_chain_record_summary_eval.py -q --no-cov -k ac2
+    cwd: .
+- id: dod-omn27667-ac3
+  description: The AC3 oracle tests with the hand-written expected values.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_record_summary_eval_orchestrator/test_golden_chain_record_summary_eval.py -q --no-cov -k ac3
+    cwd: .
+- id: dod-omn27667-ac4
+  description: The AC4 oracle tests with the hand-written expected values.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_record_summary_eval_orchestrator/test_golden_chain_record_summary_eval.py -q --no-cov -k ac4
+    cwd: .
+- id: dod-omn27667-ac5
+  description: The AC5 oracle tests with the hand-written expected values.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_record_summary_eval_orchestrator/test_golden_chain_record_summary_eval.py -q --no-cov -k ac5
+    cwd: .
+- id: dod-omn27667-deploy-import
+  description: Hosted deploy check, no lab route, broker or database. The handler imports from the installed package; gh api reads the node contract at the checked-out commit and finds the operation. Both fail at the merge base.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run --locked python -c "from omnimarket.nodes.node_record_summary_eval_orchestrator.handlers.handler_record_summary_eval import HandlerRecordSummaryEval; print('eval handler loads')"
+    cwd: ${OMNI_HOME}/omnimarket
+  - check_type: command
+    check_value: 'bash -o pipefail -c ''gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_record_summary_eval_orchestrator/contract.yaml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "operation: record_summary_eval" > /dev/null'''
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27667-integration-proof
+  description: Run the golden chain file, which drives the 30-record 3-arm dry run fixture, on a lab host at the pushed head. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27667 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_record_summary_eval_orchestrator/test_golden_chain_record_summary_eval.py -q --no-cov

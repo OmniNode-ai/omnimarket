@@ -1,0 +1,228 @@
+{
+ "correlation_id": "00000000-0000-0000-0000-000000027667",
+ "mode": "dry_run",
+ "manifest": {
+  "frozen_at": "2026-12-23T00:00:00Z",
+  "development_records": [
+   {
+    "record_sha256": "dev-00",
+    "kind": "ledger",
+    "cluster_id": "c00"
+   },
+   {
+    "record_sha256": "dev-01",
+    "kind": "ledger",
+    "cluster_id": "c01"
+   },
+   {
+    "record_sha256": "dev-02",
+    "kind": "ledger",
+    "cluster_id": "c02"
+   },
+   {
+    "record_sha256": "dev-03",
+    "kind": "ledger",
+    "cluster_id": "c03"
+   },
+   {
+    "record_sha256": "dev-04",
+    "kind": "ledger",
+    "cluster_id": "c04"
+   },
+   {
+    "record_sha256": "dev-05",
+    "kind": "ledger",
+    "cluster_id": "c05"
+   },
+   {
+    "record_sha256": "dev-06",
+    "kind": "ledger",
+    "cluster_id": "c06"
+   },
+   {
+    "record_sha256": "dev-07",
+    "kind": "ledger",
+    "cluster_id": "c07"
+   },
+   {
+    "record_sha256": "dev-08",
+    "kind": "ledger",
+    "cluster_id": "c08"
+   },
+   {
+    "record_sha256": "dev-09",
+    "kind": "ledger",
+    "cluster_id": "c09"
+   },
+   {
+    "record_sha256": "dev-10",
+    "kind": "ledger",
+    "cluster_id": "c10"
+   },
+   {
+    "record_sha256": "dev-11",
+    "kind": "ledger",
+    "cluster_id": "c11"
+   },
+   {
+    "record_sha256": "dev-12",
+    "kind": "ledger",
+    "cluster_id": "c12"
+   },
+   {
+    "record_sha256": "dev-13",
+    "kind": "ledger",
+    "cluster_id": "c13"
+   },
+   {
+    "record_sha256": "dev-14",
+    "kind": "ledger",
+    "cluster_id": "c14"
+   },
+   {
+    "record_sha256": "dev-15",
+    "kind": "ledger",
+    "cluster_id": "c15"
+   },
+   {
+    "record_sha256": "dev-16",
+    "kind": "ledger",
+    "cluster_id": "c16"
+   },
+   {
+    "record_sha256": "dev-17",
+    "kind": "ledger",
+    "cluster_id": "c17"
+   },
+   {
+    "record_sha256": "dev-18",
+    "kind": "ledger",
+    "cluster_id": "c18"
+   },
+   {
+    "record_sha256": "dev-19",
+    "kind": "ledger",
+    "cluster_id": "c19"
+   },
+   {
+    "record_sha256": "dev-20",
+    "kind": "ledger",
+    "cluster_id": "c20"
+   },
+   {
+    "record_sha256": "dev-21",
+    "kind": "ledger",
+    "cluster_id": "c21"
+   },
+   {
+    "record_sha256": "dev-22",
+    "kind": "ledger",
+    "cluster_id": "c22"
+   },
+   {
+    "record_sha256": "dev-23",
+    "kind": "ledger",
+    "cluster_id": "c23"
+   },
+   {
+    "record_sha256": "dev-24",
+    "kind": "ledger",
+    "cluster_id": "c24"
+   },
+   {
+    "record_sha256": "dev-25",
+    "kind": "ledger",
+    "cluster_id": "c25"
+   },
+   {
+    "record_sha256": "dev-26",
+    "kind": "ledger",
+    "cluster_id": "c26"
+   },
+   {
+    "record_sha256": "dev-27",
+    "kind": "ledger",
+    "cluster_id": "c27"
+   },
+   {
+    "record_sha256": "dev-28",
+    "kind": "ledger",
+    "cluster_id": "c28"
+   },
+   {
+    "record_sha256": "dev-29",
+    "kind": "ledger",
+    "cluster_id": "c29"
+   }
+  ],
+  "arms": [
+   {
+    "arm_id": "fake-incumbent",
+    "max_attempts": 1,
+    "usd_per_1k_input": 0.0,
+    "usd_per_1k_output": 0.0,
+    "fake": {
+     "fail_every": 5,
+     "reject_every": 7,
+     "input_tokens": 1400,
+     "output_tokens": 200
+    },
+    "is_incumbent": true
+   },
+   {
+    "arm_id": "fake-candidate",
+    "max_attempts": 1,
+    "usd_per_1k_input": 0.001,
+    "usd_per_1k_output": 0.002,
+    "fake": {
+     "fail_every": 6,
+     "reject_every": 9,
+     "input_tokens": 1400,
+     "output_tokens": 160
+    },
+    "is_candidate": true
+   },
+   {
+    "arm_id": "fake-floor",
+    "max_attempts": 1,
+    "usd_per_1k_input": 0.0005,
+    "usd_per_1k_output": 0.001,
+    "fake": {
+     "fail_every": 2,
+     "reject_every": 3,
+     "input_tokens": 1400,
+     "output_tokens": 90
+    }
+   }
+  ],
+  "kind_plans": [
+   {
+    "kind": "ledger",
+    "required_size": 265,
+    "available_count": 30
+   }
+  ],
+  "repeat_record_sha256s": [
+   "dev-00",
+   "dev-01",
+   "dev-02",
+   "dev-03",
+   "dev-04",
+   "dev-05",
+   "dev-06",
+   "dev-07",
+   "dev-08",
+   "dev-09",
+   "dev-10",
+   "dev-11",
+   "dev-12",
+   "dev-13",
+   "dev-14",
+   "dev-15",
+   "dev-16",
+   "dev-17",
+   "dev-18",
+   "dev-19"
+  ]
+ }
+}
