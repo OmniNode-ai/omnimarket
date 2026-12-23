@@ -158,6 +158,9 @@ runtime_dispatch:
   terminal_events:
     success: onex.evt.omnimarket.node-generation-completed.v1
     failure: onex.evt.omnimarket.node-generation-failed.v1
+  # OMN-26490: what runs this node. The projection API's POST /api/generate publishes its command.
+  callers:
+    - path: src/omnimarket/projection/generation_publisher.py
   default_timeout_ms: 120000
   max_timeout_ms: 300000
 
