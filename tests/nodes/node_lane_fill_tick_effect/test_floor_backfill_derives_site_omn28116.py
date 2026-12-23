@@ -20,7 +20,7 @@ from tests.nodes.node_lane_fill_tick_effect.test_floor_backfill import _issue, _
 pytestmark = pytest.mark.unit
 
 BASELINE = ".onex_ratchets/canonical_file_shape_baseline.txt"
-CRITERION = "- [ ] AC1: the change does its thing -- falsifier: f"
+CRITERION = "- [ ] AC1: the change does its thing -- falsifier: pytest"
 
 
 def _git(clone: Path, *args: str) -> None:
@@ -159,7 +159,7 @@ def test_only_a_criterion_with_a_falsifier_is_quoted(
     description = (
         f"{_site('src/omnimarket/handlers/named_thing.py')}\n\n"
         "- [ ] AC1: it reads well\n"
-        "- [ ] AC2: the change does its thing -- falsifier: f"
+        "- [ ] AC2: the change does its thing -- falsifier: pytest"
     )
     lab = _run(tmp_path, home, _issue(9008, description=description))
     brief = _brief(lab, 9008)

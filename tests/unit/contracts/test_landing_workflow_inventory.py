@@ -270,6 +270,21 @@ def test_the_escalation_plan_node_is_the_step_that_replaces_the_controller_escal
     assert "escalation_plan" not in {i["id"] for i in _workflow()["to_build"]}
 
 
+def test_ledger_relay_step_replaces_the_controller_ledger_writes() -> None:
+    """OMN-27687 AC2: the workflow names the node that performs the landing ledger writes; absent, this fails."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "ledger_relay" in steps
+    step = steps["ledger_relay"]
+    assert step["node"] == "node_pr_landing_ledger_relay_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1"
+    )
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+    assert "replaces" in step["role"]
+
+
 def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic() -> (
     None
 ):

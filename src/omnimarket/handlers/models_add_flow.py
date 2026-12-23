@@ -26,6 +26,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+    LOCAL_URL_PROVIDER,
     HandlerModelSetup,
     ModelSetupRefusedError,
     model_test_bound,
@@ -110,12 +111,20 @@ def add_hosted_key(
         sys.exit(1)
 
 
-def say_failed_test(
+def say_last_test(
     row: ModelModelStatus, label: str, models: str, verbose: bool
 ) -> None:
-    """The ``onex models list`` lines for a provider whose last test failed."""
+    """The ``onex models list`` lines for a provider that is set up."""
     last = row.last_test
-    if last is None:  # the caller only asks for a row that has one
+    if last is None:
+        click.echo(f"{label} set up, not tested yet{models}")
+        if row.provider == LOCAL_URL_PROVIDER:
+            click.echo(f"  Run: onex models test {row.provider}")
+        return
+    if last.status == "passed":
+        click.echo(
+            f"{label} set up, last test passed {last.tested_at} ({last.model}){models}"
+        )
         return
     failed_on = f" on {last.model}" if last.model else ""
     click.echo(

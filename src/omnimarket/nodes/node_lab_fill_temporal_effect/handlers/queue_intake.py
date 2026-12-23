@@ -546,6 +546,10 @@ def _outruns_lane(criterion: str) -> bool:
     return False
 
 
+#: The same rule for the producers that derive lines, so they claim only what the door would accept.
+outruns_lane = _outruns_lane
+
+
 def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
     """A code line may not claim to prove a criterion its one lane cannot show."""
     if not _KIND_CODE.search(_own_lines(brief)):
