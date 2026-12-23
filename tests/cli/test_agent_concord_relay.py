@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -17,6 +18,10 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from omnimarket.nodes.node_agent_message_client_effect.adapter_bus_node import (
+    agent_message_node_factory,
+    open_bus_node,
+)
 from omnimarket.nodes.node_agent_message_client_effect.adapter_concord_cli import (
     ConcordCli,
 )
@@ -50,7 +55,18 @@ from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_concord_in
     ConcordRecipientUnknownError,
     ConcordUnavailableError,
 )
+from omnimarket.nodes.node_agent_message_client_effect.runtime import (
+    AgentMessageRuntime,
+    BusSettings,
+)
+from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
+    HandlerAgentMessage,
+)
+from omnimarket.protocols.protocol_bus_record_reader import BusReadUnavailableError
 from tests.cli.agent_message_fakes import FIXED_NOW, FakeAgentMessageNode, make_runtime
+from tests.unit.nodes.node_agent_message_effect.agent_directory_fakes import (
+    FakeAgentDirectory,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -327,6 +343,68 @@ def test_first_pass_replays_no_bus_history() -> None:
     relay.run()
     relay.run()
     assert relay.concord.posted == []
+
+
+def test_an_empty_read_does_not_move_the_read_position() -> None:
+    relay = Relay()
+    relay.run()
+    before = relay.saved
+    report = relay.run()
+    assert report.to_concord == ()
+    assert relay.saved == before
+
+
+class _ScriptedReadBus:
+    """The node's read side: it answers, says it did not finish, or never answers."""
+
+    def __init__(self) -> None:
+        self.mode = "answers"
+
+    async def read_to_end(self, topic: str) -> list[bytes]:
+        if self.mode == "unfinished":
+            raise BusReadUnavailableError(
+                "the broker holds records it did not return in time"
+            )
+        if self.mode == "hangs":
+            await asyncio.sleep(30)
+        return []
+
+
+@pytest.mark.parametrize("mode", ["unfinished", "hangs"])
+def test_an_unfinished_node_read_does_not_move_the_read_position(mode: str) -> None:
+    relay = Relay()
+    bus = _ScriptedReadBus()
+    handler = HandlerAgentMessage(
+        bus=bus, registry=FakeAgentDirectory(), read_budget_seconds=0.05
+    )
+    runtime = AgentMessageRuntime(
+        open_node=partial(
+            open_bus_node,
+            BusSettings(bus="inmemory"),
+            agent_message_node_factory(lambda: handler),
+        ),
+        environ={},
+        clock=lambda: FIXED_NOW,
+    )
+
+    def run() -> ModelConcordRelayReport:
+        return HandlerConcordRelay().handle(
+            ModelConcordRelayRequest(
+                config=relay.config,
+                state=ModelConcordRelayState.model_validate_json(relay.saved),
+            ),
+            inbox=relay.concord,
+            runtime=runtime,
+            clock=lambda: FIXED_NOW + timedelta(hours=1),
+            checkpoint=relay._save,
+        )
+
+    relay._save(run().state)
+    before = relay.saved
+    bus.mode = mode
+    with pytest.raises(AgentMessageRefusalError, match="did not finish"):
+        run()
+    assert relay.saved == before
 
 
 def test_an_empty_allowlist_sends_nothing_either_way() -> None:

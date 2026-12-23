@@ -244,8 +244,6 @@ def test_a_read_of_a_signed_message_says_it_verified(
         registry=directory,
         signing_keys=directory,
         login_principal=lambda: None,
-        read_window_seconds=0.05,
-        quiet_gap_seconds=0.02,
     )
     _run_send(signer, _message())
     [read] = _run_read(signer, ModelAgentMessageQuery(to="lane-b", thread="thread-1"))
