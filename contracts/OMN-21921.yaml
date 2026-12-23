@@ -6,6 +6,7 @@ summary: "A contract-declared provider reference (`llm.<provider>.<name>`) and a
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC1", "AC2", "AC3"]
 requirements:
   - id: "req-omn21921-overlay-picks-the-backend"
     statement: |-
