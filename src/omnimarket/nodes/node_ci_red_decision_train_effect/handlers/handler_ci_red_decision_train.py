@@ -4,7 +4,7 @@
 
 The order is fixed: dataset hashes, free memory on the card, the readiness smoke, the throughput gate,
 then (``train`` only) the full run. Each gate refuses with its own typed reason before the next step.
-The trainer runs behind an injected backend; the adapter hash is computed here from the saved files.
+``handle`` runs the trainer through the subprocess backend; the adapter hash is computed here from the saved files.
 """
 
 from __future__ import annotations
@@ -14,9 +14,11 @@ import hashlib
 import math
 from pathlib import Path
 
-from omnibase_core.container import ModelONEXContainer
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_ci_red_decision_train_effect.handlers.subprocess_trainer_backend import (
+    SubprocessTrainerBackend,
+)
 from omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_receipt import (
     EnumTrainRefusal,
     ModelCiRedDecisionTrainReceipt,
@@ -96,26 +98,30 @@ def verify_dataset(
 class HandlerCiRedDecisionTrain:
     """``handle(request) -> receipt``; a refusal is a receipt, never a raise."""
 
-    def __init__(self, container: ModelONEXContainer) -> None:
-        self.backend: ProtocolDecisionTrainerBackend = container.get_service(
-            ProtocolDecisionTrainerBackend  # type: ignore[type-abstract]
-        )
-
     async def handle(
         self, request: ModelCiRedDecisionTrainRequest
     ) -> ModelCiRedDecisionTrainReceipt:
+        return await self.handle_with_backend(request, SubprocessTrainerBackend())
+
+    async def handle_with_backend(
+        self,
+        request: ModelCiRedDecisionTrainRequest,
+        trainer_backend: ProtocolDecisionTrainerBackend,
+    ) -> ModelCiRedDecisionTrainReceipt:
         # A training run lasts up to hours; it never holds the event loop.
-        return await asyncio.to_thread(self._run, request)
+        return await asyncio.to_thread(self._run, request, trainer_backend)
 
     def _run(
-        self, request: ModelCiRedDecisionTrainRequest
+        self,
+        request: ModelCiRedDecisionTrainRequest,
+        trainer_backend: ProtocolDecisionTrainerBackend,
     ) -> ModelCiRedDecisionTrainReceipt:
         overlay = request.overlay
         seen: dict[str, object] = {}
         try:
             hashes, paths, train_rows = verify_dataset(request)
             seen["dataset_hashes"] = hashes
-            free = self.backend.free_memory_mib(
+            free = trainer_backend.free_memory_mib(
                 overlay.gpu_index, overlay.smi_timeout_s
             )
             if free is None:
@@ -126,8 +132,8 @@ class HandlerCiRedDecisionTrain:
                     "free_memory_below_floor",
                     f"{free} MiB free, floor {overlay.min_free_mib} MiB",
                 )
-            started = self.backend.monotonic()
-            report = self._trainer(request, paths, "smoke", seen)
+            started = trainer_backend.monotonic()
+            report = self._trainer(trainer_backend, request, paths, "smoke", seen)
             rate = report.examples_per_second
             if not math.isfinite(rate) or rate <= 0:
                 raise _RefusedError("smoke_throughput_unmeasured", f"rate {rate}")
@@ -139,8 +145,8 @@ class HandlerCiRedDecisionTrain:
                     f"{projected:.0f} s projected, window {overlay.train_window_s} s",
                 )
             if request.operation == "train":
-                report = self._trainer(request, paths, "train", seen)
-            seen["wall_seconds"] = self.backend.monotonic() - started
+                report = self._trainer(trainer_backend, request, paths, "train", seen)
+            seen["wall_seconds"] = trainer_backend.monotonic() - started
             adapter_sha = directory_sha256(Path(report.adapter_dir))
             if adapter_sha is None:
                 raise _RefusedError("artifact_missing", report.adapter_dir)
@@ -157,6 +163,7 @@ class HandlerCiRedDecisionTrain:
 
     def _trainer(
         self,
+        trainer_backend: ProtocolDecisionTrainerBackend,
         request: ModelCiRedDecisionTrainRequest,
         paths: dict[str, Path],
         mode: EnumTrainOperation,
@@ -181,7 +188,7 @@ class HandlerCiRedDecisionTrain:
             output_dir=str(Path(overlay.artifact_root) / request.correlation_id / mode),
         )
         try:
-            report = self.backend.run(job)
+            report = trainer_backend.run(job)
         except TrainerFailedError as exc:
             raise _RefusedError("trainer_failed", str(exc)) from exc
         seen["library_version"] = report.library_version

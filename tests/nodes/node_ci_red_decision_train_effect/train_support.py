@@ -8,14 +8,14 @@ import hashlib
 import json
 from pathlib import Path
 
-from omnibase_core.container import ModelONEXContainer
-from omnibase_core.utils.util_run_coro_sync import run_coro_sync
-
 from omnimarket.nodes.node_ci_red_decision_train_effect.handlers.handler_ci_red_decision_train import (
     HandlerCiRedDecisionTrain,
 )
 from omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_overlay import (
     ModelCiRedDecisionTrainOverlay,
+)
+from omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_receipt import (
+    ModelCiRedDecisionTrainReceipt,
 )
 from omnimarket.nodes.node_ci_red_decision_train_effect.models.model_ci_red_decision_train_request import (
     ModelCiRedDecisionTrainRequest,
@@ -137,12 +137,19 @@ class RecordedBackend:
         )
 
 
-def handler_with(backend: ProtocolDecisionTrainerBackend) -> HandlerCiRedDecisionTrain:
-    """The handler as the runtime builds it: from a container holding the backend."""
-    container = ModelONEXContainer()
-    run_coro_sync(
-        container.service_registry.register_instance(
-            interface=ProtocolDecisionTrainerBackend, instance=backend
+class HandlerWithBackend:
+    """The handler's gated run with the recorded backend in place of the subprocess one."""
+
+    def __init__(self, backend: ProtocolDecisionTrainerBackend) -> None:
+        self.backend = backend
+
+    async def handle(
+        self, command: ModelCiRedDecisionTrainRequest
+    ) -> ModelCiRedDecisionTrainReceipt:
+        return await HandlerCiRedDecisionTrain().handle_with_backend(
+            command, self.backend
         )
-    )
-    return HandlerCiRedDecisionTrain(container)
+
+
+def handler_with(backend: ProtocolDecisionTrainerBackend) -> HandlerWithBackend:
+    return HandlerWithBackend(backend)

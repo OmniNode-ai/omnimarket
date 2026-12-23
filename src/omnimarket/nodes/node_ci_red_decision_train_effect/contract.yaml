@@ -68,17 +68,6 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-train-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-train-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-train-completed.v1, operation: DESCRIBE}
-dependency_ownership:
-  - trainer_backend
-protocol_dependencies:
-  - name: trainer_backend
-    protocol: omnimarket.nodes.node_ci_red_decision_train_effect.protocols.protocol_decision_trainer:ProtocolDecisionTrainerBackend
-    bind_as: trainer_backend
-    required: true
-    implementations:
-      - handler:
-          name: SubprocessTrainerBackend
-          module: omnimarket.nodes.node_ci_red_decision_train_effect.handlers.subprocess_trainer_backend
 runtime_profiles: [effects]
 descriptor:
   node_archetype: effect
