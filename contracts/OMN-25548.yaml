@@ -30,14 +30,18 @@ dod_evidence:
   - id: dod-omn25548-overlay-join-ci
     description: >-
       The join tests read documents in a private repository, which the hosted evidence runner cannot check out. This item
-      reads the conclusion, at the pull request head, of the CI job that does check it out and runs the joined load. It
-      requires the job's step to be in the workflow of the tree under test, so it fails at the merge base.
+      runs the test that the workflow of the tree under test has the job's step, with the checkout named, and reads the
+      conclusion, at the pull request head, of the CI job that does check it out and runs the joined load. Both checks fail
+      at the merge base.
     source: manual
     binds_ac: [AC1]
     checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_overlay_join.py -q --no-cov -p no:cacheprovider -k overlay_job
+        cwd: .
       - check_type: command
         check_value: >-
-          grep -q "test_overlay_join.py .*overlay_documents or unit" .github/workflows/ci.yml ||
+          grep -q "uv run pytest .*test_overlay_join.py .*test_deadline_join.py" .github/workflows/ci.yml ||
           { echo "the workflow of this tree does not run the joined load"; exit 1; };
           sha="$(git rev-parse HEAD)";
           for n in $(seq 1 27); do

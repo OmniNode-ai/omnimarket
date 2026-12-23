@@ -13,9 +13,11 @@ own, so the header budget is checked per header.
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from omnibase_core.models.contracts.model_ingest_contract import (
     CLIENT_HEADER_SET,
     HEADER_BUDGET_MARGIN,
@@ -45,6 +47,7 @@ from tests.nodes.node_gateway_batch_ingest_effect.fakes import overlay_document
 from tests.nodes.node_gateway_batch_ingest_effect.overlay_files import (
     CLIENT_PROOF_OVERLAY,
     DOOR_OVERLAY,
+    ROOT_ENV,
     load_document,
 )
 
@@ -204,6 +207,22 @@ def test_control_the_door_confirm_bound_is_the_one_its_publisher_waits() -> None
     """Runs with no documents directory: the bound the join reads follows the message timeout."""
     door = ModelBatchIngestOverlay.model_validate(overlay_document())
     assert _door_confirm_seconds(door) == 2.0
+
+
+def test_the_overlay_job_runs_the_join_against_its_checkout() -> None:
+    """Runs with no documents directory: the one CI job holding a checkout runs both join files against it."""
+    workflow = Path(__file__).resolve().parents[3] / ".github/workflows/ci.yml"
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"][
+        "overlay-main-load"
+    ]
+    steps = [s for s in job["steps"] if "test_overlay_join.py" in s.get("run", "")]
+    assert len(steps) == 1
+    assert "test_deadline_join.py" in steps[0]["run"]
+    assert steps[0]["env"][ROOT_ENV].endswith(
+        "${{ env.OVERLAYS_CHECKOUT }}/${{ env.OVERLAYS_DOCUMENTS_DIR }}"
+    )
+    assert "if" not in steps[0]
+    assert "continue-on-error" not in steps[0]
 
 
 @pytest.mark.overlay_documents

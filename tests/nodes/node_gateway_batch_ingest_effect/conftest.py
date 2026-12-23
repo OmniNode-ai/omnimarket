@@ -4,8 +4,8 @@
 
 The documents live in a private repository. A hosted job that holds no checkout of it cannot read them, so there the
 tests marked ``overlay_documents`` are deselected. The CI job that checks it out names the directory in
-``OVERLAY_DOCUMENTS_ROOT`` and asks for the marker with ``-m``; a run that asks for it is never deselected, so a
-missing directory fails there. Outside GitHub Actions they are collected and fail without it.
+``OVERLAY_DOCUMENTS_ROOT``; a run that names it, or asks for the marker with ``-m``, is never deselected, so a
+missing document fails there. Outside GitHub Actions they are collected and fail without it.
 """
 
 from __future__ import annotations
