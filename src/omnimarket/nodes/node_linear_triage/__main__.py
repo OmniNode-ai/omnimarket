@@ -50,10 +50,7 @@ async def _run_with_timeout(
     so we can await it directly inside ``asyncio.wait_for``.  The old
     ``run_in_executor`` indirection is no longer needed.
     """
-    return await asyncio.wait_for(
-        handler.handle(command),
-        timeout=timeout,
-    )
+    return await asyncio.wait_for(handler.handle(command), timeout=timeout)
 
 
 def main() -> None:
@@ -104,13 +101,12 @@ def main() -> None:
         default="Omninode",
         help="Linear team name (default: Omninode).",
     )
-    run_timeout = load_node_timeouts("node_linear_triage").get("run_timeout_seconds")
     parser.add_argument(
         "--timeout",
         type=float,
-        default=run_timeout,
+        default=load_node_timeouts("node_linear_triage").get("run_timeout_seconds"),
         dest="timeout",
-        help=f"Maximum seconds to run before aborting (default: {run_timeout:g}).",
+        help="Maximum seconds to run before aborting (default: %(default)s).",
     )
 
     args = parser.parse_args()
