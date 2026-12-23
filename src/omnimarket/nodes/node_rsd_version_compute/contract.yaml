@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - RSD Version Compute (OMN-28202)
+# Direct invocation only: no event bus or terminal event. Pure definition-B compute:
+# handle(ModelRsdVersionRequest) -> ModelRsdVersionResult. The request carries the ticket and the settings.
+name: "node_rsd_version_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Decides a ticket's RSD version from its last digit (control, 1.1 or 2) and writes the lines a job's launch text ends
+  with: the version line and, for a version 2 code job, the read-first and repository-check steps.
+
+input_model:
+  name: "ModelRsdVersionRequest"
+  module: "omnimarket.models.rsd_version.model_rsd_version"
+  description: "The ticket, the settings in force and whether the job is a code job."
+output_model:
+  name: "ModelRsdVersionResult"
+  module: "omnimarket.models.rsd_version.model_rsd_version"
+  description: "The version name and the launch lines."
+handler:
+  module: "omnimarket.nodes.node_rsd_version_compute.handlers.handler_rsd_version"
+  class: "HandlerRsdVersion"
+  input_model: "omnimarket.models.rsd_version.model_rsd_version.ModelRsdVersionRequest"
+  output_model: "omnimarket.models.rsd_version.model_rsd_version.ModelRsdVersionResult"
+# The defaults of the settings. The settings document rsd_version, in the settings store, overrides any of them
+# (omnimarket.handlers.rsd_version.load_rsd_settings). In v2_steps, <ticket> is filled with the job's ticket.
+config:
+  split_enabled: false
+  digit_rule:
+    control: [0, 5]
+    v11: [3, 4, 8, 9]
+    v2: [1, 2, 6, 7]
+  version_names:
+    control: "control"
+    v11: "1.1"
+    v2: "2"
+  v2_steps: |-
+    READ FIRST, before writing any file, run `"$OMNI_HOME/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_rsd_read_first_effect --ticket <ticket> --labels <AC1,AC2> --criteria-file <file holding the quoted ticket-criteria lines> --worktree <worktree>`; on NOTHING-CHANGED post its readings and end done with rsd-check=NO-CHANGE and no pull request.
+    BEFORE HAND-OVER, after the push, run `"$OMNI_HOME/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_rsd_handover_check_effect --ticket <ticket> --worktree <worktree> --base origin/<base>`; on NOT-READY fix the red, push and run it again; hand off only on READY.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct invocation of the handler; the lane queue fill decides each job's version with the same function when it writes the launch text."
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_rsd_version_compute import HandlerRsdVersion"
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+
+metadata:
+  ticket: OMN-28202
+  transport_type: local
+  description: "RSD Version Compute: a ticket's version and launch lines."
+  author: "OmniNode Team"
+  created: "2026-12-23"
+  tags: ['compute', 'rsd-version']

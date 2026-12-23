@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC12"]
+delivers: ["AC15"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -51,6 +51,11 @@ requirements:
     acceptance:
       - id: "AC12"
         statement: "AC12: the scheduled lab rollout reads every CronJob image in the four factory namespaces (lab-mac-jobs, lab-landing, lab-checks, lab-factory), raises one ledger alarm naming each pin older than 24 hours, and passes the factory image built for the proven dev build to the declared apply, so a merged change needs no person to set an image -- falsifier: uv run pytest tests/nodes/node_lab_rollout_scheduled_effect -q -k follower_pin fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac15"
+    statement: "a placement host that takes no lane while lines wait raises its own alarm"
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: a lab fill pass raises one delivered alarm naming the host when a placement host has neither taken nor held a lane of the queue for 30 minutes while lines waited and the count was under the floor, and raises it again only after that host took a lane; lanes other dispatchers send past a refusal (the install probe, a host drift lane) do not count -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -147,3 +152,13 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly -k follower_pin"
         cwd: "."
+  - id: "dod-omn28116-ac15-host-takes-no-lane"
+    description: >-
+      A host refused for every line while another took lanes is alarmed once after 30 minutes. Lanes sent past the refusal do
+      not count, a held lane does, a lane taken ends the alarm, and nothing is alarmed while no line waits or the lab is at
+      its floor.
+    source: manual
+    binds_ac: ["AC15"]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_host_takes_no_lane_omn28116.py -q --no-cov -p no:randomly"

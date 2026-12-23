@@ -52,6 +52,15 @@ class ModelLiveLanesSettings(_Frozen):
     timeout_seconds: float = Field(gt=0)
 
 
+class ModelLaneFollowUp(_Frozen):
+    """What the pass does about the lane the dispatch record names for an open item (OMN-24239)."""
+
+    #: A recorded lane with no CLAIM this many seconds after its dispatch never started.
+    claim_bound_seconds: float = Field(gt=0)
+    #: The most lanes one cause gets inside one redispatch window.
+    max_lanes_per_window: int = Field(ge=1)
+
+
 class ModelDispatchSettings(_Frozen):
     """The remote-lane runner the pass starts a lane with."""
 
@@ -157,6 +166,8 @@ class ModelDriftOwnerOverlay(_Frozen):
     #: Empty: a parked cause is recorded and reported in the pass result only (OMN-27384).
     park_notice_command: tuple[str, ...] = ()
     dispatch: ModelDispatchSettings
+    #: Absent: the pass follows no recorded lane up (the deployed overlay adds it in its own change).
+    lane_follow_up: ModelLaneFollowUp | None = None
     brief: ModelBriefSettings
     #: The secret store the brief environment's values are read from when the unit's environment has none.
     secret_store: ModelSecretStoreOverlay
@@ -180,6 +191,7 @@ __all__ = [
     "ModelBriefSettings",
     "ModelDispatchSettings",
     "ModelDriftOwnerOverlay",
+    "ModelLaneFollowUp",
     "ModelLiveLanesSettings",
     "ModelStoreEnvSetting",
     "load_overlay",

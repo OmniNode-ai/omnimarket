@@ -101,6 +101,6 @@ def _run(
         ) from exc
     if done.returncode != 0:
         raise LedgerRowsUnreadableError(
-            f"the rows loader exited {done.returncode} for reader {reader}: {done.stderr.strip()[-200:]}"
+            f"the rows loader exited {done.returncode} for reader {reader}: {done.stderr.strip()[-400:]}"
         )
     return tuple(done.stdout.splitlines())

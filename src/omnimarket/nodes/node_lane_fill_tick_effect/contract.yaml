@@ -22,7 +22,8 @@ description: >
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
   with nothing pending). A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises
-  one alarm through the lab alarm delivery node, naming the count, the floor and each unread source. With --dry-run it reads the settings, the lanes, the runner and the runner's secrets and prints
+  one alarm through the lab alarm delivery node, naming the count, the floor and each unread source; a placement host that takes
+  no lane for host_idle.after_s while lines wait raises its own. With --dry-run it reads the settings, the lanes, the runner and the runner's secrets and prints
   FILL DRY-RUN with the room, leasing and placing nothing. An input it cannot read ends the pass with a typed refusal and exit 69 before any line is
   leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78.
 
@@ -127,6 +128,21 @@ floor_backfill:
   shrink_only_baselines:
     - .onex_ratchets/canonical_file_shape_baseline.txt
   commit_log_limit: 3000
+
+# A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
+# 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is
+# alarmed after_s after it last took or held a lane, or after lines began to wait when that is later: three passes of the 600 s
+# schedule. not_from_queue names the lanes other dispatchers send past a refusal: 24 install probes and 3 drift lanes claimed the
+# refused host in those hours. A replay of that day without the "held" half alarmed the two hosts whose few slots long lanes filled.
+host_idle:
+  after_s: 1800
+  not_from_queue:
+    - install-probe-
+    - stall-host-drift-
+host_idle_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle
+    class: HandlerHostIdle
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:

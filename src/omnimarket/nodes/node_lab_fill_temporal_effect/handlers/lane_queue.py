@@ -31,6 +31,15 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.handlers.rsd_version import (
+    VERSION_LINE_PREFIX,
+    decide_rsd_version,
+    load_rsd_settings,
+)
+from omnimarket.models.rsd_version.model_rsd_version import (
+    ModelRsdSettings,
+    ModelRsdVersionRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     END_MARK,
     STATE_DONE,
@@ -53,9 +62,11 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     READ_AT_FIX,
     KeptOut,
+    ModelFrozenRepo,
     OpenChanges,
     delivers_line,
     intake_problems,
+    is_read_only,
     read_at,
 )
 
@@ -213,6 +224,8 @@ class ModelLaneQueueSettings(BaseModel):
     secret_names: tuple[str, ...]
     #: The deployment's command prefix that reads the dev cluster (reader and namespace), named by DEV-RUNTIME-DOCKER.
     dev_runtime_read_prefix: str = ""
+    #: Repositories that take no new work, by name. Empty refuses nothing; the names are the deployment's, never here.
+    frozen_repos: dict[str, ModelFrozenRepo] = Field(default_factory=dict)
 
     @field_validator("place_flags")
     @classmethod
@@ -258,6 +271,7 @@ def parse_line(
     kept_out: KeptOut | None = None,
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
+    frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -280,6 +294,7 @@ def parse_line(
         repo=line.repo,
         open_changes=open_changes,
         dev_read_prefix=dev_read_prefix,
+        frozen_repos=frozen_repos,
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -309,6 +324,7 @@ def split_lines(
     require_read_at: bool = False,
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
+    frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -319,7 +335,9 @@ def split_lines(
             continue
         lane, ticket = _cells_named(raw)
         try:
-            line = parse_line(raw, kept_out, open_changes, dev_read_prefix)
+            line = parse_line(
+                raw, kept_out, open_changes, dev_read_prefix, frozen_repos
+            )
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
             continue
@@ -366,11 +384,17 @@ def queue_age(brief: str, placed: datetime) -> str | None:
     )
 
 
-def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
+def task_text(
+    line: ModelLaneQueueLine,
+    placed: datetime | None = None,
+    rsd: ModelRsdSettings | None = None,
+) -> str:
     """The brief, with the line's own pull request continued and every other one it names cited.
 
-    With ``placed`` it ends with the age of the brief's ``Read at`` time."""
-    text = line.brief
+    A job with an OMN ticket then carries one ``rsd-version:`` line, which the runner copies onto its CLAIM and TERMINAL,
+    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). With ``placed`` it ends
+    with the age of the brief's ``Read at`` time."""
+    text = re.sub(rf"(?m)^{VERSION_LINE_PREFIX.strip()}.*(?:\n|$)", "", line.brief)
     if added := delivers_line(line.brief):
         text += f"\n{added}"
     declared = set(_PR_DECLARED.findall(text))
@@ -381,6 +405,15 @@ def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
         if named not in declared:
             text += f"\ncites-pr={named}"
             declared.add(named)
+    if re.fullmatch(r"OMN-\d+", line.ticket):
+        decided = decide_rsd_version(
+            ModelRsdVersionRequest(
+                ticket=line.ticket,
+                settings=rsd or load_rsd_settings(),
+                code_job=not is_read_only(line.brief),
+            )
+        )
+        text += "".join(f"\n{each}" for each in decided.launch_lines)
     age = None if placed is None else queue_age(line.brief, placed)
     return text + "\n" + (age + "\n" if age else "")
 

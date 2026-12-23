@@ -14,10 +14,14 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from itertools import dropwhile, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.handlers.rules_frozen_repo import frozen_destination
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
 )
@@ -63,10 +67,23 @@ KeptOut = Callable[[str], str]
 OpenChanges = Callable[[str, str], Sequence[str]]
 WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
 _NAMES_CHANGE = re.compile(r"(?:continues|supersedes|cites)-pr=([\w.-]+#\d+)")
+#: A brief that repairs a live fault in code whose move has not landed names the ticket that moves it.
+_PATCH_ONLY = re.compile(r"(?<![\w-])patch-only=(\S*)")
+_TICKET = re.compile(r"OMN-\d+")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
 #: Time of the latest dev image roll.
 RollAt = Callable[[], str | None]
+
+
+class ModelFrozenRepo(BaseModel):
+    """A repository that takes no new work, as the queue's settings record it: where the work goes and what stays there."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    destination: str = Field(min_length=1)
+    #: Paths a line may still change there; one ending in ``/`` covers everything under it.
+    stays: tuple[str, ...] = ()
 
 
 def _unfenced(brief: str) -> str:
@@ -207,6 +224,8 @@ def intake_problems(
     repo: str = "",
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
+    live_criteria: Collection[str] = (),
+    frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -240,8 +259,10 @@ def intake_problems(
             f"the pr cell {pr} is a change the landing controller keeps out, and the runner refuses a worker on it: {why}; "
             "fix: name a change the controller admits, or put `-` in the pr cell"
         )
-    problems.extend(_criteria_fit_refusals(ticket, brief))
+    problems.extend(_criteria_fit_refusals(ticket, brief, live_criteria))
     problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
+    if pr == "-":
+        problems.extend(_frozen_repo_refusals(repo, brief, frozen_repos or {}))
     if pr == "-" and open_changes is not None and repo:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
@@ -391,6 +412,36 @@ def _site_refusals(
     ]
 
 
+def _frozen_repo_refusals(
+    repo: str, brief: str, frozen_repos: Mapping[str, ModelFrozenRepo]
+) -> list[str]:
+    """REPO-FROZEN for a code line whose repository takes no new work, unless every site it declares there stays there."""
+    if is_read_only(brief):
+        return []
+    own = _own_lines(brief)
+    destination = frozen_destination(
+        _PATCH_ONLY.sub("", own),
+        repo,
+        {k: v.destination for k, v in frozen_repos.items()},
+    )
+    patch = _PATCH_ONLY.search(own)
+    if destination is None or (patch and _TICKET.fullmatch(patch[1].rstrip(".,;"))):
+        return []
+    short = repo.split("/")[-1]
+    sites = [m["path"] for m in _SITE_LINE.finditer(own) if m["repo"] == short]
+    stays = frozen_repos[short].stays
+    if sites and all(
+        any(fnmatchcase(site, p + "*" if p.endswith("/") else p) for p in stays)
+        for site in sites
+    ):
+        return []
+    return [
+        f"REPO-FROZEN: {short} takes no new work and {', '.join(sites) or 'the line'} is not on its list of what stays "
+        f"there; fix: build it at {destination} and name that repository and site, or, for a live fault in code that has "
+        "not moved yet, carry `patch-only=OMN-<n>` naming the ticket that moves it and make the file no larger"
+    ]
+
+
 def _quoted(ticket: str, brief: str) -> list[str]:
     lines = [line.strip() for line in brief.splitlines()]
     if (head := f"ticket-criteria: {ticket}") not in lines:
@@ -459,6 +510,18 @@ def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
     return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
 
 
+def labels_one_lane_cannot_show(criteria: Mapping[str, str]) -> tuple[str, ...]:
+    """The labels of ``criteria`` (label to the criterion as the ticket writes it) that CRITERIA-FIT refuses in a code
+    line's ``proves:``."""
+    out: list[str] = []
+    for label, line in criteria.items():
+        item = _norm(line).lstrip("> ")
+        found = _QUOTE_LABEL.match(item)
+        if _outruns_lane(item[found.end() :].strip() if found else item):
+            out.append(label)
+    return tuple(out)
+
+
 def _outruns_lane(criterion: str) -> bool:
     """Whether one lane cannot show the criterion.
 
@@ -516,14 +579,19 @@ def _unprovable_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
-    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+def _is_five_whys_repair(brief: str) -> bool:
+    """A code line on a new pull request whose own words cite a five whys report."""
     own = _own_lines(brief)
-    if not (
+    return bool(
         _KIND_CODE.search(own)
         and _OWN_PR_NEW.search(own)
         and _FIVE_WHYS_REPORT.search(own)
-    ) or _APPENDS.search(own):
+    )
+
+
+def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
+    """A five whys repair on a new pull request appends the criterion it proves; ``proves:`` alone is refused."""
+    if not _is_five_whys_repair(brief) or _APPENDS.search(_own_lines(brief)):
         return []
     return [
         f"CRITERIA-FIT {ticket} takes a repair from a five whys report on a new pull request, and the line carries "
@@ -533,7 +601,41 @@ def _five_whys_refusals(ticket: str, brief: str) -> list[str]:
     ]
 
 
-def _criteria_fit_refusals(ticket: str, brief: str) -> list[str]:
+def _lines_to_put(ticket: str, brief: str, live_criteria: Collection[str]) -> str:
+    """The exact lines that answer a CRITERIA-FIT refusal; empty when no criterion label of the ticket is known.
+
+    The appended label is above every label of the live criteria and the quote. ``proves:`` names the quoted, unticked
+    labels one lane can show, and is never offered to a five whys repair, which has to append.
+    """
+    quoted = _quoted(ticket, brief)
+    known = [*live_criteria, *quoted]
+    if not any(_QUOTE_LABEL.match(_norm(item)) for item in known):
+        return ""
+    label = _next_label(known)
+    text = (
+        f"; lines to put in the brief, replacing any `proves:` line: `appends-criterion: {label}` with the first "
+        f"step `{APPEND_VERB} {ticket} --label {label} --line-file <f>`"
+    )
+    provable = dict.fromkeys(name for name, showable in _labelled(quoted) if showable)
+    if provable and not _is_five_whys_repair(brief):
+        text += (
+            f", or `proves: {', '.join(provable)}` cut to the labels this change proves"
+        )
+    return text
+
+
+def _criteria_fit_refusals(
+    ticket: str, brief: str, live_criteria: Collection[str]
+) -> list[str]:
+    """Each CRITERIA-FIT refusal, ending in the lines to put in the brief."""
+    refusals = _fit_refusals(ticket, brief)
+    if not refusals:
+        return []
+    lines = _lines_to_put(ticket, brief, live_criteria)
+    return [refusal + lines for refusal in refusals]
+
+
+def _fit_refusals(ticket: str, brief: str) -> list[str]:
     """The placement door's CRITERIA-FIT: a code line proves a label of its own quote or orders the step appending one."""
     if is_read_only(brief):
         return []
@@ -705,6 +807,7 @@ def row_verdict(
             environ=environ,
             repo=repo,
             open_changes=open_changes,
+            live_criteria=live_criteria,
         ),
         *_site_refusals(brief, base_tree),
         *_criteria_refusals(ticket, brief, live_criteria),

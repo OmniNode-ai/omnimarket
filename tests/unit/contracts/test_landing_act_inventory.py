@@ -182,6 +182,14 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
 
 
+def test_lab_spawn_row_is_ported_by_the_lab_prover_node() -> None:
+    """OMN-27689: the lab prover start and reap is performed by a node, and the node exists."""
+    row = next(r for r in _rows() if r["kind"] == "lab_spawn")
+    assert row["status"] == "ported"
+    assert "node_pr_landing_lab_prover_effect" in _row_nodes(row)
+    assert (NODES / "node_pr_landing_lab_prover_effect" / "contract.yaml").is_file()
+
+
 def test_landing_act_inventory_judge_touch_and_hostile_report_are_ported() -> None:
     """OMN-27688: the two rows read ported with their node names (the node-exists test above fails on a missing node)."""
     rows = {str(r["kind"]): r for r in _rows()}

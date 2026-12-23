@@ -10,6 +10,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models.model_host_dr
     ModelDriftOwnerResult,
     ModelDriftParked,
     ModelDriftState,
+    ModelLaneEnd,
     ModelLiveLanes,
     ModelPlaceOutcome,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "ModelDriftOwnerResult",
     "ModelDriftParked",
     "ModelDriftState",
+    "ModelLaneEnd",
     "ModelLiveLanes",
     "ModelPlaceOutcome",
 ]

@@ -285,6 +285,22 @@ def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic
     assert "replaces" in step["role"]
 
 
+def test_the_lab_prover_step_replaces_the_controller_lab_step_with_its_own_topic() -> (
+    None
+):
+    """OMN-27689: a step names the lab prover node and the command topic its own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "lab_prover" in steps, "the landing workflow has no lab prover step"
+    step = steps["lab_prover"]
+    assert step["node"] == "node_pr_landing_lab_prover_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1"
+    )
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+
+
 @pytest.mark.parametrize("step_id", sorted(JUDGE_STEPS))
 def test_the_workflow_names_the_judge_touch_and_hostile_report_steps(
     step_id: str,

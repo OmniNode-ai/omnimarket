@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.models.queue_backfill import ModelQueueBackfillRequest
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -82,6 +83,9 @@ class ModelFloorBackfillRequest(BaseModel):
     claimed_tickets: tuple[str, ...] = ()
     #: The refusal that ended the pass after it read the count; such a pass derives nothing.
     refusal: str = ""
+    #: The newest CLAIM of each remote lane, and those whose lane still runs, for the host alarm (OMN-28116 AC15).
+    remote_claims: tuple[ModelOpenClaim, ...] = ()
+    running_claims: tuple[ModelOpenClaim, ...] = ()
 
 
 class ModelFloorSnapshot(BaseModel):
@@ -145,6 +149,8 @@ class ModelFloorBackfillResult(BaseModel):
     unread: tuple[str, ...] = ()
     alarm: Literal["", "delivered", "undelivered"] = ""
     alarm_failure: str = ""
+    #: ``<host>: <text>`` for each host alarm this pass raised or ended.
+    host_alarms: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         """The lines the pass prints after its FILL line."""
@@ -163,4 +169,5 @@ class ModelFloorBackfillResult(BaseModel):
             )
         elif self.alarm == "undelivered":
             out.append(f"ALARM-UNDELIVERED {self.alarm_failure}")
+        out.extend(f"HOST-IDLE {each}" for each in self.host_alarms)
         return out

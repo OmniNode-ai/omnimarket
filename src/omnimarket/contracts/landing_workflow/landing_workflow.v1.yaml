@@ -104,6 +104,10 @@ steps:
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
+  - id: lab_prover
+    node: node_pr_landing_lab_prover_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
+    role: replaces the controller's lab step (OMN-27689); starts, probes and reaps the per-repository lab prover, the proof recorded through node_lab_proof_record_compute and judged by node_lab_proof_judge_compute; its state travels in the request and result, held in the store
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
