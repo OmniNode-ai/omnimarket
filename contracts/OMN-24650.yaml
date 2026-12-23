@@ -30,6 +30,8 @@ dod_evidence:
       - label: "AC5"
         criterion_hash: "60b8b64af9f3e44563483f31071d7c2774d06c95d64d644fea051a23fe973178"
         proposed_by: "q-5wrulesatstart-0305c"
+        accepted_by: "landing-L69340"
+        accepted_at: "2026-12-23T08:19:47Z"
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
