@@ -226,6 +226,7 @@ class HandlerLaneFillTick:
                 floor=min(request.min_lanes, ceiling),
                 pending=plan.pending,
                 claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
+                remote_claims=lanes.remote_claims,
             )
         )
         return result.model_copy(

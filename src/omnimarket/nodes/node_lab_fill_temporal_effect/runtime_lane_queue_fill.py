@@ -266,6 +266,8 @@ class ModelLaneRows(NamedTuple):
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
     #: The remote lanes whose newest CLAIM no TERMINAL has closed, with the host and run each names.
     open_claims: tuple[ModelOpenClaim, ...] = ()
+    #: The newest CLAIM of every remote lane of the lookback that names a host, closed or not.
+    remote_claims: tuple[ModelOpenClaim, ...] = ()
     #: The tickets named by a CLAIM with no TERMINAL of its lane at or after it.
     claimed_tickets: frozenset[str] = frozenset()
 
@@ -585,6 +587,11 @@ def lane_rows(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
             for lane, (at, host, run, ticket) in newest_claim.items()
             if run and not terminal_at.get(lane, at) > at
+        ),
+        remote_claims=tuple(
+            ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket)
+            for lane, (at, host, run, ticket) in newest_claim.items()
+            if host
         ),
         claimed_tickets=claimed_tickets,
     )
