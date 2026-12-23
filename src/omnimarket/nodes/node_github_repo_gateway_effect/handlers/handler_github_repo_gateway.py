@@ -38,7 +38,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
 )
 from omnimarket.handlers.github_usage_log import call_attribution
 from omnimarket.handlers.node_overlay_reader import (
-    find_node_overlay,
+    NodeOverlayNotFoundError,
     load_structured_overlay,
 )
 from omnimarket.models.github_landing.model_transport_error import (
@@ -96,10 +96,15 @@ _JOB_LOG_OPERATIONS = frozenset(
 
 
 def declared_cache_policy() -> ModelJobLogCachePolicy:
-    """The policy as the overlay or the contract declares it, with no root resolved."""
-    overlay_id = "github_job_logs"
-    if find_node_overlay(overlay_id) is not None:
-        return load_structured_overlay(overlay_id, ModelJobLogCachePolicy)
+    """The policy from the settings store, else an overlay file, else the contract.
+
+    No root is resolved. The store is read on every call, so a changed record is in
+    force without a restart. A declared store that does not answer refuses.
+    """
+    try:
+        return load_structured_overlay("github_job_logs", ModelJobLogCachePolicy)
+    except NodeOverlayNotFoundError:
+        pass
     import yaml
 
     contract = Path(__file__).parents[1] / "contract.yaml"
@@ -328,7 +333,11 @@ class JobLogCacheTransport:
             and not self._miss_spent
         ):
             try:
-                self.miss_budget.spend()
+                self.miss_budget.spend(
+                    repo=self.request.repo,
+                    job_id=self.request.job_id,
+                    correlation_id=str(self.request.correlation_id),
+                )
             except MissFillBudgetSpentError:
                 raise GitHubTransportError(
                     f"{JOB_LOG_CACHE_MISS}: no GitHub call made; the lane miss-fill "
@@ -516,7 +525,8 @@ class HandlerGithubRepoGatewayEffect:
             and request.operation is not EnumGithubGatewayOperation.JOB_LOG_TAIL
         ):
             raise ValueError("fill_on_miss is supported only for job_log_tail")
-        policy = cache_policy()
+        # A settings-store read blocks, so it runs off the event loop.
+        policy = await asyncio.to_thread(cache_policy)
         assert policy.root is not None
         cache_only = request.cache_only
         if (

@@ -149,6 +149,14 @@ settable_settings:
     key: scenarios.{scenario}.source.repo
     path: "scenarios/[id={scenario}]/source/repo"
     document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
+  # request; with no record its contract default holds.
+  - overlay_id: github_job_logs
+    loader_asserted: false
+    key: lane_miss_fill_max
+    path: lane_miss_fill_max
+    document_model: "omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache:ModelJobLogCachePolicy"
+    first_document: {}
   # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
   # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
   - overlay_id: node_lab_alarm
