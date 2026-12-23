@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Models of node_superseded_run_cancel_effect."""
 
-from omnimarket.events.superseded_run import (
-    EnumSupersededReason,
+from omnimarket.enums.enum_superseded_reason import EnumSupersededReason
+from omnimarket.models.superseded_run.model_superseded_run_sweep import (
     ModelSupersededRunCancelledEvent,
     ModelSupersededRunSkip,
     ModelSupersededRunSweepRequest,

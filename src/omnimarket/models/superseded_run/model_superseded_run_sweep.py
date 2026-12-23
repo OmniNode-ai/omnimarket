@@ -8,17 +8,11 @@ starts it, so they live here and not in either node.
 
 from __future__ import annotations
 
-from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-class EnumSupersededReason(StrEnum):
-    """The two ways a CI run is left behind."""
-
-    PR_HEAD_MOVED = "pr_head_moved"
-    MERGE_GROUP_LEFT_QUEUE = "merge_group_left_queue"
+from omnimarket.enums.enum_superseded_reason import EnumSupersededReason
 
 
 class ModelSupersededRunCancelledEvent(BaseModel):

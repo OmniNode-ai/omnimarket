@@ -15,10 +15,10 @@ from itertools import count
 from typing import Any
 from uuid import uuid4
 
-from omnimarket.events.superseded_run import (
+from omnimarket.inference.secret_store_resolver import resolve_api_key_async
+from omnimarket.models.superseded_run.model_superseded_run_sweep import (
     ModelSupersededRunSweepRequest,
 )
-from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.nodes.node_superseded_run_sweep_effect.container.container_sweep import (
     cancel_superseded_runs,
 )

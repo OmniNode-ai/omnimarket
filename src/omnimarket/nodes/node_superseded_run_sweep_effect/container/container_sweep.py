@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from omnimarket.events.superseded_run import (
+from omnimarket.models.superseded_run.model_superseded_run_sweep import (
     ModelSupersededRunSweepRequest,
     ModelSupersededRunSweepResult,
 )

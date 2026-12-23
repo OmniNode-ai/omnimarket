@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.events.superseded_run import EnumSupersededReason
+from omnimarket.enums.enum_superseded_reason import EnumSupersededReason
 
 
 class ModelSupersededRun(BaseModel):

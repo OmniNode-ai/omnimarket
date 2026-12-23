@@ -22,16 +22,16 @@ description: >
 
 input_model:
   name: ModelSupersededRunSweepRequest
-  module: omnimarket.events.superseded_run
+  module: omnimarket.models.superseded_run.model_superseded_run_sweep
 
 output_model:
   name: ModelSupersededRunSweepResult
-  module: omnimarket.events.superseded_run
+  module: omnimarket.models.superseded_run.model_superseded_run_sweep
 
 handler:
   module: omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_superseded_run_cancel
   class: HandlerSupersededRunCancel
-  input_model: omnimarket.events.superseded_run.ModelSupersededRunSweepRequest
+  input_model: omnimarket.models.superseded_run.model_superseded_run_sweep.ModelSupersededRunSweepRequest
 
 operations:
   - name: list_live_runs
@@ -106,7 +106,7 @@ handler_routing:
         module: "omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_superseded_run_cancel"
       event_model:
         name: "ModelSupersededRunSweepRequest"
-        module: "omnimarket.events.superseded_run"
+        module: "omnimarket.models.superseded_run.model_superseded_run_sweep"
       topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
       description: "One repository's superseded-run sweep; answered by one completed event and one cancelled event per cancelled run."
 
