@@ -56,9 +56,3 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_host_drift_owner_silent_host.py -n 0 --no-cov -q
     cwd: .
-  ac_bindings:
-  - label: AC6
-    criterion_hash: fd81faccd74b88c53a602226f886e8612a31fff5feb8777a5ffaa5bbe69dbe7a
-    proposed_by: lane=q-5wsilentown-0414c
-    accepted_by: lane=landing-L69290
-    accepted_at: "2026-12-23T06:55:41Z"
