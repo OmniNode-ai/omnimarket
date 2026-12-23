@@ -15,7 +15,7 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -85,9 +85,12 @@ class _Unit:
     def __init__(self, answer: tuple[int, str] | None | Exception) -> None:
         self.answer = answer
         self.sent: list[list[str]] = []
+        # What happens elsewhere while the reading runs.
+        self.meanwhile: Callable[[], None] = lambda: None
 
     def __call__(self, argv: Sequence[str], limit: int) -> tuple[int, str] | None:
         self.sent.append(list(argv))
+        self.meanwhile()
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -117,9 +120,12 @@ def _request(
     )
 
 
-def _queue(ticket: str = TICKET) -> HandlerFloorFillWorkQueue:
+def _queue(
+    ticket: str = TICKET, clock: list[datetime] | None = None
+) -> HandlerFloorFillWorkQueue:
+    at = clock if clock is not None else [NOW]
     queue = HandlerFloorFillWorkQueue(
-        store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
+        store=InMemoryFloorStateStore(), now=lambda: at[0], lease_ttl_seconds=600
     )
     brief = BRIEF.replace(TICKET, ticket).replace("\n", "\\n")
     queue.enqueue_documents(
@@ -140,11 +146,19 @@ class _Run:
         host: str = "lab-a",
         split: bool = True,
         ticket: str = TICKET,
+        refusal: str = "",
+        meanwhile: Callable[[_Run], None] | None = None,
+        while_writing: Callable[[_Run], None] | None = None,
     ) -> None:
         self.placed: list[lane_queue.ModelLaneQueueLine] = []
         self.rows: list[str] = []
+        self.refusal = refusal
+        self.while_writing = while_writing
+        self.clock = [NOW]
         self.unit = unit
-        self.queue = _queue(ticket)
+        self.queue = _queue(ticket, self.clock)
+        if meanwhile is not None:
+            unit.meanwhile = lambda: meanwhile(self)
         self.store = InMemoryOverlayStore()
         monkeypatch.setattr(
             customer_path_settings,
@@ -183,7 +197,9 @@ class _Run:
 
     def _append(self, row: str, _request_id: str) -> str:
         self.rows.append(row)
-        return ""
+        if self.while_writing is not None:
+            self.while_writing(self)
+        return self.refusal
 
     @property
     def outcome(self) -> str:
@@ -442,7 +458,7 @@ def test_proceed_when_the_run_has_no_time_for_the_reading(
     line = lane_queue.ModelLaneQueueLine(
         lane="q-a", ticket=TICKET, repo="omnimarket", host="lab", pr="-", brief=BRIEF
     )
-    assert read(line, NOW + timedelta(seconds=10)) is None
+    assert read(line, NOW + timedelta(seconds=10), lambda: True) is None
     assert unit.sent == []
 
 
@@ -506,3 +522,68 @@ def test_presend_only_version_2_a_version_2_job_is_read(
     run = _Run(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)))
     assert len(run.unit.sent) == 1
     assert run.placed == []
+
+
+def test_receipt_first_a_refused_row_places_the_job_as_before(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run = _Run(
+        monkeypatch,
+        tmp_path,
+        _Unit((0, NOTHING_CHANGED)),
+        refusal="append refused: bus timeout",
+    )
+    assert len(run.rows) == 1
+    assert [line.lane for line in run.placed] == ["q-a"]
+    assert run.outcome == "placed"
+    assert "reason" not in (run.queue.row("q-a") or {})
+
+
+def test_receipt_first_a_lease_lost_during_the_reading_writes_no_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def taken_over(run: _Run) -> None:
+        run.clock[0] = NOW + timedelta(seconds=700)
+        assert run.queue.lease("q-a", "run-2")
+
+    run = _Run(monkeypatch, tmp_path, _Unit((0, NOTHING_CHANGED)), meanwhile=taken_over)
+    assert run.rows == []
+    assert run.placed == []
+    assert run.outcome == "lost-lease"
+    row = run.queue.row("q-a") or {}
+    assert (row["holder"], row["state"]) == ("run-2", "leased")
+
+
+def test_receipt_first_the_lease_is_renewed_before_the_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A reading that ends 590 s into a 600 s lease, and a row write of 60 s: no other placer takes the line meanwhile."""
+    taken: list[bool] = []
+
+    def slow_reading(run: _Run) -> None:
+        run.clock[0] = NOW + timedelta(seconds=590)
+
+    def slow_write(run: _Run) -> None:
+        run.clock[0] = NOW + timedelta(seconds=650)
+        taken.append(run.queue.lease("q-a", "run-2"))
+
+    run = _Run(
+        monkeypatch,
+        tmp_path,
+        _Unit((0, NOTHING_CHANGED)),
+        meanwhile=slow_reading,
+        while_writing=slow_write,
+    )
+    assert taken == [False]
+    assert run.outcome == "already-met"
+    assert len(run.rows) == 1
+    assert (run.queue.row("q-a") or {})["state"] == "done"
+
+
+def test_receipt_first_a_renewed_lease_outlasts_the_ledger_write(
+    tmp_path: Path,
+) -> None:
+    config = fill.load_queue_config(str(tmp_path))
+    assert int(config["ledger_append"]["timeout_seconds"]) < int(
+        config["lease_ttl_seconds"]
+    )

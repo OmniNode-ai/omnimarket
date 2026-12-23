@@ -291,7 +291,9 @@ def already_met_reader(
     )
     write = ledger_appender(config, environ)
 
-    def read(line: ModelLaneQueueLine, start_by: datetime) -> str | None:
+    def read(
+        line: ModelLaneQueueLine, start_by: datetime, hold: Callable[[], bool]
+    ) -> str | None:
         # The reading may take its whole limit, and the job must still be placeable after it.
         if now() + timedelta(seconds=handler.time_limit_seconds) > start_by:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: no time left\n")
@@ -308,12 +310,20 @@ def already_met_reader(
         if result.verdict is EnumAlreadyMet.PROCEED:
             sys.stderr.write(f"lane-queue READ-FIRST {line.lane}: {result.reason}\n")
             return None
+        # The reading may outlast the lease: a line another placer holds now gets no row from this step.
+        if not hold():
+            sys.stderr.write(
+                f"lane-queue READ-FIRST {line.lane}: the lease was lost during the reading, no row\n"
+            )
+            return None
         row = already_met_row(line, result, now())
         refused = write(row, str(uuid5(NAMESPACE_URL, f"onex:already-met:{row}")))
         if refused:
+            # A line is closed only with its receipt: with no row the job is placed as before.
             sys.stderr.write(
-                f"lane-queue LEDGER-ROW-LOST {line.lane} already-met: {refused}\n"
+                f"lane-queue READ-FIRST {line.lane}: the already-met row was refused, placing: {refused}\n"
             )
+            return None
         return f"{ALREADY_MET_REASON_PREFIX}: head={result.head}"
 
     return read
