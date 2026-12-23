@@ -28,6 +28,7 @@ def test_tlc_metadir_is_inside_the_mounted_model_directory(
 
     def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         meta = argv[argv.index("-metadir") + 1]
+        assert "-cleanup" not in argv  # it deletes states/ under parallel configs
         seen.append((meta, (Path(kwargs["cwd"]) / meta).is_dir()))
         return subprocess.CompletedProcess(argv, 0, "", "")
 

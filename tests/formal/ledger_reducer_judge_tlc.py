@@ -91,7 +91,8 @@ def _java() -> list[str]:
 def _tlc(java: list[str], name: str) -> None:
     heap = os.environ.get("TLC_HEAP", "8g")
     workers = os.environ.get("TLC_WORKERS", "4")
-    # states/ is gitignored; relative path works for native and docker.
+    # states/ is gitignored; relative path works for native and docker. No TLC
+    # -cleanup: it deletes states/, so parallel configs lose their metadirs.
     states_dir = MODEL_DIR / "states"
     states_dir.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=states_dir) as meta:
@@ -99,7 +100,7 @@ def _tlc(java: list[str], name: str) -> None:
             [
                 *java, "-XX:+UseParallelGC", f"-Xmx{heap}", "-cp", "tla2tools.jar",
                 "tlc2.TLC", "-config", f"{name}.cfg", "-workers", workers,
-                "-metadir", os.path.relpath(meta, MODEL_DIR), "-cleanup", MODEL,
+                "-metadir", os.path.relpath(meta, MODEL_DIR), MODEL,
             ],
             cwd=MODEL_DIR, capture_output=True, text=True, check=False,
         )  # fmt: skip
