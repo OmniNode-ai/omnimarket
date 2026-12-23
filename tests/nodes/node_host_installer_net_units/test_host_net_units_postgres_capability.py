@@ -23,6 +23,8 @@ from omnimarket.nodes.node_host_installer_net_units.models.model_net_units impor
 )
 
 BIN_DIR = "usr/lib/postgresql/16/bin"
+COMMAND_DIR = "usr/local/bin"
+DROPIN = "etc/postgresql-common/createcluster.d/onex-no-default-cluster.conf"
 
 
 def fixture_document(package: str = "postgresql-16") -> dict[str, Any]:
@@ -53,13 +55,27 @@ class FakeHost:
         self.fs = fs
         self.provides = provides
         self.calls: list[list[str]] = []
+        self.dropin_at_install = False
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
         if "apt-get" in argv and "install" in argv and self.provides:
             place_binaries(self.fs)
         if argv[:2] == ["sh", "-c"]:
+            # `command -v` on the fake host: only the command directory is on its PATH.
+            on_path = self.fs / COMMAND_DIR / argv[-1]
+            if on_path.exists():
+                return subprocess.CompletedProcess(
+                    argv, 0, f"/{COMMAND_DIR}/{argv[-1]}\n", ""
+                )
             return subprocess.CompletedProcess(argv, 1, "", "")
+        if argv[0] == "ln":
+            link = self.fs / argv[-1].lstrip("/")
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(self.fs / argv[-2].lstrip("/"))
+        if argv[0] == "apt-get":
+            # The package manager runs after the cluster drop-in is in place.
+            self.dropin_at_install = (self.fs / DROPIN).is_file()
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
@@ -69,6 +85,12 @@ def place_binaries(fs: Path, names: tuple[str, ...] = ("initdb", "pg_ctl")) -> N
     for name in names:
         (folder / name).write_text("#!/bin/sh\n")
         (folder / name).chmod(0o755)
+
+
+def link_binaries(fs: Path, names: tuple[str, ...] = ("initdb", "pg_ctl")) -> None:
+    (fs / COMMAND_DIR).mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (fs / COMMAND_DIR / name).symlink_to(fs / BIN_DIR / name)
 
 
 def handler(host: FakeHost, fs: Path, system: str = "Linux") -> HandlerNetUnits:
@@ -167,9 +189,11 @@ def test_postgres_capability_readback_of_a_host_with_both_reads_present(
     overlay = make_overlay(tmp_path / "overlay", fixture_document())
     fs = tmp_path / "fs"
     place_binaries(fs)
+    link_binaries(fs)
     result = handler(FakeHost(fs), fs).handle(request(overlay, "status"))
     assert result.status == "success", result.stderr
     assert result.capability is not None
+    assert all(r.on_path for r in result.capability.binaries)
     assert result.capability.present is True
     assert [r.name for r in result.capability.binaries] == ["initdb", "pg_ctl"]
 
@@ -205,12 +229,71 @@ def test_host_installer_postgres_capability_already_present_installs_nothing(
     overlay = make_overlay(tmp_path / "overlay", fixture_document())
     fs = tmp_path / "fs"
     place_binaries(fs)
+    link_binaries(fs)
     host = FakeHost(fs)
     result = handler(host, fs).handle(request(overlay))
     assert result.status == "success"
     assert result.changed is False
     assert result.stdout.startswith("no change:")
     assert apt_calls(host) == []
+
+
+def test_host_installer_postgres_capability_puts_both_binaries_on_path(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay", fixture_document())
+    fs = tmp_path / "fs"
+    host = FakeHost(fs)
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "success", result.stderr
+    assert (fs / COMMAND_DIR / "initdb").is_symlink()
+    assert (fs / COMMAND_DIR / "pg_ctl").is_symlink()
+    assert result.capability is not None
+    assert [r.path for r in result.capability.binaries] == [
+        "/usr/local/bin/initdb",
+        "/usr/local/bin/pg_ctl",
+    ]
+    assert all(r.on_path for r in result.capability.binaries)
+
+
+def test_host_installer_postgres_capability_links_a_packaged_server_without_reinstalling(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay", fixture_document())
+    fs = tmp_path / "fs"
+    place_binaries(fs)
+    host = FakeHost(fs)
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "success", result.stderr
+    assert result.changed is True
+    assert apt_calls(host) == []
+    assert (fs / COMMAND_DIR / "initdb").is_symlink()
+
+
+def test_host_installer_postgres_capability_creates_no_default_cluster(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay", fixture_document())
+    fs = tmp_path / "fs"
+    host = FakeHost(fs)
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "success", result.stderr
+    assert host.dropin_at_install is True
+    assert (fs / DROPIN).read_text() == "create_main_cluster = false\n"
+
+
+def test_postgres_capability_readback_of_a_packaged_server_off_path_fails(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay", fixture_document())
+    fs = tmp_path / "fs"
+    place_binaries(fs)
+    result = handler(FakeHost(fs), fs).handle(request(overlay, "status"))
+    assert result.status == "failure"
+    assert result.capability is not None
+    assert result.capability.present is True
+    assert [r.on_path for r in result.capability.binaries] == [False, False]
+    assert "not on PATH" in result.stdout
 
 
 def test_host_installer_postgres_capability_uninstall_is_refused(

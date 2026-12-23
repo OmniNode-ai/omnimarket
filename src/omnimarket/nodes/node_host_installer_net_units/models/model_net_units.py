@@ -34,6 +34,7 @@ class ModelBinaryReading(BaseModel):
     name: str
     present: bool
     path: str = ""
+    on_path: bool = False
 
 
 class ModelHostCapabilityReadback(BaseModel):

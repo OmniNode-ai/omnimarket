@@ -7,7 +7,8 @@ summary: >-
   The net units host installer gains one unit kind, server-package: an overlay declares one PostgreSQL server package,
   the binaries it must provide and the hosts that carry it. The installer refuses a host the declaration does not list,
   a package the contract does not allow and any host that is not Linux, installs the package through the package
-  manager, and reads each binary back as one typed record that names the missing ones. The running-host proof is not
+  manager with no default database cluster, links each packaged binary into /usr/local/bin, and reads each binary back
+  as one typed record that names the missing ones. The running-host proof is not
   part of this change.
 delivers: ["AC1", "AC2"]
 is_seam_ticket: false

@@ -360,6 +360,7 @@ class HandlerNetUnits:
     def read_binary(self, name: str) -> ModelBinaryReading:
         found = self.run(["sh", "-c", 'command -v "$1"', "sh", name])
         path = found.stdout.strip() if found.returncode == 0 else ""
+        on_path = bool(path)
         if not path:
             root = str(self.fs_root).rstrip("/")
             for pattern in self.contract["server_package"]["binary_dirs"]:
@@ -371,7 +372,9 @@ class HandlerNetUnits:
                 if hits:
                     path = hits[0][len(root) :] if root else hits[0]
                     break
-        return ModelBinaryReading(name=name, present=bool(path), path=path)
+        return ModelBinaryReading(
+            name=name, present=bool(path), path=path, on_path=on_path
+        )
 
     def read_capability(
         self, request: ModelNetUnitsRequest, plan: UnitPlan
@@ -394,10 +397,13 @@ class HandlerNetUnits:
                 "uninstall-not-supported",
                 f"{plan.name} is a package unit; this node never removes a server package",
             )
+        spec = self.contract["server_package"]
+        command_dir = str(spec["command_dir"])
         record = self.read_capability(request, plan)
-        out, changed, code = "", False, 0
+        out, changed = "", False
         if request.mode == "install" and record.missing:
-            manager = str(self.contract["server_package"]["package_manager"])
+            manager = str(spec["package_manager"])
+            self.write_cluster_dropin()
             done = self.run([*self.sudo, manager, "install", "-y", plan.package])
             out += f"installed package {plan.package}\n"
             changed = True
@@ -412,22 +418,57 @@ class HandlerNetUnits:
                     capability=record,
                 )
             record = self.read_capability(request, plan)
-        elif request.mode == "dry-run" and record.missing:
-            out += f"would install package {plan.package}\n"
-            changed = True
+        off_path = [r for r in record.binaries if r.present and not r.on_path]
+        if request.mode == "install" and off_path:
+            for reading in off_path:
+                link = f"{command_dir}/{reading.name}"
+                done = self.run([*self.sudo, "ln", "-sfn", reading.path, link])
+                if done.returncode != 0:
+                    return self.result(
+                        request,
+                        1,
+                        out=out,
+                        error=f"ln {link} failed: {done.stderr.strip()}\n",
+                        plan=plan,
+                        changed=changed,
+                        capability=record,
+                    )
+                out += f"linked {link} -> {reading.path}\n"
+                changed = True
+            record = self.read_capability(request, plan)
+        elif request.mode == "dry-run":
+            if record.missing:
+                out += f"would install package {plan.package}\n"
+            for reading in off_path:
+                out += f"would link {reading.name} into {command_dir}\n"
+            changed = bool(record.missing or off_path)
         for reading in record.binaries:
-            out += (
-                f"{reading.name} present {reading.path}\n"
-                if reading.present
-                else f"{reading.name} MISSING\n"
-            )
-        if not changed and not record.missing:
+            if not reading.present:
+                out += f"{reading.name} MISSING\n"
+                continue
+            note = "" if reading.on_path else " (not on PATH)"
+            out += f"{reading.name} present {reading.path}{note}\n"
+        met = all(r.on_path for r in record.binaries)
+        if met and not changed:
             out = f"no change: {plan.name} already matches its declaration\n" + out
-        if record.missing and request.mode != "dry-run":
-            code = 1
+        code = 0 if met or request.mode == "dry-run" else 1
         return self.result(
             request, code, out=out, plan=plan, changed=changed, capability=record
         )
+
+    def write_cluster_dropin(self) -> None:
+        """Stop the server package from creating (and starting) a default database cluster when it installs."""
+        spec = self.contract["server_package"]
+        path = self.fs_root / str(spec["cluster_dropin"]).lstrip("/")
+        if self.sudo:
+            done = self.run(
+                [*self.sudo, "install", "-d", "-m", "0755", str(path.parent)]
+            )
+            if done.returncode:
+                raise OSError(
+                    f"install -d {path.parent} failed ({done.returncode}): {done.stderr.strip()}"
+                )
+        self.write(path, str(spec["cluster_dropin_content"]).encode(), 0o644)
 
     def check_slice(
         self, request: ModelNetUnitsRequest, plan: UnitPlan, spec: dict[str, Any]
