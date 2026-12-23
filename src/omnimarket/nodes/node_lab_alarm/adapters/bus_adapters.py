@@ -36,7 +36,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelWorkflowRunsResult,
 )
-from omnimarket.models.scm import ModelScmTerminal
+from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
@@ -135,7 +135,7 @@ def _result_body(payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
 
 
 class BusQueryCaller:
-    """One typed bus call to the work-ledger query node, shared by the projection and ledger newest readers."""
+    """One typed bus call to a node: the work-ledger query node unless ``topics`` names another node's."""
 
     def __init__(
         self,
@@ -143,13 +143,15 @@ class BusQueryCaller:
         timeout_seconds: float,
         *,
         call: Callable[[BaseModel, uuid.UUID], ModelScmTerminal] | None = None,
+        topics: Callable[[], ModelScmTopics] = work_ledger_query_topics,
     ) -> None:
+        self._topics = topics
         self._lane = lane
         self._timeout = timeout_seconds
         self._call = call or self._bus_call
 
     def ask(self, request: BaseModel, correlation_id: uuid.UUID) -> ModelScmTerminal:
-        """One typed bus call to the work-ledger query node; the default ``call`` of ProjectionLedgerReader."""
+        """One typed bus call to the node of ``topics``; the default ``call`` of ProjectionLedgerReader."""
         return self._call(request, correlation_id)
 
     def _bus_call(
@@ -182,7 +184,7 @@ class BusQueryCaller:
         async def run() -> ModelScmTerminal:
             async with opener(**dict(zip(names, values, strict=True))) as bus:
                 return await ScmBusCaller(bus).call_topics(
-                    topics=work_ledger_query_topics(),
+                    topics=self._topics(),
                     request=request,
                     correlation_id=correlation_id,
                     timeout_s=self._timeout,

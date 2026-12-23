@@ -210,3 +210,17 @@ def test_the_worker_start_and_rebuild_rows_are_ported_with_the_lease_node() -> N
         assert rows[kind]["status"] == "ported", kind
         assert "node_pr_landing_worker_lease_effect" in _row_nodes(rows[kind]), kind
     assert (NODES / "node_pr_landing_worker_lease_effect").is_dir()
+
+
+def test_the_ledger_write_rows_are_ported_with_the_ledger_relay_node() -> None:
+    """Falsifier (OMN-27687 AC3): a covered ledger-write row not ported with its node."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in (
+        "escalation_lane_requested",
+        "escalation_gate_reported",
+        "escalate_operator",
+        "parent_msg",
+    ):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_ledger_relay_effect"], kind
+    assert rows["parent_msg"]["recorded"] == 196
