@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-19475"
+title: "omnimarket README lists no service archetype and states no stale node count"
+summary: >-
+  omnimarket#2876 corrected the archetype table and node count, and omnimarket#4141 then replaced the README with a short
+  knowledge-base signpost that has neither. This contract records the evidence for both criteria against that README.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn19475-archetype-table"
+    statement: "the README lists no service archetype"
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: The README archetype table lists only compute, effect, reducer and orchestrator -- falsifier: grep -n -i "service" in the README archetype table returns a row'
+  - id: "req-omn19475-node-count"
+    statement: "the README states no node count the dogfood test contradicts"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: The README does not state a node count that the dogfood test contradicts -- falsifier: a count in README.md that differs from the entry_points assertion in tests/test_market_node_runtime_dogfood.py"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn19475-no-service-row"
+    description: >-
+      The README has no table row that names a service, and it is the short knowledge-base signpost.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'test -s README.md && ! grep -n -i -E \"^[[:space:]]*[|].*service\" README.md'"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_repository_prose_removed_omn17427.py::test_root_readme_is_a_short_signpost_to_the_knowledge_base -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn19475-no-node-count"
+    description: >-
+      The README states no number of nodes or entry points, so it has no count that can differ from the dogfood test.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'test -s README.md && ! grep -n -i -E \"[0-9]+[ -]+([a-z-]+[ -]+){0,3}(nodes?|entry[ -]points?)\" README.md'"
+        cwd: "."
