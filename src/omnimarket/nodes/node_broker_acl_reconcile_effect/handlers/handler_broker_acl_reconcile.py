@@ -356,17 +356,24 @@ class HandlerBrokerAclReconcile:
         runner: Runner = _run,
         environ: Mapping[str, str] | None = None,
         remote_runner: driver_broker_acl.RemoteRunner | None = None,
+        on_broker_host: bool = False,
     ) -> None:
         self._runner = runner
         self._remote_runner = remote_runner
         self._environ = os.environ if environ is None else environ
+        # The unit on the broker host (OMN-24005): the runner is local, so no ssh target and no command override apply.
+        self._on_broker_host = on_broker_host
 
     def handle(
         self, request: ModelBrokerAclReconcileRequest
     ) -> ModelBrokerAclReconcileResult:
         loaded = contract()
         settings = loaded["broker_acl_reconcile"]
-        target = self._environ.get(settings["ssh_target_env"], "")
+        target = (
+            "broker"
+            if self._on_broker_host
+            else self._environ.get(settings["ssh_target_env"], "")
+        )
         if not target:
             return ModelBrokerAclReconcileResult(
                 mode=request.mode,
@@ -375,7 +382,11 @@ class HandlerBrokerAclReconcile:
             )
         # The program comes only from operator configuration; a bus request never
         # carries an argv. Without configured command, the packaged driver runs.
-        command = shlex.split(self._environ.get(settings["reconcile_command_env"], ""))
+        command = (
+            []
+            if self._on_broker_host
+            else shlex.split(self._environ.get(settings["reconcile_command_env"], ""))
+        )
         if request.mode == "ready_check":
             if command:
                 return ModelBrokerAclReconcileResult(
