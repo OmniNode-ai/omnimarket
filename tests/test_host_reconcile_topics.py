@@ -35,7 +35,12 @@ def test_compute_contract() -> None:
         "subscribe_topics": [command],
         "publish_topics": [event],
     }
-    assert contract["runtime_dispatch"] == {"command_topic": command}
+    assert contract["runtime_dispatch"] == {
+        "command_topic": command,
+        "callers": [
+            {"path": "src/omnimarket/nodes/node_host_reconcile_effect/__main__.py"}
+        ],
+    }
     assert contract["terminal_event"] == event
     assert contract["externally_consumed_topics"] == [event]
     assert contract["descriptor"]["purity"] == "pure"
