@@ -31,7 +31,8 @@ dod_evidence:
       The trigger test reads the four real contracts: each on-demand command names its node and carries an owner, the
       landing proof gate lists the auto-merge workflow as a caller and the agent message node lists the client adapter,
       each caller file holds the call, and the repository's trigger declaration check reports no finding over the four.
-      The two caller assertions fail at the merge base.
+      The two caller assertions fail at the merge base. It also feeds the last stage of the deploy check below and fails
+      when that stage exits before its input ends, which under pipefail ends the check with exit 141.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
@@ -45,7 +46,7 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "command"
-        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_proof_gate_compute/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -q 'path: .github/workflows/auto-merge.yml'"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_proof_gate_compute/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c 'path: .github/workflows/auto-merge.yml'"
         cwd: "."
   - id: "dod-omn27305-integration-proof"
     description: >-

@@ -10,6 +10,8 @@ The other two write identities and keys, so only the on-demand command runs them
 
 from __future__ import annotations
 
+import shlex
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -84,3 +86,21 @@ def test_the_trigger_declaration_check_accepts_the_four_contracts() -> None:
     )
     assert result.findings == ()
     assert result.needing_trigger == len(NODES)
+
+
+def test_the_deploy_check_reads_its_whole_input() -> None:
+    """Under ``pipefail`` a last stage that exits at its first match kills the writer before it: exit 141."""
+    contract = yaml.safe_load((ROOT / "contracts/OMN-27305.yaml").read_text("utf-8"))
+    (item,) = [i for i in contract["dod_evidence"] if i["id"] == "dod-omn27305-deploy"]
+    last_stage = item["checks"][0]["check_value"].rsplit("| ", 1)[1]
+    with subprocess.Popen(
+        shlex.split(last_stage), stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as proc:
+        assert proc.stdin is not None
+        proc.stdin.write((ROOT / _contract_path(PROOF_GATE)).read_bytes())
+        proc.stdin.flush()
+        # The match is in what was just written, and the input is still open.
+        with pytest.raises(subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
