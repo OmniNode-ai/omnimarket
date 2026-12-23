@@ -160,7 +160,7 @@ def test_release_without_a_registered_store_fails_and_reports_nothing_released()
         HandlerPrLandingWorkerRelease(container).handle(_release(ROWS[0]))
 
 
-def test_release_contract_subscribes_the_command_topic_the_workflow_sends() -> None:
+def test_release_contract_declares_the_command_and_completed_topics() -> None:
     contract = yaml.safe_load(
         (
             Path(__file__).resolve().parents[3]
@@ -170,4 +170,7 @@ def test_release_contract_subscribes_the_command_topic_the_workflow_sends() -> N
     assert contract["event_bus"]["subscribe_topics"] == [
         "onex.cmd.omnimarket.pr-landing-worker-release-requested.v1"
     ]
+    assert contract["terminal_event"] == (
+        "onex.evt.omnimarket.pr-landing-worker-release-completed.v1"
+    )
     assert contract["event_bus"]["publish_topics"] == [contract["terminal_event"]]
