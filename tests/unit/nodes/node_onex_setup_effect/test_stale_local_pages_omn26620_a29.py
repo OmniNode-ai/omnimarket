@@ -52,7 +52,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     start,
 )
 
-__all__ = ["offline", "other_server", "pinned", "server", "state"]
+__all__ = ["offline", "other_server", "pinned", "pytestmark", "server", "state"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 

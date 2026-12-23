@@ -61,7 +61,7 @@ from tests.unit.cli.test_model_setup_local_url_omn21162 import (
 
 pytestmark = pytest.mark.unit
 
-__all__ = ["server", "state"]
+__all__ = ["pytestmark", "server", "state"]
 
 _NEW = "replacement-model-30b"
 _THIRD = "third-model-8b"
