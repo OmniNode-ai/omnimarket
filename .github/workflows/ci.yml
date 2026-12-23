@@ -5293,7 +5293,8 @@ jobs:
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --diff-file change.diff \
             --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
-            --register-file "$REGISTER_EXPORT_FILE"
+            --register-file "$REGISTER_EXPORT_FILE" \
+            --register-max-age-seconds 1
       # OMN-26424: the whole tree against the count ceiling of the reads that are undeclared today. A count above the ceiling is
       # refused (the ceiling never rises) and a count below it is refused too until the ceiling is lowered (it only falls).
       - name: The tree holds no undeclared read beyond the count ceiling
