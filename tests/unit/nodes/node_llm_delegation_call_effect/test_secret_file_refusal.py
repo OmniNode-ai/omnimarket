@@ -362,6 +362,28 @@ def test_home_folder_macos_cannot_name_offers_no_file_tools(
         assert answer == "an answer"
 
 
+def test_home_folder_of_two_only_one_can_be_named(
+    monkeypatch: pytest.MonkeyPatch, home: Path, volumes: Path, tmp_path: Path
+) -> None:
+    """M12: the one macOS names says nothing about the other."""
+    account = tmp_path / "account"
+    account.mkdir()
+    monkeypatch.setattr(
+        pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_dir=str(account))
+    )
+    named = fcntl.fcntl
+
+    def one_refused(opened: int, command: int, room: bytes = b"") -> bytes:
+        if os.path.samestat(os.fstat(opened), account.stat()):
+            raise PermissionError(errno.EACCES, "refused")
+        return named(opened, command, room)
+
+    monkeypatch.setattr(fcntl, "fcntl", one_refused)
+    body, answer = _asked_from(monkeypatch, home / "project")
+    assert "tools" not in body
+    assert answer == "an answer"
+
+
 def test_home_folder_is_known_without_the_account_module(home: Path) -> None:
     """M8."""
     code = (
