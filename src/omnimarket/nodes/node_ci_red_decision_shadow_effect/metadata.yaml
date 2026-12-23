@@ -14,6 +14,7 @@ capabilities:
 dependencies:
   - "omnibase_core>=0.47.73"
   - "httpx>=0.27.0"
+  - "omnibase-spi>=0.23.15,<0.24.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "ci-red", "shadow", "serving"]
