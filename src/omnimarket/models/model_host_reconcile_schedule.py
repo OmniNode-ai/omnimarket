@@ -50,6 +50,8 @@ class ModelHostReconcileSchedule(_Frozen):
     cadence: ModelHostReconcileCadence
     # Each scheduler kind a host may declare, with who installs it.
     schedulers: dict[SchedulerKind, NonEmptyStr] = Field(min_length=1)
+    # The registry installer unit that runs the pinned tree pass where this node installs no timer.
+    pinned_trees_unit: NonEmptyStr
 
 
 class ModelHostReconcileHostRow(_Frozen):

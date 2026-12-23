@@ -21,6 +21,10 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import ValidationError
 
 from omnimarket.handlers.schedule_gate import ScheduleGate
+from omnimarket.lab_work.bus import load_lab_work_topics
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.models.model_host_disk_reading import (
     ModelDiskClassReading,
     ModelHostDiskRead,
@@ -41,6 +45,9 @@ from omnimarket.models.model_lab_work_unit import EnumLabWorkUnitStatus
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.contract_config import (
     run_completed_topic,
     schedule_run_topic,
+)
+from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.handler_host_hygiene_record_read import (
+    HandlerHostHygieneRecordCapacity,
 )
 from omnimarket.nodes.node_host_hygiene_orchestrator.handlers.handler_host_hygiene_run_requested import (
     NODE_NAME,
@@ -430,3 +437,45 @@ async def test_a_hold_reader_that_raises_does_not_stop_the_run(caplog: Any) -> N
     assert len(sender.sent) == 2
     assert "secret detail" not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+def _advertisement(host: str, refusal: str) -> ModelHostCapacityAdvertisement:
+    return ModelHostCapacityAdvertisement(
+        host_name=host,
+        cores=8,
+        load1=1.0,
+        mem_available_bytes=1,
+        advertised_at=T0,
+        cadence_seconds=30,
+        capacity_refusal=refusal,
+    )
+
+
+@pytest.mark.parametrize(("refusal", "sent"), [("heat", 0), ("", 1)])
+async def test_ac3_an_advertisement_the_node_recorded_holds_a_host_as_deployed(
+    refusal: str, sent: int
+) -> None:
+    """No hold reader is injected: the runtime builds the handlers without one."""
+    host = _overlay().hosts[0].name
+    HandlerHostHygieneRecordCapacity().handle(_advertisement(host, refusal))
+    sender = InMemoryHostHygieneSender()
+    handler = _handler(HostDiskReadingStore(max_hosts=8), sender)
+
+    run, _ = _run_envelope(
+        await handler.handle(ModelHostHygieneRunRequested(correlation_id=_cid()))
+    )
+
+    assert len(sender.sent) == sent
+    held = [i for i in run.decided if i.reason is EnumHostHygieneReason.HELD]
+    assert len(held) == (len(run.decided) if refusal else 0)
+
+
+def test_ac3_the_contract_routes_the_advertised_capacity_topic_to_the_record() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
+    routes = {h["operation"]: h for h in contract["handler_routing"]["handlers"]}
+    route = routes["record_host_capacity"]
+
+    assert route["topic"] == load_lab_work_topics().capacity
+    assert route["topic"] in contract["event_bus"]["subscribe_topics"][1:]
+    assert route["handler"]["name"] == HandlerHostHygieneRecordCapacity.__name__
+    assert route["event_model"]["name"] == ModelHostCapacityAdvertisement.__name__
