@@ -15,8 +15,11 @@ import importlib
 import importlib.resources
 from typing import Any
 
+import pytest
 import yaml
 
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+from omnimarket.nodes.node_mcp_server_effect.handlers import overlay_source_store
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
     HandlerMcpToolsList,
 )
@@ -85,7 +88,15 @@ def test_delegate_entry_topics_are_the_ones_the_contract_routes() -> None:
     assert entry.completed_topic != entry.failed_topic
 
 
-def test_tools_list_lists_delegate_from_the_contract_entry() -> None:
+def test_tools_list_lists_delegate_from_the_contract_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The store answers and holds no allow list, so the server's contract default applies.
+    store = InMemoryOverlayStore()
+    monkeypatch.setattr(
+        overlay_source_store, "build_overlay_store", lambda *_a, **_k: store
+    )
+
     class _Reader:
         def read_registrations(self) -> list[ModelMcpRegistryRow]:
             return [

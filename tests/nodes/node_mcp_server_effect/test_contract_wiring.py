@@ -94,13 +94,15 @@ def test_unconfigured_projection_source_is_a_named_refusal_not_a_crash() -> None
     assert raised.value.refusal is EnumMcpServerRefusal.REGISTRY_UNREADABLE
 
 
-def test_bootstrap_overlay_names_the_delegate_tool() -> None:
-    # RED at origin/dev: the overlay allow list was empty, so every call answered no tool.
-    allowed = packaged_contract_value(PACKAGE, "config", "overlay", "allowed_tools")
+def test_settings_default_names_the_delegate_tool_and_no_bootstrap_overlay() -> None:
+    allowed = packaged_contract_value(PACKAGE, "settings", "allowed_tools", "default")
     assert allowed == ["delegate"]
+    assert "overlay" not in packaged_contract_value(PACKAGE, "config")
 
 
-def test_request_without_overlay_uses_the_bootstrap_overlay() -> None:
+def test_request_without_overlay_uses_the_settings_default_when_the_store_holds_none() -> (
+    None
+):
     row = ModelMcpRegistryRow(
         node_name="node_delegate_skill_orchestrator",
         state=EnumMcpRegistrationState.ACTIVE,

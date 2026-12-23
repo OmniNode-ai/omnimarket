@@ -72,6 +72,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-26846: the tools the MCP server may list and admit. node_mcp_server_effect reads this on every listing and
+  # admission over its contract default, so a set reaches the next call with no restart. The first set creates the record.
+  - overlay_id: node_mcp_server_effect
+    loader_asserted: false
+    key: allowed_tools
+    path: allowed_tools
+    document_model: "omnimarket.models.overlay_documents.model_mcp_server_overlay:ModelMcpServerOverlay"
+    first_document: {}
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources

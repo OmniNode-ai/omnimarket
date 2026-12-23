@@ -7,8 +7,10 @@ from __future__ import annotations
 from omnibase_core.enums.enum_mcp_tool_access_class import EnumMcpToolAccessClass
 
 from omnimarket.handlers.container.container_overlay_dependencies import (
-    packaged_contract_value,
     packaged_factory,
+)
+from omnimarket.nodes.node_mcp_server_effect.handlers.overlay_source_store import (
+    StoreAllowListSource,
 )
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     ModelMcpToolListing,
@@ -31,9 +33,11 @@ class HandlerMcpToolsList:
 
     The runtime hands the handler no argument. The registry reader is the contract's
     declared ``registry`` dependency, built by the factory ``config.registry_factory``
-    names; a caller may inject its own reader. The overlay of a request that carries none
-    is the contract's bootstrap overlay (``config.overlay``). A request that carries the
-    caller's grant narrows the list to the tools the grant names; the list is per caller.
+    names; a caller may inject its own reader. The allow list of a request that carries no
+    overlay is read from the settings store on every call (OMN-26846), over the contract's
+    ``settings`` default; a store that cannot be read refuses ``settings_unreadable``. A request
+    that carries an overlay replaces it. A request that carries the caller's grant narrows the
+    list to the tools the grant names; the list is per caller.
     """
 
     def __init__(self, registry: ProtocolMcpRegistryReader | None = None) -> None:
@@ -67,9 +71,7 @@ class HandlerMcpToolsList:
         allowed = (
             request.overlay.allowed_tools
             if request.overlay is not None
-            else frozenset(
-                packaged_contract_value(PACKAGE, "config", "overlay", "allowed_tools")
-            )
+            else StoreAllowListSource().read()
         )
         listed: dict[str, ModelMcpToolListing] = {}
         ambiguous: set[str] = set()
