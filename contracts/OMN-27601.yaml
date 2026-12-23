@@ -79,14 +79,14 @@ dod_evidence:
   - id: "dod-omn27601-command-door-removed"
     description: >-
       No file under src names the command door node, so the door and its poller are gone; red at the merge base, where eight
-      files name it. Precondition read on the lab before the removal: two lab proof runs each report a cloud delegation
+      files name it. The door's own contracts (OMN-27128, OMN-27129) leave with its tests. Precondition read on the lab before the removal: two lab proof runs each report a cloud delegation
       completed by the customer's own machine over the new path.
     source: "manual"
     execution_scope: "hosted_and_local"
     binds_ac: ["AC4"]
     checks:
-      - check_type: "command"
-        check_value: "bash -c 'git grep -q node_gateway_command_door_effect -- src; test $? -eq 1'"
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_retired_command_door_omn27601.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27601-deploy-probe"
     description: >-
