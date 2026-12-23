@@ -81,6 +81,8 @@ lab_fill_temporal:
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
     # The append command of a line that ends refused (a STATUS row, state=queue-refused); the host name is the worker unit's own.
     ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    # The ticket read of the owed-criteria read (OMN-26961): the ticket write node's read command over the bus.
+    ONEX_TICKET_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ticket read --lane lane-queue-fill --bus-lane dev --omnibase-path {registry_root}"
     ONEX_CLI_SHOW_ALL_COMMANDS: "1"
     ONEX_STATE_DIR: "{registry_root}/.onex_state"
     # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
@@ -151,6 +153,19 @@ lane_queue:
     clone_refs: [origin/dev, origin/main]
     clone_log_limit: 5000
     git_timeout_seconds: 20
+  # A merged change whose contract delivers list leaves a criterion of its ticket out (OMN-26961): the plan step loads one
+  # follow-up line for it, once, from the squash merges of the window on the pr_state clone refs. The reads are bounded so
+  # the plan step keeps its time; a change not read this pass is read the next.
+  owed_criteria:
+    # Every clone under the registry root that holds a contracts directory is read, but the change-control one, whose
+    # merges are companions of a change already read.
+    skip_repos: [onex_change_control]
+    line_host: lab
+    command_env: ONEX_TICKET_READ_COMMAND
+    lookback_seconds: 86400
+    max_ticket_reads: 4
+    budget_seconds: 45
+    read_timeout_seconds: 30
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:

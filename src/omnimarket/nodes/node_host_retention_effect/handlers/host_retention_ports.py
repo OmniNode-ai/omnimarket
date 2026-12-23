@@ -262,6 +262,24 @@ class ContainerMountPort(Protocol):
         ...
 
 
+class SupersededFolderPort(Protocol):
+    """What the removal of a superseded cache folder reads and does."""
+
+    def mount_sources(self) -> set[str] | None:  # None = unreadable
+        """The mount sources of every container, running or stopped."""
+        ...
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:  # None = unreadable
+        """True when a process of ``owner_uid`` runs outside every container."""
+        ...
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:  # raises OSError on failure
+        """Delete everything inside ``folder`` from a throwaway container running as ``uid``."""
+        ...
+
+
 class UnitFilesPort(Protocol):
     """The text of every installed unit file under the declared unit directories."""
 
@@ -980,9 +998,12 @@ class DockerContainerMounts:
     def __init__(self, timeout_s: float) -> None:
         self.timeout_s = timeout_s
 
+    #: ``-q`` lists the running containers; ``-aq`` lists the stopped ones too.
+    LIST_FLAGS = "-q"
+
     def mount_sources(self) -> set[str] | None:
         try:
-            listing = _run(["docker", "ps", "-q"], timeout_s=self.timeout_s)
+            listing = _run(["docker", "ps", self.LIST_FLAGS], timeout_s=self.timeout_s)
         except OSError:
             return None
         if listing.returncode != 0:
@@ -1006,6 +1027,72 @@ class DockerContainerMounts:
         if inspected.returncode != 0:
             return None
         return {line for line in inspected.stdout.splitlines() if line.startswith("/")}
+
+
+#: A cgroup path that names a container: Docker, containerd and Kubernetes put their processes under one of these.
+_CONTAINER_CGROUP = re.compile(r"docker|containerd|kubepods|libpod")
+
+
+class DockerSupersededFolders(DockerContainerMounts):
+    """Mounts of every container, the owner's host processes, and an emptying that runs as the owner."""
+
+    LIST_FLAGS = "-aq"
+
+    def __init__(self, timeout_s: float, proc_root: str = "/proc") -> None:
+        super().__init__(timeout_s)
+        self.proc_root = Path(proc_root)
+
+    def unseen_holder(self, owner_uid: int) -> bool | None:
+        if not (self.proc_root / "self").exists():
+            return None
+        for entry in self.proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                if entry.stat().st_uid != owner_uid:
+                    continue
+                cgroup = (entry / "cgroup").read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue  # gone since it was listed
+            except OSError:
+                return None
+            if not _CONTAINER_CGROUP.search(cgroup):
+                return True
+        return False
+
+    def empty_as(
+        self, folder: str, uid: int, gid: int, image: str, timeout_s: float
+    ) -> None:
+        if uid == 0:
+            raise OSError("a folder is never emptied as root")
+        if "," in folder:
+            raise OSError(f"{folder!r} holds a comma, which a docker mount cannot name")
+        proc = _run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--pull",
+                "never",
+                "--network",
+                "none",
+                "--user",
+                f"{uid}:{gid}",
+                "--mount",
+                f"type=bind,src={folder},dst=/superseded",
+                "--entrypoint",
+                "find",
+                image,
+                "/superseded",
+                "-xdev",
+                "-mindepth",
+                "1",
+                "-delete",
+            ],
+            timeout_s=timeout_s,
+        )
+        if proc.returncode != 0:
+            raise OSError(proc.stderr[:200])
 
 
 class FilesystemUnitFiles:
@@ -1135,7 +1222,7 @@ class RetentionCleanupArchive:
 
 @dataclass(frozen=True)
 class HostRetentionPorts:
-    """The twelve ports a handler needs, with a ``default()`` of the real adapters."""
+    """The thirteen ports a handler needs, with a ``default()`` of the real adapters."""
 
     runner_state: CiHostStatePort
     runner_remove: CiHostRemovePort
@@ -1149,6 +1236,9 @@ class HostRetentionPorts:
     lane_closure: LaneClosurePort = field(default_factory=LoaderLaneClosure)
     lane_receipts: LaneReceiptsPort = field(default_factory=FilesystemLaneReceipts)
     archive: ArchivePort = field(default_factory=RetentionCleanupArchive)
+    superseded: SupersededFolderPort = field(
+        default_factory=lambda: DockerSupersededFolders(120)
+    )
 
     @classmethod
     def default(cls, docker_timeout_s: float) -> HostRetentionPorts:
@@ -1165,4 +1255,5 @@ class HostRetentionPorts:
             lane_closure=LoaderLaneClosure(),
             lane_receipts=FilesystemLaneReceipts(),
             archive=RetentionCleanupArchive(),
+            superseded=DockerSupersededFolders(docker_timeout_s),
         )

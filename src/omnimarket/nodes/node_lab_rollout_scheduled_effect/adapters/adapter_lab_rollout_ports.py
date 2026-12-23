@@ -21,6 +21,7 @@ import binascii
 import fcntl
 import json
 import os
+import re
 import shlex
 import tempfile
 import time
@@ -372,8 +373,12 @@ class WorkloadReader:
         return tuple(found)
 
 
+_NODE_MODULE = re.compile(r"omnimarket\.nodes\.(node_[a-z0-9_]+)")
+
+
 class CronJobPinReader:
-    """Every image each CronJob of one namespace pins, init containers included (OMN-28116)."""
+    """Every image each CronJob of one namespace pins, init containers included, with the nodes its command names
+    (OMN-28116)."""
 
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
@@ -400,11 +405,20 @@ class CronJobPinReader:
                 *pod.get("initContainers", []),
                 *pod.get("containers", []),
             ):
-                reference = str(container.get("image", "")).partition("@")[0]
+                reference, _, digest = str(container.get("image", "")).partition("@")
                 image, _, tag = reference.rpartition(":")
-                if image and tag and "/" not in tag:
+                if not image or "/" in tag:
+                    # No tag: a digest alone still names the image, so its CronJob is not skipped.
+                    image, tag = reference, digest
+                if image and tag:
+                    run = [*container.get("command", []), *container.get("args", [])]
+                    nodes = _NODE_MODULE.findall(" ".join(str(part) for part in run))
                     pin = ModelCronJobPin(
-                        namespace=namespace, cronjob=name, image=image, tag=tag
+                        namespace=namespace,
+                        cronjob=name,
+                        image=image,
+                        tag=tag,
+                        nodes=tuple(sorted(set(nodes))),
                     )
                     pins[pin] = None
         return tuple(pins)
