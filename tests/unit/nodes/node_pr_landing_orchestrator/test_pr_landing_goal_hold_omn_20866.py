@@ -201,6 +201,7 @@ class _Lander:
                 "pr_number": self.pr,
                 "head_sha": self.facts["head_sha"],
                 "base_ref": self.facts["base"],
+                "base_sha": "a" * 40,
                 "state": "open",
                 "merged": False,
                 "draft": False,
