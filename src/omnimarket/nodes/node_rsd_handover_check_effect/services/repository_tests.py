@@ -139,7 +139,9 @@ def plan_tests(
     """The tests of one change, without a file over ``heavy_seconds`` and within ``direct_seconds``."""
     root = runner.root
     seconds = recorded_seconds(root)
-    every = _files(root, always_run(root, changed) | set(declared))
+    every = _files(root, always_run(root, changed))
+    # A declared test may be one test of a file, so that a slow file costs only that test.
+    every |= {test for test in declared if (root / test.split("::")[0]).is_file()}
     edited = _files(root, set(changed)) - every
     named = {
         path

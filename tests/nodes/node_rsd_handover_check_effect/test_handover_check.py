@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -14,6 +15,9 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 from pydantic import JsonValue
 
 from omnimarket.handlers.rsd_version import contract_default_settings
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect import (
     runtime_rsd_handover_check as runtime,
 )
@@ -31,6 +35,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check 
     load_policy,
     resolve_policy,
 )
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
 
@@ -394,6 +399,22 @@ def test_bounded_minutes_a_red_the_base_shows_too_is_not_counted(
         assert "red: tests/gates/test_gate.py::test_it[two words]" in result.notes
 
 
+def test_bounded_minutes_a_declared_test_may_be_one_test_of_a_file(
+    tmp_path: Path,
+) -> None:
+    two = PASSES + "\n\ndef test_other():\n    assert False\n"
+    root = _repo(
+        tmp_path, contract=_contract(), base_files={"tests/deep/test_two.py": two}
+    )
+    one, other = (
+        _check(root, policy=_policy(_checks(tests=[f"tests/deep/test_two.py::{name}"])))
+        for name in ("test_it", "test_other")
+    )
+
+    assert one.line == "RSD-HANDOVER READY", one
+    assert "test_two.py::test_other: red on the base too" in _ran(other)
+
+
 def test_bounded_minutes_a_slow_test_file_is_left_to_ci(tmp_path: Path) -> None:
     seconds = '{"tests/test_selected.py": 61, "tests/gates/test_gate.py": 60}'
     root = _repo(
@@ -468,3 +489,25 @@ def test_bounded_minutes_the_version_2_steps_hand_off_on_cannot_check() -> None:
     assert "On NOT-READY fix every `red:` it names" in steps
     assert "On CANNOT-CHECK hand off too" in steps
     assert "rsd-handover=<READY|NOT-READY|CANNOT-CHECK>" in steps
+
+
+@pytest.mark.parametrize(
+    ("overlay", "key", "value"),
+    [
+        ("rsd_version", "split_enabled", True),
+        ("rsd_version", "v2_steps", "STEP for <ticket>"),
+        ("node_rsd_handover_check_effect", "document", {"time_limit_s": 420}),
+    ],
+)
+async def test_bounded_minutes_the_switch_and_the_checks_settings_are_settable(
+    overlay: str, key: str, value: JsonValue
+) -> None:
+    handler, bus, _ = build(live={})
+    result = await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {"overlay_id": overlay, "key": key, "value": value, "actor": ACTOR}
+        )
+    )
+
+    record = json.loads(bus.on(result.loaded_topic)[-1][1])
+    assert record["document"] == (value if key == "document" else {key: value})

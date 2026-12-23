@@ -174,8 +174,13 @@ class ChangeParts:
                 f"pytest exited {code} and named no failing test: {self.runner.tail(output)}"
             )
         with self._lock:
-            red_files = sorted({test.split("::")[0] for test in failed})
-            there = [f for f in red_files if (self._base_tree / f).is_file()]
+            red_files = {test.split("::")[0] for test in failed}
+            there = [
+                asked
+                for asked in files
+                if (file := asked.split("::")[0]) in red_files
+                and (self._base_tree / file).is_file()
+            ]
             on_base = self._pytest(there, self._base_tree)[1] if there else ""
         red_there = set(_FAILED_TEST.findall(on_base))
         for test in failed:

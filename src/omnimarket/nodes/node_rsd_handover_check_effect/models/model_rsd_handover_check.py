@@ -30,7 +30,10 @@ class ModelRsdRepositoryChecks(BaseModel):
         description="Checks CI runs as a command of its own: a name and its arguments.",
     )
     tests: tuple[str, ...] = Field(
-        default=(), description="Test files run for every change of the repository."
+        default=(), description="Test files or single tests run for every change."
+    )
+    direct_test_seconds: float | None = Field(
+        default=None, ge=0, description="This repository's own direct_test_seconds."
     )
     pytest_args: tuple[str, ...] = ()
 

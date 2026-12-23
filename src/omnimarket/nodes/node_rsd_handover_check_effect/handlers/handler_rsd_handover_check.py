@@ -92,7 +92,7 @@ class HandlerRsdHandoverCheck:
         root = Path(request.worktree).resolve()
         if not root.is_dir():
             raise CannotCheckError(f"worktree is not a directory: {request.worktree}")
-        runner = CommandRunner(root, budget, request.workers, request.output_tail_lines)
+        runner = CommandRunner(root, budget, request.output_tail_lines)
         if runner.git("status", "--porcelain", "--untracked-files=normal"):
             raise CannotCheckError("worktree is not clean; commit and push first")
         if not runner.git("branch", "-r", "--contains", "HEAD"):
@@ -116,11 +116,15 @@ class HandlerRsdHandoverCheck:
             parts = ChangeParts(
                 runner, base, request.checks, Path(scratch).resolve(), notes
             )
-            passed = _PassedParts(runner, base)
+            settings = request.model_dump_json(
+                exclude={"correlation_id", "time_limit_s", "workers"}
+            )
+            passed = _PassedParts(runner, base, settings)
             try:
                 parts.prepare()
                 self._run_parts(
                     self._parts(request, runner, parts, base, contract, notes),
+                    request.workers,
                     passed,
                     notes,
                 )
@@ -144,7 +148,11 @@ class HandlerRsdHandoverCheck:
             runner,
             changed,
             checks.tests,
-            direct_seconds=request.direct_test_seconds,
+            direct_seconds=(
+                request.direct_test_seconds
+                if checks.direct_test_seconds is None
+                else checks.direct_test_seconds
+            ),
             heavy_seconds=request.heavy_test_seconds,
         )
         if plan.left:
@@ -173,7 +181,9 @@ class HandlerRsdHandoverCheck:
         return found
 
     @staticmethod
-    def _run_parts(parts: list[Part], passed: _PassedParts, notes: list[str]) -> None:
+    def _run_parts(
+        parts: list[Part], workers: int, passed: _PassedParts, notes: list[str]
+    ) -> None:
         """Run every part, then answer once: a red before a part that could not run."""
         reds: list[Red] = []
         refused: list[CannotCheckError] = []
@@ -181,12 +191,8 @@ class HandlerRsdHandoverCheck:
         if len(todo) < len(parts):
             notes.append(f"passed before on this tree: {len(parts) - len(todo)} parts")
 
-        def timed(part: Part) -> tuple[list[Red], float]:
-            started = time.monotonic()
-            return part[1](), time.monotonic() - started
-
-        with ThreadPoolExecutor(max_workers=max(1, len(todo))) as pool:
-            for (name, _), future in [(p, pool.submit(timed, p)) for p in todo]:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for (name, _), future in [(p, pool.submit(_timed, p)) for p in todo]:
                 try:
                     found, seconds = future.result()
                 except CannotCheckError as exc:
@@ -241,15 +247,20 @@ class HandlerRsdHandoverCheck:
         )
 
 
+def _timed(part: Part) -> tuple[list[Red], float]:
+    started = time.monotonic()
+    return part[1](), time.monotonic() - started
+
+
 class _PassedParts:
-    """The parts that passed on this very tree and base, kept beside the worktree's git data.
+    """The parts that passed on this very tree, base and settings, kept beside the git data.
 
     A second run on an unchanged tree (after a time limit, or a commit that changed only its
-    message) takes them over; any change of the tree or the base starts from nothing.
+    message) takes them over; any change of the tree, the base or a setting starts from nothing.
     """
 
-    def __init__(self, runner: CommandRunner, base: str) -> None:
-        self._key = f"{runner.git('rev-parse', 'HEAD^{tree}')} {base}"
+    def __init__(self, runner: CommandRunner, base: str, settings: str) -> None:
+        self._key = f"{runner.git('rev-parse', 'HEAD^{tree}')} {base} {settings}"
         name = runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
         self._path = runner.root / name
         self._names: set[str] = set()

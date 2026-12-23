@@ -55,13 +55,13 @@ metadata:
 #
 #   time_limit_s         one whole check. Measured on 2026-12-23 over 28 changes: about one minute
 #                        on the fast lab host, at most seven on the slow ones under load.
-#   workers              commands at a time; a lab job may use four processors.
+#   workers              parts at a time; a lab job may use four processors.
 #   direct_test_seconds  seconds of the tests that name a changed file, quickest first: each file's
 #                        recorded seconds and three for its import.
 #   heavy_test_seconds   recorded seconds above which one test file is left to CI: a lab host's
 #                        processor takes two to five times the recorded time.
-#   repositories         per repository, the hooks of the stage no commit runs, the checks CI runs as
-#                        commands, and the test files run for every change. Listed are the ones that
+#   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
+#                        commands, and the tests run for every change. Listed are the ones that
 #                        named a fault in the changes returned after a hand-over.
 handover_check:
   time_limit_s: 600
@@ -95,7 +95,7 @@ handover_check:
           - "{base}"
           - "--scan-freestanding"
       tests:
-        - tests/unit/scripts/test_application_relation_inventory.py
+        - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
       pytest_args:
         - "--no-cov"
         - "-m"

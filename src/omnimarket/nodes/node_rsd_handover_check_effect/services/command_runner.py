@@ -1,13 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Commands of one hand-over check: at most ``workers`` at a time, all under one time limit (OMN-28204)."""
+"""Commands of one hand-over check, all under one time limit (OMN-28204)."""
 
 from __future__ import annotations
 
 import os
 import signal
 import subprocess
-import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -45,14 +44,10 @@ class NotReadyError(Exception):
 class CommandRunner:
     """Runs argument lists in the worktree; a command's whole process group dies at the time limit."""
 
-    def __init__(
-        self, root: Path, budget: DispatchBudget, workers: int, tail_lines: int
-    ) -> None:
+    def __init__(self, root: Path, budget: DispatchBudget, tail_lines: int) -> None:
         self.root = root
         self.budget = budget
-        self.workers = workers
         self.tail_lines = tail_lines
-        self._slots = threading.BoundedSemaphore(workers)
 
     def tail(self, output: str) -> str:
         return "\n".join(output.rstrip().splitlines()[-self.tail_lines :])
@@ -88,20 +83,12 @@ class CommandRunner:
         """One command's exit code and its output, standard error included."""
         if self.budget.exhausted():
             raise TimeLimitError(f"time limit passed before the {label}")
-        with self._slots:
-            if self.budget.exhausted():
-                raise TimeLimitError(f"time limit passed before the {label}")
-            return self._start(argv, label, cwd or self.root, env or {})
-
-    def _start(
-        self, argv: Sequence[str], label: str, cwd: Path, env: Mapping[str, str]
-    ) -> tuple[int, str]:
         unset = [arg for name in _DROPPED_ENV for arg in ("-u", name)]
-        assigned = [f"{name}={value}" for name, value in env.items()]
+        assigned = [f"{name}={value}" for name, value in (env or {}).items()]
         try:
             proc = subprocess.Popen(
                 ["env", *unset, *assigned, *argv],
-                cwd=cwd,
+                cwd=cwd or self.root,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
