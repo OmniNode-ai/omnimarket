@@ -219,7 +219,8 @@ def _when(value: object) -> datetime | None:
 def _tests(
     path: Path,
 ) -> tuple[dict[str, datetime], dict[str, ModelTuiModelTest]]:
-    """The last test time of each provider, and each tested model's record."""
+    """The last test time of each provider, and each tested model's record: by its
+    name, and by its server too when the record names one."""
     if not path.is_file():
         return {}, {}
     saved = json.loads(path.read_text(encoding="utf-8"))
@@ -236,14 +237,19 @@ def _tests(
         if when is not None:
             providers[provider] = when
         if record.get("model"):
-            duration = record.get("duration_ms")
-            earlier = models.get(f"{provider}\t{record['model']}")
-            if "status" not in record and earlier is not None:
-                duration = earlier.duration_ms  # a throttled try measured nothing
-            models[f"{provider}\t{record['model']}"] = ModelTuiModelTest(
-                tested_at=when,
-                duration_ms=duration if isinstance(duration, int) else None,
-            )
+            name = f"{provider}\t{record['model']}"
+            endpoint = str(record.get("endpoint") or "")
+            server = endpoint.removesuffix("/v1/chat/completions") or None
+            for key in (name, f"{name}\t{server}") if server else (name,):
+                duration = record.get("duration_ms")
+                earlier = models.get(key)
+                if "status" not in record and earlier is not None:
+                    duration = earlier.duration_ms  # a throttled try measured nothing
+                models[key] = ModelTuiModelTest(
+                    tested_at=when,
+                    duration_ms=duration if isinstance(duration, int) else None,
+                    server=server,
+                )
     return providers, models
 
 

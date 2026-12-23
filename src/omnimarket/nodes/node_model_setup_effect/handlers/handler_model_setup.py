@@ -73,6 +73,7 @@ from omnimarket.handlers.routing.local_byok_route import (
     is_local_url_backend,
     local_model_test_failed,
     local_url_backend_id,
+    own_local_test,
 )
 from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
 from omnimarket.inference.delegation_config_provenance import (
@@ -310,6 +311,13 @@ def _recorded_test(recorded: object) -> ModelModelTestResult | None:
         return ModelModelTestResult.model_validate(recorded)
     except ValueError:
         return None
+
+
+def _own_test(entry: dict[str, Any], recorded: object) -> ModelModelTestResult | None:
+    """``recorded`` when it is of this local entry's model on this entry's server."""
+    return own_local_test(
+        recorded, str(entry.get("endpoint_url")), str(entry.get("model_name"))
+    )
 
 
 def _entry_base(entry: dict[str, Any]) -> str:
@@ -1652,14 +1660,26 @@ class HandlerModelSetup:
                 result_key = f"local:{wanted['backend_id']}"
         results = self._read_results() if set_up else {}
         recorded = results.get(result_key)
-        last = None
-        if isinstance(recorded, dict):
-            try:
-                last = ModelModelTestResult.model_validate(recorded)
-            except ValueError:
-                last = None
+        last = _recorded_test(recorded)
+        own_tests = {
+            f"local:{e['backend_id']}": _own_test(
+                e, results.get(f"local:{e['backend_id']}")
+            )
+            for e in local_entries
+        }
         if provider == LOCAL_URL_PROVIDER:
             models = tuple(str(e["model_name"]) for e in local_entries)
+            if result_key in own_tests:  # the one model asked for
+                last = own_tests[result_key]
+            else:
+                # The provider's own record or, once its model was replaced
+                # (OMN-26620 AC182), another model's: a failure before a pass.
+                tests = sorted(
+                    (test for test in own_tests.values() if test),
+                    key=lambda test: test.status != "failed",
+                )
+                own = (_own_test(e, recorded) for e in local_entries)
+                last = next(filter(None, (*own, *tests)), None)
         else:
             read_models = (
                 credential_read_adapter.credential_models
@@ -1721,7 +1741,7 @@ class HandlerModelSetup:
                     model=str(e["model_name"]),
                     base_url=_entry_base(e),
                     backend_id=str(e["backend_id"]),
-                    last_test=_recorded_test(results.get(f"local:{e['backend_id']}")),
+                    last_test=own_tests[f"local:{e['backend_id']}"],
                 )
                 for e in local_entries
                 if e.get("endpoint_url")
@@ -1923,14 +1943,7 @@ class HandlerModelSetup:
                 update={
                     # Not rounded down: the re-check counts five minutes from it.
                     "tested_at": datetime.now(UTC).isoformat(),
-                    "endpoint": next(
-                        (
-                            str(e.get("endpoint_url"))
-                            for e in self._local_url_entries()
-                            if e.get("backend_id") == backend_id
-                        ),
-                        None,
-                    ),
+                    "endpoint": self._local_endpoint(backend_id),
                 }
             )
         is_first_local = provider == LOCAL_URL_PROVIDER and (
@@ -2040,15 +2053,26 @@ class HandlerModelSetup:
     ) -> None:
         """When a throttled test ran (OMN-26620 AC72): a time and no verdict, so
         Last test moves and what routing reads is left as it was."""
-        name = backend_id if provider == LOCAL_URL_PROVIDER else model
+        tried = {"provider": provider, "model": model, "tested_at": when}
+        name = model
+        if provider == LOCAL_URL_PROVIDER:
+            name = backend_id
+            tried["endpoint"] = self._local_endpoint(backend_id)
         with _proof_lock(self._results_path()):
             results = self._read_results()
-            results[f"tried:{provider}:{name}"] = {
-                "provider": provider,
-                "model": model,
-                "tested_at": when,
-            }
+            results[f"tried:{provider}:{name}"] = tried
             self._write_results(results)
+
+    def _local_endpoint(self, backend_id: str) -> str | None:
+        """The chat endpoint of the local model stored under ``backend_id``."""
+        return next(
+            (
+                str(e.get("endpoint_url"))
+                for e in self._local_url_entries()
+                if e.get("backend_id") == backend_id
+            ),
+            None,
+        )
 
     def backend_for_first_local(self) -> str | None:
         """The backend id of the local model tried first, if any is declared."""

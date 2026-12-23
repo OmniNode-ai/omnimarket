@@ -3515,8 +3515,15 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _last_check(self, provider: str) -> str | None:
         app = self.app
-        when = app.usage.tested_at.get(provider) if isinstance(app, OnexTui) else None
-        return _when_words(when)
+        if not isinstance(app, OnexTui):
+            return None
+        usage, mine = app.usage, self._entries_of(provider)
+        if not any(e.server_url for e in mine):
+            return _when_words(usage.tested_at.get(provider))
+        # The provider's newest test can be of a model since removed (AC185).
+        tests = [usage.test_of(provider, e.model_id, e.server_url) for e in mine]
+        times = [test.tested_at for test in tests if test and test.tested_at]
+        return _when_words(max(times, default=None))
 
     def hint_key(self) -> str:
         provider = self.current()
@@ -6982,8 +6989,8 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def _shown_model(self, entry: ModelCatalogEntry) -> ShownModel:
         app = self.app
-        tests = app.usage.tests if isinstance(app, OnexTui) else {}
-        test = tests.get(f"{entry.provider}\t{entry.model_id}")
+        usage = app.usage if isinstance(app, OnexTui) else ModelTuiUsage()
+        test = usage.test_of(entry.provider, entry.model_id, entry.server_url)
         price_in, price_out = entry.input_usd_per_million, entry.output_usd_per_million
         if entry.deployment == "local":
             price = where_words([entry.server_url], "model_price_here", _say)
@@ -7002,10 +7009,9 @@ class ModelPickScreen(_TabbedScreen[None]):
         )
         dot, state, role = row_status(entry)
         tested = test.tested_at if test else None
-        if tested is None and entry.status != "untested":
+        if tested is None and entry.status != "untested" and not entry.server_url:
             # Tested, with no record of this model's own: its provider's.
-            seen = app.usage.tested_at if isinstance(app, OnexTui) else {}
-            tested = seen.get(entry.provider)
+            tested = usage.tested_at.get(entry.provider)
         last = _when_words(tested)
         if last is None and entry.status != "untested":
             last = _say("model_test_unrecorded")
