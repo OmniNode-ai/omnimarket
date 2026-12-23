@@ -35,6 +35,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer import (
     DelegationProjectionWriter,
+    HandlerCloudRunPrompt,
 )
 from omnimarket.projection.runner import BaseProjectionRunner
 from tests.test_omn15359_ac3_replay_real_postgres import (
@@ -66,13 +67,19 @@ def _contract() -> dict[str, Any]:
 class TestTheContractRoutesTheInProcessWriter:
     def test_the_writer_declares_in_process_dispatch(self) -> None:
         assert DelegationProjectionWriter.onex_runtime_inprocess_dispatch is True
-        assert DelegationProjectionWriter.runner_type is DelegationProjectionRunner
+        # OMN-27474 AC5: the writer composes the cloud-run prompt runner, the
+        # delegation runner plus the hold of each request's prompt.
+        assert DelegationProjectionWriter.runner_type is HandlerCloudRunPrompt
+        assert issubclass(HandlerCloudRunPrompt, DelegationProjectionRunner)
 
     def test_the_runner_alone_is_not_dispatched_in_process(self) -> None:
         # The runner owns a consume loop: it stays the standalone entry, and the
         # writer composes it per delivery.
         assert not getattr(
             DelegationProjectionRunner, "onex_runtime_inprocess_dispatch", False
+        )
+        assert not getattr(
+            HandlerCloudRunPrompt, "onex_runtime_inprocess_dispatch", False
         )
 
     def test_every_subscribed_topic_is_routed_to_the_writer_alone(self) -> None:
