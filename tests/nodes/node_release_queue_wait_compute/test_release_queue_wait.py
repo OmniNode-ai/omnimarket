@@ -153,3 +153,12 @@ def test_packaged_contract_routes_the_reading_to_the_handler() -> None:
     handler = getattr(importlib.import_module(declared["module"]), declared["name"])
 
     assert handler is HandlerReleaseQueueWait
+
+
+def test_packaged_contract_publishes_the_reading_as_its_terminal_event() -> None:
+    contract = _contract()
+
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.release-queue-wait-computed.v1"
+    ]
+    assert contract["terminal_event"] == contract["event_bus"]["publish_topics"][0]
