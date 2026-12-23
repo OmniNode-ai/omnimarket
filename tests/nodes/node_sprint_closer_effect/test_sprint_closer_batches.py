@@ -177,7 +177,9 @@ async def test_no_batch_starts_after_the_budget_and_the_rest_are_read_first_next
     dod.order.clear()
     second = await _run(env, _sources(dod, tmp_path, 2, budget=1), plan)
     assert [o.ticket_id for o in second.outcomes] == IDS[2:4]
-    assert second.not_reached == (*IDS[4:], *IDS[0:2])
+    assert second.not_reached[:2] == tuple(IDS[4:])
+    # One batch read these two at once, so either may have been marked first.
+    assert sorted(second.not_reached[2:]) == IDS[0:2]
 
     dod.order.clear()
     third = await _run(env, _sources(dod, tmp_path, 2, budget=1), plan)
