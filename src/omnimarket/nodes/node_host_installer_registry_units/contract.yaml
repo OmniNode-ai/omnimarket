@@ -4829,6 +4829,10 @@ units:
           environment: local
           instance: runtime-main
           workspace_root: "{registry_root}"
+        # Where the lab alarm delivery publishes its results; the lab-wide sender raises the failed ones (OMN-26619).
+        delivery_results:
+          bus_lane: dev
+          workspace_root: "{registry_root}"
         # The drainer this host watches and reinstalls; the alarm labels it by this host's own id (OMN-27826).
         drainer:
           state_dir: "{registry_root}/.onex_state"
