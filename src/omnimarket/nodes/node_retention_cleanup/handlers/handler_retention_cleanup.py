@@ -87,9 +87,6 @@ import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.bus_binding.declared_broker_publisher import (
-    DeclaredBrokerPublisher,
-)
 from omnimarket.nodes.node_retention_cleanup.handlers.archive_root_setting import (
     stored_archive_root,
 )
@@ -870,7 +867,7 @@ def failed_entries(result: RetentionCleanupResult) -> list[dict[str, str]]:
 
 
 def raise_alarm(
-    result: RetentionCleanupResult, publisher: ProtocolAlarmPublisher | None = None
+    result: RetentionCleanupResult, publisher: ProtocolAlarmPublisher
 ) -> bool:
     """Put an errored run on the contract's terminal event topic; a refused delivery is said on stderr, never swallowed."""
     entries = failed_entries(result)
@@ -880,9 +877,7 @@ def raise_alarm(
         + "\n"
     )
     try:
-        delivered = (
-            publisher or DeclaredBrokerPublisher("node_retention_cleanup")
-        ).publish(
+        delivered = publisher.publish(
             topic=terminal_event_topic(),
             event_type="retention_cleanup_failed",
             payload={

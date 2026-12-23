@@ -18,6 +18,9 @@ import logging
 import os
 import sys
 
+from omnimarket.handlers.bus_binding.declared_broker_publisher import (
+    DeclaredBrokerPublisher,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup import (
     NodeRetentionCleanup,
     RetentionCleanupRequest,
@@ -72,7 +75,7 @@ def main() -> None:
     sys.stdout.write(result.model_dump_json(indent=2) + "\n")
 
     if result.status.value == "error":
-        raise_alarm(result)
+        raise_alarm(result, DeclaredBrokerPublisher("node_retention_cleanup"))
         sys.exit(1)
 
 
