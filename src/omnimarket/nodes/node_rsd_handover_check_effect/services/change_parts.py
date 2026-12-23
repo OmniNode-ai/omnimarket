@@ -83,16 +83,7 @@ class ChangeParts:
 
     def _tree(self, name: str) -> Path:
         path = self._scratch / name
-        self.runner.git(
-            "-c",
-            "core.hooksPath=/dev/null",
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            str(path),
-            self.base,
-        )
+        self.runner.git("worktree", "add", "-q", "--detach", str(path), self.base)
         return path
 
     def close(self) -> None:
