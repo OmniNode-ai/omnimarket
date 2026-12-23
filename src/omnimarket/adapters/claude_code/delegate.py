@@ -28,6 +28,9 @@ from omnimarket.events.delegation import (
     EnumQualityContractMode,
     validate_acceptance_criteria,
 )
+from omnimarket.handlers.routing.delegation_limits import (
+    delegate_skill_time_budget_ms,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -89,7 +92,9 @@ def resolve_topics_from_contract(
         command_topic=rd["command_topic"],
         success_topic=terminal["success"],
         failure_topic=terminal["failure"],
-        default_timeout_ms=int(rd["default_timeout_ms"]),
+        # OMN-28167: the caller waits the budget setting; the contract
+        # value mirrors its default.
+        default_timeout_ms=delegate_skill_time_budget_ms(),
         max_timeout_ms=int(rd["max_timeout_ms"]),
     )
 

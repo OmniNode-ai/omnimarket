@@ -366,6 +366,15 @@ settable_settings:
     document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
     first_document: {}
     whole_document: true
+  # OMN-28167: the delegate skill's time budget. A record replaces the measured default of
+  # configs/delegation_limits.v1.yaml at the next runtime start; with no record the default holds.
+  - overlay_id: delegate_skill_time_budget
+    loader_asserted: false
+    key: time_budget_seconds
+    path: time_budget_seconds
+    document_model: "omnimarket.models.delegation.model_delegate_skill_time_budget:ModelDelegateSkillTimeBudget"
+    first_document: {}
+    whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
