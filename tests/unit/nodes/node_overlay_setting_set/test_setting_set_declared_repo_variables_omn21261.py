@@ -4,6 +4,7 @@
 
 A new declaration goes into the store's ``declared_settings`` record, never into the overlay file, and the set marks the
 list operator-set so the hourly loader keeps it. omnimarket's undeclared-read check then counts the new name declared.
+A line the check cannot read as a declaration is refused: stored, it would look like a good set and declare nothing.
 """
 
 from __future__ import annotations
@@ -82,4 +83,24 @@ async def test_a_value_that_is_not_a_list_of_strings_publishes_nothing(
     handler, bus, _ = build(live=live())
     with pytest.raises(SettingValueInvalidError):
         await handler.handle(req(value))
+    assert bus.published == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "OmniNode-ai/omnimarket RELEASE_CHECK_ROLE_ARN",
+        "RELEASE_CHECK_ROLE_ARN=repository-actions-variable",
+        "OmniNode-ai/omnimarket  RELEASE_CHECK_ROLE_ARN=repository-actions-variable",
+    ],
+    ids=["no-equals-sign", "no-repository", "two-spaces"],
+)
+async def test_a_line_the_check_cannot_read_is_refused_and_publishes_nothing(
+    line: str,
+) -> None:
+    names, _ = declared_names({OVERLAY: {**DOCUMENT, KEY: [HELD, line]}})
+    assert "RELEASE_CHECK_ROLE_ARN" not in names, "the check would count this line"
+    handler, bus, _ = build(live=live())
+    with pytest.raises(SettingValueInvalidError):
+        await handler.handle(req([HELD, line]))
     assert bus.published == []
