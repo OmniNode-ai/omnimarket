@@ -187,6 +187,7 @@ SCHEDULABLE_VERBS = (
     "container-unhealthy",
     "container-restarts",
     "failed-jobs",
+    "k3s-datastore",
     "idle-runner-waiting-job",
     "lab-pass-receipt",
     "stale-indeterminate",
@@ -238,6 +239,37 @@ class ModelFailedJobsSettings(BaseModel):
     window_seconds: float = Field(gt=0)
     #: The bound on one ``kubectl get jobs``, held here as data.
     timeout_seconds: float = Field(gt=0)
+
+
+class ModelK3sDatastoreSettings(BaseModel):
+    """The k3s-datastore condition (OMN-28167): the cluster database's compaction age and file size, and their limits.
+
+    No limit has a default, so an overlay that omits one is refused.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches a shell on the cluster's server host, with the right that reads the database folder.
+    host_command: tuple[str, ...] = Field(min_length=1)
+    #: The server's systemd unit, whose journal carries the compaction lines.
+    unit: str = Field(min_length=1)
+    database_path: str = Field(min_length=1)
+    #: A newest successful compaction older than this alarms.
+    max_compaction_age_seconds: float = Field(gt=0)
+    #: A database file larger than this alarms.
+    max_database_bytes: int = Field(gt=0)
+    #: How far back the journal is read; at least the age bound, or a healthy server would read as stale.
+    journal_window_seconds: float = Field(gt=0)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _window_covers_the_bound(self) -> ModelK3sDatastoreSettings:
+        if self.journal_window_seconds < self.max_compaction_age_seconds:
+            raise ValueError(
+                "journal_window_seconds must be at least max_compaction_age_seconds"
+            )
+        return self
 
 
 class ModelIdleRunnerSettings(BaseModel):
@@ -595,6 +627,8 @@ class ModelLabAlarmOverlay(BaseModel):
     container_restarts: ModelContainerRestartsSettings | None = None
     #: Read by the failed-jobs verbs alone; absent, the other verbs run and these refuse it themselves.
     failed_jobs: ModelFailedJobsSettings | None = None
+    #: Read by the k3s-datastore verbs alone; absent, the other verbs run and these refuse it themselves.
+    k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the idle-runner-waiting-job verbs alone; absent, the other verbs run and these refuse it themselves.
     idle_runner_waiting_job: ModelIdleRunnerSettings | None = None
     lane_census: ModelLaneCensusSettings | None = None
@@ -655,6 +689,7 @@ __all__ = [
     "ModelHygieneHost",
     "ModelHygieneLastRunStaleSettings",
     "ModelIdleRunnerSettings",
+    "ModelK3sDatastoreSettings",
     "ModelLabAlarmOverlay",
     "ModelLabAlarmSchedule",
     "ModelLabAlarmScheduleHost",

@@ -52,11 +52,15 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerTerminalRefused,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times import (
+    AppendStageTimes,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers import terminal_refused
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_support import (
     WRITE_PATH_FAILURES,
     error_receipt,
     handle_on_append_thread,
+    log_append_done,
     log_terminal_refused,
 )
 from omnimarket.nodes.node_work_ledger_bus_mirror import (
@@ -572,12 +576,14 @@ class WorkLedgerAppendHost:
         mirror: bool,
         writer_principal: str | None,
     ) -> None:
+        times = AppendStageTimes()
         try:
             receipt = await handle_on_append_thread(
                 self._handler.handle,
                 request,
                 writer_principal,
                 *self._mirror_retry if mirror else (0.0, 0.0),
+                times=times,
             )
         except (
             Exception
@@ -615,15 +621,7 @@ class WorkLedgerAppendHost:
                 receipt.request_id,
                 receipt.message,
             )
-            return
-        logger.info(
-            "work-ledger host %s request %s status=%s exit=%s lines=%s",
-            receipt.ledger_host,
-            receipt.request_id,
-            receipt.status,
-            receipt.exit_code,
-            receipt.ledger_lines,
-        )
+        log_append_done(receipt, times)
 
     async def _publish_terminal_refused(
         self, refused: ModelWorkLedgerTerminalRefused, command_id: uuid.UUID | None

@@ -324,6 +324,7 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "stale_indeterminate",
                 "container_restarts",
                 "failed_jobs",
+                "k3s_datastore",
                 "idle_runner_waiting_job",
                 "hygiene_last_run_stale",
                 "verdict_record",
