@@ -7,6 +7,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_cronjob_pin
     ModelMergedChange,
     ModelPinAlarm,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_failed_roll_alarm import (
+    ModelFailedRollAlarm,
+    ModelFailedRollAlarmRequest,
+    ModelFailedRollAlarmResult,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_branch_pin import (
     EnumBranchDeployVerdict,
     ModelLabBranchDeployResult,
@@ -31,6 +36,9 @@ __all__: list[str] = [
     "EnumRolloutVerdict",
     "ModelCronJobPin",
     "ModelDeploymentReadiness",
+    "ModelFailedRollAlarm",
+    "ModelFailedRollAlarmRequest",
+    "ModelFailedRollAlarmResult",
     "ModelLabBranchDeployResult",
     "ModelLabBranchPin",
     "ModelLabBranchWorkload",

@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28172
 title: "Every cache and work folder on a lab host has a size limit that is enforced"
 summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
-delivers: [AC13]
+delivers: [AC14]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,10 +32,18 @@ requirements:
     acceptance:
       - id: AC13
         statement: "AC13: the host retention pass lists each folder of a superseded cache layout that a declared retention row names, a runner folder or a host package cache, and removes it once no container mounts it and no process holds it -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -q -k superseded_cache_folder, failing at the merge base"
+  - id: req-omn28172-var-tmp-root
+    statement: The second temp directory of a lab host ages out like the first and keeps what other services own.
+    acceptance:
+      - id: AC14
+        statement: "AC14: the declared temp directory retention of the first declared lab host ages out entries of /var/tmp on its window and keeps the pre-PR slot staging folder, the lane guard folder and the system private folders -- falsifier: uv run pytest tests/nodes/node_temp_retention_effect -q -k var_tmp fails when a declared row leaves an old /var/tmp entry or removes a protected one"
 evidence_requirements:
   - kind: tests
     description: The two nodes' tests pass; at the merge base the new cases fail.
     command: uv run pytest tests/nodes/node_host_retention_effect tests/nodes/node_lab_disk_hygiene_effect -q --no-cov -p no:cacheprovider
+  - kind: tests
+    description: The temp retention node's tests pass; at the merge base the /var/tmp case fails.
+    command: uv run pytest tests/nodes/node_temp_retention_effect -q --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ""
@@ -88,4 +96,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: ssh "$LAB_HOST" systemctl --user show onex-host-retention-uv-cache.service -p ExecMainStatus | grep -qx ExecMainStatus=0
+        cwd: .
+  - id: dod-omn28172-var-tmp-root
+    description: The declared row removes old /var/tmp entries and keeps the slot staging, lane guard and system private folders and lock files; at the merge base the case fails.
+    source: manual
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_temp_retention_effect -q -k var_tmp --no-cov -p no:cacheprovider
         cwd: .

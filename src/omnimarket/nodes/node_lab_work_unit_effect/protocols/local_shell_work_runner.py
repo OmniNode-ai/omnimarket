@@ -11,6 +11,9 @@ worktree. The log stays, so the receipt's ``log_path`` can be read afterwards.
 A private repository is fetched through ``gh auth git-credential``; a host with
 no ``gh`` login can fetch public repositories only, which is why a caller
 placing a private-repository unit asks for the ``gh`` tool.
+
+Before it looks for the sha, the bare repository borrows the objects of the
+host's canonical clone under ``OMNI_HOME``, when there is one (OMN-28212).
 """
 
 from __future__ import annotations
@@ -128,6 +131,42 @@ class LocalShellLabWorkExecutor:
         if added.returncode != 0:
             return f"git remote add origin failed: {added.stderr.strip()[:500]}"
         return ""
+
+    def _borrow_canonical_objects(
+        self, bare: Path, name: str, env: dict[str, str]
+    ) -> None:
+        """List ``$OMNI_HOME/<name>``'s objects in the bare cache's alternates.
+
+        A shallow clone lacks the parents below its boundary, so it is listed only
+        when the cache already holds the history of every boundary commit.
+        """
+        registry_root = env.get("OMNI_HOME")
+        if not registry_root:
+            return
+        git_dir = Path(registry_root).resolve() / name / ".git"
+        objects = git_dir / "objects"
+        if not objects.is_dir():
+            return
+        alternates = bare / "objects" / "info" / "alternates"
+        listed = (
+            alternates.read_text(encoding="utf-8").splitlines()
+            if alternates.exists()
+            else []
+        )
+        if str(objects) in listed:
+            return
+        shallow = git_dir / "shallow"
+        if shallow.exists():
+            for boundary in shallow.read_text(encoding="utf-8").split():
+                walk = self._git(
+                    "-C", str(bare), "rev-list", "--quiet", boundary, env=env
+                )
+                if walk.returncode != 0:
+                    return
+        alternates.parent.mkdir(parents=True, exist_ok=True)
+        alternates.write_text(
+            "".join(f"{line}\n" for line in [*listed, str(objects)]), encoding="utf-8"
+        )
 
     def _staged_diff(
         self,
@@ -284,6 +323,7 @@ class LocalShellLabWorkExecutor:
             )
             if origin_failure:
                 return receipt(EnumLabWorkUnitStatus.INFRA_ERROR, detail=origin_failure)
+            self._borrow_canonical_objects(bare, name, env)
             has = self._git(
                 "-C",
                 str(bare),

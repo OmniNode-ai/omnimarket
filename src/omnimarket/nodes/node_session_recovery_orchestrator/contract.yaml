@@ -14,7 +14,8 @@ description: >-
   reading. A soft budget cuts the discretionary kinds (open claims) to a count; a render ceiling degrades every item
   to its stamp and first 80 characters; a hard limit drops items lowest priority first, oldest first, and prints the
   count by kind. The block ends with a trailer whose reviewed: line is the first and last operator prompt id of the
-  window, the form the operator-ruling --reviewed validator accepts. Pure: no file, clock, bus or ledger write.
+  window, the form the operator-ruling --reviewed validator accepts. The render writes nothing. The deferred phase
+  (OMN-27485) runs its units as lab work and appends exactly one MSG to the session lane.
 input_model:
   name: ModelSessionRecoveryRequest
   module: omnimarket.nodes.node_session_recovery_orchestrator.models
@@ -34,9 +35,15 @@ handler_routing:
       handler:
         name: HandlerSessionRecovery
         module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery
+    - operation: run_deferred_phase
+      handler:
+        name: HandlerSessionRecoveryDeferred
+        module: omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery_deferred
+      input_model: omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery_deferred.ModelSessionRecoveryDeferredRequest
+      output_model: omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery_deferred.ModelSessionRecoveryDeferredResult
 descriptor:
   node_archetype: orchestrator
-  purity: pure
+  purity: impure
   runtime_profiles: []
   idempotent: true
   timeout_ms: 8000
@@ -45,11 +52,33 @@ budget_tokens: 6000
 render_ceiling_tokens: 12000
 hard_limit_tokens: 20000
 deadline_ms: 8000
+# The second phase (OMN-27485): the units run as lab work after the synchronous block, and one MSG to the
+# session lane carries their items, or each unit's failure by name.
+deferred:
+  units: [morning_brief_compare, operator_status]
+  deliver: ledger_msg_to_session_lane
+  deliver_within_minutes: 10
+  delivery_reserve_seconds: 30
+  sender_lane: session-recovery
+  item_max_chars: 300
+  max_items_per_unit: 20
+  unit_briefs:
+    morning_brief_compare: >-
+      Run /omni:morning-brief for session lane {session_lane} over the window from {window_from}. Change nothing:
+      write no ledger row and send nothing. Report its dropped list, one string per dropped item.
+    operator_status: >-
+      Run /omni:operator-status for the window from {window_from}. Change nothing: write no ledger row and send
+      nothing. Report what merged, what is waiting on whom and the ranked next moves, one string each.
 priority: [hold, ruling, consent, open_question, overdue_promise, promise, unruled_capture, open_claim]
 ports:
   capture_reader: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolCaptureReader, plan_task: RC.3}
   promise_reader: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolPromiseReader, plan_task: RC.5}
+  deferred_unit_runner: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolDeferredUnitRunner, plan_task: RC.7}
+  recovery_message_sink: {protocol: omnimarket.nodes.node_session_recovery_orchestrator.protocols.ProtocolRecoveryMessageSink, plan_task: RC.7}
 dependency_ownership:
+  deferred_config: "Owned by the caller that invokes the deferred handler; it registers ModelDeferredConfig (config.load_deferred_config) in the container."
+  deferred_unit_runner: "Owned by the caller that invokes the deferred handler; it registers ProtocolDeferredUnitRunner in the container (LabWorkDeferredUnit places each unit as lab work)."
+  recovery_message_sink: "Owned by the caller that invokes the deferred handler; it registers ProtocolRecoveryMessageSink in the container (BusRecoveryMessageSink appends over the bus)."
   capture_reader: "Owned by the caller that invokes the handler; it registers ProtocolCaptureReader in the container."
   promise_reader: "Owned by the caller that invokes the handler; it registers ProtocolPromiseReader in the container."
 inputs:
@@ -76,4 +105,4 @@ metadata:
   description: one bounded session recovery block with a reviewed trailer
   author: OmniNode Team
   created: "2026-12-19"
-  related_tickets: [OMN-27484]
+  related_tickets: [OMN-27484, OMN-27485]

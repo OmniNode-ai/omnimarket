@@ -84,15 +84,19 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
         SprintCloserWorkflow,
     )
 
-    acts = SprintCloserActivities(live_sources_from_env(home_root))
+    sources = live_sources_from_env(home_root)
+    acts = SprintCloserActivities(sources)
     client = await _client(target, namespace)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
+    width = sources.batch_width
+    with ThreadPoolExecutor(max_workers=width) as pool:
         await Worker(
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
             activities=[acts.list_tickets, acts.run_ticket],
             activity_executor=pool,
+            max_concurrent_activities=width,
         ).run()
 
 
