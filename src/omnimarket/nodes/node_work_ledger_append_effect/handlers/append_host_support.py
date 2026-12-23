@@ -101,6 +101,22 @@ def error_receipt(
     )
 
 
+def log_append_done(
+    receipt: ModelWorkLedgerAppendReceipt, times: AppendStageTimes
+) -> None:
+    """One line per answered append, carrying stage names and numbers only (OMN-20275)."""
+    logger.info(
+        "work-ledger host %s request %s status=%s exit=%s lines=%s duration_ms=%s %s",
+        receipt.ledger_host,
+        receipt.request_id,
+        receipt.status,
+        receipt.exit_code,
+        receipt.ledger_lines,
+        receipt.duration_ms,
+        times.describe(),
+    )
+
+
 def log_terminal_refused(refused: ModelWorkLedgerTerminalRefused) -> None:
     logger.error(
         "work-ledger host %s TERMINAL_REFUSED request %s lanes=%s tickets=%s "

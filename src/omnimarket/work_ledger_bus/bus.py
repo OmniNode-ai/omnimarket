@@ -60,6 +60,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_suppor
     WRITE_PATH_FAILURES,
     error_receipt,
     handle_on_append_thread,
+    log_append_done,
     log_terminal_refused,
 )
 from omnimarket.nodes.node_work_ledger_bus_mirror import (
@@ -620,16 +621,7 @@ class WorkLedgerAppendHost:
                 receipt.request_id,
                 receipt.message,
             )
-        logger.info(
-            "work-ledger host %s request %s status=%s exit=%s lines=%s duration_ms=%s %s",
-            receipt.ledger_host,
-            receipt.request_id,
-            receipt.status,
-            receipt.exit_code,
-            receipt.ledger_lines,
-            receipt.duration_ms,
-            times.describe(),
-        )
+        log_append_done(receipt, times)
 
     async def _publish_terminal_refused(
         self, refused: ModelWorkLedgerTerminalRefused, command_id: uuid.UUID | None

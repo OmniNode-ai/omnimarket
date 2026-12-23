@@ -391,7 +391,7 @@ async def test_the_completion_line_names_each_stage_and_no_row_or_address(
 
 
 async def test_each_retry_of_a_mirrored_row_has_its_own_line(
-    db: _Database, caplog: pytest.LogCaptureFixture
+    db: _Database, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     serve = _serve(db)
     db.down = True
@@ -405,7 +405,7 @@ async def test_each_retry_of_a_mirrored_row_has_its_own_line(
         db.down = len(asked) < 3
         return handle(request, writer_principal=writer_principal)
 
-    serve.handle = back_on_the_third_ask  # type: ignore[method-assign]
+    monkeypatch.setattr(serve, "handle", back_on_the_third_ask)
     request = _request()
 
     with caplog.at_level(logging.INFO):
