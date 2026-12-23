@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25901
 title: Verify Done evidence against the deployed product clone
 summary: "Resolve hosted checks against the governing product checkout and require its exact deployment pin on the read-only runtime."
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +20,8 @@ requirements:
         statement: "AC4: the branch is installed on dev through the declared path (the deploy agent or runtime_code_ref_pin), and a dry run of dod_verify for [OMN-25709](https://linear.app/omninode/issue/OMN-25709) in the runtime returns PASS, recorded as installed=<host>:<revision> -- falsifier: the dry-run receipt read in the runtime for [OMN-25709](https://linear.app/omninode/issue/OMN-25709) holds a verdict other than PASS, or the installed revision lacks the fix sha"
       - id: AC5
         statement: "AC5: if the dry run passes, Done is written for [OMN-25709](https://linear.app/omninode/issue/OMN-25709) through the ticket node over the bus and Linear's state is read back -- falsifier: `onex ticket read OMN-25709` shows a state other than Done, or the Done write ends with a refusal code"
+      - id: AC6
+        statement: "AC6: a governed product repository whose entry under the registry root is a symlink to the sibling checkout of the same name beside the registry root resolves to that checkout and its checks run there, and a symlink that leads anywhere else stays refused -- falsifier: uv run pytest tests/nodes/node_dod_verify/test_product_clone_declared_sibling.py -q, failing at the merge base"
 evidence_requirements:
   - kind: tests
     description: Run the repository evidence tests.
@@ -67,6 +70,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_dod_verify -q --no-cov -k product_clone_pin_declared
+        cwd: .
+  - id: dod-omn25901-declared-sibling
+    description: "A registry entry linked to the sibling checkout of the same name beside the registry root resolves there and its checks run there; a link to any other place is refused."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_product_clone_declared_sibling.py -q --no-cov
         cwd: .
   - id: dod-omn25901-integration-proof
     description: Live dev verifier readback for AC4. The lane separately records the deployed revision and the bus and Linear readbacks for AC5.
