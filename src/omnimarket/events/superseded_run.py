@@ -1,16 +1,42 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Request and result of one supersede sweep of a repository (OMN-17427)."""
+"""Shared types of a superseded-run sweep: request, result and cancel event (OMN-17427).
+
+node_superseded_run_cancel_effect answers them and node_superseded_run_sweep_effect
+starts it, so they live here and not in either node.
+"""
 
 from __future__ import annotations
 
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run import (
-    ModelSupersededRunCancelledEvent,
-)
+
+class EnumSupersededReason(StrEnum):
+    """The two ways a CI run is left behind."""
+
+    PR_HEAD_MOVED = "pr_head_moved"
+    MERGE_GROUP_LEFT_QUEUE = "merge_group_left_queue"
+
+
+class ModelSupersededRunCancelledEvent(BaseModel):
+    """Emitted once per cancelled run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    correlation_id: UUID
+    repo: str
+    run_id: int
+    reason: EnumSupersededReason
+    workflow_name: str
+    event: str
+    head_sha: str
+    pr_number: int | None = None
+    current_head_sha: str | None = None
+    base_branch: str | None = None
+    dry_run: bool = False
 
 
 class ModelSupersededRunSweepRequest(BaseModel):

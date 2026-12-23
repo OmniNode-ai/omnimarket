@@ -22,16 +22,16 @@ description: >
 
 input_model:
   name: ModelSupersededRunSweepRequest
-  module: omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep
+  module: omnimarket.events.superseded_run
 
 output_model:
   name: ModelSupersededRunSweepResult
-  module: omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep
+  module: omnimarket.events.superseded_run
 
 handler:
   module: omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_superseded_run_cancel
   class: HandlerSupersededRunCancel
-  input_model: omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep.ModelSupersededRunSweepRequest
+  input_model: omnimarket.events.superseded_run.ModelSupersededRunSweepRequest
 
 operations:
   - name: list_live_runs
@@ -50,6 +50,9 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.superseded-run-sweep-completed.v1
+  # The sweep step node starts this node's handler in process, once per repository.
+  callers:
+    - path: src/omnimarket/nodes/node_superseded_run_sweep_effect/container/container_sweep.py
 
 descriptor:
   node_archetype: effect
@@ -103,7 +106,7 @@ handler_routing:
         module: "omnimarket.nodes.node_superseded_run_cancel_effect.handlers.handler_superseded_run_cancel"
       event_model:
         name: "ModelSupersededRunSweepRequest"
-        module: "omnimarket.nodes.node_superseded_run_cancel_effect.models.model_superseded_run_sweep"
+        module: "omnimarket.events.superseded_run"
       topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
       description: "One repository's superseded-run sweep; answered by one completed event and one cancelled event per cancelled run."
 

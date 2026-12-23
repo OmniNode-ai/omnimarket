@@ -182,6 +182,14 @@ def test_the_tick_state_row_is_ported_with_the_bus_tick_node() -> None:
     assert (NODES / "node_pr_landing_bus_tick_effect").is_dir()
 
 
+def test_landing_act_inventory_superseded_run_sweep_is_ported_with_its_node() -> None:
+    """OMN-27690: the sweep row reads ported and names the node that performs it."""
+    row = next(r for r in _rows() if r["kind"] == "superseded_run_sweep")
+    assert row["status"] == "ported"
+    assert "node_superseded_run_sweep_effect" in _row_nodes(row)
+    assert (NODES / "node_superseded_run_sweep_effect" / "contract.yaml").is_file()
+
+
 def test_lab_spawn_row_is_ported_by_the_lab_prover_node() -> None:
     """OMN-27689: the lab prover start and reap is performed by a node, and the node exists."""
     row = next(r for r in _rows() if r["kind"] == "lab_spawn")

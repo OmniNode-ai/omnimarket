@@ -316,6 +316,26 @@ def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic
     assert "replaces" in step["role"]
 
 
+def test_workflow_names_the_superseded_run_sweep_step_omn27690() -> None:
+    all_steps = _workflow()["steps"]
+    assert isinstance(all_steps, list)
+    steps = [s for s in all_steps if s["node"] == "node_superseded_run_sweep_effect"]
+    assert len(steps) == 1, "the landing workflow names no superseded-run sweep step"
+    contract = _load(NODES / "node_superseded_run_sweep_effect" / "contract.yaml")
+    dispatch = contract["runtime_dispatch"]
+    assert isinstance(dispatch, dict)
+    assert steps[0]["command_topic"] == dispatch["command_topic"]
+    assert not [
+        s for s in all_steps if s["node"] == "node_superseded_run_cancel_effect"
+    ], "the sweep step starts the cancel node; a second step would cancel twice"
+    started = steps[0]["starts"]
+    cancel = _load(NODES / str(started["node"]) / "contract.yaml")
+    cancel_dispatch = cancel["runtime_dispatch"]
+    assert isinstance(cancel_dispatch, dict)
+    assert started["command_topic"] == cancel_dispatch["command_topic"]
+    assert started["transport"] == "in_process"
+
+
 def test_the_lab_prover_step_replaces_the_controller_lab_step_with_its_own_topic() -> (
     None
 ):
