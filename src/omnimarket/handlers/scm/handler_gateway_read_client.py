@@ -77,6 +77,7 @@ def read_over_bus(
     request: ModelGithubGatewayRequest,
     *,
     timeout_s: float = DEFAULT_GATEWAY_TIMEOUT_S,
+    lane: str | None = None,
 ) -> GithubGatewayResult:
     """Publish the request to the deployed gateway and validate its answer."""
     # Imported here: an in-process read must not need a bus client.
@@ -90,7 +91,7 @@ def read_over_bus(
     from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 
     workspace = os.environ.get("OMNIBASE_PATH") or os.environ.get("OMNI_HOME")
-    lane = os.environ.get(GATEWAY_BUS_LANE_ENV) or DEFAULT_GATEWAY_BUS_LANE
+    lane = lane or os.environ.get(GATEWAY_BUS_LANE_ENV) or DEFAULT_GATEWAY_BUS_LANE
     # The opener's fourth keyword (the workspace root) carries the private
     # registry clone's name, which the public-repo hygiene gate refuses; its
     # parameters are bound from its signature in declared order, as
