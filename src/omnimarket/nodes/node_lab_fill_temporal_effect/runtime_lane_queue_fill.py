@@ -415,17 +415,29 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _rows_between(
-    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
-) -> list[dict[str, Any]]:
-    """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
-    query = {
-        "query": "rows",
-        "kinds": ["CLAIM", "TERMINAL", "STATUS"],
-        "since": _stamp(since),
-        "until": _stamp(until),
-        "limit": int(config["row_limit"]),
-    }
+#: Every STATUS row the plan reads carries this cell, so a STATUS read narrowed to it leaves out writers whose rows
+#: hold nothing the plan reads (OMN-28003).
+_STATUS_CELL = " | status="
+#: The ledger node's two refusals of an answer too large to send (its byte bound, its row bound), and the limit it offers.
+_OVER_BYTES = re.compile(r"against the bound of \d+ bytes")
+_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
+_OFFERED_LIMIT = re.compile(r"set limit=(\d+)")
+
+
+class _AnswerTooLargeError(LaneQueueInputError):
+    """The reader refused a query for its size; a narrower one can be asked."""
+
+    def __init__(self, message: str, said: str) -> None:
+        super().__init__(message)
+        found = _OFFERED_LIMIT.search(said)
+        self.over_rows = _OVER_ROWS.search(said) is not None
+        self.offered = int(found[1]) if found else None
+
+
+def _ask(
+    config: Mapping[str, Any], argv: Sequence[str], query: Mapping[str, Any]
+) -> dict[str, Any]:
+    """One query's answer; an answer that is not whole refuses."""
     try:
         done = subprocess.run(
             argv,
@@ -437,15 +449,109 @@ def _rows_between(
         )
         if done.returncode != 0:
             said = (done.stderr.strip().splitlines() or ["no output"])[-1]
-            raise LaneQueueInputError(f"lane-rows: exit={done.returncode} {said[:200]}")
+            message = f"lane-rows: exit={done.returncode} {said[:200]}"
+            if _OVER_BYTES.search(said) or _OVER_ROWS.search(said):
+                raise _AnswerTooLargeError(message, said)
+            raise LaneQueueInputError(message)
         answer = json.loads(done.stdout)
         if answer["status"] != "ok" or answer["truncated"]:
             raise LaneQueueInputError(
                 f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
             )
-        return cast(list[dict[str, Any]], answer["rows"])
+        return cast(dict[str, Any], answer)
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
         raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
+
+
+def _window_query(
+    since: datetime, until: datetime, kinds: Sequence[str]
+) -> dict[str, Any]:
+    return {
+        "query": "rows",
+        "kinds": list(kinds),
+        "since": _stamp(since),
+        "until": _stamp(until),
+    }
+
+
+def _rows_between(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The CLAIM, TERMINAL and STATUS rows of one window.
+
+    A window refused for its size is read again with CLAIM and TERMINAL apart from STATUS (OMN-28003). Those two still
+    refuse the pass when they are not whole; the STATUS rows are read by ``_status_rows``.
+    """
+    limit = int(config["row_limit"])
+    try:
+        joint = _window_query(since, until, ("CLAIM", "TERMINAL", "STATUS"))
+        return cast(
+            list[dict[str, Any]],
+            _ask(config, argv, {**joint, "limit": limit})["rows"],
+        )
+    except _AnswerTooLargeError:
+        apart = _window_query(since, until, ("CLAIM", "TERMINAL"))
+        closing = _ask(config, argv, {**apart, "limit": limit})["rows"]
+        return [*closing, *_status_rows(config, argv, since, until)]
+
+
+def _status_rows(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The STATUS rows of a window that carry a ``status=`` cell, read page by page.
+
+    A page over the byte bound is asked again smaller. A range that no page size can read is read as two halves, down to
+    one second; a second still too large is left out and named on stderr, so it never refuses the pass.
+    """
+    query = {
+        **_window_query(since, until, ("STATUS",)),
+        "term": _STATUS_CELL,
+    }
+    page_size = int(config["row_limit"])
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        paged = {**query, "page_size": page_size}
+        if cursor:
+            paged["cursor"] = cursor
+        try:
+            answer = _ask(config, argv, paged)
+        except _AnswerTooLargeError as exc:
+            if exc.over_rows or page_size <= 1:
+                return _status_halves(config, argv, since, until, exc)
+            page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
+            continue
+        rows.extend(answer["rows"])
+        cursor = answer.get("next_cursor")
+        if not cursor:
+            return rows
+
+
+def _status_halves(
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    since: datetime,
+    until: datetime,
+    refused: LaneQueueInputError,
+) -> list[dict[str, Any]]:
+    # Both bounds of a ledger read are inclusive and rows are stamped to the second, so the halves share no second.
+    first, last = int(since.timestamp()), int(until.timestamp())
+    if first >= last:
+        sys.stderr.write(
+            f"lane-rows: STATUS rows of {_stamp(since)} not read: {refused}\n"
+        )
+        return []
+    middle = (first + last) // 2
+    return [
+        row
+        for low, high in ((first, middle), (middle + 1, last))
+        for row in _status_rows(
+            config,
+            argv,
+            datetime.fromtimestamp(low, UTC),
+            datetime.fromtimestamp(high, UTC),
+        )
+    ]
 
 
 class ProtocolWindowCache(Protocol):

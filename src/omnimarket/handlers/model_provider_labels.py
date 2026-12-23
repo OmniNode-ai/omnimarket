@@ -13,9 +13,10 @@ from collections.abc import Callable, Sequence
 
 import click
 
-from omnimarket.models.model_provider_name import RETIRED_PROVIDERS, all_providers
-from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
-    PROVIDERS,
+from omnimarket.models.model_provider_name import (
+    DECLARED_PROVIDERS,
+    RETIRED_PROVIDERS,
+    all_providers,
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelProvider,
@@ -30,7 +31,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 _PICKER_ORDER = [p.provider for p in setup_provider_traits().picker_providers()]
 _DECLARED_ORDER: tuple[ModelProvider, ...] = tuple(
     sorted(
-        PROVIDERS,
+        DECLARED_PROVIDERS,
         key=lambda p: (
             _PICKER_ORDER.index(p) if p in _PICKER_ORDER else len(_PICKER_ORDER)
         ),
@@ -39,7 +40,7 @@ _DECLARED_ORDER: tuple[ModelProvider, ...] = tuple(
 #: OMN-26688: then each provider on the shipped models.dev list, A-Z by id.
 LISTED_PROVIDERS: tuple[ModelProvider, ...] = (
     *_DECLARED_ORDER,
-    *(p for p in all_providers() if p not in PROVIDERS),
+    *(p for p in all_providers() if p not in DECLARED_PROVIDERS),
 )
 
 #: The CLI's own name for a provider the TUI's /config does not offer.
@@ -57,7 +58,7 @@ MODEL_LABELS: dict[str, str] = {
 }
 #: The provider column's width in text output: the longest name.
 #: The declared providers' names set it; a longer models.dev name runs past it.
-LABEL_WIDTH = max(len(MODEL_LABELS[p]) for p in PROVIDERS)
+LABEL_WIDTH = max(len(MODEL_LABELS[p]) for p in DECLARED_PROVIDERS)
 
 
 #: OMN-26688, operator 2026-11-26: the name a user types for a provider whose id

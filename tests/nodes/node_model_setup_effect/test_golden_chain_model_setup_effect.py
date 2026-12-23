@@ -256,7 +256,9 @@ class TestNoOllamaProvider:
         _fake(monkeypatch, tmp_path)
         lines = _run(["list"]).output.splitlines()
 
-        assert f"{_label('local')} not set up" in lines
+        # OMN-26620 AC189 (2026-12-23): a run uses this entry, so the list shows it,
+        # as a model of Local Provider; still no provider named after Ollama.
+        assert any(line.startswith(f"{_label('local')} set up") for line in lines)
         assert not any("ollama" in line.lower() for line in lines)
 
 

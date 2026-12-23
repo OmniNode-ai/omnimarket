@@ -345,6 +345,8 @@ class ModelTuiModelTable(BaseModel):
     search_placeholder: str
     #: After a row's provider, once that provider's kept list has expired (AC4).
     listing_expired: str = Field(min_length=1)
+    #: Beside a model written in the settings file, not added in onex (AC189).
+    kept: str = Field(min_length=1)
     #: The line above the table: how many shown, the filter and the sort.
     bar: str
     #: The same line where there is one model in all.
