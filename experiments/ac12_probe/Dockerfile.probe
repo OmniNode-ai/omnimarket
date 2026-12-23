@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-21261 AC12 control 1, temporary: a build argument that no overlay declares. The next push removes this file.
+FROM scratch
+ARG AC12_UNDECLARED_PROBE
