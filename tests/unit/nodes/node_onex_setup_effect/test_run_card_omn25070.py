@@ -177,8 +177,11 @@ async def test_the_question_answer_and_card_line_up(size: tuple[int, int]) -> No
         await sup.settle(pilot)
         blocks = pane.blocks[-3:]
         assert len({(b.region.x, b.region.width) for b in blocks}) == 1
-        assert [b.styles.border_top[0] for b in blocks[1:]] == ["round", "round"]
-        assert [b.region.height for b in blocks] == [1, 3, 6]
+        # Amended 2026-12-23 (OMN-26620 AC199): one line in a small window.
+        small = size == (80, 24)
+        assert blocks[1].styles.border_top[0] == "round"
+        assert blocks[2].styles.border_top[0] == ("" if small else "round")
+        assert [b.region.height for b in blocks] == [1, 3, 1 if small else 6]
 
 
 async def test_a_pill_is_whole_and_only_the_question_is_filled() -> None:

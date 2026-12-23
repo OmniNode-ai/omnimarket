@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC188, AC189]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC188, AC189, AC196, AC197, AC198, AC199, AC200]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -68,6 +68,19 @@ requirements:
     statement: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tasks_today_omn26620_a30.py -k ac188'
   - id: AC189
     statement: 'AC189: a model written in the settings file is listed by onex models list, the Models page and the check of the onex TUI, marked as kept in the settings file, and the TUI sends it a task; Falsifier: tests/unit/cli/test_hand_written_model_omn26620_a30.py -k ac189'
+- id: req-omn26620-live-answer-and-faster-start
+  statement: 'A running task shows its real step and its answer as it is written, and starts sooner; a small window shows its end in one line, and the welcome stops moving.'
+  acceptance:
+  - id: AC196
+    statement: 'AC196: the answer appears as it is written, is marked "checking", and becomes the result only when the quality check passes; a refused answer is replaced by its plain sentence; Falsifier: tests/e2e/test_answer_in_parts_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac196'
+  - id: AC197
+    statement: 'AC197: the running line names the real step, the model, the time and the tokens; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac197'
+  - id: AC198
+    statement: 'AC198: the time from Enter to the request reaching the model falls by at least one third; Falsifier: tests/unit/handlers/test_model_process_omn26620_a30.py tests/e2e/test_delegate_start_omn26620_a30.py -k ac198'
+  - id: AC199
+    statement: 'AC199: at 80x24 a finished task shows one result line, and the full card shows in a large window; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -k ac199'
+  - id: AC200
+    statement: 'AC200: the welcome animation stops within 10 s with no key pressed; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_welcome_motion_ends_omn26620_a30.py -k ac200'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -433,4 +446,53 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_hand_written_model_omn26620_a30.py -k ac189 -q -n 0 --no-cov -p no:cacheprovider
+
+- id: dod-omn26620-ac196
+  description: 'AC196: the answer appears as it is written, is marked "checking", and becomes the result only when the quality check passes; a refused answer is replaced by its plain sentence.'
+  source: manual
+  binds_ac:
+  - AC196
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_answer_in_parts_omn26620_a30.py tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac196 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac197
+  description: 'AC197: the running line names the real step, the model, the time and the tokens.'
+  source: manual
+  binds_ac:
+  - AC197
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_running_line_omn26620_a30.py -k ac197 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac198
+  description: 'AC198: the time from Enter to the request reaching the model falls by at least one third.'
+  source: manual
+  binds_ac:
+  - AC198
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_model_process_omn26620_a30.py tests/e2e/test_delegate_start_omn26620_a30.py -k ac198 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac199
+  description: 'AC199: at 80x24 a finished task shows one result line, and the full card shows in a large window.'
+  source: manual
+  binds_ac:
+  - AC199
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -k ac199 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac200
+  description: 'AC200: the welcome animation stops within 10 s with no key pressed.'
+  source: manual
+  binds_ac:
+  - AC200
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_welcome_motion_ends_omn26620_a30.py -k ac200 -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

@@ -750,7 +750,9 @@ async def test_a1_a_sign_out_never_says_delegating(
             assert word not in line
 
 
-async def test_a1_control_a_task_still_says_delegating(disk: _Disk) -> None:
+async def test_a1_control_a_task_still_says_starting(disk: _Disk) -> None:
+    """Amended 2026-12-23 (OMN-26620 AC197): a task shows its real step, and the first
+    one is "Starting"; the made-up words, "Delegating" among them, are gone."""
     disk.email = EMAIL
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 44)) as pilot:
@@ -761,7 +763,7 @@ async def test_a1_control_a_task_still_says_delegating(disk: _Disk) -> None:
         app._start_task(asyncio.Event().wait())
         await pilot.pause(0.3)
         line = str(app.screen_stack[0].query_one("#activity").render())
-        assert "Delegating" in line
+        assert "Starting" in line
         assert "Your task" in line
 
 

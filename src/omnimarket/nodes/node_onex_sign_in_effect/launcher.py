@@ -232,6 +232,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     except EnvironmentFlagError as exc:
         click.echo(str(exc), err=True)
         sys.exit(2)
+    if args[:1] == ["delegate"] and "--help" not in args:
+        # Loading onex takes seconds; the code of the model call loads beside it (OMN-26620 AC198).
+        from omnimarket.handlers import model_process, run_progress
+
+        run_progress.connect()
+        model_process.load_ahead()
     group = _core_cli()
     if _gate_applies() and not _runs_signed_out(args, group) and not _signed_in():
         path, _ = resolve(args, group)

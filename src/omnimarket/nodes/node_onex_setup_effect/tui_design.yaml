@@ -80,6 +80,8 @@ welcome:
     # request 2026-12-06, E5); false keeps it still on the junction.
     pulse: true
     pulse_seconds: 0.15
+    # Four loops, then the welcome is still (AC200).
+    pulse_for_seconds: 8.4
   # The Setup guide (A23 item 21, AC133; operator design 2026-12-06): four
   # numbered cards joined by arrows, each with its icon, its command and a tick
   # once it is done; two rows of two, then one line a step, where they do not fit.
@@ -231,9 +233,23 @@ auto_find_seconds: 0.8
 activity:
   frames: ["◐", "◓", "◑", "◒"]
   frame_seconds: 0.15
-  verbs: ["Delegating", "Working", "Thinking", "Reasoning", "Composing"]
-  verb_seconds: 3
+  # Where a task is, as the task itself tells it (OMN-26620 AC197); "starting"
+  # until it does, and "cloud" for one that OmniNode Cloud runs.
+  steps:
+    starting: "Starting"
+    cloud: "Waiting for OmniNode Cloud"
+    choosing: "Choosing a model"
+    asking: "Asking {model}"
+    thinking: "{model} is thinking"
+    writing: "{model} is writing"
+    checking: "Checking the answer from {model}"
   line: "{frame} {verb}… {seconds}s · esc cancel"
+  line_tokens: "{frame} {verb}… {seconds}s · {tokens} · esc cancel"
+  tokens: "{count} tokens"
+  tokens_one: "1 token"
+  tokens_about: "about {tokens}"
+  # Over an answer while it is written and checked (AC196).
+  unchecked: "checking: this is not the result yet"
   # The task's path, with a dot travelling it while the task runs.
   flow: ["Your task", "ONEX", "{model}"]
   flow_auto: "best model"
@@ -1833,6 +1849,8 @@ words:
   # A zero cost with cost_measured false is unknown, not free (audit S9-1, OMN-24224).
   run_cost_unmeasured: "cost not measured"
   run_saved: "saved ${saved}"
+  # A finished task in a small window is one line (AC199).
+  line_saved: "saved {saved}"
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   last_run: "last run {model} ${cost}"

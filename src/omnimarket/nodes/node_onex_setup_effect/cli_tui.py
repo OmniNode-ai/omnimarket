@@ -107,6 +107,7 @@ from omnimarket.enums.enum_dashboard_start_fault import (
 from omnimarket.handlers.model_failure_words import plain_failure
 from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
+from omnimarket.handlers.run_progress import RunProgress
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
@@ -173,6 +174,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     ModelTable,
     ProviderModelTable,
     context_words,
+    cut_middle,
     entry_key,
     model_title,
     price_pair,
@@ -9714,11 +9716,11 @@ class OutputBlock(Static):
             self.update(self.source)
         self.colours = colours
 
-    def redraw(self, content: Text) -> None:
+    def redraw(self, content: VisualType, plain: str | None = None) -> None:
         """Draw this block again with new content, e.g. /update's moving bar:
         what it copies and what a theme change redraws follow it."""
         self.source = content
-        self.plain = _plain_words(content)
+        self.plain = _plain_words(content) if plain is None else plain
         self.colours = colours_for(self.app)
         self.update(content)
 
@@ -9736,6 +9738,9 @@ class OutputPane(VerticalScroll):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.cursor: int | None = None
+        self._small = False
+        #: The answer of the running task, until it is checked.
+        self._unchecked: OutputBlock | None = None
 
     def on_mount(self) -> None:
         self.anchor()
@@ -9755,6 +9760,8 @@ class OutputPane(VerticalScroll):
     ) -> None:
         """Add a block. ``kind`` (user, answer, facts) sets how it is spaced and shaded;
         ``plain`` is what copying gives when the block is drawn with a layout."""
+        if isinstance(content, RunCard):
+            content.small = self._small
         self.mount(
             OutputBlock(
                 content,
@@ -9763,6 +9770,35 @@ class OutputPane(VerticalScroll):
                 colours=colours_for(self.app),
             )
         )
+
+    def unchecked(self, answer: str) -> None:
+        """The answer while it is written and checked, marked so; an empty one takes
+        it away (OMN-26620 AC196)."""
+        block = self._unchecked
+        if not answer:
+            self._unchecked = None
+            if block is not None:
+                block.display = False
+                block.remove()
+            return
+        plain = f"{tui_design().activity.unchecked}\n{answer}"
+        if block is None:
+            self.write(
+                answer_renderable(answer, checked=False), kind="answer", plain=plain
+            )
+            self._unchecked = self.blocks[-1]
+        elif block.plain != plain:
+            block.redraw(answer_renderable(answer, checked=False), plain)
+
+    def fit(self, *, small: bool) -> None:
+        """A finished task is one line in a small window and a card in a large one
+        (OMN-26620 AC199); after a change of size each is drawn again."""
+        if small == self._small:
+            return
+        self._small = small
+        for block in self.blocks:
+            if isinstance(block.source, RunCard):
+                block.source.small = small
 
     def restyle(self) -> None:
         """The theme changed: every written line in its colours (item 44)."""
@@ -9872,9 +9908,12 @@ def welcome_renderable(tick: int = 0, *, diagram: bool = True) -> Text:
     return text
 
 
-def activity_renderable(frame: str, verb: str, seconds: int) -> Text:
+def activity_renderable(frame: str, verb: str, seconds: int, tokens: str = "") -> Text:
     """The live line: the spinner in the brand colour, the verb bold, the rest muted."""
-    line = tui_design().activity.line.format(frame=frame, verb=verb, seconds=seconds)
+    activity = tui_design().activity
+    line = (activity.line_tokens if tokens else activity.line).format(
+        frame=frame, verb=verb, seconds=seconds, tokens=tokens
+    )
     head = f"{frame} {verb}{tui_design().drawing.ellipsis}"
     text = Text()
     if line.startswith(head):
@@ -9972,13 +10011,16 @@ class AnswerMarkdown(Markdown):
             yield from list(super().__rich_console__(console, options))
 
 
-def answer_renderable(markdown_text: str) -> Table:
-    """An answer: its own icon in the margin, the text beside it."""
+def answer_renderable(markdown_text: str, *, checked: bool = True) -> Table:
+    """An answer: its own icon in the margin, the text beside it. One that has not
+    passed its quality check says so first (OMN-26620 AC196)."""
     grid = Table.grid(expand=True, padding=(0, 1))
     grid.add_column(width=1, no_wrap=True)
     grid.add_column(ratio=1)
+    if not checked:
+        grid.add_row("", Text(tui_design().activity.unchecked, style=_style("warning")))
     grid.add_row(
-        Text(icon("answer"), style=_style("primary", "bold")),
+        Text(icon("answer"), style=_style("primary" if checked else "muted", "bold")),
         AnswerMarkdown(_printable(markdown_text), code_theme=_code_colours()),
     )
     return grid
@@ -9995,6 +10037,8 @@ class RunCard:
         self, record: Mapping[str, object], saved: float | None, run: str
     ) -> None:
         self._record, self._saved, self._run = record, saved, run
+        #: Drawn as one line: the pane it stands in says so.
+        self.small = False
 
     def _tokens(self) -> str:
         """The total, or both sides added; one side alone is not a total."""
@@ -10077,6 +10121,51 @@ class RunCard:
         head.add_row(title, self._pill(took, "foreground") if took else Text(""))
         return head
 
+    def _line(self, width: int) -> Text:
+        """The facts in one row, for a small window (OMN-26620 AC199). What has no
+        room is left out, the run's name first; then the model's name is cut."""
+        facts = {word: (value, role) for _, word, value, role in self._facts()}
+        model, _ = facts.get(_say("card_model"), ("", ""))
+        tokens, _ = facts.get(_say("card_tokens"), ("", ""))
+        cost, paid = facts[_say("card_cost")]
+        saved, gain = facts.get(_say("card_saved"), ("", ""))
+        if not isinstance(self._record.get("cost"), float):
+            cost, saved = _say("run_cost_unmeasured"), ""
+        seconds = self._record.get("seconds")
+        took = f"{seconds:.1f}" if isinstance(seconds, float) else ""
+        run = self._run.removeprefix("run-")
+        #: Each part, its colour, and its turn to be left out; 0: never.
+        parts = [
+            (f"{tui_design().glyphs.done} {_say('card_done')}", "success", 0),
+            (model, "info", 0),
+            (_say("run_tokens", tokens=tokens) if tokens else "", "foreground", 3),
+            (_say("run_seconds", seconds=took) if took else "", "foreground", 0),
+            (cost, paid, 0),
+            (_say("line_saved", saved=saved) if saved else "", gain, 4),
+            (str(self._record.get("where") or ""), "accent", 2),
+            (_say("card_run", run=run) if run else "", "muted", 1),
+        ]
+        between = _say("hint_separator")
+        shown = [part for part in parts if part[0]]
+
+        def over() -> int:
+            words = sum(cell_len(part[0]) for part in shown)
+            return words + cell_len(between) * (len(shown) - 1) - width
+
+        for turn in range(1, 5):
+            if over() > 0:
+                shown = [part for part in shown if part[2] != turn]
+        if model and (cut := over()) > 0:
+            name = Text(model)
+            name.truncate(max(cell_len(model) - cut, 1), overflow="ellipsis")
+            shown[1] = (name.plain, "info", 0)
+        line = Text(no_wrap=True, overflow="ellipsis")
+        for index, (words, role, _) in enumerate(shown):
+            if index:
+                line.append(between, _style("muted"))
+            line.append(words, _style(role, "bold") if index < 2 else _style(role))
+        return line
+
     @staticmethod
     def _fact(mark: str, word: str, value: str, role: str) -> Table:
         cell = Table.grid(padding=(0, 1))
@@ -10090,6 +10179,9 @@ class RunCard:
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
     ) -> ConsoleResult:
+        if self.small:
+            yield self._line(options.max_width)
+            return
         facts = self._facts()
         percent = self._percent()
         mark = (
@@ -10949,6 +11041,14 @@ def _theme_ansi(name: str, theme: Theme | None = None) -> bool:
 _HUNG_UP_SECONDS = 5
 
 
+class _Conversation(Vertical):
+    """The output with the live line under it. The room for both changes with the window,
+    with the command menu and when the first task takes the welcome's place."""
+
+    def on_resize(self) -> None:
+        cast(OnexTui, self.app).fit_log()
+
+
 class OnexTui(ToastApp):
     """The onex terminal UI."""
 
@@ -10994,8 +11094,9 @@ class OnexTui(ToastApp):
     OutputBlock.-cursor { border-left: heavy $accent; padding-left: 0; background: $boost; }
     OutputBlock.-user { background: $chip; padding: 0 1; margin-top: 1; }
     OutputBlock.-answer { border: round $primary; padding: 0 1; margin-top: 1; }
-    OutputBlock.-facts { border: round $success; padding: 0 1; margin: 1 0; }
-    OutputBlock.-answer.-cursor, OutputBlock.-facts.-cursor { border: heavy $accent; padding: 0 1; }
+    OutputBlock.-facts { margin-bottom: 1; }
+    Screen.-roomy OutputBlock.-facts { border: round $success; padding: 0 1; margin: 1 0; }
+    OutputBlock.-answer.-cursor, Screen.-roomy OutputBlock.-facts.-cursor { border: heavy $accent; padding: 0 1; }
     /* The / list (AC26) sits open under the prompt, with no title and no box;
        the line under it counts the rest. No scrollbar: the count says there is
        more. Its rows start where the prompt's text does. */
@@ -11202,6 +11303,8 @@ class OnexTui(ToastApp):
         self._debug_lines: list[str] = []
         self._step = ""
         self._step_started = 0.0
+        #: Where the running task is, as it tells it itself (AC197).
+        self._progress: RunProgress | None = None
         self._ticker: Timer | None = None
         #: The tab a Tab press is switching to, until it is on screen.
         self.tab_pending: str | None = None
@@ -11279,7 +11382,7 @@ class OnexTui(ToastApp):
         yield Static(id="header")
         yield Static(id="summary")
         yield Static(id="guide-compact")
-        with Vertical(id="conversation"):
+        with _Conversation(id="conversation"):
             yield Static(id="next-step")
             yield OutputPane(id="output")
             yield Static(id="activity")
@@ -12271,7 +12374,7 @@ class OnexTui(ToastApp):
         drawer = self._main().query_one("#drawer", Static)
         drawer.display = not drawer.display
         self._render_drawer()
-        self._fit_log()
+        self.fit_log()
 
     def _render_drawer(self) -> None:
         drawer = self._main().query_one("#drawer", Static)
@@ -12291,11 +12394,22 @@ class OnexTui(ToastApp):
         seconds = int(now - self._task_started)
         self._debug_lines.append(_say("debug_log_line", seconds=seconds, line=line))
         step = line.split(":", 1)[0].strip()
-        if 0 < len(step) <= 40:
+        if self._progress is None and 0 < len(step) <= 40:
             self._step = step
             self._step_started = now
         self._render_drawer()
         self._render_status()
+
+    def _hear_progress(self, now: RunProgress) -> None:
+        """The running task tells where it is, and its answer so far (AC196, AC197)."""
+        model = _printable(now.model) if now.model else None
+        self._progress = dataclasses.replace(now, model=model)
+        self._step = ""  # a log line's first words
+        with contextlib.suppress(NoMatches):  # the screen can be gone already
+            self._render_activity()
+            self._main().query_one("#output", OutputPane).unchecked(
+                _printable(now.text)
+            )
 
     def _debug_attempts(self, document: dict[str, object] | None) -> None:
         """After the run: each attempt the receipt names, with rung, model,
@@ -12325,12 +12439,13 @@ class OnexTui(ToastApp):
         self._task_started = time.monotonic()
         self._debug_lines = []
         self._step = ""
+        self._progress = None
         self._ticker = self.set_interval(1, self._render_status)
         activity = tui_design().activity
         self._spinner = self.set_interval(activity.frame_seconds, self._render_activity)
         self._render_activity()
         self._main().query_one("#activity", Static).display = True
-        self._fit_log()
+        self.fit_log()
         # The live line is the spinner in place; this adds the job chip (AC27).
         slow = _slow_job(self._main(), "job_working", lambda: None)
         self._active_task = self.run_worker(
@@ -12364,10 +12479,11 @@ class OnexTui(ToastApp):
                 self._spinner.stop()
                 self._spinner = None
             self._main().query_one("#activity", Static).display = False
-            self._fit_log()
+            self._main().query_one("#output", OutputPane).unchecked("")
+            self.fit_log()
             self._render_status()
 
-    def _fit_log(self) -> None:
+    def fit_log(self) -> None:
         """Leave two rows under a full log while the live line shows: the blank
         row above it and the line itself."""
         main = self._main()
@@ -12563,6 +12679,7 @@ class OnexTui(ToastApp):
         if not main.query("#welcome"):  # a resize while the app closes
             return
         main.set_class(roomy, "-roomy")
+        main.query_one("#output", OutputPane).fit(small=not roomy)
         main.query_one("#welcome").display = roomy
         palette_open = main.query_one("#palette", OptionList).display
         # The open command menu needs the rows: the diagram gives them up.
@@ -12591,10 +12708,34 @@ class OnexTui(ToastApp):
         self.welcome_motion.sync()
 
     def on_resize(self, event: events.Resize) -> None:
-        self._layout()
+        # Textual keeps the new size after this handler, so the page is laid out
+        # next: here it would be for the size before (OMN-26620 AC199).
+        self.call_next(self._layout)
         self._render_status(event.size.width)
-        if self._active_task is not None:
-            self._fit_log()
+
+    def _step_line(self, frame: str, now: RunProgress, seconds: int) -> Text:
+        """The step in words, the time and the tokens (AC197). A long model name is
+        cut in its middle, so the rest of the line stays on the screen."""
+        activity = tui_design().activity
+        tokens = ""
+        if now.tokens:
+            one = now.tokens == 1
+            tokens = activity.tokens_one if one else activity.tokens
+            tokens = tokens.format(count=now.tokens)
+            tokens = (
+                activity.tokens_about.format(tokens=tokens) if now.about else tokens
+            )
+        words: str = getattr(activity.steps, now.step)
+
+        def line(model: str) -> Text:
+            verb = words.format(model=model)
+            return activity_renderable(frame, verb, seconds, tokens)
+
+        model = now.model or ""
+        room = self.size.width - 4 - line("").cell_len
+        if cell_len(model) > room:
+            model = cut_middle(Text(model), max(room, 2)).plain
+        return line(model)
 
     def _render_activity(self) -> None:
         """The live line: a spinner frame, a verb and the seconds so far."""
@@ -12602,14 +12743,12 @@ class OnexTui(ToastApp):
         frames = _spinner_frames()
         elapsed = time.monotonic() - self._task_started
         frame = frames[int(elapsed / activity.frame_seconds) % len(frames)]
-        verb = activity.verbs[
-            int(elapsed / activity.verb_seconds) % len(activity.verbs)
-        ]
-        if (
-            self._step and not self._task_verb
-        ):  # what the command is doing, not a cycling verb
-            verb = self._step
-        line = activity_renderable(frame, self._task_verb or verb, int(elapsed))
+        now = None if self._task_verb else self._progress
+        if now is not None:
+            line = self._step_line(frame, now, int(elapsed))
+        else:
+            verb = self._task_verb or self._step or activity.steps.starting
+            line = activity_renderable(frame, verb, int(elapsed))
         if self._task_verb == _say("signing_out"):  # a moment: no timer, no cancel
             line = Text(
                 _say("signing_out_line", frame=frame, verb=self._task_verb),
@@ -12617,7 +12756,7 @@ class OnexTui(ToastApp):
             )
         if activity.flow and not self._task_verb:
             read = self._status.model if self._status_read else None
-            model = read or activity.flow_auto
+            model = (now.model if now else None) or read or activity.flow_auto
             stops = [stop.format(model=model) for stop in activity.flow]
             flow = flow_renderable(int(elapsed / activity.frame_seconds), stops)
             # Only when it fits: a narrow window keeps the line on one row.
@@ -12625,7 +12764,7 @@ class OnexTui(ToastApp):
                 line.append("   ")
                 line.append_text(flow)
         # A tick can land after the main screen is torn down: nothing to draw.
-        with contextlib.suppress(NoMatches):
+        with contextlib.suppress(NoMatches, IndexError):
             self._main().query_one("#activity", Static).update(line)
 
     async def action_show_help(self) -> None:
@@ -12903,7 +13042,9 @@ class OnexTui(ToastApp):
                     self._cloud = False
                     self._render_status()
                     return
-                self._start_task(self._cloud_delegate(text))
+                self._start_task(
+                    self._cloud_delegate(text), verb=tui_design().activity.steps.cloud
+                )
                 return
             if self._status_read and self._status.models == 0:
                 # Nothing to delegate to: say so, never the engine's error.
@@ -14341,7 +14482,10 @@ class OnexTui(ToastApp):
         argv = ("delegate", task, "--json")
         live = getattr(self._runner, "capture_live", None)
         if live is not None:  # the same command; its log lines reach the drawer
-            code, out, err = await live(argv, self._debug_hear)
+            code, out, err = await live(
+                argv, self._debug_hear, hear=self._hear_progress
+            )
+            self._main().query_one("#output", OutputPane).unchecked("")
         else:
             code, out, err = await self._runner.capture(argv)
         # AC180: latency_ms is the last model call alone; the person waited this.

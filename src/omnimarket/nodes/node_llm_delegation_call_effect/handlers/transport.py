@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers.container.container_overlay_dependencies import (
     installed_overlay_document,
     packaged_contract_value,
@@ -458,9 +459,20 @@ def _httpx_post(
     t0 = time.monotonic_ns()
     with httpx.Client(timeout=timeout_seconds) as client:
         # OMN-12815/OMN-13159: post the COMPLETE endpoint URL VERBATIM.
-        response = client.post(
-            endpoint_url, json=payload, headers=headers, timeout=timeout_seconds
-        )
+        hear = answer_parts.listener.get()
+        if hear is None:
+            response = client.post(
+                endpoint_url, json=payload, headers=headers, timeout=timeout_seconds
+            )
+        else:  # OMN-26620 AC196: someone reads the answer while it is written
+            response = answer_parts.read_in_parts(
+                client,
+                endpoint_url,
+                payload,
+                headers=headers,
+                timeout_seconds=timeout_seconds,
+                hear=hear,
+            )
     latency_ms = (time.monotonic_ns() - t0) // 1_000_000
     response.raise_for_status()
     return ModelTransportResponse(
