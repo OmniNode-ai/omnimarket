@@ -56,6 +56,27 @@ handler_routing:
       input_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention.ModelHostRetentionRequest
       output_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention.ModelHostRetentionResult
 terminal_event: onex.evt.omnimarket.host-retention-completed.v1
+lab_proof_surface:
+  runs_by: schedule
+  reason: "A host timer runs the node's own tick on each pool host; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one dry-run tick read from its printed line"
+    host_classes: [lab]
+# Publish topics only, never a subscribe topic: the command is host-local. The broker permission derivation reads this block, so every login
+# the principals overlay names as running this node gets WRITE and DESCRIBE on both (OMN-24955: a unit's failure publish was refused).
+event_bus:
+  publish_topics:
+    - onex.evt.omnimarket.host-retention-completed.v1
+    - onex.evt.omnimarket.host-retention-failed.v1
+# The rows the merge gate asks for, under the host login placeholder the principals overlay already fills. The other logins that run the node
+# get theirs from the derivation above; the declared reconcile applies both, never a hand ACL.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-retention-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-retention-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-retention-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-retention-failed.v1, operation: DESCRIBE}
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-retention-requested.v1
   terminal_events:

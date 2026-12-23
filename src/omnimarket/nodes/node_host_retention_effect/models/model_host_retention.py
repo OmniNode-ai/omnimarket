@@ -699,6 +699,8 @@ class ModelHostRetentionResult(_Frozen):
     disk_before: tuple[ModelDiskReading, ...] = ()
     disk_after: tuple[ModelDiskReading, ...] = ()
     errors: tuple[str, ...] = ()
+    #: Declared folders that do not exist on the host; they fail nothing.
+    absent: tuple[str, ...] = ()
     error_details: tuple[ModelRetentionError, ...] = ()
     unreadable_process_count: int = 0
 

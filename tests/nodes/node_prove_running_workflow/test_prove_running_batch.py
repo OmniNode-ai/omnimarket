@@ -213,12 +213,7 @@ def test_schedule_hourly() -> None:
     assert list(schedule.action.args) == [plan.model_dump_json()]
     assert "limit" not in type(plan).model_fields
     assert "limit" not in plan.model_dump()
-    assert plan.steps.read_not_running == (
-        "{python}",
-        "-m",
-        NODE,
-        "read-not-running",
-    )
+    assert plan.steps.read_not_running == ("{python}", "-m", NODE, "read-not-running")
     assert plan.steps.group_by_host == ("{python}", "-m", NODE, "group-by-host")
 
 
@@ -349,15 +344,16 @@ def test_groups_by_host_cli(
     assert runtime.main(["group-by-host"]) == 0
     groups = ModelProveRunningHostGroups.model_validate_json(capsys.readouterr().out)
     assert tuple(group.host for group in groups.groups) == HOSTS
-    assert tuple(tuple(p.change.number for p in g.plans) for g in groups.groups) == (
+    assert tuple(tuple(c.number for c in g.changes) for g in groups.groups) == (
         (42, 44),
         (41,),
         (43,),
     )
     assert groups.skipped == batch.skipped
     for group in groups.groups:
-        for plan in group.plans:
-            assert plan.change.target == group.host
+        for change in group.changes:
+            assert change.target == group.host
+            plan = groups.child.plan_for(change, step.batch_id)
             assert plan.batch_id == step.batch_id
             assert (plan.wait_seconds, plan.max_readings, plan.deadline_seconds) == (
                 120,

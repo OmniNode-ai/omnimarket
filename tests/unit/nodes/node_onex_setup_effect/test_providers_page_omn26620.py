@@ -393,7 +393,9 @@ async def test_providers_page_spacing(size: tuple[int, int]) -> None:
         if size == WIDE:
             assert second.x == first.right + 1, (first, second)
         else:
-            assert second.y == first.bottom + 1, (first, second)
+            # Amended 2026-12-23 (OMN-26620 AC192): at 80x24 the blank rows between
+            # and inside the panels go, so all ten providers show.
+            assert second.y == first.bottom, (first, second)
         # P9 amended 2026-12-05 ("fit, pairs end together"): the panels end
         # where their words end, above the key line.
         assert second.bottom <= len(lines) - 2, (second, len(lines))
@@ -404,8 +406,9 @@ async def test_providers_page_spacing(size: tuple[int, int]) -> None:
                 line[panel.x + 1 : panel.right - 1].replace("\u258c", " ")
                 for line in lines[panel.y + 1 : panel.bottom - 1]
             ]
-            assert not inner[0].strip(), inner
-            assert not inner[-1].strip(), inner
+            if size == WIDE:
+                assert not inner[0].strip(), inner
+                assert not inner[-1].strip(), inner
             words = [line for line in inner if line.strip()]
             assert all(line.startswith("  ") for line in words), words
             # The scrollbar takes the cell beside the border, outside the padding.

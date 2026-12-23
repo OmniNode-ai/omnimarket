@@ -14,7 +14,7 @@ summary: >-
   dispatch-process entrypoint, python -m omnimarket.nodes.node_remote_lane_effect.run_retention
   --script <request.json>, that builds the existing guarded host retention payload so the
   launcher no longer imports omnimarket into its system Python.
-delivers: ["AC2"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -28,6 +28,8 @@ requirements:
         statement: "AC2: Placement refuses (or skips with the reason recorded) a host whose latest parity record fails for anything the unit's declared needs name, instead of placing the unit -- falsifier: uv run pytest -k placement_skips_parity_failed_host"
       - id: "AC3"
         statement: "AC3: The probe runs on the pool's existing schedule and its failures appear in queue-status as a DEGRADED line naming the host and the missing item -- falsifier: a queue-status run against a recorded parity failure prints that line"
+      - id: "AC5"
+        statement: "AC5: an omnimarket compute node judges each declared plugin that has no integrity script by its folder content at the installed revision against the merged tip and names one finding for a difference or a missing required install -- falsifier: uv run pytest tests/nodes/node_host_drift_plugin_folder_compute/test_plugin_folder_omn20266.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "Provision fast-forward regressions against fixture remotes."
@@ -207,3 +209,30 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_trigger_declaration_check_effect/test_host_capability_trigger_omn20266.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac5-plugin-folder-judgement"
+    description: >-
+      node_host_drift_plugin_folder_compute names one plugin-behind finding for a difference under the plugin's own folder,
+      one plugin-missing finding for a required plugin with no install, and nothing for changes elsewhere in the repository.
+      Hosted check with no broker or lab access. The test file and the node are absent at the merge base, so the command fails
+      there. No host calls the node yet; the drift observe step does that in a later change.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_host_drift_plugin_folder_compute/test_plugin_folder_omn20266.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac5-deploy-hosted-node-probe"
+    description: >-
+      Deploy probe for the new node. Import the packaged handler and run one request through it: a changed path under the
+      plugin folder reads plugin-behind. Fails at the merge base, where the package is absent. No lab service is required.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run --frozen --no-dev python -c '
+          from omnimarket.models.model_plugin_folder_judgement import ModelPluginFolderJudgeRequest as R
+          from omnimarket.nodes.node_host_drift_plugin_folder_compute.handlers.handler_plugin_folder import HandlerHostDriftPluginFolder as H
+          p = {"name": "p@m", "plugin_folder": "plugins/p", "has_integrity_script": False, "required": True, "installed_revision": "a" * 40, "changed_paths": ["plugins/p/x"]}
+          kinds = [f.kind.value for f in H().handle(R(merged_tip="b" * 40, plugins=[p])).findings]
+          assert kinds == ["plugin-behind"], kinds
+          print(kinds)'

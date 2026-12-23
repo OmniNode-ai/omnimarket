@@ -304,7 +304,7 @@ def main(
     )
     parser.add_argument(
         "--register-file",
-        default="",
+        default=None,
         help="read the declared_settings register from the settings export file (OMN-21261) instead of an overlay file",
     )
     parser.add_argument(
@@ -314,6 +314,13 @@ def main(
         help="the oldest --register-file export trusted, by its exported_at",
     )
     args = parser.parse_args(argv)
+    if args.register_file is not None and not args.register_file.strip():
+        # OMN-21261: an empty path is a broken setting, never a reason to read the overlay file register instead.
+        return _indeterminate(
+            RegisterIndeterminateError(
+                "--register-file names no file, and an empty path never falls back to the overlay file register"
+            )
+        )
     if args.register_file and args.register_from_store:
         parser.error(
             "--register-file and --register-from-store each name the register: give one"
