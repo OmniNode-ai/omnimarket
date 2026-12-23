@@ -1,15 +1,19 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The sprint closer as a Temporal workflow: one activity lists the open tickets, then one activity per ticket.
+"""The sprint closer as a Temporal workflow: one activity lists the open tickets, then one activity per ticket,
+in batches.
 
 The workflow body orders the activities and holds no other logic: each ticket activity reads the ticket, runs
 dod_verify, reads the integration ledger, calls the one eligibility rule and writes the decision. A ticket activity
 that fails is retried by Temporal on its own; the tickets already finished are in the run's history and never run
-again, and a ticket that fails its last attempt is recorded in the decision list with its error while the run goes on. A run is started by the 2-hour schedule or by a SEEN RUNNING mark (signal-with-start, one workflow per change).
+again, and a ticket that fails its last attempt is recorded in the decision list with its error while the run goes on.
+The list activity gives the order and the worker's limits; the workflow reads ``batch_width`` tickets at a time,
+starts no batch once ``run_budget_seconds`` have passed since the run started, and names the tickets it did not reach. A run is started by the 2-hour schedule or by a SEEN RUNNING mark (signal-with-start, one workflow per change).
 """
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 from temporalio import activity, workflow
@@ -26,6 +30,7 @@ with workflow.unsafe.imports_passed_through():
         EnumCloserVerdict,
         ModelSprintCloserPlan,
         ModelSprintCloserRunResult,
+        ModelSprintCloserTicketList,
         ModelTicketOutcome,
     )
 
@@ -43,10 +48,15 @@ class SprintCloserActivities:
         self._sources = sources
 
     @activity.defn(name=LIST_ACTIVITY)
-    def list_tickets(self, plan_json: str) -> list[str]:
-        return self._sources.list_ticket_ids(
+    def list_tickets(self, plan_json: str) -> str:
+        ids = self._sources.list_ticket_ids(
             ModelSprintCloserPlan.model_validate_json(plan_json)
         )
+        return ModelSprintCloserTicketList(
+            ticket_ids=tuple(ids),
+            batch_width=self._sources.batch_width,
+            run_budget_seconds=self._sources.run_budget_seconds,
+        ).model_dump_json()
 
     @activity.defn(name=TICKET_ACTIVITY)
     def run_ticket(self, plan_json: str, ticket_id: str) -> str:
@@ -72,16 +82,18 @@ class SprintCloserWorkflow:
             backoff_coefficient=2.0,
         )
         timeout = timedelta(seconds=plan.activity_timeout_seconds)
-        ids: list[str] = await workflow.execute_activity(
+        listed_raw: str = await workflow.execute_activity(
             LIST_ACTIVITY,
             args=[plan_json],
             start_to_close_timeout=timeout,
             schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
             retry_policy=retry,
-            result_type=list[str],
+            result_type=str,
         )
-        outcomes: list[ModelTicketOutcome] = []
-        for ticket_id in ids:
+        listed = ModelSprintCloserTicketList.model_validate_json(listed_raw)
+        ids = list(listed.ticket_ids)
+
+        async def read(ticket_id: str) -> ModelTicketOutcome:
             try:
                 raw: str = await workflow.execute_activity(
                     TICKET_ACTIVITY,
@@ -95,21 +107,29 @@ class SprintCloserWorkflow:
                 # The ticket activity used all its attempts. Record it and go on: one unreadable ticket must not
                 # end the run before the other tickets are read or leave the run with no decision list.
                 cause = exc.cause or exc
-                outcomes.append(
-                    ModelTicketOutcome(
-                        ticket_id=ticket_id,
-                        verdict=EnumCloserVerdict.LEAVE,
-                        action=EnumCloserAction.NO_CHANGE,
-                        missing=("ticket activity failed after its last attempt",),
-                        dry_run=plan.dry_run,
-                        error=str(cause)[:500],
-                    )
+                return ModelTicketOutcome(
+                    ticket_id=ticket_id,
+                    verdict=EnumCloserVerdict.LEAVE,
+                    action=EnumCloserAction.NO_CHANGE,
+                    missing=("ticket activity failed after its last attempt",),
+                    dry_run=plan.dry_run,
+                    error=str(cause)[:500],
                 )
-                continue
-            outcomes.append(ModelTicketOutcome.model_validate_json(raw))
+            return ModelTicketOutcome.model_validate_json(raw)
+
+        budget = timedelta(seconds=listed.run_budget_seconds)
+        outcomes: list[ModelTicketOutcome] = []
+        not_reached: list[str] = []
+        for start in range(0, len(ids), listed.batch_width):
+            if workflow.now() - workflow.info().start_time >= budget:
+                not_reached = ids[start:]
+                break
+            batch = ids[start : start + listed.batch_width]
+            outcomes.extend(await asyncio.gather(*(read(i) for i in batch)))
         return ModelSprintCloserRunResult(
             workflow_id=workflow.info().workflow_id,
             trigger=plan.trigger,
             seen_running_marks=tuple(self._marks),
             outcomes=tuple(outcomes),
+            not_reached=tuple(not_reached),
         ).model_dump_json()

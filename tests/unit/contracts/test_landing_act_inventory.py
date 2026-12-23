@@ -241,3 +241,20 @@ def test_landing_act_inventory_strict_unit_rows_read_ported_with_their_node() ->
         assert row["status"] == "ported", kind
         assert node in row["nodes"], f"{kind} does not name {node}"
         assert (NODES / node / "contract.yaml").is_file(), f"{node} does not exist"
+
+
+def test_the_criteria_drift_row_is_ported_with_the_criteria_hold_node() -> None:
+    """Falsifier (OMN-27677 AC3): the criteria_drift row that is not ported with its node."""
+    row = next(r for r in _rows() if r["kind"] == "criteria_drift")
+    assert row["status"] == "ported"
+    assert _row_nodes(row) == ["node_pr_landing_criteria_hold_compute"]
+    assert (NODES / "node_pr_landing_criteria_hold_compute").is_dir()
+
+
+def test_release_and_discard_result_are_ported_to_the_worker_release_node() -> None:
+    """OMN-27682: both rows read ported with the node's name; the node must exist."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in ("release", "discard_result"):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_worker_release_effect"], kind
+    assert (NODES / "node_pr_landing_worker_release_effect" / "contract.yaml").is_file()

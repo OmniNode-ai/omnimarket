@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.floor_projection import envelope_key
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -58,10 +59,10 @@ class RuntimeBusEnvelopePublisher:
         self._topic = topic
 
     async def publish(self, envelope: ModelFloorProjectionEnvelope) -> None:
-        """Keyed by the projection id, so a compacted topic keeps the newest publication of each projection."""
+        """Keyed so a compacted topic keeps the newest publication of each projection, every part of it."""
         await self._bus.publish(
             self._topic,
-            key=envelope.projection_id.encode("utf-8"),
+            key=envelope_key(self._topic, envelope),
             value=envelope.model_dump_json().encode("utf-8"),
         )
 

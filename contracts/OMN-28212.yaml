@@ -1,0 +1,52 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28212"
+title: "Lab checkouts take git objects from a local copy before asking GitHub"
+summary: >-
+  node_lab_work_unit_effect lists the objects of the host's canonical clone under OMNI_HOME in its bare repository's alternates
+  before it looks for the sha. A shallow clone is listed only when the bare repository already holds the history below its
+  boundary. The other criteria of the ticket are delivered elsewhere.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28212-borrow-canonical-objects"
+    statement: "a lab work unit's bare repository borrows the canonical clone's objects before it fetches"
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a lab work unit's bare repository borrows the objects of the host's canonical clone before it fetches, so a sha the clone holds is checked out with no request to GitHub -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py -q, failing at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28212-borrow"
+    description: >-
+      With the remote absent, a sha the canonical clone holds is checked out; no clone changes nothing. These cases fail at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28212-deploy-head-content"
+    description: >-
+      Deploy-gate evidence: the runner that the pool hosts' serve units run changes and no topic, migration or image is added.
+      Reads the checked-out head's runner.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'self._borrow_canonical_objects(bare, name, env)' src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_shell_work_runner.py"
+        cwd: "."
+  - id: "dod-omn28212-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the borrow cases pass.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28212 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_borrow_canonical_objects.py -q --no-cov -p no:randomly"
+        cwd: "."

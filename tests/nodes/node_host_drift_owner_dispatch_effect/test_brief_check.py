@@ -24,6 +24,7 @@ import pytest
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_adapters import (
     InMemoryBriefPreparer,
+    NullSilentHosts,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
     LaneBriefPreparer,
@@ -195,6 +196,7 @@ def test_the_runner_refuses_a_brief_the_check_never_stamped() -> None:
         overlay=overlay(),
         items=r.items,
         live=r.live,
+        silent=NullSilentHosts(),
         record=r.record,
         briefs=_Liar(r.briefs),
         runner=r.runner,

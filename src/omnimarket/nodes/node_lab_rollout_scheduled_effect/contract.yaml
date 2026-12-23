@@ -36,6 +36,14 @@ handler_routing:
       description: >
         Gate on the overlay run_interval_seconds, then run one rollout and return the run event.
 
+# The failed-roll alarm handler (OMN-27589), composed by the node's factory and bound here and not in handler_routing:
+# it takes the alarm state, the sender and the status writer through its constructor, which the auto-wiring cannot supply.
+in_process_handlers:
+  failed_roll_alarm:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
+      class: HandlerFailedRollAlarm
+
 input_model:
   name: ModelRuntimeTick
   module: omnibase_infra.runtime.models.model_runtime_tick
@@ -52,6 +60,7 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
@@ -85,6 +94,7 @@ config:
     max_age_hours: 24
     # CronJob pins older than max_age_hours in these namespaces raise one STATUS row naming each; the same set is named
     # again after pin_alarm_repeat_seconds. LAB_ROLLOUT_PIN_NAMESPACES and LAB_ROLLOUT_MAX_AGE_HOURS override (OMN-28116).
+    # A rollout that follows another one (LAB_ROLLOUT_FOLLOWS) reads none of these unless its own settings name them.
     pin_namespaces: [lab-mac-jobs, lab-landing, lab-checks, lab-factory]
     pin_alarm_repeat_seconds: 3600
     # A CronJob whose image lacks a change merged more than this long ago to a node its command runs raises one STATUS row
@@ -94,6 +104,11 @@ config:
   lab_merged_lag:
     clone_name: omnimarket
     ref: refs/remotes/origin/dev
+  # The failed-roll alarm (OMN-27589): the alert library the silent failure alarm sends through, under the registry root
+  # (ONEX_ALERT_CHANNEL_LIB names another), and the bound of one send.
+  lab_rollout_alarm:
+    alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
+    send_timeout_seconds: 60
   # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
   # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
   # must be able to patch before the image is passed (OMN-28116).

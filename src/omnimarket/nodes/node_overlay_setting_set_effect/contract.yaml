@@ -170,6 +170,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check:ModelRsdHandoverCheckOverlay"
     first_document: {}
     whole_document: true
+  # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
+  # request; with no record its contract default holds.
+  - overlay_id: github_job_logs
+    loader_asserted: false
+    key: lane_miss_fill_max
+    path: lane_miss_fill_max
+    document_model: "omnimarket.nodes.node_github_repo_gateway_effect.models.model_job_log_cache:ModelJobLogCachePolicy"
+    first_document: {}
   # OMN-23936: the repository whose scheduled chain canary the delegation-chain-canary alarm reads. The canary moved to another
   # repository and the alarm kept reading the switched-off copy; the first record is set as the whole ``document``.
   - overlay_id: node_lab_alarm
@@ -362,6 +370,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
+  # public callers on every run and says so while the setting is absent. A declared setting holds no secret.
+  - overlay_id: node_receipt_gate_pin_advance_compute
+    loader_asserted: false
+    key: private_callers
+    path: private_callers
+    document_model: "omnimarket.models.overlay_documents.model_receipt_gate_private_callers_overlay:ModelReceiptGatePrivateCallersOverlay"
+    first_document: {}
   # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
   # runtime start; with no record the contract's values hold.
   - overlay_id: delegation_reaper
@@ -1285,6 +1301,13 @@ settable_settings:
     path: allowed_tools
     document_model: "omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list:ModelMcpOverlay"
     first_document: {}
+  # OMN-21261: the declared settings register's repository-variable list, which omnimarket's undeclared-read check reads, is set
+  # in the store. The overlay file is a bootstrap only, and the loader keeps a value an operator set (OMN-26495), so a new
+  # declaration is one set of the whole list. No value is a secret.
+  - overlay_id: declared_settings
+    key: declared_repo_variables
+    path: declared_repo_variables
+    document_model: "omnimarket.models.overlay_documents.model_registry_documents:ModelVocabularyOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

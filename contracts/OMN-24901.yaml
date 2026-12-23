@@ -10,7 +10,7 @@ summary: 'The unit reader of node_worktree_reconcile_effect raised UnitSnapshotE
   the declared installer when needed, durable wait and read running up to a declared limit and deadline, then a ledger STATUS row or an alarm row through the ledger CLI; a starter starts one workflow per
   NOT RUNNING line of an integration pass batch.'
 delivers:
-- AC1
+- AC8
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -46,6 +46,11 @@ requirements:
       with their read_at values'
   - id: AC7
     statement: 'AC7: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+- id: req-omn24901-step-interpreter
+  statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: the scheduled batch runs every step with the interpreter of the worker that serves it, never a path written into the schedule, and a schedule made from another checkout changes no step code -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_step_interpreter.py -q, failing at the merge base'
 evidence_requirements:
 - kind: tests
   description: The gone-environment-file tests and the existing worktree reconcile tests.
@@ -228,4 +233,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/unit/nodes/node_overlay_setting_set/test_setting_set_prove_running_first_document_omn24901.py -q --no-cov -p no:randomly -n 0
+    cwd: .
+- id: dod-omn24901-ac8-step-interpreter
+  description: Every stored step argv keeps {python}, a schedule made under another interpreter stores the same plan, and both step activities run {python} as the serving worker's interpreter.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_step_interpreter.py -q --no-cov -n 0 -p no:randomly
     cwd: .
