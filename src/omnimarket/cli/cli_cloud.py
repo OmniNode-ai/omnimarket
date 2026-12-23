@@ -114,6 +114,7 @@ from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+    _account_still_needed,
     _another_environments_key,
     _assert_binds_to_submission,
     _assert_receipt_is_for,
@@ -354,7 +355,11 @@ def _transport_factory_from_context(ctx: click.Context) -> Any:
 
 @click.group("cloud")
 def cloud_group() -> None:  # stub-ok
-    """Delegate to the OmniNode platform with a dashboard API key."""
+    """Delegate to the OmniNode platform with a dashboard API key.
+
+    Cloud work on OmniNode also needs your account sign-in: run onex login
+    (onex --dev login or onex --staging login for those environments).
+    """
 
 
 # --------------------------------------------------------------------------
@@ -410,6 +415,10 @@ def cloud_login(
     OMN-18422 the two commands owned two different blocks of this one file, so a
     machine onboarded through either was told by the other that it held no key.
 
+    The key alone does not run cloud work on OmniNode: onex cloud delegate also
+    needs your account sign-in (onex login; onex --dev login or
+    onex --staging login for those environments). A self-hosted gateway does not.
+
     \b
     Example:
         read -rs ONXK && printf '%s' "$ONXK" | \\
@@ -453,6 +462,9 @@ def cloud_login(
 
     click.echo(f"Stored the OmniNode API key for {base_url} (tenant '{tenant_slug}').")
     click.echo("Key written by reference to ~/.onex/credentials.json (mode 0600).")
+    ours = _named_by_gateway(_same_gateway(base_url))  # one of our own gateways
+    if ours is not None and not _signed_in(onex_home, ours):
+        click.echo(_account_still_needed(ours))
 
 
 @cloud_group.command("status")
@@ -633,6 +645,9 @@ def cloud_delegate(
     <output-dir>/<workflow_id>/. Exits non-zero when the run reaches a
     terminal failed state — with the receipt still saved, because a failed
     run's receipt is the evidence for why.
+
+    With the saved key, an OmniNode environment also needs your account sign-in:
+    run onex login (onex --dev login or onex --staging login) first.
 
     \b
     Examples:
