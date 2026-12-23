@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23754
 title: Record the lane start model and its design-review verdict
 summary: 'A TLA+ model of the lane start (the CLAIM, one engine start, one TERMINAL, and a retry of the same key) is recorded in docs/formal/lane_start with the recorded TLC 2.19 results of 28 configs, a test that fails when the model or a config changes without a rerun, the independent design-review verdict (PASS with conditions A to D, after two FAIL rounds) and a mapping of the model''s actions to one observe-mode run of the lane start entry on lab host h201.'
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,7 +35,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/formal/test_lane_start_model.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23754-ac2
-  description: 'The verdict file carries the Verdict line and names every mutant and as-built config.'
+  description: 'The verdict file carries its own Verdict line and conditions A to D and names every mutant and as-built config; the test reads each at the start of a line.'
   source: manual
   binds_ac:
   - AC2

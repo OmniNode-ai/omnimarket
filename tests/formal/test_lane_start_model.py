@@ -203,7 +203,9 @@ def test_lane_start_design_review_verdict_is_recorded() -> None:
     assert verdict.startswith("# Design-review verdict")
     for name in MUTATIONS:
         assert name in verdict
-    assert "Verdict:" in verdict
+    assert re.search(r"^Verdict:\s*(?:\*\*)?(?:PASS|FAIL)\b", verdict, re.MULTILINE)
+    for letter in "ABCD":
+        assert re.search(rf"^{letter}\. ", verdict, re.MULTILINE)
 
 
 def test_lane_start_mapping_names_host_revision_event_fields_and_gaps() -> None:
