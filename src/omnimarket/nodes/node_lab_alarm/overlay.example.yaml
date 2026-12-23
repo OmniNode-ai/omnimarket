@@ -187,6 +187,19 @@ failed_jobs:
   kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
   window_seconds: 3600
   timeout_seconds: 30
+# The k3s-datastore condition (OMN-28167). Needed by the k3s-datastore verbs only. The cluster server's compaction runs every
+# five minutes; a newest successful compaction older than max_compaction_age_seconds, or a database file over
+# max_database_bytes, is an ALARM. host_command reaches a shell on the server host with the right that reads the database
+# folder; journal_window_seconds is at least the age bound.
+# Compaction does not shrink the file, only a vacuum does: declare max_database_bytes above the size the file has now.
+k3s_datastore:
+  host_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n]
+  unit: k3s.service
+  database_path: /var/lib/rancher/k3s/server/db/state.db
+  max_compaction_age_seconds: 900
+  max_database_bytes: 8589934592
+  journal_window_seconds: 86400
+  timeout_seconds: 60
 # The idle-runner-waiting-job condition (OMN-28201). Needed by the idle-runner-waiting-job verbs only. A job asking for one of
 # labels that has queued longer than wait_bound_seconds, while a runner of another label is idle, is an ALARM. The first
 # repository's owner is the organization whose runners are listed; the write node's overlay must allow runner_list for it.
@@ -346,6 +359,23 @@ condition_schedules:
   failed-jobs:
     unit_name: example-lab-alarm-failed-jobs
     launchd_label: example.lab-alarm-failed-jobs
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  # The k3s-datastore condition's own schedule (OMN-28167).
+  k3s-datastore:
+    unit_name: example-lab-alarm-k3s-datastore
+    launchd_label: example.lab-alarm-k3s-datastore
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120
