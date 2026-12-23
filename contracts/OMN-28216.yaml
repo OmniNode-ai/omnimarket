@@ -1,0 +1,44 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-28216"
+title: "omnimarket pins the hardcoded model config hook that runs git only for files with a finding"
+summary: >-
+  The check-hardcoded-model-config-compute hook rev and the core_ref of the hardcoded-model-config CI job move together to the
+  omnibase_core commit of omnibase_core#2471. The baseline does not change. The other criteria of the ticket are delivered in
+  omnibase_core.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28216-integrated"
+    statement: "A repository that pins a hook revision carrying the change runs the hook over its whole tree in less time with the same verdict."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: integrated: omnimarket pins a hook revision that carries the fix, and a full run of this hook on a lab host over every tracked file ends in a small part of its earlier time with the same verdict -- falsifier: uv run pre-commit run check-hardcoded-model-config-compute --all-files --verbose on a lab host at the old and the new pin on the same tree, with both durations and exit codes read back"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28216-ac3-pins"
+    description: >-
+      The hook rev and the CI core_ref name the omnibase_core commit that carries the fix. Both lines read differently at the merge
+      base.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'rev: dev-20261223174823-0edd453861d5' .pre-commit-config.yaml && grep -F 'core_ref: 0edd453861d5c7ea408eeec975c25aa242e9aa65' .github/workflows/ci.yml"
+        cwd: "."
+  - id: "dod-omn28216-ac3-full-run"
+    description: >-
+      The full run of the hook over every tracked file at the new pin exits 0, as it does at the old pin.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pre-commit run check-hardcoded-model-config-compute --all-files --verbose"
+        cwd: "."
