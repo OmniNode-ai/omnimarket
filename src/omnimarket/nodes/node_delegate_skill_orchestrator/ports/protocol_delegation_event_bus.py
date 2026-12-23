@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 class ProtocolDelegationEventBus(Protocol):
@@ -28,4 +28,20 @@ class ProtocolDelegationEventBus(Protocol):
     ) -> Callable[[], Awaitable[None]]: ...
 
 
-__all__ = ["ProtocolDelegationEventBus"]
+@runtime_checkable
+class ProtocolDelegationUngroupedBus(Protocol):
+    """A bus that reads a topic from its log end with no consumer group (OMN-21996).
+
+    ``subscribe_ungrouped`` returns once every partition has a position, so a
+    record published right after it returns is delivered, and nothing is left on
+    the broker when the returned callable stops the read.
+    """
+
+    async def subscribe_ungrouped(
+        self,
+        topic: str,
+        on_message: Callable[[object], Awaitable[None]],
+    ) -> Callable[[], Awaitable[None]]: ...
+
+
+__all__ = ["ProtocolDelegationEventBus", "ProtocolDelegationUngroupedBus"]
