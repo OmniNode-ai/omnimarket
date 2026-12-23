@@ -49,7 +49,7 @@ def socket_deny(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     for name in ("connect", "connect_ex", "sendto"):
         original = getattr(socket.socket, name)
 
-        def guarded(sock, *args, _original=original):  # type: ignore[no-untyped-def]
+        def guarded(sock: socket.socket, *args: Any, _original: Any = original) -> Any:
             if sock.family in (socket.AF_INET, socket.AF_INET6):
                 refuse(*args)
             return _original(sock, *args)
