@@ -118,6 +118,8 @@ class _Lab:
         self.sent: list[str] = []
         self.alarms: list[ModelLabAlarmDeliveryRequest] = []
         self.fail_delivery = False
+        #: Every placement finds no host, so no line places.
+        self.no_host = False
 
     def write_snapshot(
         self, issues: list[dict[str, Any]], *, age: timedelta = timedelta(minutes=5)
@@ -143,6 +145,8 @@ class _Lab:
 
     def _make_placer(self, settings: lane_queue.ModelLaneQueueSettings, /) -> Placer:
         def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+            if self.no_host:
+                return 75, "every host is over the load bar"
             self.sent.append(line.lane)
             return 0, f"PLACED lane={line.lane}"
 
@@ -381,18 +385,9 @@ _WAITING = (
 )
 
 
-def _refusing(settings: lane_queue.ModelLaneQueueSettings, /) -> Placer:
-    """A site that takes no line: every placement finds no host."""
-
-    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
-        return 75, "every host is over the load bar"
-
-    return place
-
-
 def test_a_pass_derives_with_unplaced_lines_waiting(tmp_path: Path) -> None:
     lab = _Lab(tmp_path, [_issue(9001), _issue(9002)], queued=_WAITING)
-    lab._make_placer = _refusing  # type: ignore[method-assign]
+    lab.no_host = True
     started = tmp_path / "started"
     started.write_text(f"{int((T0 - timedelta(minutes=1)).timestamp())}\n")
     assert lab.run(30, "--started-at-file", str(started)) == 0
