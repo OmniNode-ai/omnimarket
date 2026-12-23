@@ -4,8 +4,8 @@
 
 Pure. The facts come from the hourly Linear snapshot and go to the queue backfill compute, which skips a collaborator's
 ticket, a ticket with children and one a live CLAIM or a queued line names. A ticket becomes a fact only when it is open
-and has an unmet criterion with a falsifier and a site: the ``fix-site:`` its description declares, else one derived from
-the files at the base branch (``floor_site``), else it is skipped as needs-site. A ticket a merged change already cites is
+and has an unmet criterion with a falsifier and a site: the ``fix-site:`` its description declares unless that path is
+absent at the base, else one derived from the files at the base branch (``floor_site``), else it is skipped as needs-site. A ticket a merged change already cites is
 marked so the line acknowledges it (OMN-28116 AC8). The alarm is due once for each run of passes under the floor.
 """
 
@@ -90,7 +90,12 @@ class HandlerFloorBackfill:
                 skipped["needs-criteria"] += 1
                 continue
             ticket, title = str(issue.get("id", "")), str(issue.get("title", ""))
-            declared = [m["site"] for m in _FIX_SITE.finditer(description)]
+            # The queue door refuses a site absent at its base, so such a declaration gives way to a derived one.
+            declared = [
+                m["site"]
+                for m in _FIX_SITE.finditer(description)
+                if not index.absent(m["site"])
+            ]
             # Of several declared sites, one outside every shrink-only baseline is taken first.
             declared.sort(key=lambda each: each in shrink_only)
             site = declared[0] if declared else index.site(ticket, title, description)

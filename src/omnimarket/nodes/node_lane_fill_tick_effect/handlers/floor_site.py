@@ -79,6 +79,13 @@ class SiteIndex:
             for _, subject, paths in self._citing(ticket)
         )
 
+    def absent(self, site: str) -> bool:
+        """Whether ``<repo>@<base>:<path>`` names a path that a repository held at that base does not carry."""
+        head, _, path = site.partition(":")
+        name, _, base = head.partition("@")
+        repo = self.repos.get(name)
+        return repo is not None and repo.base == base and path not in repo.tree
+
     def site(self, ticket: str, title: str, description: str) -> str:
         """``<repo>@<base>:<path>``, or empty when no rung resolves."""
         text = f"{title}\n{description}"
