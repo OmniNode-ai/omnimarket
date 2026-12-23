@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The starter: one workflow start per NOT RUNNING line of the integration pass, oldest merge first, with no cap.
+"""The starter: one workflow start per NOT RUNNING line of the integration pass, oldest merge first.
 
 The lines arrive as the integration pass's own typed batch (``ModelIntegrationReadingBatch``, the shape the pass hands
 the floor publish effect), so nothing here parses the integration ledger's text. The merge sha of each line comes from

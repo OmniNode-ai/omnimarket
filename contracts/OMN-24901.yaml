@@ -12,6 +12,7 @@ summary: 'The unit reader of node_worktree_reconcile_effect raised UnitSnapshotE
 delivers:
 - AC4
 - AC8
+- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,6 +48,8 @@ requirements:
       with their read_at values'
   - id: AC7
     statement: 'AC7: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+  - id: AC9
+    statement: 'AC9: one hourly pass over 2000 NOT RUNNING lines completes: no step result passes the server payload limit, and the pass starts no more child workflows than the contract declares, oldest first, each other line ending in its row without a start -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q, failing at the merge base'
 - id: req-omn24901-step-interpreter
   statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
   acceptance:
@@ -252,4 +255,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_step_interpreter.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24901-ac9-pass-size
+  description: A pass over 2000 lines keeps every payload under the server limit and starts no more than the declared number of child workflows, oldest first, with a row for every other line.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q --no-cov -p no:randomly
     cwd: .

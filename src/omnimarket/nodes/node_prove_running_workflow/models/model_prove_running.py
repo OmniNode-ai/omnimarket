@@ -43,6 +43,7 @@ class EnumProveRunningLineCase(StrEnum):
     UNRESOLVED = "merge-sha-unread"
     CHILD_FAILED = "child-failed"
     PASS_BUDGET_SPENT = "pass-budget-spent"
+    START_CAP = "start-cap"
 
 
 class ModelProveRunningChange(_Frozen):
@@ -203,7 +204,7 @@ class ModelProveRunningLineRowRequest(ModelProveRunningLinePayload):
 
 
 class ModelProveRunningStartRequest(_Frozen):
-    """The starter's input: one integration pass's readings. Every NOT RUNNING line is started; there is no cap."""
+    """The starter's input: one integration pass's readings. Every NOT RUNNING line is read; there is no cap on the read."""
 
     batch: ModelIntegrationReadingBatch
 
@@ -254,6 +255,9 @@ class ModelProveRunningBatchPlan(_Frozen):
     write_timeout_seconds: int = Field(default=120, gt=0)
     write_timeout_floor_seconds: int = Field(default=30, gt=0)
     write_max_attempts: int = Field(default=2, gt=0, le=20)
+    # One row step carries at most this many characters of line payloads, so no step input passes the server's payload
+    # limit; a pass with more lines writes them in several steps.
+    write_payload_max_chars: int = Field(default=400_000, gt=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -275,17 +279,41 @@ class ModelProveRunningBatchStepInput(_Frozen):
     written_at: str = ""
 
 
+class ModelProveRunningChildSettings(_Frozen):
+    """What every child plan of a pass shares. It is answered once per pass, never once per line: a result that repeated
+    the step argv for each of 1914 lines passed the server's payload limit and failed the pass."""
+
+    steps: ModelProveRunningSteps
+    wait_seconds: int = Field(gt=0)
+    max_readings: int = Field(gt=0, le=100)
+    deadline_seconds: int = Field(gt=0)
+    step_timeout_seconds: int = Field(gt=0)
+    step_max_attempts: int = Field(gt=0, le=20)
+
+    def plan_for(
+        self, change: ModelProveRunningChange, batch_id: str
+    ) -> ModelProveRunningPlan:
+        return ModelProveRunningPlan(
+            change=change,
+            batch_id=batch_id,
+            **{name: getattr(self, name) for name in type(self).model_fields},
+        )
+
+
 class ModelProveRunningHostGroup(_Frozen):
-    """The child workflow plans for a host."""
+    """The changes of a host, each with the host as its target."""
 
     host: str
-    plans: tuple[ModelProveRunningPlan, ...]
+    changes: tuple[ModelProveRunningChange, ...]
 
 
 class ModelProveRunningHostGroups(_Frozen):
-    """Grouped child plans and reasons any ledger changes were skipped."""
+    """The changes grouped by host, the settings their child workflows share, how many the pass may start, and reasons
+    any ledger changes were skipped."""
 
     groups: tuple[ModelProveRunningHostGroup, ...]
+    child: ModelProveRunningChildSettings
+    max_child_starts: int = Field(gt=0)
     skipped: tuple[str, ...] = ()
 
 

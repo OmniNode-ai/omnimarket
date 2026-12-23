@@ -5,7 +5,7 @@
 Every NOT RUNNING line the integration pass published is read and ends in exactly one result row: proven (carrying its
 reading), blocked (carrying its owner) or next-step (carrying the one next step). The change's own workflow writes the
 row of a change it proves or alarms on; the batch writes the row of every other line (an earlier batch already started
-it, its merge sha was unread, or its workflow failed). Those rows are written by ONE step at the end of the pass, so a
+it, its merge sha was unread, the pass had started its declared number, or its workflow failed). Those rows are written by ONE step at the end of the pass, so a
 pass of hundreds of answered lines is one row process and one bus append, not one of each per line. No step starts an
 agent: every step is a node command.
 """
@@ -213,21 +213,50 @@ class ProveRunningBatchWorkflow:
                 detail=f"the hourly pass spent its {int(workflow.time() - t0)} s before this change's workflow ended; stage {stage}",
             )
 
+        def start_cap_payload(
+            change: ModelProveRunningChange, cap: int
+        ) -> ModelProveRunningLinePayload:
+            return ModelProveRunningLinePayload(
+                case=EnumProveRunningLineCase.START_CAP,
+                key=change.key,
+                target=change.target,
+                owner=change.owner,
+                next_step=change.next_step,
+                workflow_id=change.workflow_id,
+                merge_sha=change.merge_sha,
+                detail=f"the pass starts at most {cap} proofs, oldest merge first",
+            )
+
         async def write_lines(
             lines: tuple[ModelProveRunningLinePayload, ...],
         ) -> list[EnumProveRunningResultKind]:
-            return list(
-                ModelProveRunningLinesWritten.model_validate_json(
-                    await step(
-                        "write_line_result",
-                        plan.steps.write_line_result,
-                        ModelProveRunningLinesPayload(lines=lines).model_dump_json(),
-                        written_at=workflow.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        timeout=write_timeout,
-                        attempts=write_attempts,
-                    )
-                ).results
-            )
+            """The rows of ``lines``, in as many steps as keep each step input within the declared size."""
+            runs: list[list[ModelProveRunningLinePayload]] = [[]]
+            size = 0
+            for line in lines:
+                chars = len(line.model_dump_json())
+                if runs[-1] and size + chars > plan.write_payload_max_chars:
+                    runs.append([])
+                    size = 0
+                runs[-1].append(line)
+                size += chars
+            written_at = workflow.now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            results: list[EnumProveRunningResultKind] = []
+            for index, run_lines in enumerate(runs):
+                answer = await step(
+                    f"write_line_result/{index}" if index else "write_line_result",
+                    plan.steps.write_line_result,
+                    ModelProveRunningLinesPayload(
+                        lines=tuple(run_lines)
+                    ).model_dump_json(),
+                    written_at=written_at,
+                    timeout=write_timeout,
+                    attempts=write_attempts,
+                )
+                results.extend(
+                    ModelProveRunningLinesWritten.model_validate_json(answer).results
+                )
+            return results
 
         async def answer_already_started(
             change: ModelProveRunningChange,
@@ -311,23 +340,40 @@ class ProveRunningBatchWorkflow:
             answers[child_id] = await finish(changes[child_id], handle, outcomes)
 
         async def run_changes(groups: ModelProveRunningHostGroups) -> None:
+            """Start at most ``max_child_starts`` proofs, oldest merge first; every other change takes its row."""
             nonlocal stage
-            for group in groups.groups:
-                for child_plan in group.plans:
-                    child_id = child_plan.change.workflow_id
-                    changes[child_id] = child_plan.change
-                    try:
-                        started[child_id] = await workflow.start_child_workflow(
-                            WORKFLOW_NAME,
-                            child_plan.model_dump_json(),
-                            id=child_id,
-                            id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
-                            task_queue=info.task_queue,
-                            execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
-                            result_type=str,
-                        )
-                    except WorkflowAlreadyStartedError:
-                        already_proven_or_running.append(child_id)
+            grouped_changes = {
+                change.workflow_id: change
+                for group in groups.groups
+                for change in group.changes
+            }
+            # The read step's order is oldest merge first; the groups are by host.
+            ordered = [
+                grouped_changes[c.workflow_id]
+                for c in (batch.changes if batch is not None else ())
+            ]
+            changes.update({c.workflow_id: c for c in ordered})
+            for change in ordered:
+                child_id = change.workflow_id
+                if len(started) >= groups.max_child_starts:
+                    answers[child_id] = start_cap_payload(
+                        change, groups.max_child_starts
+                    )
+                    continue
+                try:
+                    started[child_id] = await workflow.start_child_workflow(
+                        WORKFLOW_NAME,
+                        groups.child.plan_for(
+                            change, info.workflow_id
+                        ).model_dump_json(),
+                        id=child_id,
+                        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+                        task_queue=info.task_queue,
+                        execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
+                        result_type=str,
+                    )
+                except WorkflowAlreadyStartedError:
+                    already_proven_or_running.append(child_id)
             stage = "children"
             await asyncio.gather(
                 *[settle_earlier(c) for c in already_proven_or_running],
@@ -404,7 +450,7 @@ class ProveRunningBatchWorkflow:
         return ModelProveRunningBatchResult(
             batch_id=info.workflow_id,
             read_changes=len(batch.changes) if batch is not None else 0,
-            hosts={group.host: len(group.plans) for group in grouped.groups}
+            hosts={group.host: len(group.changes) for group in grouped.groups}
             if grouped is not None
             else {},
             started=tuple(started),
