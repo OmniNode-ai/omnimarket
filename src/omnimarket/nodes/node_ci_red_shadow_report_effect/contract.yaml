@@ -34,25 +34,29 @@ handler:
   input_model: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report.ModelCiRedShadowReportRequest"
   output_model: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report.ModelCiRedShadowReport"
 handler_routing:
-  routing_strategy: "payload_type_match"
+  routing_strategy: topic_match
   handlers:
-    - handler:
-        name: "HandlerCiRedShadowReport"
-        module: "omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_report"
-      event_model:
-        name: "ModelCiRedShadowReportRequest"
-        module: "omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report"
-    - handler:
-        name: "HandlerCiRedShadowProjection"
-        module: "omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_projection"
-      event_model:
-        name: "ModelCiRedShadowRecord"
-        module: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_record"
+    - operation: ci_red_shadow_report_requested
+      topic: onex.cmd.omnimarket.ci-red-shadow-report-requested.v1
+      message_category: command
+      event_model: omnimarket.nodes.node_ci_red_shadow_report_effect.models.model_ci_red_shadow_report.ModelCiRedShadowReportRequest
+      handler_module: omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_report
+      handler:
+        name: HandlerCiRedShadowReport
+        module: omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_report
+    - operation: ci_red_shadow_record_predicted
+      topic: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1
+      message_category: event
+      event_model: omnimarket.models.ci_red_shadow.model_ci_red_shadow_record.ModelCiRedShadowRecord
+      handler_module: omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_projection
+      handler:
+        name: HandlerCiRedShadowProjection
+        module: omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_projection
 published_events:
-  - event_type: "CiRedShadowReport"
+  - event_type: "ModelCiRedShadowReport"
     topic: onex.evt.omnimarket.ci-red-shadow-report-rendered.v1
     description: "The rendered daily comparison report."
-  - event_type: "CiRedShadowProjected"
+  - event_type: "ModelCiRedShadowProjected"
     topic: onex.evt.omnimarket.ci-red-shadow-projected.v1
     description: "One shadow record upserted, or refused as not newer than the stored row."
 terminal_event: "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
@@ -65,6 +69,9 @@ event_bus:
   publish_topics:
     - "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
     - "onex.evt.omnimarket.ci-red-shadow-projected.v1"
+externally_produced_topics:
+  - topic: "onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1"
+    producer: "the red-check shadow serving node, which publishes ModelCiRedShadowRecord; it is not on dev, so none publishes yet and the projection stays empty until it does"
 externally_consumed_topics:
   - "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
   - "onex.evt.omnimarket.ci-red-shadow-projected.v1"

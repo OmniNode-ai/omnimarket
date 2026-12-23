@@ -6,9 +6,12 @@ Every row is one attempt and names who answered it. An attempt with no controlle
 answer and an attempt with no prediction are outside agreement. Every row stays in the coverage denominator.
 """
 
+import sqlite3
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import closing
 from datetime import UTC
+from pathlib import Path
 
 from omnimarket.models.ci_red_shadow import (
     EnumCiRedShadowDecider,
@@ -25,11 +28,22 @@ from omnimarket.nodes.node_ci_red_shadow_report_effect.models import (
     ModelCiRedSnapshotAttempt,
 )
 from omnimarket.nodes.node_ci_red_shadow_report_effect.shadow_store import (
+    RECORDS_DDL,
     load_overlay,
-    read_records,
 )
 
 _COMPARED = (EnumCiRedShadowRowStatus.AGREED, EnumCiRedShadowRowStatus.DISAGREED)
+
+
+def read_records() -> tuple[ModelCiRedShadowRecord, ...]:
+    path = Path(load_overlay().projection_path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(RECORDS_DDL)
+        stored = conn.execute(
+            "SELECT record FROM ci_red_shadow_records ORDER BY record_key"
+        ).fetchall()
+    return tuple(ModelCiRedShadowRecord.model_validate_json(r[0]) for r in stored)
 
 
 class HandlerCiRedShadowReport:
