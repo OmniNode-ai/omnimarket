@@ -5,6 +5,7 @@ summary: omnibase-core stopped declaring the onex console script, and host read 
 is_seam_ticket: false
 delivers:
 - AC4
+- AC6
 - AC5
 interface_change: false
 interfaces_touched: []
@@ -14,6 +15,11 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: a draft PR carries a Lab: line when code changes, and no alarm routing or muting file is changed -- falsifier: git diff --stat of the PR against its base lists a file under the alarm routing paths owned by alarmroute-1820'
+- id: req-omn24955-host-retention-publish-grants
+  statement: The broker permission derivation gives every login that runs the host retention node write on each topic the node publishes, and an absent declared folder is reported without failing the pass.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: every login that runs the host retention node holds write on every topic the node publishes, and a declared folder that does not exist is reported without failing the publish -- falsifier: uv run pytest tests/unit/test_host_retention_publish_grants_omn24955.py -q fails at the merge base and passes on the change'
 - id: req-omn24955-retention-unit-sources
   statement: The lab host retention cleanup unit takes no database, and takes its archive folder from the settings store.
   acceptance:
@@ -62,4 +68,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24955 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_read_command_removed_onex_script_omn24955.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24955-ac6-publish-grants
+  description: The falsifier test of AC6, which fails without the contract topics and grants a deploy of this contract needs.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/test_host_retention_publish_grants_omn24955.py -q --no-cov -p no:randomly
     cwd: .

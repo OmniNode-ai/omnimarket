@@ -116,6 +116,22 @@ local_servers:
   anthropic_messages:
     path: /v1/messages
     absent_statuses: [404, 405]
+  # OMN-26620 AC190: the model servers a person can run on their own computer. onex asks each
+  # one for its models on its usual port, at this address only, and offers what answers.
+  on_this_computer:
+    address: 127.0.0.1
+    also_called: [localhost, "::1"]
+    # A server that does not answer within it is not offered.
+    answer_within_seconds: 1.5
+    longest_list_bytes: 2000000
+    # own_port: no other server is usually on that port, so what answers there is this one.
+    # typed: the words onex models add takes for it. owned_by: what its model list says of
+    # every model, where it says the same of all.
+    servers:
+      - {name: Ollama, port: 11434, own_port: true, typed: [ollama]}
+      - {name: LM Studio, port: 1234, own_port: true, typed: [lmstudio, lm-studio], owned_by: organization_owner}
+      - {name: llama.cpp, port: 8080, own_port: false, typed: [llamacpp, llama.cpp], owned_by: llamacpp}
+      - {name: vLLM, port: 8000, own_port: false, typed: [vllm], owned_by: vllm}
 
 # OMN-23413 AC35: a stored run's price read (the projection read behind the
 # local dashboard and onex metering) waits at most deadline_seconds in total for
