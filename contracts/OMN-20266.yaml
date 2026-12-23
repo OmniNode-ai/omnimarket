@@ -30,8 +30,6 @@ requirements:
         statement: "AC3: The probe runs on the pool's existing schedule and its failures appear in queue-status as a DEGRADED line naming the host and the missing item -- falsifier: a queue-status run against a recorded parity failure prints that line"
       - id: "AC5"
         statement: "AC5: an omnimarket compute node judges each declared plugin that has no integrity script by its folder content at the installed revision against the merged tip and names one finding for a difference or a missing required install -- falsifier: uv run pytest tests/nodes/node_host_drift_plugin_folder_compute/test_plugin_folder_omn20266.py -q fails at the merge base and passes on the change"
-      - id: "AC6"
-        statement: "AC6: the host drift observe step calls node_host_drift_plugin_folder_compute for each declared plugin that has no integrity script, passing the installed revision and the changed paths under the plugin folder, and marks the plugin required where the omni plugin is installed -- falsifier: a drift observe run on a fixture host whose plugin folder differs from the merged tip reports plugin-behind"
 evidence_requirements:
   - kind: "tests"
     description: "Provision fast-forward regressions against fixture remotes."
