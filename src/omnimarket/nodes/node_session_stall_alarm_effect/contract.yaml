@@ -28,6 +28,10 @@ lab_proof_surface:
     how: "The node's own tests at the change's exact head on a lab host, then one tick line read on the Mac"
     host_classes: [lab]
 
+runtime_dispatch:
+  host_unit:
+    unit: session-stall-alarm
+
 handler:
   module: omnimarket.nodes.node_session_stall_alarm_effect.handlers.handler_session_stall_alarm
   class: HandlerSessionStallAlarm
