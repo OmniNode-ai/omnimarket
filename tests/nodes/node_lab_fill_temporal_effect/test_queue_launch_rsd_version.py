@@ -38,7 +38,9 @@ def _switch_on(store: InMemoryOverlayStore, **extra: str) -> None:
     )
 
 
-def _text(ticket: str, brief: str = "## Task\nfix a", **kwargs: object) -> str:
+def _text(
+    ticket: str, brief: str = "## Task\nfix a", placed: datetime | None = None
+) -> str:
     line = lane_queue.ModelLaneQueueLine(
         lane="q-a",
         ticket=ticket,
@@ -47,7 +49,7 @@ def _text(ticket: str, brief: str = "## Task\nfix a", **kwargs: object) -> str:
         pr="-",
         brief=brief,
     )
-    return lane_queue.task_text(line, **kwargs)  # type: ignore[arg-type]
+    return lane_queue.task_text(line, placed=placed)
 
 
 def _version_lines(text: str) -> list[str]:
