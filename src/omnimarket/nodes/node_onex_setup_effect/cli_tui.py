@@ -67,6 +67,7 @@ from textual.app import (
     SuspendNotSupported,
     SystemCommand,
 )
+from textual.await_complete import AwaitComplete
 from textual.binding import Binding, BindingType
 from textual.color import Color
 from textual.containers import (
@@ -129,6 +130,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     GivenModel,
+    found_details,
     provider_state,
     where_words,
 )
@@ -304,6 +306,7 @@ if TYPE_CHECKING:
         ModelByokModelListing,
     )
     from omnimarket.handlers.routing.local_byok_route import LocalModelRecheck
+    from omnimarket.models.model_local_server import ModelFoundServer
     from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
         HandlerOnexUpdate,
     )
@@ -326,6 +329,8 @@ _BYOK_STORE = "omnimarket.inference.local_byok_credential_adapter"
 _SETTINGS_FILE = "omnimarket.handlers.local_settings_file"
 #: The setup handler: where a failed test is recorded (the `t` key's own record).
 _MODEL_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
+#: What finds the model servers on this computer (OMN-26620 AC190).
+_SERVERS = "omnimarket.nodes.node_model_setup_effect.handlers.local_server_search"
 
 
 def _lazy(module: str) -> Any:
@@ -335,7 +340,7 @@ def _lazy(module: str) -> Any:
 
 def _preload() -> None:
     """Import the slow modules off the event loop, so the first tab never waits."""
-    for module in (_CATALOG, _ROWS, _LOCAL):
+    for module in (_CATALOG, _ROWS, _LOCAL, _SERVERS):
         _lazy(module)
 
 
@@ -2106,6 +2111,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         """Close this page, as Esc does."""
         self._close()
 
+    def at_work(self) -> bool:
+        """A read, a test or a save runs here, which closing the page would stop."""
+        return self._busy
+
     def _close(self) -> None:
         """Esc or Cancel closes the tab. While a read or a test runs, Esc stops
         it and the tab stays open; while a save runs, it keeps running."""
@@ -3084,13 +3093,23 @@ def _new_key_choice(
 _NONE_ROW, _HEAD_ROW = "_none", "_head"
 _GAP_ABOVE, _GAP_BELOW = "_gap1", "_gap2"
 _STEPPED_OVER = ("_gap", _HEAD_ROW, _NONE_ROW)
+#: What the row key of a model server found on this computer starts with (AC190).
+_HERE = "here:"
 #: Below this width the Providers panels are stacked, the details under the list.
 _STACK_WIDTH = 120
-#: The rows around the stacked panels (page head, hint, form padding, the gap)
-#: and around the list's own rows (borders, search row, bottom blank row).
-_STACKED_OUTSIDE, _LIST_FRAME = 9, 4
-#: The fewest provider rows the stacked list shows.
+#: The rows the provider list cannot have, below 30 rows and from 30 on (AC192): the
+#: page head, the key line, the borders, the blank rows and the search line; with the
+#: Details under the list, their frame too. "tight" has no blank rows and no search line;
+#: "tightest" has no blank row above the keys either.
+_ROWS_TAKEN: dict[str, tuple[int, int]] = {
+    "beside": (10, 12),
+    "stacked": (15, 17),
+    "tight": (10, 11),
+    "tightest": (9, 10),
+}
+#: The fewest provider rows that stay on the screen, and lines of Details under them.
 _LIST_LEAST = 3
+_DETAILS_LEAST: dict[str, int] = {"beside": 0, "stacked": 2, "tight": 2, "tightest": 1}
 #: The provider list's name column at its narrowest (the heading fits it), its
 #: model count column, and the room a status keeps.
 _NAME_LEAST, _COUNT_WIDTH, _STATUS_ROOM = 19, 11, 24
@@ -3118,7 +3137,7 @@ class _ProviderRows(SelectTable):
     def action_cursor_up(self) -> None:
         row = self._next_row(self.cursor_row, -1)
         if row is None:
-            self.screen.query_one("#provider-search", Input).focus()
+            cast("ProvidersScreen", self.screen).open_search()
         else:
             self.move_cursor(row=row)
 
@@ -3171,8 +3190,9 @@ class _ProviderRows(SelectTable):
 class ProvidersScreen(_TabbedScreen[None]):
     """/config (AC26, D+ page 02): your providers, then the ones available to
     add, and the Details of the one the cursor is on. Enter on a provider you
-    have not added asks for its key in a window; on one of yours it opens its
-    models on the Model tab. K changes a key, T tests, X removes, A adds."""
+    have not added asks for its key in a window; on one of yours, and on a model
+    server found on this computer (AC190), it opens its models on the Model tab.
+    K changes a key, T tests, X removes, A adds."""
 
     TAB = "config"
     NOTE = "#note"
@@ -3198,6 +3218,11 @@ class ProvidersScreen(_TabbedScreen[None]):
     #note { color: $muted; height: auto; padding: 0 2; margin-bottom: 1; }
     #details-scroll { height: auto; margin: 1 0; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
     ProvidersScreen.-stacked #details-scroll { height: 1fr; }
+    /* No room to spare: the blank rows go, so every provider shows (AC192). */
+    ProvidersScreen.-shelled.-stacked.-tight #form { padding: 0 0 1 1; }
+    ProvidersScreen.-shelled.-stacked.-tightest #form { padding: 0 0 0 1; }
+    ProvidersScreen.-tight #details-panel, ProvidersScreen.-tight #details-scroll { margin: 0; }
+    ProvidersScreen.-tight #providers, ProvidersScreen.-tight #note { margin-bottom: 0; }
     ProvidersScreen #providers-panel.-damaged { border: round $error; border-title-color: $error; border-title-style: bold; column-span: 2; }
     #damaged { color: $error; height: auto; padding: 1 2; }
     #details { height: auto; padding: 0 2; }
@@ -3259,10 +3284,54 @@ class ProvidersScreen(_TabbedScreen[None]):
     def on_mount(self) -> None:
         self.query_one("#note").display = False
         self.query_one("#providers", _ProviderRows).painter = self._row_cells
-        self._stack()
+        self.watch(
+            self.query_one("#details-scroll"), "scroll_y", self._say_details_below
+        )
         self.call_after_refresh(self.fit_columns)
         self._fill()
         self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._look_here()
+        app = self.app
+        if isinstance(app, OnexTui) and app.kept_task is not None:
+            self._empty_note()  # what is set up may have been read already
+
+    #: The model servers that answered on this computer when last asked (AC190).
+    _found: tuple[ModelFoundServer, ...] = ()
+
+    def _look_here(self) -> None:
+        """Ask for the model servers of this computer: the page shows meanwhile, and
+        the ones that answer are offered. Looking adds nothing."""
+
+        async def look() -> None:
+            self._show_found(
+                await asyncio.to_thread(lambda: _lazy(_SERVERS).find_local_servers())
+            )
+
+        self.run_worker(look(), exclusive=True, group="servers")
+
+    @_when_built
+    def _show_found(self, found: tuple[ModelFoundServer, ...]) -> None:
+        if found != self._found:
+            self._found = found
+            self._fill_from_first()
+            self._drop_note()
+            if not self.reading:
+                self._empty_note()
+
+    def _offered_here(self) -> tuple[ModelFoundServer, ...]:
+        """The servers found that no model was added from yet."""
+        if not self._found:
+            return ()
+        added = [entry.server_url for entry in self._selection.entries]
+        added += [url for _, _, url in self._selection.connections]
+        return cast(
+            "tuple[ModelFoundServer, ...]",
+            _lazy(_SERVERS).not_added(self._found, added),
+        )
+
+    def _server(self, key: str | None) -> ModelFoundServer | None:
+        """The server found on this computer that the row ``key`` is for."""
+        return next((s for s in self._found if key == _HERE + s.base_url), None)
 
     async def _read_keys(self) -> None:
         """Where the keys are kept, and each one's start and last four (AC62)."""
@@ -3275,30 +3344,109 @@ class ProvidersScreen(_TabbedScreen[None]):
     def on_resize(self) -> None:
         super().on_resize()
         if self._built:  # before that, on_mount does it
-            self._stack()
+            self._fill()
         self.call_after_refresh(self._resized)
 
-    def _stack(self) -> None:
-        self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
+    #: How the panels stand, a key of ``_ROWS_TAKEN``.
+    _stand: str = "beside"
+
+    def _room(self) -> int:
+        """The most rows the list can have as the panels stand."""
+        height = self.app.size.height
+        taken = _ROWS_TAKEN[self._stand][height >= self.SHORT_HEIGHT]
+        return height - taken - _DETAILS_LEAST[self._stand]
+
+    def _choose_stand(self, lines: int) -> None:
+        """Side by side when the window is wide enough; else the Details under the list,
+        with as many of the blank rows and the search line as ``lines`` leave room for."""
+        self._stand = "beside"
+        if self.app.size.width < _STACK_WIDTH:
+            for self._stand in ("stacked", "tight", "tightest"):
+                if lines <= self._room():
+                    break
+        self.set_class(self._stand != "beside", "-stacked")
+        self.set_class(self._tight, "-tight")
+        self.set_class(self._stand == "tightest", "-tightest")
+
+    @property
+    def _tight(self) -> bool:
+        return self._stand.startswith("tight")
+
+    @_when_built
+    def _size_list(self) -> None:
+        """Stacked, the list is as tall as its rows and the Details take the rest; a
+        message there is read whole, and so are the Details once pgdn was pressed: the
+        list scrolls meanwhile."""
+        if not self.query("#providers-panel"):  # the page has just closed
+            return
+        panel = self.query_one("#providers-panel", Panel)
+        damaged = panel.has_class("-damaged")
+        if self._stand == "beside" or damaged:
+            panel.styles.height = "100%" if self._stand == "beside" else "auto"
+        if damaged:
+            return
+        search = self.query_one("#provider-search", Input)
+        tight = self._tight
+        search.display = not tight or self.focused is search or bool(search.value)
+        self.call_after_refresh(self._say_details_below)
+        if self._stand == "beside":
+            return
+        table = self.query_one("#providers", _ProviderRows)
+        note = self.query_one("#note")
+        said = note.outer_size.height if note.display else 0
+        if self._reading is not None:
+            said += self.query_one("#details").outer_size.height
+        said = max(said - _DETAILS_LEAST[self._stand], 0)
+        room = self._room() - said - (tight and search.display)
+        lines = sum(row.height for row in table.ordered_rows)
+        shown = max(_LIST_LEAST, min(lines, room))
+        panel.styles.height = shown + (2 + search.display if tight else 4)
+        if shown < lines:  # the bar stays in sight when the list gives rows away
+            # Where it is by then: a server that answers meanwhile takes the bar (AC190).
+            self.call_after_refresh(lambda: table.move_cursor(row=table.cursor_row))
+
+    def _say_details_below(self) -> None:
+        """Details with lines out of sight say so on their border (AC192)."""
+        if not self.query("#details-scroll"):
+            return
+        scroll = self.query_one("#details-scroll", VerticalScroll)
+        cue = _say("hint_more") if scroll.max_scroll_y > scroll.scroll_offset.y else ""
+        panel = self.query_one("#details-panel", Panel)
+        if str(panel.border_subtitle or "") != cue:
+            panel.border_subtitle = cue
+
+    def open_search(self) -> None:
+        """The keyboard to the search line, drawn first where it was left out."""
+        search = self.query_one("#provider-search", Input)
+        search.display = True
+        search.focus()
+
+    @on(events.DescendantFocus, "#provider-search")
+    @on(events.DescendantBlur, "#provider-search")
+    def _search_used(self) -> None:
         self._size_list()
 
-    def _size_list(self) -> None:
-        """Stacked, the list takes up to half the room and the Details the rest."""
-        panel = self.query_one("#providers-panel", Panel)
-        if not self.has_class("-stacked"):
-            panel.styles.height = "100%"
-            return
-        half = (self.app.size.height - _STACKED_OUTSIDE) // 2
-        rows = self.query_one("#providers", _ProviderRows).row_count
-        shown = max(_LIST_LEAST, min(rows, half - _LIST_FRAME))
-        panel.styles.height = shown + _LIST_FRAME
+    #: The row whose Details are being read, with the list's rows given to them.
+    _reading: str | None = None
+
+    def _read_details(self, row: str | None) -> None:
+        if self._reading != row:
+            self._reading = row
+            self._size_list()
 
     def action_details_page(self, step: int) -> None:
+        """A page of the Details. Under the list the first pgdn opens them, and pgup at
+        their top, or moving the bar, brings the list back (AC192)."""
         scroll = self.query_one("#details-scroll", VerticalScroll)
-        if step > 0:
+        opens = step > 0 and self._reading is None and scroll.max_scroll_y > 0
+        if opens and self._stand != "beside":
+            self._read_details(self._row_key())
+        elif step > 0:
             scroll.scroll_page_down(animate=False)
-        else:
+        elif scroll.scroll_offset.y > 0:
             scroll.scroll_page_up(animate=False)
+        else:
+            self._read_details(None)
 
     def _widths(self) -> tuple[int, int, int]:
         """The name, model count and status columns."""
@@ -3373,13 +3521,19 @@ class ProvidersScreen(_TabbedScreen[None]):
             weight = _style("primary", "bold") if key == _HEAD_ROW else muted
             return [Text(INDENT + name, style=weight), Text(""), Text("")]
         mine = key in self._set_up()
-        status = Text(
-            _say("config_add_key" if _hosted(key) else "config_add_address")
-            if selected
-            else "",
-            style=_style("muted"),
-        )
+        server = self._server(key)
         count = ""
+        if server is not None:
+            models = len(server.models)
+            enter = "config_here_pick" if models else "config_here_again"
+            does = enter if selected else "config_this_computer"
+            count = _say(
+                "config_one_model" if models == 1 else "config_models", count=models
+            )
+        else:
+            enter = "config_add_key" if _hosted(key) else "config_add_address"
+            does = enter if selected else ""
+        status = Text(_say(does) if does else "", style=muted)
         if mine:
             given = self._given(key)
             word, role = provider_state(given, _say)
@@ -3392,7 +3546,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         # The tint marks the row (AC25); only the provider's name is bold.
         label = Text(
             "\n".join(INDENT + part for part in self._name_lines(name, name_width)),
-            style="bold" if selected else "" if mine else muted,
+            style="bold" if selected else "" if mine or server else muted,
         )
         return [label, Text(count, style=muted), status]
 
@@ -3418,31 +3572,55 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _rows(self, wanted: str) -> list[tuple[str, str]]:
         """(row key, name): yours, then what can be added, each provider listed
-        once; a search narrows both lists."""
+        once and the servers found on this computer first; a search narrows both
+        lists, and a server's name also finds the row that adds one by its address."""
         mine = self._set_up()
 
         def matches(entry: ModelSetupPickerProvider) -> bool:
-            return not wanted or wanted in f"{entry.label} {entry.provider}".casefold()
+            said = f"{entry.label} {entry.provider}"
+            if wanted and entry.provider == _lazy(_MODEL_SETUP).LOCAL_URL_PROVIDER:
+                for kind in _lazy(_SERVERS).server_kinds():
+                    said += f" {kind.name} {' '.join(kind.typed)}"
+            return wanted in said.casefold()
 
         shown = [e for e in self._ordered() if matches(e)]
         yours = [(e.provider, e.label) for e in shown if e.provider in mine]
-        rest = [(e.provider, e.label) for e in shown if e.provider not in mine]
+        rest = [
+            (_HERE + s.base_url, s.name)
+            for s in self._offered_here()
+            if wanted in s.name.casefold()
+        ]
+        rest += [(e.provider, e.label) for e in shown if e.provider not in mine]
         rows = list(yours)
         if not wanted and not yours:
             rows.append((_NONE_ROW, _say("config_none_added")))
-        # Stacked on a first run, the list is short: the blank rows go, so the
-        # "No providers yet" line stays in sight above the cursor (A23 item 20).
-        gaps = not wanted and not (not yours and self.has_class("-stacked"))
         if rest:
-            if rows and gaps:
-                rows.append((_GAP_ABOVE, ""))
             rows.append((_HEAD_ROW, _say("config_available")))
-            if gaps:
-                rows.append((_GAP_BELOW, ""))
             rows.extend(rest)
         if wanted and not yours and not rest:
             rows.append((_NONE_ROW, _say("config_none_found")))
         return rows
+
+    @staticmethod
+    def _spaced(rows: list[tuple[str, str]], spare: int) -> list[tuple[str, str]]:
+        """A blank row above the heading and one below it, as far as ``spare`` goes."""
+        at = next((i for i, (key, _) in enumerate(rows) if key == _HEAD_ROW), 0)
+        if not at or spare < 1:
+            return rows
+        below = [(_GAP_BELOW, "")] if spare > 1 else []
+        return [*rows[:at], (_GAP_ABOVE, ""), rows[at], *below, *rows[at + 1 :]]
+
+    def _lines(self, rows: list[tuple[str, str]]) -> int:
+        """The lines ``rows`` take on the screen."""
+        return sum(self._tall(key, name) for key, name in rows)
+
+    def _tall(self, key: str, name: str) -> int:
+        """The lines a row takes: a long name, or a sentence, wraps."""
+        if key == _NONE_ROW:
+            return len(self._span_lines(name))
+        if key.startswith("_"):
+            return 1
+        return len(self._name_lines(name, self._widths()[0]))
 
     def _show_damaged(self) -> bool:
         """A damaged settings file is said in a red panel in place of the list
@@ -3461,31 +3639,37 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _fill(self) -> None:
         """The rows the search leaves; the cursor stays on its provider."""
         if self._show_damaged():
+            self._choose_stand(0)
+            self._size_list()
             return
         table = self.query_one("#providers", _ProviderRows)
         was = self._row_key()
         wanted = self.query_one("#provider-search", Input).value.strip().casefold()
         rows = self._rows(wanted)
+        everything = self._rows("")
+        self._choose_stand(self._lines(everything))
+        if self._tight and not wanted and self._offered_here():
+            # The servers found take the room of the rows that are no provider: "No
+            # providers yet" goes first, the heading only when nothing else is left (AC192).
+            rows = [row for row in rows if row[0] != _NONE_ROW]
+            self._choose_stand(self._lines(rows))
+            if self._lines(rows) > self._room():
+                rows = [row for row in rows if row[0] != _HEAD_ROW]
+        if not wanted:
+            rows = self._spaced(rows, self._room() - self._lines(rows))
         self._names = dict(rows)
         table.clear(columns=True)
         widths = self._widths()
         for column, width in zip(("name", "count", "status"), widths, strict=True):
             table.add_column(column, key=column, width=width)
         for key, name in rows:
-            tall = (
-                len(self._span_lines(name))
-                if key == _NONE_ROW
-                else 1
-                if key.startswith("_")
-                else len(self._name_lines(name, widths[0]))
-            )
+            tall = self._tall(key, name)
             table.add_row(*self._row_cells(key, False), key=key, height=tall)
         keys = [key for key, _ in rows]
         row = keys.index(was) if was in keys else table.first_row()
         if row is not None:
             table.move_cursor(row=row)
         table.mark_selection()
-        everything = self._rows("")
         total = sum(not k.startswith("_") for k, _ in everything)
         shown = sum(not k.startswith("_") for k in keys)
         panel = self.query_one("#providers-panel", Panel)
@@ -3497,6 +3681,15 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._size_list()
         self._show_details()
 
+    def _fill_from_first(self) -> None:
+        """The rows again; a bar that nobody moved stays on the first one."""
+        table = self.query_one("#providers", _ProviderRows)
+        unmoved = table.cursor_row == table.first_row()
+        self._fill()
+        first = table.first_row()
+        if unmoved and first is not None:
+            table.move_cursor(row=first)
+
     def _row_key(self) -> str | None:
         table = self.query_one("#providers", _ProviderRows)
         if not table.row_count:
@@ -3507,9 +3700,10 @@ class ProvidersScreen(_TabbedScreen[None]):
         return None
 
     def current(self) -> str | None:
-        """The provider the cursor is on."""
+        """The provider the cursor is on; None for a server found here, as nothing of
+        it is stored to test, change or remove."""
         key = self._row_key()
-        if key is None or key.startswith("_"):
+        if key is None or key.startswith(("_", _HERE)):
             return None
         return key
 
@@ -3527,6 +3721,9 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def hint_key(self) -> str:
         provider = self.current()
+        server = self._server(self._row_key())
+        if server is not None:
+            return "hint_config_here" if server.models else "hint_config_here_empty"
         if not provider:
             return "hint_config_none"
         if not self._is_yours(provider):
@@ -3542,15 +3739,30 @@ class ProvidersScreen(_TabbedScreen[None]):
         shown = self.query_one("#details", Static)
         panel = self.query_one("#details-panel", Panel)
         provider = self.current()
+        # The panel less its borders, the padding and the scrollbar.
+        width = panel.size.width - 5
+        extra: dict[str, int] = {"width": width} if width > 0 else {}
+        server = self._server(self._row_key())
+        if server is not None:
+            panel.border_title = escape(server.name)
+            shown.update(
+                found_details(
+                    server.name,
+                    server.base_url,
+                    server.models,
+                    say=_say,
+                    style=_style,
+                    **extra,
+                )
+            )
+            self.call_after_refresh(self._say_details_below)
+            return
         if provider is None:
             panel.border_title = _say("config_details")
             shown.update(Text(""))
             return
         panel.border_title = escape(_label(provider))
         added = provider in self._set_up()
-        # The panel less its borders, the padding and the scrollbar.
-        width = panel.size.width - 5
-        extra: dict[str, int] = {"width": width} if width > 0 else {}
         shown.update(
             config_details(
                 _label(provider),
@@ -3573,6 +3785,7 @@ class ProvidersScreen(_TabbedScreen[None]):
                 **extra,
             )
         )
+        self.call_after_refresh(self._say_details_below)
 
     def _connected_urls(self, provider: str) -> list[str | None]:
         """The addresses of ``provider``'s named connections."""
@@ -3580,10 +3793,23 @@ class ProvidersScreen(_TabbedScreen[None]):
             url for owner, _, url in self._selection.connections if owner == provider
         ]
 
+    #: The row the bar was on when the message in the Details was said.
+    _said_on: str | None = None
+
     def _put_note(self, widget: Static, line: Text | str) -> None:
         super()._put_note(widget, line)
+        self._said_on = self._row_key() if str(line) else None
         if str(line):  # at the top of the Details, where it is read from
             self.query_one("#details-scroll", VerticalScroll).scroll_home(animate=False)
+        self.call_after_refresh(self._size_list)
+
+    def _drop_note(self) -> None:
+        """A message goes when the bar moves to another provider, unless something
+        still runs or the removal it tells of can be undone."""
+        app = self.app
+        undo = isinstance(app, OnexTui) and app.can_undo()
+        if self._said_on not in (None, self._row_key()) and not (self._busy or undo):
+            self._put_note(self.query_one("#note", Static), "")
 
     def action_refresh(self) -> None:
         if self._busy:
@@ -3592,6 +3818,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._put_note(self.query_one("#note", Static), "")
         self.refresh_selection()
         self.run_worker(self._read_keys(), exclusive=True, group="keys")
+        self._look_here()
 
     @_when_built
     def usage_read(self) -> None:
@@ -3600,6 +3827,9 @@ class ProvidersScreen(_TabbedScreen[None]):
     @on(DataTable.RowHighlighted, "#providers")
     def _highlighted(self) -> None:
         self.query_one("#details-scroll", VerticalScroll).scroll_home(animate=False)
+        self._drop_note()
+        if self._reading != self._row_key():
+            self._read_details(None)
         self._show_details()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -3634,7 +3864,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         app = self.app
         if char == "u" and isinstance(app, OnexTui) and app.can_undo():
             return  # undoes the removal; any other time it starts a search
-        search.focus()
+        self.open_search()
         search.value += char
         search.cursor_position = len(search.value)
         event.stop()
@@ -3648,14 +3878,21 @@ class ProvidersScreen(_TabbedScreen[None]):
     @on(DataTable.RowSelected, "#providers")
     def _chosen(self, event: DataTable.RowSelected) -> None:
         """Enter: one of yours opens its models on the Model tab, read with its
-        saved key or its server (T6); any other asks for its key or URL in a
-        window first (T3), then opens them (T5)."""
+        saved key or its server (T6), and a server found on this computer the ones it
+        listed (AC190), or it is asked again when it had none; any other asks for its
+        key or URL in a window first (T3), then opens them (T5)."""
         event.stop()
         provider = self.current()
-        if provider is None:
+        server = self._server(self._row_key())
+        if provider is None and server is None:
             return
         if self._busy:
             self._note(_say("still_working"), "warning")
+        elif server is not None and server.models:
+            local = _lazy(_MODEL_SETUP).LOCAL_URL_PROVIDER
+            self._open_models(local, url=server.base_url, tested=server.models)
+        elif provider is None:
+            self._look_here()
         elif self._is_yours(provider):
             self._open_models(provider, url=self._stored_url(provider))
         else:
@@ -3805,11 +4042,17 @@ class ProvidersScreen(_TabbedScreen[None]):
         return ready == {provider}
 
     def _first_read_shown(self) -> None:
-        self._fill()
+        self._fill_from_first()
         self._empty_note()
 
     def _empty_note(self) -> None:
-        if not self._selection.entries:
+        """What to do first, while nothing is set up; a task that waits says so."""
+        app = self.app
+        if self._selection.entries:
+            return
+        if isinstance(app, OnexTui) and app.kept_task is not None:
+            self._note(_say("providers_task_kept"))
+        elif not self._offered_here():
             self._note(_say("providers_empty"))
 
     def _show_selection(self) -> None:
@@ -4805,7 +5048,7 @@ class ProviderModelsScreen(SetupScreen):
                 changed = ", ".join((*models, *removed)) or self._provider()
                 app.toast(_say("key_saved", models=changed), "success")
             self.dismiss(None)
-            if models and not failures:
+            if models and not failures and app.kept_task is None:
                 app.run_worker(app.switch_tab("model"), group="tabs", exclusive=True)
         except Exception:
             self._accepted = False
@@ -11564,6 +11807,35 @@ class OnexTui(ToastApp):
             group="delegation-repair",
         )
 
+    #: The last task typed while no model was set up, in memory only (AC191).
+    kept_task: str | None = None
+
+    def _run_kept_task(self) -> None:
+        """Send the kept task, once, as soon as a model can run it: the page the
+        model was added on closes, so the answer comes in sight. An open window, a
+        page at work and a running command are waited for; each tries again as it ends."""
+        task, status, screen = self.kept_task, self._status, self.screen
+        if task is None or not status.models or status.runnable_models == 0:
+            return
+        page = screen if isinstance(screen, _TabbedScreen) else None
+        if (
+            self._active_task is not None
+            or len(self.screen_stack) > (1 if page is None else 2)
+            or (page is not None and page.at_work())
+        ):
+            return
+        self.kept_task = None
+        if page is not None:
+            page.close_page()
+        self._start_task(self._delegate(task))
+
+    def pop_screen(self) -> AwaitComplete:
+        """Every page and window closes through here; the kept task may wait for it."""
+        closing = super().pop_screen()
+        if self.kept_task is not None:
+            self.call_after_refresh(self._run_kept_task)
+        return closing
+
     def _show_status(self, status: ModelTuiStatus) -> None:
         """The status bar and any open /delegation tab show ``status``: a tab
         opened before a read landed is redrawn when it lands (review 2026-11-15)."""
@@ -11577,6 +11849,7 @@ class OnexTui(ToastApp):
         for screen in self.screen_stack:
             if isinstance(screen, DelegationScreen):
                 screen.show_state(status.delegation, status.hooks)
+        self._run_kept_task()
 
     def _render_next_step(self) -> None:
         """The next-step line under the welcome (screen review R1-10, R1-11):
@@ -12308,6 +12581,8 @@ class OnexTui(ToastApp):
             self._main().query_one("#activity", Static).display = False
             self._fit_log()
             self._render_status()
+            if self.kept_task is not None:
+                self.call_after_refresh(self._run_kept_task)
 
     def _fit_log(self) -> None:
         """Leave two rows under a full log while the live line shows: the blank
@@ -12848,9 +13123,13 @@ class OnexTui(ToastApp):
                 self._start_task(self._cloud_delegate(text))
                 return
             if self._status_read and self._status.models == 0:
-                # Nothing to delegate to: say so, never the engine's error.
+                # Nothing to delegate to: say so, never the engine's error, and go
+                # where a model is added (AC191).
+                said = "task_no_model" if self.kept_task is None else "task_kept_new"
                 self._write(task_echo_renderable(text), kind="user")
-                self._write(Text(_say("task_no_model"), style=_style("warning")))
+                self._write(Text(_say(said), style=_style("warning")))
+                self.kept_task = text
+                await self._shortcut("config")
                 return
             self._start_task(self._delegate(text))
             return

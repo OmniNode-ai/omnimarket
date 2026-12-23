@@ -136,6 +136,18 @@ class ModelProviderAddChoice(ModelProviderChoice):
                 "onex models add offers what /config offers; its list is not set by hand"
             )
 
+    def convert(
+        self, value: object, param: click.Parameter | None, ctx: click.Context | None
+    ) -> str:
+        """The name of a model server on this computer is taken too, as its first
+        spelling (OMN-26620 AC190): ``ollama`` adds it as a Local Provider."""
+        from omnimarket.nodes.node_model_setup_effect.handlers.local_server_search import (
+            typed_server,
+        )
+
+        server = typed_server(value) if isinstance(value, str) else None
+        return server.typed[0] if server else super().convert(value, param, ctx)
+
     def get_invalid_choice_message(
         self, value: object, ctx: click.Context | None
     ) -> str:

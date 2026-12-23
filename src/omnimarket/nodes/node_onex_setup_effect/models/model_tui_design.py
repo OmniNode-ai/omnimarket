@@ -752,6 +752,8 @@ class ModelTuiDoctorPage(BaseModel):
     heading_optional: str = Field(min_length=1)
     optional: list[str] = Field(default_factory=list)
     wait_for_model: list[str] = Field(default_factory=list)
+    #: The check that says whether a model is set up (AC195).
+    model_check: str = Field(min_length=1)
 
 
 class ModelTuiMeteringPage(BaseModel):
