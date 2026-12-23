@@ -5,16 +5,19 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.request import Request
 from uuid import uuid4
 
 import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
+from pydantic import ValidationError
 
 from omnimarket.handlers.lab_rollout_decision import build_time
 from omnimarket.models.docker_engine import (
@@ -24,6 +27,9 @@ from omnimarket.models.docker_engine import (
 )
 from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
     command_for,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_branch_image import (
+    BranchImageBuilder,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
@@ -37,15 +43,24 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_
     load_lab_branch_deploy_settings,
     load_lab_rollout_keys,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers import (
+    handler_lab_branch_build,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumBranchDeployVerdict,
     ModelLabBranchPin,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build import (
+    ModelLabBuildReceipt,
+    ModelLabBuildRequest,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_branch_deploy import (
+    EXIT_FAILED,
     EXIT_OK,
     EXIT_REFUSED,
     BranchDeploy,
     branch_tag,
+    newest_stamped,
     run,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick import (
@@ -107,10 +122,12 @@ class FakeLab:
     check_json: str = '{"signin_ok": true, "answer_ok": true}'
     ready: str = "200"
     build_rc: int = 0
+    docker_timeouts: list[int] = field(default_factory=list)
     calls: list[tuple[str, ...]] = field(default_factory=list)
 
     def docker(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
         """The docker engine node's answer; the call is recorded as the argv it would run."""
+        self.docker_timeouts.append(request.timeout_s)
         argv = command_for(request)
         self.calls.append(argv)
         if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
@@ -195,13 +212,13 @@ class FakeLab:
         return found
 
 
-def _deploy(lab: FakeLab, state: Path) -> BranchDeploy:
+def _deploy(lab: FakeLab, state: Path, **overrides: int) -> BranchDeploy:
     keys = load_lab_rollout_keys()
     ctx = LabRolloutContext(StoreSettingsReader(_store()), keys, lab)
     return BranchDeploy(
         ctx,
         lab,
-        settings=load_lab_branch_deploy_settings(),
+        settings={**load_lab_branch_deploy_settings(), **overrides},
         registry_root=Path("/registry"),
         state_dir=state,
         clock=lambda: T0,
@@ -231,7 +248,8 @@ def test_deploy_builds_on_the_newest_merge_build_pushes_pins_and_applies(
     tmp_path: Path,
 ) -> None:
     lab = FakeLab()
-    result = _deploy(lab, tmp_path).deploy(SHA, 4)
+    result = _deploy(lab, tmp_path, image_timeout_seconds=137).deploy(SHA, 4)
+    assert lab.docker_timeouts == [137, 137]
     tag = branch_tag(NEWEST, SHA, "mkt")
     assert result.verdict is EnumBranchDeployVerdict.DEPLOYED, result.detail
     assert (result.from_tag, result.to_tag, result.ready_status) == (NEWEST, tag, 200)
@@ -576,3 +594,350 @@ def test_branch_deploy_dev_tip_conflict_is_refused_naming_the_file(
     assert result.dev_tip == tip
     assert lab.applies() == []
     assert FileBranchPin(tmp_path / "state" / BRANCH_PIN_FILE).read() is None
+
+
+def test_build_only_refusal_unknown_verb_never_releases(tmp_path: Path) -> None:
+    lab = FakeLab()
+    code, _ = run(
+        "build-onyl",
+        environ=_store(),
+        registry_root=tmp_path,
+        state_dir=tmp_path,
+        sha=None,
+        hold_hours=None,
+        runner=lab,
+        docker=lab.docker,
+    )
+    assert lab.calls == []
+    assert code == EXIT_REFUSED
+
+
+class ArtifactLab(GitLab):
+    """The real composer and a registry that answers independently from the Docker port."""
+
+    media_type = "application/vnd.oci.image.manifest.v1+json"
+    base_manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": media_type,
+            "config": {
+                "digest": "sha256:"
+                + hashlib.sha256(b'{"config":{"Labels":{}}}').hexdigest()
+            },
+            "layers": [],
+        },
+        indent=2,
+    ).encode()
+    base_digest = "sha256:" + hashlib.sha256(base_manifest).hexdigest()
+    digest = base_digest
+    manifest = base_manifest
+    config = b"{}"
+    wrong_head = False
+    reuse_base = False
+    corrupt_config = False
+    missing_digest = False
+    drift = False
+    pushes = 0
+
+    def fetch(self, req: Request) -> bytes:
+        if req.full_url.endswith("/tags/list"):
+            return json.dumps({"tags": self.tags["team/omninode-runtime"]}).encode()
+        if "/blobs/" in req.full_url:
+            if req.full_url.endswith(hashlib.sha256(self.config).hexdigest()):
+                return self.config + (b" " if self.corrupt_config else b"")
+            return b'{"config":{"Labels":{}}}'
+        assert "/manifests/" in req.full_url
+        ref = req.full_url.rsplit("/", 1)[-1]
+        if ref in (NEWEST, self.base_digest):
+            return self.base_manifest
+        if self.drift and self.pushes and ref.startswith("branch-artifact-"):
+            return self.manifest + b" "
+        assert ref == self.digest or ref in self.tags["team/omninode-runtime"]
+        return self.manifest
+
+    def docker(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
+        result = super().docker(request)
+        if request.operation is EnumDockerEngineOperation.PUSH_IMAGE:
+            self.pushes += 1
+            if not self.reuse_base:
+                build = next(c for c in self.calls if c[:2] == ("docker", "build"))
+                head = next(
+                    a.split("=", 1)[1]
+                    for a in build
+                    if a.startswith("OMNIMARKET_VCS_REF=")
+                )
+                self.config = json.dumps(
+                    {
+                        "config": {
+                            "Labels": {
+                                "com.omninode.omnimarket_vcs_ref": OTHER_SHA
+                                if self.wrong_head
+                                else head
+                            }
+                        }
+                    }
+                ).encode()
+                doc = json.loads(self.base_manifest)
+                doc["config"]["digest"] = (
+                    "sha256:" + hashlib.sha256(self.config).hexdigest()
+                )
+                self.manifest = json.dumps(doc, indent=2).encode()
+                self.digest = "sha256:" + hashlib.sha256(self.manifest).hexdigest()
+            assert request.reference
+            tag = request.reference.rsplit(":", 1)[-1]
+            assert build_time(tag) is None
+            if not self.missing_digest:
+                return ModelDockerEngineResult(
+                    operation=request.operation,
+                    code=0,
+                    output=f"{tag}: digest: {self.digest} size: 441",
+                )
+        return result
+
+    def invoke(self, root: Path, request: ModelLabBuildRequest) -> tuple[int, object]:
+        return run(
+            "build-only",
+            registry_root=root / "registry",
+            state_dir=root / "state",
+            scratch_root=root,
+            environ=_store(),
+            runner=self,
+            docker=self.docker,
+            fetch=self.fetch,
+            build_request=request,
+            sha=None,
+            hold_hours=None,
+        )
+
+
+@pytest.fixture
+def pinned_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> ModelLabBuildRequest:
+    root, head, tip, base = _fixture(tmp_path)
+    repo = root / "omnimarket"
+    _git(repo, "remote", "add", "origin", str(repo))
+    _git(repo, "checkout", head, "--", "feature.py")
+    tree = _git(repo, "write-tree")
+    monkeypatch.setattr(
+        BranchImageBuilder, "installer_revision", lambda _self: OTHER_SHA
+    )
+    return ModelLabBuildRequest(
+        request_id=uuid4(),
+        ref="refs/heads/pr",
+        head=head,
+        dev_tip=tip,
+        merge_base=base,
+        tree=tree,
+        base_tag=NEWEST,
+        base_digest=ArtifactLab.base_digest,
+    )
+
+
+def test_build_only_receipt_pinned_artifact_and_idempotence(
+    tmp_path: Path, pinned_image: ModelLabBuildRequest
+) -> None:
+    lab = ArtifactLab()
+    code, record = lab.invoke(tmp_path, pinned_image)
+    assert code == EXIT_OK, record
+    assert isinstance(record, ModelLabBuildReceipt)
+    assert record.phase == "built"
+    timeout = load_lab_branch_deploy_settings()["build_only"]["timeout_seconds"]
+    assert lab.docker_timeouts == [timeout, timeout]
+    assert record.identity.installer_revision == OTHER_SHA
+    assert record.identity.request == pinned_image
+    assert record.manifest_digest == record.push_digest == lab.digest
+    assert record.dev_commits_absent == 0
+    assert newest_stamped((record.tag,)) is None
+    assert newest_stamped((NEWEST, record.tag)) == NEWEST
+    assert "feature.py" in lab.built
+    assert "run_steps_from_terminal.py" in lab.built
+    build = next(c for c in lab.calls if c[:2] == ("docker", "build"))
+    assert (
+        f"INFRA_RUNTIME_IMAGE=push.example.invalid/team/omninode-runtime@{lab.base_digest}"
+        in build
+    )
+    assert lab.invoke(tmp_path, pinned_image) == (EXIT_OK, record)
+    assert (
+        lab.invoke(tmp_path, pinned_image.model_copy(update={"head": OTHER_SHA}))[0]
+        == EXIT_REFUSED
+    )
+    assert lab.pushes == 1
+    assert {c[0] for c in lab.calls} == {"git", "tar", "docker"}
+    assert {p.name for p in (tmp_path / "state").iterdir()} == {
+        ROLL_LOCK_FILE,
+        "branch-artifacts",
+    }
+
+
+@pytest.mark.parametrize(
+    "field", ["head", "dev_tip", "merge_base", "tree", "base_digest", "base_tag", "ref"]
+)
+def test_build_only_refusal_changed_pin(
+    tmp_path: Path, pinned_image: ModelLabBuildRequest, field: str
+) -> None:
+    lab = ArtifactLab()
+    value = {
+        "base_digest": "sha256:" + "e" * 64,
+        "base_tag": OLDER,
+        "ref": "refs/heads/gone",
+    }.get(field, OTHER_SHA)
+    assert (
+        lab.invoke(tmp_path, pinned_image.model_copy(update={field: value}))[0]
+        == EXIT_REFUSED
+    )
+    assert not lab.built
+    assert lab.pushes == 0
+
+
+def test_build_only_refusal_mutable_lock_and_conflict(
+    tmp_path: Path, pinned_image: ModelLabBuildRequest
+) -> None:
+    lab = ArtifactLab()
+    with pytest.raises(ValidationError):
+        ModelLabBuildRequest.model_validate(
+            {**pinned_image.model_dump(), "base_digest": "latest"}
+        )
+    with roll_lock(tmp_path / "state" / ROLL_LOCK_FILE, 0):
+        assert lab.invoke(tmp_path, pinned_image)[0] == EXIT_REFUSED
+        assert not lab.calls
+    repo = tmp_path / "registry" / "omnimarket"
+    _git(repo, "restore", "--staged", "--worktree", "feature.py")
+    tip = _commit(repo, "feature.py", "conflict\n")
+    _git(repo, "update-ref", "refs/remotes/origin/dev", tip)
+    assert (
+        lab.invoke(tmp_path, pinned_image.model_copy(update={"dev_tip": tip}))[0]
+        == EXIT_REFUSED
+    )
+    assert not lab.built
+    assert lab.pushes == 0
+
+
+@pytest.mark.parametrize("cause", ["missing_digest", "drift"])
+def test_build_only_receipt_uncertainty_never_repushes(
+    tmp_path: Path, pinned_image: ModelLabBuildRequest, cause: str
+) -> None:
+    lab = ArtifactLab()
+    setattr(lab, cause, True)
+    assert lab.invoke(tmp_path, pinned_image)[0] == EXIT_FAILED
+    setattr(lab, cause, False)
+    expected = EXIT_OK if cause == "drift" else EXIT_FAILED
+    assert lab.invoke(tmp_path, pinned_image)[0] == expected
+    assert lab.pushes == 1
+
+
+@pytest.mark.parametrize("cause", ["wrong_head", "reuse_base", "corrupt_config"])
+def test_build_only_receipt_wrong_image(
+    tmp_path: Path, pinned_image: ModelLabBuildRequest, cause: str
+) -> None:
+    lab = ArtifactLab()
+    setattr(lab, cause, True)
+    assert lab.invoke(tmp_path, pinned_image)[0] == EXIT_FAILED
+    assert lab.pushes == 1
+
+
+@pytest.mark.parametrize("invalid", ["overlay", "unreadable"])
+def test_build_only_refusal_index_base(
+    tmp_path: Path, pinned_image: ModelLabBuildRequest, invalid: str
+) -> None:
+    lab = ArtifactLab()
+    objects: dict[str, bytes] = {}
+
+    def pin(value: object) -> str:
+        raw = json.dumps(value).encode()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        objects[digest] = raw
+        return digest
+
+    def descriptor(info: object) -> dict[str, str]:
+        document = json.loads(lab.base_manifest)
+        document["config"]["digest"] = pin({"config": info})
+        return {"digest": pin(document)}
+
+    evidence = descriptor({})
+    revision = {"Labels": {"com.omninode.dev_build.head": OTHER_SHA}}
+    index = pin(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+                {
+                    **evidence,
+                    "annotations": {
+                        "vnd.docker.reference.type": "attestation-manifest"
+                    },
+                },
+                descriptor({"Labels": {}}),
+                descriptor(revision if invalid == "overlay" else None),
+            ],
+        }
+    )
+    objects[NEWEST] = objects[index]
+    original = lab.fetch
+
+    def fetch(req: Request) -> bytes:
+        ref = req.full_url.rsplit("/", 1)[-1]
+        return objects[ref] if ref in objects else original(req)
+
+    request = pinned_image.model_copy(update={"base_digest": index})
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(lab, "fetch", fetch)
+        assert lab.invoke(tmp_path, request)[0] == EXIT_REFUSED
+    assert not lab.pushes
+    assert not any(call[:2] == ("docker", "build") for call in lab.calls)
+
+
+def test_build_only_refusal_rollout_eligible_tag(
+    tmp_path: Path,
+    pinned_image: ModelLabBuildRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tag the rollout selector could rank is refused before any build or push."""
+    monkeypatch.setattr(handler_lab_branch_build, "build_time", lambda _tag: T0)
+    lab = ArtifactLab()
+    assert lab.invoke(tmp_path, pinned_image)[0] == EXIT_REFUSED
+    assert not lab.built
+    assert lab.pushes == 0
+
+
+def _assert_image_effects_only(lab: ArtifactLab, state: Path) -> None:
+    """The only effects allowed are a read-only git, tar and the image build and push."""
+    for argv in lab.calls:
+        assert argv[0] in {"git", "tar", "docker"}, argv
+        if argv[0] == "docker":
+            assert argv[1] in {"build", "push"}, argv
+        if argv[0] == "git":
+            assert "push" not in argv, argv
+    assert lab.applies() == []
+    assert lab.running == FakeLab().running
+    assert FileBranchPin(state / BRANCH_PIN_FILE).read() is None
+    assert {p.name for p in state.iterdir()} <= {ROLL_LOCK_FILE, "branch-artifacts"}
+
+
+@pytest.mark.parametrize(
+    ("cause", "expected"),
+    [
+        (None, EXIT_OK),
+        ("missing_digest", EXIT_FAILED),
+        ("drift", EXIT_FAILED),
+        ("wrong_head", EXIT_FAILED),
+        ("reuse_base", EXIT_FAILED),
+        ("changed_head", EXIT_REFUSED),
+    ],
+)
+def test_build_only_refusal_no_path_applies_scales_or_patches(
+    tmp_path: Path,
+    pinned_image: ModelLabBuildRequest,
+    cause: str | None,
+    expected: int,
+) -> None:
+    """Success, uncertainty and refusal alike change no workload, pin or schedule."""
+    lab = ArtifactLab()
+    request = pinned_image
+    if cause == "changed_head":
+        request = pinned_image.model_copy(update={"head": OTHER_SHA})
+    elif cause is not None:
+        setattr(lab, cause, True)
+    assert lab.invoke(tmp_path, request)[0] == expected
+    assert lab.invoke(tmp_path, request)[0] == expected
+    _assert_image_effects_only(lab, tmp_path / "state")
