@@ -7,7 +7,7 @@ summary: >-
   src/omnimarket/validation/checker_node_ticket_closer_frozen.py refuses a diff that adds a file, function, class or contract entry
   to the node ticket closer while the worker unit contract declares the Temporal sprint closer, and runs in CI and
   pre-commit.
-delivers: ["AC2"]
+delivers: ["AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,12 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: the check script check_sprint_closer_temporal_wired.py exists in omnimarket, runs in CI and refuses a change that adds a feature to the node ticket closer while the schedule runs -- falsifier: uv run pytest on the check's sample fixtures"
+  - id: "req-omn27518-closer-ruling-mechanized"
+    statement: >-
+      The ruling audit counts the 2026-12-04T23:25:03Z ruling as mechanized.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the ruling audit lists no unmechanized row for ts 2026-12-04T23:25:03Z -- falsifier: python3 ruling_mechanisms.py --json after the merge"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -53,4 +59,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/scripts/ci/test_check_sprint_closer_temporal_wired.py -k test_staged_ -q -n 0 --no-cov -p no:randomly --refuse-skips"
+        cwd: "."
+  - id: "dod-omn27518-ruling-mechanism"
+    description: >-
+      Hosted proxy: the mechanism the audit links to the ruling, the Temporal closer wiring check, passes its falsifier
+      tests and is run by a CI job and a pre-commit hook. The ledger read is the local Done gate item below.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/scripts/ci/test_sprint_closer_temporal_wiring.py -q -n 0 --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27518-ruling-audit"
+    description: >-
+      The ruling audit lists the 2026-12-04T23:25:03Z ruling with a wired mechanism and not as unmechanized. The row
+      must be present, so an audit that read no rulings fails. It reads the ledger file, because the bus reader returns
+      no rows for a window over 720 hours and the audit then reports zero rulings.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "command"
+        check_value: >-
+          ONEX_LEDGER_ROWS_SOURCE=file python3 "${OMNI_PLUGIN_ROOT:?}/skills/queue-status/scripts/ruling_mechanisms.py" --days 90 --json |
+          python3 -c 'import json,sys; d=json.load(sys.stdin); has=lambda k: any(r.get("ts")=="2026-12-04T23:25:03Z" for r in d[k]);
+          sys.exit(0 if (has("acting") or has("not_acting")) and not has("unmechanized") else 1)'
         cwd: "."
