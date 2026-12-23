@@ -10,6 +10,11 @@ the spend are returned as decision-log rows (kind ``green_requeue``). Past the b
 budget. Only a head GitHub reads MERGEABLE and CLEAN qualifies, and a removal held by a base-branch red that no
 later group cleared waits for the base.
 
+A drop whose group's first failed test (``queue_failed_test``, the caller's read) also failed the group of another
+pull request of the same repository is refused: the head is not re-admitted, no budget is spent, and one row
+(outcome ``shared_failure``) names the test and both pull requests. A mark keeps each pull request's failed test while
+it is open at that head. A base-red drop and a transient drop are neither refused nor evidence.
+
 The transient re-admission is decided here as well: a drop whose every failed merge-group job is a GitHub response
 failure, a runner timeout or an unreachable host is re-admitted at once, ``MAX_TRANSIENT_REQUEUES`` a head.
 Pure: it reads nothing and writes nothing; the marks are the caller's.
@@ -61,6 +66,7 @@ def green_ejected(lv: Any) -> bool:
 
 
 def _row(short: str, head: str, outcome: str, n: int, ejected: str) -> dict[str, Any]:
+    """A ``green_requeue`` decision row; ``_shared_row`` replaces the detail of a ``shared_failure``."""
     if outcome == "readmitted":
         detail = (
             f"green on every check and CLEAN, removed from the merge queue at {ejected} (failed_checks): "
@@ -85,42 +91,110 @@ def _row(short: str, head: str, outcome: str, n: int, ejected: str) -> dict[str,
     }
 
 
+def _group_failed_test(lv: Any) -> str:
+    """The first failed test of the group that dropped this open head, when the failure is the group's own: a base red
+    (``base_blocked``, lifted or not) and a transient drop say nothing about the test."""
+    if (
+        lv is None
+        or str(getattr(lv, "state", "") or "").upper() != "OPEN"
+        or not getattr(lv, "queue_rejected", False)
+        or not str(getattr(lv, "queue_ejected_at", "") or "")
+        or getattr(lv, "base_blocked", None)
+        or queue_transient_of_live(lv)
+    ):
+        return ""
+    return str(getattr(lv, "queue_failed_test", "") or "")
+
+
+def _marks_at_live_head(
+    prev: Mapping[str, Mapping[str, Any]], live: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """One mark per open pull request at its live head, with this tick's failed test of its dropping group."""
+    marks: dict[str, dict[str, Any]] = {}
+    for short, lv in live.items():
+        head = str(getattr(lv, "head", "") or "")
+        if not head or str(getattr(lv, "state", "") or "").upper() != "OPEN":
+            continue
+        mark = dict(prev.get(short) or {})
+        if mark.get("head") != head:
+            mark = {"head": head, "n": 0}
+        failed = _group_failed_test(lv)
+        if failed:
+            mark.update(
+                failed_test=failed, failed_at=str(getattr(lv, "queue_ejected_at", ""))
+            )
+        marks[short] = mark
+    return marks
+
+
+def _shared_with(short: str, test: str, marks: Mapping[str, Mapping[str, Any]]) -> str:
+    """Another pull request of the same repository whose group ``test`` also failed, or ``""``."""
+    repo = short.partition("#")[0]
+    return next(
+        (
+            other
+            for other, mark in sorted(marks.items())
+            if other != short
+            and other.partition("#")[0] == repo
+            and mark.get("failed_test") == test
+        ),
+        "",
+    )
+
+
+def _shared_row(
+    short: str, head: str, other: str, test: str, n: int, ejected: str
+) -> dict[str, Any]:
+    row = _row(short, head, "shared_failure", n, ejected)
+    row.update(
+        failed_test=test,
+        other_subject=f"{OWNER}/{other}",
+        detail=(
+            f"removed from the merge queue at {ejected} (failed_checks): the group's first failed test {test} failed "
+            f"the groups of both {OWNER}/{short} and {OWNER}/{other}: not re-enqueued"
+        ),
+    )
+    return row
+
+
 def green_requeue_next(
     prev: Mapping[str, Mapping[str, Any]],
     live: Mapping[str, Any],
     *,
     now: str,
 ) -> tuple[dict[str, dict[str, Any]], set[str], list[dict[str, Any]]]:
-    """The next ``green_requeue`` marks, the PRs re-admitted this tick, and the decision rows of this tick's grants and
-    spends. A mark is kept while its PR is open at the same head, so a tick that reads the head otherwise (pending,
+    """The next ``green_requeue`` marks, the PRs re-admitted this tick, and the decision rows of this tick's grants,
+    spends and shared-failure refusals. A mark is kept while its PR is open at the same head, so a tick that reads the head otherwise (pending,
     unread) does not reset its count."""
     out: dict[str, dict[str, Any]] = {}
     readmit: set[str] = set()
     rows: list[dict[str, Any]] = []
-    for short, lv in sorted(live.items()):
-        head = str(getattr(lv, "head", "") or "") if lv is not None else ""
-        mark = dict(prev.get(short) or {})
+    marks = _marks_at_live_head(prev, live)
+    for short, mark in sorted(marks.items()):
+        lv = live[short]
         if not green_ejected(lv):
-            if (
-                mark
-                and mark.get("head") == head
-                and str(getattr(lv, "state", "") or "").upper() == "OPEN"
-            ):
+            if short in prev or mark.get("failed_test"):
                 out[short] = mark
             continue
+        head = str(lv.head)
         ejected = str(lv.queue_ejected_at)
-        if mark.get("head") != head:
-            mark = {"head": head, "n": 0}
         n = int(mark.get("n") or 0)
-        if mark.get("ejected_at") != ejected:
-            if n < MAX_GREEN_REQUEUES:
-                mark.update(ejected_at=ejected, n=n + 1, since=now)
-                rows.append(_row(short, head, "readmitted", n + 1, ejected))
-            elif mark.get("spent_at") != ejected:
-                mark["spent_at"] = ejected
-                rows.append(_row(short, head, "spent", n, ejected))
-        if mark.get("ejected_at") == ejected:
-            readmit.add(short)
+        test = _group_failed_test(lv)
+        other = _shared_with(short, test, marks) if test else ""
+        if other:
+            if mark.get("shared_at") != ejected:
+                mark["shared_at"] = ejected
+                rows.append(_shared_row(short, head, other, test, n, ejected))
+        else:
+            if mark.get("ejected_at") != ejected:
+                if n < MAX_GREEN_REQUEUES:
+                    mark.update(ejected_at=ejected, n=n + 1, since=now)
+                    rows.append(_row(short, head, "readmitted", n + 1, ejected))
+                elif mark.get("spent_at") != ejected:
+                    mark["spent_at"] = ejected
+                    rows.append(_row(short, head, "spent", n, ejected))
+            if mark.get("ejected_at") == ejected:
+                readmit.add(short)
         out[short] = mark
     return out, readmit, rows
 
