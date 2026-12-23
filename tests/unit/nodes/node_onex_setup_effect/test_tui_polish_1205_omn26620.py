@@ -96,8 +96,8 @@ async def test_a_slow_local_save_shows_one_wait_that_names_the_model() -> None:
         assert "real task" in waits[0], waits
 
 
-async def test_the_models_details_keep_a_local_address_on_one_line() -> None:
-    """P3."""
+def _local_first_app():
+    """An app whose one model, tried first, runs on a local server."""
     local = model_entry("Qwen4-35B-A3B", provider="local", url=_ADDRESS)
     made = app(
         Backend(),
@@ -105,9 +105,34 @@ async def test_the_models_details_keep_a_local_address_on_one_line() -> None:
             entries=(local,), first=("local", "Qwen4-35B-A3B"), first_url=_ADDRESS
         ),
     )
+    return made
+
+
+async def test_the_models_details_keep_a_local_address_on_one_line() -> None:
+    """P3."""
+    made = _local_first_app()
     async with made.run_test(size=(180, 46)) as pilot:
         await start(pilot)
         await command(pilot, "model")
         await settle(pilot, 12)
+        shown = screen_text(made)
+        assert any(_HOST in line for line in shown.splitlines()), shown
+
+
+async def test_the_models_details_fold_again_when_their_width_changes() -> None:
+    """P3. A width read before the layout settled does not stay on screen."""
+    made = _local_first_app()
+    async with made.run_test(size=(180, 46)) as pilot:
+        await start(pilot)
+        await command(pilot, "model")
+        await settle(pilot, 12)
+        text = made.screen.query_one("#model-text")
+        text.styles.width = 30
+        await settle(pilot, 4)
+        made.screen._show_details()  # the read that lands while it is narrow
+        await settle(pilot, 4)
+        assert not any(_HOST in line for line in screen_text(made).splitlines())
+        text.styles.width = None
+        await settle(pilot, 8)
         shown = screen_text(made)
         assert any(_HOST in line for line in shown.splitlines()), shown
