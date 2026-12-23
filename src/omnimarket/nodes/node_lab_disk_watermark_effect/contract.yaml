@@ -57,6 +57,17 @@ schedule:
     # The unit's CPU ceiling, in percent of one CPU: a reading is one single-threaded walk.
     cpu_quota_percent: 100
     description: a first reading at install, then every 300 s
+# OMN-28047: the measurement behind timeout_start_seconds. Two hosts still end runs on it, and the interval above caps it.
+run_limit_basis:
+  longest_run_s: 225.11
+  finished_runs: 2401
+  margin: 1.19
+  limit_cuts_runs: true
+  measured: >-
+    Four lab hosts, user journals over the 8 days to 2026-12-22T18:10Z. On the two hosts where no run ended on the limit
+    (one of them had a 600 s limit installed) 2,401 runs finished, at most 225.11 s. The other two hosts ended 37 and 30
+    runs on the 270 s limit, the latest on 2026-12-22, and finished runs up to 270.19 s: their need is above this limit
+    and is not measured. A limit of 300 s or more needs a longer interval, which each host's reading settings declare.
 # OMN-24562: a volume below this free share of inodes alarms (the byte share alone never saw h053 at 95% of its inodes).
 # The alarm is the lab stack reaper's route: a FRICTION row and a STATUS row with `alarms=<n>`, appended through the bus
 # append command named here; each row names the owner.

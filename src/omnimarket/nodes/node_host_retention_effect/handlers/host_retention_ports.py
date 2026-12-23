@@ -49,6 +49,20 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 )
 
 
+class NotFinishedError(OSError):
+    """A command that did not answer in time; what it started may still be going on."""
+
+
+def use_idle_io() -> None:
+    """Put this pass, and every program it starts, behind all other work on the disk (OMN-28183).
+
+    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
+    A host with no ``ionice`` (macOS) keeps its own order.
+    """
+    if shutil.which("ionice"):
+        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
+
+
 def _run(
     argv: list[str], *, timeout_s: float, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -63,7 +77,9 @@ def _run(
             env=env,
         )
     except subprocess.TimeoutExpired:
-        raise OSError(f"{argv[0]} {argv[1]}: no answer in {timeout_s:.0f} s") from None
+        raise NotFinishedError(
+            f"{argv[0]} {argv[1]}: no answer in {timeout_s:.0f} s"
+        ) from None
     except FileNotFoundError:
         raise OSError(f"{argv[0]}: not installed") from None
 
@@ -423,7 +439,7 @@ class DockerCiHostRemove:
                 container,
                 "sh",
                 "-c",
-                'rm -rf -- "$HOME/$1"',
+                'if command -v ionice >/dev/null; then exec ionice -c3 rm -rf -- "$HOME/$1"; fi; rm -rf -- "$HOME/$1"',
                 "sh",
                 path,
             ],
