@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28204"
+title: "RSD version 2 T3: before the hand-over a job runs the repository's own checks at the pushed commit"
+summary: >-
+  node_rsd_handover_check_effect refuses a dirty or unpushed worktree, runs the tests the repository's own CI selector
+  picks and the checks of contracts/<ticket>.yaml, and prints READY, NOT-READY with the failing item, or CANNOT-CHECK.
+  AC4 is a reading of a version 2 job on a lab host after the launch text calls the command.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28204-handover-check"
+    statement: >-
+      Before the hand-over a job runs the repository's own checks at the pushed commit.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a command of node_rsd_handover_check_effect refuses a worktree whose HEAD is not pushed or not clean, and otherwise runs the tests the repository's own CI test selector picks for the files changed against the base -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k selects` fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: it runs the checks of contracts/<ticket>.yaml, and a recorded contract fault answers NOT-READY naming the failing item before the hand-over -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k recorded_contract_fault` fails at the merge base and passes on the change"
+      - id: "AC3"
+        statement: "AC3: a check that cannot run or passes the time limit (a setting with a contract default and a settings-store override) answers CANNOT-CHECK, never READY -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q -k cannot_check` fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28204-selected-tests"
+    description: >-
+      A dirty or unpushed worktree is refused, and a pushed one runs the selector's tests.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k selects"
+        cwd: "."
+  - id: "dod-omn28204-recorded-contract-fault"
+    description: >-
+      A delivered label that no evidence item binds, and a failing evidence command, answer NOT-READY naming the item.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k recorded_contract_fault"
+        cwd: "."
+  - id: "dod-omn28204-cannot-check"
+    description: >-
+      A missing contract, a refused command, the time limit and an unusable settings snapshot answer CANNOT-CHECK.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k cannot_check"
+        cwd: "."
+  - id: "dod-omn28204-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the node's test file, which runs the command as a subprocess over a pushed
+      git repository, runs through the lab work unit. It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28204 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly"
+        cwd: "."

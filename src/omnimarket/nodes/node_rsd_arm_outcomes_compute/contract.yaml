@@ -28,7 +28,8 @@ description: >-
   while any mature ticket has an unknown fact, or while more than max_unassigned_share of the tickets carry no arm cell. A source
   nobody read prints `unread`, never 0. It also prints one line per RSD version (the rsd= cell, control, 1.1 or 2) with tickets,
   jobs, ready pull requests, how many came back within the return window, merged pull requests and job minutes per merged pull
-  request, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
+  request, the jobs that found their work already done (rsd-check=NO-CHANGE, or a line the check before sending ended) with their
+  job minutes, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
 
 input_model:
   name: "ModelRsdArmOutcomesRequest"

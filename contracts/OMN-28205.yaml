@@ -5,7 +5,7 @@ summary: >-
   node_rsd_arm_outcomes_compute prints one line per RSD version (control, 1.1, 2) from the rsd= cells of each job, a verdict on
   keeping version 2 under contract settings, and leaves version 2 tickets out of the January arm comparison. AC3 is read on a lab
   host after the merge.
-delivers: ["AC1", "AC2"]
+delivers: ["AC1", "AC2", "AC4"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -18,6 +18,8 @@ requirements:
         statement: "AC1: node_rsd_arm_outcomes_compute prints one line per version (rsd=control, rsd=1.1, rsd=2) with ready pull requests, how many came back within a day, that share, merged pull requests and minutes per merged pull request, matches a hand count of one recorded day, and states no verdict below 40 ready pull requests per compared version -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q` fails at the merge base and passes on the change"
       - id: "AC2"
         statement: "AC2: tickets whose CLAIM carries rsd=2 are left out of the January arm comparison, and the build tickets of version 2 are on the report's rollout list -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k january` fails at the merge base and passes on the change"
+      - id: "AC4"
+        statement: "AC4: each version line of the daily report counts the jobs that found their work already done (rsd-check=NO-CHANGE, or a line ended by the check before sending) and their minutes -- falsifier: `uv run pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k work_already_done` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -44,6 +46,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k january --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28205-work-already-done"
+    description: >-
+      Each version line counts the NO-CHANGE jobs and the lines ended before sending, with their job minutes. These cases fail at
+      the merge base.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py -q -k work_already_done --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28205-deploy-head-content"
     description: >-

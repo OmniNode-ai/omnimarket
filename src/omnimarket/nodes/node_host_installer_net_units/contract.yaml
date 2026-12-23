@@ -68,6 +68,8 @@ unit_kinds:
     destination_suffix: .slice
     needs_service: false
     needs_slice: true
+  server-package:
+    needs_package: true
   # A systemd-resolved drop-in (OMN-19998): the lab gateway's DNS service stopped answering every lab host at once on 2026-12-16, and
   # a host whose only resolver was the gateway resolved nothing. A global `DNS=` entry is queried in parallel with the link's servers.
   # The unit's service is restarted after a change (install and uninstall) and is never disabled or stopped.
@@ -76,6 +78,22 @@ unit_kinds:
     destination_suffix: .conf
     needs_service: false
     restarts_service: systemd-resolved.service
+# A `server-package` unit (a host capability, not a file): the host carries the binaries a package provides. The unit
+# declares one `package` and the `binaries` it must provide; the package must match `package_pattern` and every binary
+# must be one of `binaries_allowed`, so an overlay can install a PostgreSQL server package and nothing else. The install
+# is `<package_manager> install -y <package>` and is skipped when every binary already reads present; a binary reads present
+# when `command -v` finds it or it sits in one of `binary_dirs` (a glob, the packaged directory off PATH). The
+# `cluster_dropin` is written before the install, so the package creates no default database cluster, and every binary
+# found only in a packaged directory is linked into `command_dir` so that `command -v` finds it. The kind is never
+# uninstalled by this node.
+server_package:
+  package_manager: apt-get
+  package_pattern: "^postgresql-[0-9]+$"
+  binaries_allowed: [initdb, pg_ctl]
+  binary_dirs: [/usr/lib/postgresql/*/bin]
+  command_dir: /usr/local/bin
+  cluster_dropin: /etc/postgresql-common/createcluster.d/onex-no-default-cluster.conf
+  cluster_dropin_content: "create_main_cluster = false\n"
 # `render: interface` fills this placeholder with the interface that carries the lowest-metric IPv4 default route
 # (`ip -4 route show default`), which must also carry an IPv4 address (`ip -4 -o addr show dev <it>`).
 render:

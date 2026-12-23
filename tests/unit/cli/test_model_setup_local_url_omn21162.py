@@ -128,6 +128,19 @@ class _Delegations:
         self.answer_backend: str | None = None
         self.fail: str | None = None
 
+    def _endpoint(self, backend_id: str) -> str:
+        """Where the pinned run went: a receipt names the server it was sent to."""
+        overlay = self.tmp_path / "state" / "bifrost_overrides.yaml"
+        stored = yaml.safe_load(overlay.read_text("utf-8")) if overlay.exists() else {}
+        return next(
+            (
+                str(b["endpoint_url"])
+                for b in stored.get("backends") or []
+                if b["backend_id"] == backend_id
+            ),
+            "stub",
+        )
+
     def __call__(self, backend_id: str) -> tuple[int, str, str]:
         self.pinned.append(backend_id)
         if self.fail is not None:
@@ -140,7 +153,7 @@ class _Delegations:
                     "status": "success",
                     "backend_id": self.answer_backend or backend_id,
                     "model": self.answer_model,
-                    "endpoint": "stub",
+                    "endpoint": self._endpoint(backend_id),
                 }
             ),
             encoding="utf-8",

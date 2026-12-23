@@ -120,6 +120,9 @@ runtime:
     lock_relpath: .onex_state/floor-projection/integration-publish.lock
   # OMN-25103: each pass is also published here, same envelope, for node_projection_floor_integration.
   event_topic: onex.evt.omnimarket.floor-integration-pass.v1
+  # OMN-26167: a publication over the bus config's max_request_size less this headroom goes out in parts. The
+  # headroom covers the record key, the headers the bus adds and the protocol framing.
+  envelope_headroom_bytes: 65536
   journal_relpath: .onex_state/floor-simple/emissions.jsonl
   piece: 17
   chain: node_integration_reading_publish_effect:publish_floor_integration
