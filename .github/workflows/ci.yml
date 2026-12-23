@@ -5251,6 +5251,9 @@ jobs:
         run: |
           set -euo pipefail
           dir="$(dirname "$REGISTER_EXPORT_FILE")"
+          # The folder is inside this pull request's checkout. Anything the pull request put there goes first, so a
+          # failed download below leaves no file at all and the check cannot trust a committed one.
+          rm -rf "$dir"
           mkdir -p "$dir"
           # gh api prints the error body on stdout when a call fails, so each call's status is checked and its stderr
           # line (e.g. "gh: Not Found (HTTP 404)") is what the warning names; the body is never read as data.
@@ -5288,7 +5291,7 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
-        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py tests/test_undeclared_read_register_file_omn21261.py -q --no-cov -p no:cacheprovider
+        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py tests/test_undeclared_read_register_file_omn21261.py tests/test_register_export_download_step_omn21261.py -q --no-cov -p no:cacheprovider
       - name: This pull request adds no read of a setting that no overlay declares
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
