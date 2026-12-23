@@ -45,6 +45,22 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.runtime_rsd_arm_outcomes imp
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _fixture_ledgers_hold_no_full_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These fixture ledgers are a few rows; the history floor has its own tests (test_rsd_arm_outcomes_history_floor)."""
+    from omnimarket.nodes.node_rsd_arm_outcomes_compute import (
+        runtime_rsd_arm_outcomes as runtime,
+    )
+
+    load = runtime.load_rsd_arm_outcomes_config
+    monkeypatch.setattr(
+        runtime,
+        "load_rsd_arm_outcomes_config",
+        lambda path: load(path).model_copy(update={"history_min_rows_per_day": 0}),
+    )
+
+
 ADOPTION = datetime(2026, 12, 20, 23, 26, tzinfo=UTC)
 NOW = datetime(2027, 1, 26, 12, 0, tzinfo=UTC)  # after the reading date of the contract
 READ = NOW - timedelta(minutes=3)

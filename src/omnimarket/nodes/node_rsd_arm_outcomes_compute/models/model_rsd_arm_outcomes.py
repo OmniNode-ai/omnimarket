@@ -60,6 +60,7 @@ class ModelRsdArmOutcomesConfig(BaseModel):
     max_control_contaminated_share: float = Field(ge=0, le=1)
     max_rsd_undelivered_share: float = Field(ge=0, le=1)
     history_margin_days: int = Field(ge=0)
+    history_min_rows_per_day: int = Field(ge=1)
     min_tickets_per_arm: int = Field(ge=1)
     standing_tickets: tuple[str, ...] = ()
     rollout_tickets: tuple[str, ...] = ()

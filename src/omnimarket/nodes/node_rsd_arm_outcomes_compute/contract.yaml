@@ -60,8 +60,8 @@ runtime_dispatch:
 # What the daily tick keeps, relative to the registry root. The next reader reads report_relpath: its first line says when it was made,
 # then the baseline, rsd and control lines and the comparison. A failed run leaves the last report in place and records its exit code in
 # the unit's last-run.json. Receipts and reopens are not named to the daily run, so they print unread. The daily run reads the bus-fed
-# ledger store only, and the header's baseline coverage is computed from the range asked for: a span the store does not hold is not
-# detected. A run by hand may add the file ledger's rows (--history-ledger, --history-archive-glob).
+# ledger store only. A whole day of that read below config.rsd_arm.history_min_rows_per_day rows fails the run, so the header's
+# baseline coverage is never claimed over days that were not read. A run by hand may add the file ledger's rows (--history-ledger, --history-archive-glob).
 scheduled_report:
   report_relpath: .onex_state/rsd-arm-outcomes/latest.txt
   # The PR watcher's state file; when the host holds none, merges print unread.
@@ -112,6 +112,9 @@ config:
     source_skew_hours: 1
     # A ticket whose first visible CLAIM is nearer than this to the start of the rows read is left out and counted: its first claim may be a reclaim of older work.
     history_margin_days: 60
+    # A whole day of the loader's read with fewer rows than this was not read, and no report is printed. The fewest
+    # rows any UTC day held from 2026-10-07 to 2026-12-17 was 2,687 (the store, read a week at a time).
+    history_min_rows_per_day: 500
     min_tickets_per_arm: 20
     # A standing or umbrella ticket carries many unrelated lanes; it is excluded from every group and counted.
     standing_tickets: ["OMN-17427"]
