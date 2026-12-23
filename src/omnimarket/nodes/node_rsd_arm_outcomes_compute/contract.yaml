@@ -71,6 +71,13 @@ scheduled_report:
   watcher_state_relpath: .claude_scratch/pr-watcher/state.json
   # The closed days of the daily read, under the unit's state directory (config.rsd_arm.history_cache_settle_days).
   history_cache_dirname: history-cache
+# After a report is written, the tick appends one STATUS row (state=rsd-versions) with the version lines and verdict, so a host
+# that cannot read the report file reads them from the ledger (OMN-28205).
+ledger_append:
+  command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  host_env: ONEX_HOST_NAME
+  lane: rsd-arm-outcomes
+  timeout_seconds: 60
 descriptor:
   node_archetype: compute
   purity: pure

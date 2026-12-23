@@ -218,6 +218,18 @@ def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_step
     assert "companion_rebuild" in step["role"]
 
 
+def test_the_contract_heal_step_replaces_the_controller_step_with_its_own_topic() -> (
+    None
+):
+    steps = [s for s in _workflow()["steps"] if s["id"] == "contract_heal"]
+    assert [s["node"] for s in steps] == ["node_pr_landing_heal_effect"]
+    contract = (NODES / "node_pr_landing_heal_effect" / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert steps[0]["command_topic"] in contract
+    assert "contract_heals" in steps[0]["role"]
+
+
 QUEUE_STEPS = {
     "queue_plan": (
         "node_pr_landing_queue_plan_compute",
