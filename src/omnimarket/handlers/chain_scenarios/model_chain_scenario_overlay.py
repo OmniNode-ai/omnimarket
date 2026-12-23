@@ -20,7 +20,7 @@ _PACKAGED_DEFAULT = (
 
 
 class ModelChainScenarioOverlay(BaseModel):
-    """Bus kind, broker bootstrap variable, deadline and failure-row type for a run."""
+    """Bus kind, broker bootstrap variable, deadline, failure-row type and command topics."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -28,6 +28,11 @@ class ModelChainScenarioOverlay(BaseModel):
     kafka_bootstrap_env: str | None = Field(default=None, min_length=1)
     terminal_deadline_ms: int = Field(..., gt=0)
     failure_row_type: str = Field(..., min_length=1)
+    own_id_topic_prefix: str = Field(
+        ...,
+        min_length=1,
+        description="Topics that carry commands; a command a node issues in fan-out has a correlation id of its own.",
+    )
     backend_group: str | None = Field(
         default=None,
         min_length=1,

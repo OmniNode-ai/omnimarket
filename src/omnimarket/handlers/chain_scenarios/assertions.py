@@ -26,11 +26,37 @@ from omnimarket.handlers.chain_scenarios.model_chain_scenario_run import (
 _C = EnumChainAssertionCode
 
 
+_ABSENT = object()
+
+
+def _value_at(value: object, path: str) -> object:
+    """The value at a dotted path; ``name[]`` reads the rest of the path from each item."""
+    head, _, rest = path.partition(".")
+    key = head.removesuffix("[]")
+    if not isinstance(value, Mapping) or key not in value:
+        return _ABSENT
+    found = value[key]
+    if key == head:
+        return _value_at(found, rest) if rest else found
+    if not isinstance(found, list):
+        return _ABSENT
+    if not rest:
+        return found
+    items = [_value_at(item, rest) for item in found]
+    return _ABSENT if _ABSENT in items else items
+
+
 def fields_match(payload: Mapping[str, object], fields: Mapping[str, object]) -> bool:
-    """Every stated field is present in the payload with the stated value."""
-    return all(
-        key in payload and payload[key] == value for key, value in fields.items()
-    )
+    """Every stated field is present in the payload with the stated value.
+
+    A field names a top-level key, or a nested value by path (``state.state``,
+    ``intents[].kind``). An absent path never matches, whatever value is stated.
+    """
+    for name, stated in fields.items():
+        found = payload[name] if name in payload else _value_at(payload, name)
+        if found is _ABSENT or found != stated:
+            return False
+    return True
 
 
 def assert_scenario(
@@ -89,7 +115,13 @@ def _golden(
     case: ModelChainScenarioCase,
     scenario: ModelChainScenarioSubcontract,
 ) -> None:
-    if run.events[-1].topic != scenario.success_topic:
+    # A case that states the success event ends on it; one that states only the
+    # node's earlier events (a command it issues) ends where it says.
+    stated = {event.topic for event in case.expected_events}
+    if (
+        scenario.success_topic in stated
+        and run.events[-1].topic != scenario.success_topic
+    ):
         raise ChainScenarioAssertionError(
             _C.EVENT_ORDER,
             f"the chain ends on {run.events[-1].topic}, not the success event {scenario.success_topic}",

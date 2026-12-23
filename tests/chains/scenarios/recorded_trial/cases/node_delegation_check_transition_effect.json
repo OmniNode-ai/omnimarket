@@ -1,0 +1,311 @@
+{
+ "chain_scenarios": {
+  "schema_version": 1,
+  "success_topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+  "failures": [],
+  "bindings": [
+   {
+    "name": "settings",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "settings",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:eff_settings"
+   },
+   {
+    "name": "runs",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "runs",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:eff_runs"
+   },
+   {
+    "name": "changes",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "changes",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:eff_changes"
+   },
+   {
+    "name": "claims",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "claims",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:eff_claims"
+   },
+   {
+    "name": "seen",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "seen",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:eff_seen"
+   },
+   {
+    "name": "publisher",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "publisher",
+    "role": "REDUCER_STATE",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:eff_publisher"
+   }
+  ],
+  "cases": [
+   {
+    "case_name": "e1_green_to_red_raises_event_alarm_and_fix_lane",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "check_ids": [
+       "C11"
+      ]
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z",
+       "unread": [],
+       "publish_failures": [],
+       "held_fixes": []
+      }
+     }
+    ],
+    "state_updates": [
+     {
+      "binding": "publisher",
+      "target": "regression_detected",
+      "key": "C11"
+     },
+     {
+      "binding": "publisher",
+      "target": "alarm",
+      "key": "delegation_check_regression"
+     },
+     {
+      "binding": "publisher",
+      "target": "fix_lane",
+      "key": "C11"
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "golden_path 2: each green to red transition not yet raised publishes one regression event, one alarm, one fix lane; input_model: now is the detection time"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID",
+     "SKIPPED_REDUCER_UPDATE"
+    ]
+   },
+   {
+    "case_name": "e2_held_check_gets_no_fix_lane",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "check_ids": [
+       "C12"
+      ]
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z",
+       "fix_lanes": []
+      }
+     }
+    ],
+    "state_updates": [
+     {
+      "binding": "publisher",
+      "target": "regression_detected",
+      "key": "C12"
+     },
+     {
+      "binding": "publisher",
+      "target": "alarm",
+      "key": "delegation_check_regression"
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "golden_path 2: queues one fix lane unless a live CLAIM holds the check"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID",
+     "SKIPPED_REDUCER_UPDATE"
+    ]
+   },
+   {
+    "case_name": "e4_second_flap_in_24h_raises_flap_alarm",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "check_ids": [
+       "C15"
+      ]
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z"
+      }
+     }
+    ],
+    "state_updates": [
+     {
+      "binding": "publisher",
+      "target": "alarm",
+      "key": "delegation_check_flap"
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "golden_path 4: a red run the next run turned green inside one interval is a flap; the second flap in 24 hours raises a flap alarm"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID",
+     "SKIPPED_REDUCER_UPDATE"
+    ]
+   },
+   {
+    "case_name": "e5_one_flap_raises_no_flap_alarm",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "check_ids": [
+       "C16"
+      ]
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z",
+       "publish_failures": []
+      }
+     }
+    ],
+    "state_updates": [],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "golden_path 4 and settings flap_alarm_count=2 (the second flap); tripwire: the publisher double raises on a flap alarm for C16"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "e7_runtime_tick_payload_is_accepted",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "tick_id": "00000000-0000-4000-8000-000000000007",
+      "sequence_number": 7,
+      "scheduled_at": "2026-12-20T12:00:00Z",
+      "scheduler_id": "scheduler-1",
+      "tick_interval_ms": 1000,
+      "check_ids": [
+       "C30"
+      ]
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z",
+       "publish_failures": []
+      }
+     }
+    ],
+    "state_updates": [],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "OMN-26316 done item: the scan accepts the runtime tick the runtime publishes on its subscribed topic"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "e8_write_false_writes_nothing",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "check_ids": [
+       "C28"
+      ],
+      "write": false
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z"
+      }
+     }
+    ],
+    "state_updates": [],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "model field write: False reads and decides and writes nothing; tripwire: publisher and seen store raise on any write for C28"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "e10_transition_older_than_max_age_is_history",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.intent.platform.runtime-tick.v1",
+     "payload": {
+      "now": "2026-12-20T12:00:00Z",
+      "check_ids": [
+       "C29"
+      ]
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.delegation-check-regression-scan-completed.v1",
+      "fields": {
+       "now": "2026-12-20T12:00:00Z",
+       "events": [],
+       "alarms": [],
+       "fix_lanes": []
+      }
+     }
+    ],
+    "state_updates": [],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "settings field max_transition_age_seconds=86400: a transition whose first red run is older is history, not a regression"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   }
+  ],
+  "refusals": []
+ }
+}

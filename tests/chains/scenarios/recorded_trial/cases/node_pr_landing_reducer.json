@@ -1,0 +1,1676 @@
+{
+ "event_bus": {
+  "subscribe_topics": [
+   "onex.trial.pr-landing-reduce.v1"
+  ],
+  "publish_topics": [
+   "onex.trial.pr-landing-reduced.v1"
+  ]
+ },
+ "handler_routing": {
+  "handlers": [
+   {
+    "topic": "onex.trial.pr-landing-reduce.v1",
+    "handler": {
+     "module": "omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reducer",
+     "name": "HandlerPrLandingReducer"
+    }
+   }
+  ]
+ },
+ "chain_scenarios": {
+  "schema_version": 1,
+  "success_topic": "onex.trial.pr-landing-reduced.v1",
+  "failures": [],
+  "bindings": [],
+  "cases": [
+   {
+    "case_name": "p1_reordered_older_push_is_dropped",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "2222222222222222222222222222222222222222",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "pushed",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": 1,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": null,
+       "state.state": "CHECKS_PENDING",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F1-reordered-older-push step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p2_older_ready_after_newer_draft_is_dropped",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "PARKED",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": true,
+       "held": false,
+       "source_seq": 3,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "ready_for_review",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": 2,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": null,
+       "state.state": "PARKED",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F2-older-ready-after-newer-draft step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p3_draft_while_armed_disarms",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "ARMED",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": "auto_merge",
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "converted_to_draft",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": 3,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "converted_to_draft",
+       "state.state": "PARKED",
+       "intents[].kind": [
+        "github.disarm"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F3-draft-while-armed step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p4_green_on_held_row_parks",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": true,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "head_checks",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": "green",
+       "rerun_checks": [],
+       "arm_method": "auto_merge",
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "verdict_green_draft_or_held",
+       "state.state": "PARKED",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F3-green-verdict-on-held-row step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p5_push_during_companion_pending",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "COMPANION_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 1,
+       "companion": {
+        "occ_pr": null,
+        "status": "pending",
+        "command_id": "c1"
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "2222222222222222222222222222222222222222",
+       "kind": "pushed",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": 2,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "pushed",
+       "state.state": "OBSERVED",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F4-push-during-companion-pending step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p6_companion_merged_by_other_pr",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "COMPANION_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 1,
+       "companion": {
+        "occ_pr": null,
+        "status": "pending",
+        "command_id": "c1"
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": null,
+       "kind": "companion_merged",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": 9001,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "companion_merged",
+       "state.state": "CHECKS_PENDING",
+       "intents[].kind": [
+        "github.read_head_checks"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F5-companion-merged-by-the-other-pr step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p7_late_answer_from_superseded_command_is_dropped",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "COMPANION_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 1,
+       "companion": {
+        "occ_pr": null,
+        "status": "pending",
+        "command_id": "c2"
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": null,
+       "kind": "companion_outcome",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": "c1",
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": "declined",
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": null,
+       "state.state": "COMPANION_PENDING",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F5-stale-declined-for-another-command step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p8_disarm_cancels_unsent_arm",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "READY",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": "auto_merge",
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [
+        {
+         "kind": "github.arm",
+         "repository": "OmniNode-ai/omnimarket",
+         "pr_number": 4242,
+         "head_sha": "1111111111111111111111111111111111111111",
+         "target_pr": null,
+         "check_runs": [],
+         "agent_reason": null,
+         "command_id": null,
+         "detail": null
+        }
+       ],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "converted_to_draft",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": 3,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "converted_to_draft",
+       "state.state": "PARKED",
+       "intents[].kind": [
+        "github.disarm"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F6-disarm-cancels-unsent-arm step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p9_stale_check_result_is_reread_not_rerun",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [
+        {
+         "check": "ci",
+         "attempt": 2
+        }
+       ],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "head_checks",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [
+        {
+         "check": "ci",
+         "attempt": 1
+        }
+       ],
+       "draft": null,
+       "held": null,
+       "verdict": "timed_out",
+       "rerun_checks": [
+        "ci"
+       ],
+       "arm_method": "auto_merge",
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "verdict_stale_attempt",
+       "state.state": "CHECKS_PENDING",
+       "intents[].kind": [
+        "github.read_head_checks"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F7-reread-beats-rerun step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p10_parked_draft_is_not_stalled",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "PARKED",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": true,
+       "held": false,
+       "source_seq": 1,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 1,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": null,
+       "kind": "bound_expired",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": 0,
+       "state_entry_generation": 1,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": null,
+       "state.state": "PARKED",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml R2a-parked-draft-is-not-stalled step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p11_new_head_on_confirmed_arm_disarms",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "ARMED",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": "auto_merge",
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "2222222222222222222222222222222222222222",
+       "kind": "pushed",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": 3,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "pushed",
+       "state.state": "OBSERVED",
+       "intents[].kind": [
+        "github.disarm"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml R4-new-head-on-a-confirmed-arm step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p12_merged_reaches_terminal",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "ARMED",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 3,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": null,
+       "kind": "merged",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "merged",
+       "state.state": "MERGED",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "counterexamples.yaml F9-terminal-resent-after-crash step 1"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p13_repeated_merged_is_dropped",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "MERGED",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 3,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": null,
+       "kind": "merged",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": null,
+       "state.state": "MERGED",
+       "intents[].kind": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "F9 second step: a re-sent terminal is dropped"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p14_stop_halfway_bound_expired_needs_agent",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 1,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": null,
+       "kind": "bound_expired",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": 0,
+       "state_entry_generation": 1,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "completion_bound_expired",
+       "state.state": "NEEDS_AGENT",
+       "intents[].kind": [
+        "agent_needed"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "fsm row 42"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p15_green_verdict_arms",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "head_checks",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": "green",
+       "rerun_checks": [],
+       "arm_method": "auto_merge",
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "verdict_green",
+       "state.state": "READY",
+       "intents[].kind": [
+        "github.arm"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "fsm row 25"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p16_gate_withheld_returns_to_checks",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "READY",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": "auto_merge",
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "gate_withheld",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": null,
+       "rerun_checks": [],
+       "arm_method": null,
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "gate_withheld",
+       "state.state": "CHECKS_PENDING",
+       "intents[].kind": [
+        "github.read_head_checks"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "fsm row OMN-20866"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p17_real_red_needs_agent",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "head_checks",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": "product_failed",
+       "rerun_checks": [],
+       "arm_method": "auto_merge",
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "verdict_real_red",
+       "state.state": "NEEDS_AGENT",
+       "intents[].kind": [
+        "agent_needed"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "fsm row 32"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "p18_pending_verdict_reads_again",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.trial.pr-landing-reduce.v1",
+     "payload": {
+      "state": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "state": "CHECKS_PENDING",
+       "head_sha": "1111111111111111111111111111111111111111",
+       "base_ref": "dev",
+       "ticket_ids": [
+        "OMN-19828"
+       ],
+       "draft": false,
+       "held": false,
+       "source_seq": 2,
+       "companion": {
+        "occ_pr": null,
+        "status": "none",
+        "command_id": null
+       },
+       "stamp_present": false,
+       "merge_state": null,
+       "armed": null,
+       "expected_attempts": [],
+       "episode": 0,
+       "state_entry_generation": 0,
+       "budgets": {
+        "derive_left": 2,
+        "regenerate_left": 3,
+        "update_branch_left": 2,
+        "rerun_checks": []
+       },
+       "outbox": [],
+       "seq": 10,
+       "entered_state_at": "2026-09-27T07:00:00Z",
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      },
+      "observation": {
+       "repository": "OmniNode-ai/omnimarket",
+       "pr_number": 4242,
+       "head_sha": "1111111111111111111111111111111111111111",
+       "kind": "head_checks",
+       "observed_at": "2026-09-27T07:01:00Z",
+       "source_topic": "test.pr-landing",
+       "source_event_id": "step-0",
+       "ticket_ids": [],
+       "source_seq": null,
+       "command_id": null,
+       "episode": null,
+       "state_entry_generation": null,
+       "check_attempts": [],
+       "draft": null,
+       "held": null,
+       "verdict": "pending",
+       "rerun_checks": [],
+       "arm_method": "auto_merge",
+       "companion_outcome": null,
+       "occ_pr": null,
+       "companion_stamped": null,
+       "companion_armed": null,
+       "detail": null,
+       "companion_required": null,
+       "base_served": null,
+       "landing_key": "OmniNode-ai/omnimarket#4242"
+      }
+     }
+    },
+    "expected_events": [
+     {
+      "topic": "onex.trial.pr-landing-reduced.v1",
+      "fields": {
+       "trigger": "verdict_pending",
+       "state.state": "CHECKS_PENDING",
+       "intents[].kind": [
+        "github.read_head_checks"
+       ]
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "fsm row 33"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   }
+  ],
+  "refusals": []
+ }
+}

@@ -1,0 +1,530 @@
+{
+ "chain_scenarios": {
+  "schema_version": 1,
+  "success_topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+  "failures": [
+   {
+    "name": "github_refused",
+    "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1"
+   }
+  ],
+  "bindings": [
+   {
+    "name": "transport",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "transport",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:gh_transport"
+   },
+   {
+    "name": "gate",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "gate_facts_factory",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:gh_gate_factory"
+   },
+   {
+    "name": "pending",
+    "target": "CONSTRUCTOR_KWARG",
+    "attribute": "command_pending",
+    "in_memory_factory": "tests.chains.scenarios.recorded_trial.doubles:gh_pending"
+   }
+  ],
+  "cases": [
+   {
+    "case_name": "h1_read_pr_state",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9101,
+      "operation": "read_pr_state",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+      "fields": {
+       "operation": "read_pr_state",
+       "pr_number": 9101,
+       "not_modified": false
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation read_pr_state; fixture read_pr_state_200 (recorded)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "h2_conditional_read_unchanged",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9102,
+      "head_sha": "0000000000000000000000000000000000000002",
+      "etag": "W/\"fb2da2864884d1474695f105a2476a5b175d6600bbf9ff4327689b5654b3ffb9\"",
+      "operation": "read_pr_state",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+      "fields": {
+       "operation": "read_pr_state",
+       "pr_number": 9102,
+       "not_modified": true
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation read_pr_state; fixture read_pr_state_304 (recorded)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "h3_clean_pr_merges_at_head",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9103,
+      "head_sha": "0000000000000000000000000000000000000003",
+      "pr_node_id": "PR_case2",
+      "merge_method": "SQUASH",
+      "operation": "arm_auto_merge",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+      "fields": {
+       "operation": "arm_auto_merge",
+       "pr_number": 9103,
+       "not_modified": false
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation arm_auto_merge; fixture arm_auto_merge_clean_merges (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "h4_moved_head_refused_without_mutation",
+    "kind": "ERROR",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9104,
+      "head_sha": "0000000000000000000000000000000000000004",
+      "pr_node_id": "PR_case3",
+      "merge_method": "SQUASH",
+      "operation": "arm_auto_merge",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1",
+      "fields": {
+       "operation": "arm_auto_merge",
+       "pr_number": 9104,
+       "reason": "head_moved"
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation arm_auto_merge; fixture arm_auto_merge_refused_head_moved (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ],
+    "failure": "github_refused",
+    "fault": {
+     "kind": "BAD_PAYLOAD",
+     "boundary": "transport",
+     "max_dependency_calls": 1
+    },
+    "ledger_failure_row": {
+     "row_type": "FRICTION",
+     "subject": "pr_landing_github"
+    },
+    "reading": "NOT_WORKING"
+   },
+   {
+    "case_name": "h5_draft_refused_without_mutation",
+    "kind": "ERROR",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9105,
+      "head_sha": "0000000000000000000000000000000000000005",
+      "pr_node_id": "PR_case4",
+      "merge_method": "SQUASH",
+      "operation": "arm_auto_merge",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1",
+      "fields": {
+       "operation": "arm_auto_merge",
+       "pr_number": 9105,
+       "reason": "draft"
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation arm_auto_merge; fixture arm_auto_merge_refused_draft (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ],
+    "failure": "github_refused",
+    "fault": {
+     "kind": "BAD_PAYLOAD",
+     "boundary": "transport",
+     "max_dependency_calls": 1
+    },
+    "ledger_failure_row": {
+     "row_type": "FRICTION",
+     "subject": "pr_landing_github"
+    },
+    "reading": "NOT_WORKING"
+   },
+   {
+    "case_name": "h6_hold_label_refused_without_mutation",
+    "kind": "ERROR",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9106,
+      "head_sha": "0000000000000000000000000000000000000006",
+      "pr_node_id": "PR_case5",
+      "merge_method": "SQUASH",
+      "operation": "arm_auto_merge",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1",
+      "fields": {
+       "operation": "arm_auto_merge",
+       "pr_number": 9106,
+       "reason": "held"
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation arm_auto_merge; fixture arm_auto_merge_refused_hold_label (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ],
+    "failure": "github_refused",
+    "fault": {
+     "kind": "BAD_PAYLOAD",
+     "boundary": "transport",
+     "max_dependency_calls": 1
+    },
+    "ledger_failure_row": {
+     "row_type": "FRICTION",
+     "subject": "pr_landing_github"
+    },
+    "reading": "NOT_WORKING"
+   },
+   {
+    "case_name": "h7_secondary_rate_limit",
+    "kind": "ERROR",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9107,
+      "head_sha": "0000000000000000000000000000000000000007",
+      "run_ids": [
+       36278000979
+      ],
+      "operation": "rerun_runs",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1",
+      "fields": {
+       "operation": "rerun_runs",
+       "pr_number": 9107,
+       "reason": "secondary_rate_limit"
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation rerun_runs; fixture rerun_runs_403_secondary_rate_limit (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ],
+    "failure": "github_refused",
+    "fault": {
+     "kind": "DEPENDENCY_DOWN",
+     "boundary": "transport",
+     "max_dependency_calls": 1
+    },
+    "ledger_failure_row": {
+     "row_type": "FRICTION",
+     "subject": "pr_landing_github"
+    },
+    "reading": "NOT_WORKING"
+   },
+   {
+    "case_name": "h8_update_branch_head_moved",
+    "kind": "ERROR",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9108,
+      "head_sha": "0000000000000000000000000000000000000008",
+      "operation": "update_branch",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1",
+      "fields": {
+       "operation": "update_branch",
+       "pr_number": 9108,
+       "reason": "head_moved"
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation update_branch; fixture update_branch_422_head_moved (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ],
+    "failure": "github_refused",
+    "fault": {
+     "kind": "BAD_PAYLOAD",
+     "boundary": "transport",
+     "max_dependency_calls": 1
+    },
+    "ledger_failure_row": {
+     "row_type": "FRICTION",
+     "subject": "pr_landing_github"
+    },
+    "reading": "NOT_WORKING"
+   },
+   {
+    "case_name": "h9_repeated_arm_already_armed_no_mutation",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9109,
+      "head_sha": "0000000000000000000000000000000000000009",
+      "pr_node_id": "PR_case8",
+      "merge_method": "SQUASH",
+      "operation": "arm_auto_merge",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+      "fields": {
+       "operation": "arm_auto_merge",
+       "pr_number": 9109,
+       "not_modified": false
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation arm_auto_merge; fixture arm_auto_merge_already_armed (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "h10_enqueue",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9110,
+      "head_sha": "000000000000000000000000000000000000000a",
+      "pr_node_id": "PR_case9",
+      "operation": "enqueue",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+      "fields": {
+       "operation": "enqueue",
+       "pr_number": 9110,
+       "not_modified": false
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation enqueue; fixture enqueue_200 (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   },
+   {
+    "case_name": "h11_ledger_hold_withholds_the_arm",
+    "kind": "ERROR",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9111,
+      "head_sha": "000000000000000000000000000000000000000b",
+      "pr_node_id": "PR_case10",
+      "merge_method": "SQUASH",
+      "operation": "arm_auto_merge",
+      "mode": "enforce",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-failed.v1",
+      "fields": {
+       "operation": "arm_auto_merge",
+       "pr_number": 9111,
+       "reason": "gate_withheld"
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation arm_auto_merge; fixture arm_auto_merge_clean_merges (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ],
+    "failure": "github_refused",
+    "fault": {
+     "kind": "BAD_PAYLOAD",
+     "boundary": "transport",
+     "max_dependency_calls": 1
+    },
+    "ledger_failure_row": {
+     "row_type": "FRICTION",
+     "subject": "pr_landing_github"
+    },
+    "reading": "NOT_WORKING"
+   },
+   {
+    "case_name": "h12_dry_run_sends_nothing",
+    "kind": "GOLDEN",
+    "input": {
+     "topic": "onex.cmd.omnimarket.pr-landing-github-requested.v1",
+     "payload": {
+      "repository": "OmniNode-ai/omnimarket",
+      "pr_number": 9112,
+      "head_sha": "000000000000000000000000000000000000000c",
+      "run_ids": [
+       36278000979,
+       36278000786
+      ],
+      "operation": "rerun_runs",
+      "mode": "dry_run",
+      "correlation_id": "00000000-0000-4000-9400-000000000000"
+     },
+     "correlation_field": "correlation_id"
+    },
+    "expected_events": [
+     {
+      "topic": "onex.evt.omnimarket.pr-landing-github-completed.v1",
+      "fields": {
+       "operation": "rerun_runs",
+       "pr_number": 9112,
+       "mode": "dry_run",
+       "http_statuses": []
+      }
+     }
+    ],
+    "oracle": {
+     "basis": "CONTRACT_RULE",
+     "statement": "contract operation rerun_runs; fixture rerun_runs_201 (documented)"
+    },
+    "breaks": [
+     "DROP_TERMINAL_PUBLISH",
+     "WRONG_CORRELATION_ID"
+    ]
+   }
+  ],
+  "refusals": []
+ }
+}

@@ -1,0 +1,867 @@
+[
+ {
+  "pr": 9101,
+  "gate": "pass",
+  "forbid": null,
+  "first": [
+   "GET",
+   "/repos/OmniNode-ai/omnimarket/pulls/9101",
+   null
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "GET",
+     "path": "/repos/OmniNode-ai/omnimarket/pulls/9101",
+     "body": null,
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "Cache-Control": "private, max-age=60, s-maxage=60",
+      "Content-Type": "application/json; charset=utf-8",
+      "Etag": "W/\"fb2da2864884d1474695f105a2476a5b175d6600bbf9ff4327689b5654b3ffb9\"",
+      "X-Github-Api-Version-Selected": "2026-03-10",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "2403",
+      "X-Ratelimit-Reset": "1790493382",
+      "X-Ratelimit-Resource": "core",
+      "X-Ratelimit-Used": "2597"
+     },
+     "body": {
+      "merged": false,
+      "node_id": "PR_kwDOR6jjtc8AAAABFTdWmA",
+      "number": 9101,
+      "state": "open",
+      "draft": false,
+      "title": "feat(OMN-19826): PR landing GitHub effect seam: contract, models, recorded fake transport, header-read quota",
+      "auto_merge": {
+       "merge_method": "squash"
+      },
+      "labels": [],
+      "head": {
+       "sha": "8635161156cf090a13af1a08ee53bdf434baefbf",
+       "ref": "jonah/omn-19826-pr-landing-github-effect-seam"
+      },
+      "base": {
+       "ref": "dev"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9102,
+  "gate": "pass",
+  "forbid": null,
+  "first": [
+   "GET",
+   "/repos/OmniNode-ai/omnimarket/pulls/9102",
+   null
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "GET",
+     "path": "/repos/OmniNode-ai/omnimarket/pulls/9102",
+     "body": null,
+     "if_none_match": "W/\"fb2da2864884d1474695f105a2476a5b175d6600bbf9ff4327689b5654b3ffb9\""
+    },
+    "response": {
+     "status": 304,
+     "headers": {
+      "Cache-Control": "private, max-age=60, s-maxage=60",
+      "Etag": "\"fb2da2864884d1474695f105a2476a5b175d6600bbf9ff4327689b5654b3ffb9\"",
+      "X-Github-Api-Version-Selected": "2026-03-10",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "2403",
+      "X-Ratelimit-Reset": "1790493382",
+      "X-Ratelimit-Resource": "core",
+      "X-Ratelimit-Used": "2597"
+     },
+     "body": null
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9103,
+  "gate": "pass",
+  "forbid": null,
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9103
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9103
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "4678",
+      "X-Ratelimit-Reset": "1791622398",
+      "X-Ratelimit-Resource": "graphql",
+      "X-Ratelimit-Used": "322"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case2",
+         "number": 9103,
+         "headRefOid": "0000000000000000000000000000000000000003",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": false,
+         "title": "feat(OMN-16294): worktree lease node refuses a second lane in a held worktree",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": false,
+         "isInMergeQueue": false,
+         "mergeStateStatus": "CLEAN",
+         "labels": {
+          "nodes": []
+         },
+         "autoMergeRequest": null
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { number merged } } }",
+      "variables": {
+       "id": "PR_case2",
+       "method": "SQUASH",
+       "head": "0000000000000000000000000000000000000003"
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "4677",
+      "X-Ratelimit-Reset": "1791622398",
+      "X-Ratelimit-Resource": "graphql",
+      "X-Ratelimit-Used": "323"
+     },
+     "body": {
+      "data": {
+       "mergePullRequest": {
+        "pullRequest": {
+         "number": 9103,
+         "merged": true
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9104,
+  "gate": "pass",
+  "forbid": "mutation",
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9104
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9104
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3401",
+      "x-ratelimit-used": "1599",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "graphql"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case3",
+         "number": 9104,
+         "headRefOid": "0123456789abcdef0123456789abcdef01234567",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": false,
+         "title": "feat(OMN-19000): an example product change",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": false,
+         "isInMergeQueue": false,
+         "labels": {
+          "nodes": []
+         },
+         "autoMergeRequest": null
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9105,
+  "gate": "pass",
+  "forbid": "mutation",
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9105
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9105
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3401",
+      "x-ratelimit-used": "1599",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "graphql"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case4",
+         "number": 9105,
+         "headRefOid": "0000000000000000000000000000000000000005",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": true,
+         "title": "feat(OMN-19000): an example product change",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": false,
+         "isInMergeQueue": false,
+         "labels": {
+          "nodes": []
+         },
+         "autoMergeRequest": null
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9106,
+  "gate": "pass",
+  "forbid": "mutation",
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9106
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9106
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3401",
+      "x-ratelimit-used": "1599",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "graphql"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case5",
+         "number": 9106,
+         "headRefOid": "0000000000000000000000000000000000000006",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": false,
+         "title": "feat(OMN-19000): an example product change",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": false,
+         "isInMergeQueue": false,
+         "labels": {
+          "nodes": [
+           {
+            "name": "do-not-merge"
+           }
+          ]
+         },
+         "autoMergeRequest": null
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9107,
+  "gate": "pass",
+  "forbid": null,
+  "first": [
+   "POST",
+   "/repos/OmniNode-ai/omnimarket/actions/runs/36278000979/rerun-failed-jobs",
+   null
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/repos/OmniNode-ai/omnimarket/actions/runs/36278000979/rerun-failed-jobs",
+     "body": null,
+     "if_none_match": null
+    },
+    "response": {
+     "status": 403,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4790",
+      "x-ratelimit-used": "210",
+      "x-ratelimit-reset": "1790468175",
+      "x-ratelimit-resource": "core",
+      "retry-after": "60"
+     },
+     "body": {
+      "message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again. If you reach out to GitHub Support for help, please include the request ID 0000:000000:0000000:0000000:00000000.",
+      "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits",
+      "status": "403"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9108,
+  "gate": "pass",
+  "forbid": null,
+  "first": [
+   "PUT",
+   "/repos/OmniNode-ai/omnimarket/pulls/9108/update-branch",
+   {
+    "expected_head_sha": "0000000000000000000000000000000000000008"
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "PUT",
+     "path": "/repos/OmniNode-ai/omnimarket/pulls/9108/update-branch",
+     "body": {
+      "expected_head_sha": "0000000000000000000000000000000000000008"
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 422,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4778",
+      "x-ratelimit-used": "222",
+      "x-ratelimit-reset": "1790468175",
+      "x-ratelimit-resource": "core"
+     },
+     "body": {
+      "message": "expected head sha didn't match current head ref.",
+      "documentation_url": "https://docs.github.com/rest/pulls/pulls#update-a-pull-request-branch",
+      "status": "422"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9109,
+  "gate": "pass",
+  "forbid": "mutation",
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9109
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9109
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "4772",
+      "X-Ratelimit-Reset": "1790494500",
+      "X-Ratelimit-Resource": "graphql",
+      "X-Ratelimit-Used": "228"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case8",
+         "number": 9109,
+         "headRefOid": "0000000000000000000000000000000000000009",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": false,
+         "title": "feat(OMN-19826): PR landing GitHub effect seam: contract, models, recorded fake transport, header-read quota",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": false,
+         "isInMergeQueue": false,
+         "labels": {
+          "nodes": []
+         },
+         "autoMergeRequest": {
+          "mergeMethod": "SQUASH"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9110,
+  "gate": "pass",
+  "forbid": null,
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9110
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9110
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3401",
+      "x-ratelimit-used": "1599",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "graphql"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case9",
+         "number": 9110,
+         "headRefOid": "000000000000000000000000000000000000000a",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": false,
+         "title": "feat(OMN-19000): an example product change",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": true,
+         "isInMergeQueue": false,
+         "labels": {
+          "nodes": []
+         },
+         "autoMergeRequest": null
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { position } } }",
+      "variables": {
+       "id": "PR_case9",
+       "head": "000000000000000000000000000000000000000a"
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3400",
+      "x-ratelimit-used": "1600",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "graphql"
+     },
+     "body": {
+      "data": {
+       "enqueuePullRequest": {
+        "mergeQueueEntry": {
+         "position": 1
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9111,
+  "gate": "hold",
+  "forbid": "mutation",
+  "first": [
+   "POST",
+   "/graphql",
+   {
+    "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+    "variables": {
+     "owner": "OmniNode-ai",
+     "name": "omnimarket",
+     "number": 9111
+    }
+   }
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { autoMergeAllowed pullRequest(number: $number) { id number headRefOid baseRefName baseRefOid isDraft title state merged isMergeQueueEnabled isInMergeQueue mergeStateStatus labels(first: 100) { nodes { name } } autoMergeRequest { mergeMethod } } } }",
+      "variables": {
+       "owner": "OmniNode-ai",
+       "name": "omnimarket",
+       "number": 9111
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "4678",
+      "X-Ratelimit-Reset": "1791622398",
+      "X-Ratelimit-Resource": "graphql",
+      "X-Ratelimit-Used": "322"
+     },
+     "body": {
+      "data": {
+       "repository": {
+        "autoMergeAllowed": true,
+        "pullRequest": {
+         "id": "PR_case10",
+         "number": 9111,
+         "headRefOid": "000000000000000000000000000000000000000b",
+         "baseRefName": "dev",
+         "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "isDraft": false,
+         "title": "feat(OMN-16294): worktree lease node refuses a second lane in a held worktree",
+         "state": "OPEN",
+         "merged": false,
+         "isMergeQueueEnabled": false,
+         "isInMergeQueue": false,
+         "mergeStateStatus": "CLEAN",
+         "labels": {
+          "nodes": []
+         },
+         "autoMergeRequest": null
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "path": "/graphql",
+     "body": {
+      "query": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) { mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { pullRequest { number merged } } }",
+      "variables": {
+       "id": "PR_case10",
+       "method": "SQUASH",
+       "head": "000000000000000000000000000000000000000b"
+      }
+     },
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Ratelimit-Limit": "5000",
+      "X-Ratelimit-Remaining": "4677",
+      "X-Ratelimit-Reset": "1791622398",
+      "X-Ratelimit-Resource": "graphql",
+      "X-Ratelimit-Used": "323"
+     },
+     "body": {
+      "data": {
+       "mergePullRequest": {
+        "pullRequest": {
+         "number": 9111,
+         "merged": true
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "pr": 9112,
+  "gate": "pass",
+  "forbid": "any",
+  "first": [
+   "POST",
+   "/repos/OmniNode-ai/omnimarket/actions/runs/36278000979/rerun-failed-jobs",
+   null
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "path": "/repos/OmniNode-ai/omnimarket/actions/runs/36278000979/rerun-failed-jobs",
+     "body": null,
+     "if_none_match": null
+    },
+    "response": {
+     "status": 201,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4800",
+      "x-ratelimit-used": "200",
+      "x-ratelimit-reset": "1790468175",
+      "x-ratelimit-resource": "core"
+     },
+     "body": {}
+    }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "path": "/repos/OmniNode-ai/omnimarket/actions/runs/36278000786/rerun-failed-jobs",
+     "body": null,
+     "if_none_match": null
+    },
+    "response": {
+     "status": 201,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4799",
+      "x-ratelimit-used": "201",
+      "x-ratelimit-reset": "1790468175",
+      "x-ratelimit-resource": "core"
+     },
+     "body": {}
+    }
+   },
+   {
+    "request": {
+     "method": "GET",
+     "path": "/repos/OmniNode-ai/omnimarket/actions/runs/36278000979",
+     "body": null,
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4790",
+      "x-ratelimit-used": "210",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "core"
+     },
+     "body": {
+      "id": 36278000979,
+      "run_attempt": 2,
+      "status": "queued",
+      "conclusion": null,
+      "head_sha": "000000000000000000000000000000000000000c"
+     }
+    }
+   },
+   {
+    "request": {
+     "method": "GET",
+     "path": "/repos/OmniNode-ai/omnimarket/actions/runs/36278000786",
+     "body": null,
+     "if_none_match": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4790",
+      "x-ratelimit-used": "210",
+      "x-ratelimit-reset": "1790465451",
+      "x-ratelimit-resource": "core"
+     },
+     "body": {
+      "id": 36278000786,
+      "run_attempt": 2,
+      "status": "queued",
+      "conclusion": null,
+      "head_sha": "000000000000000000000000000000000000000c"
+     }
+    }
+   }
+  ]
+ }
+]
