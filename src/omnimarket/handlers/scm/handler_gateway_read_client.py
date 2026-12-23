@@ -29,6 +29,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     require_found,
 )
+from omnimarket.models.model_repo_write_io import ModelRepoWriteRequest
 from omnimarket.models.scm import EnumScmNode
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch_typed
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
@@ -79,6 +80,23 @@ def read_over_bus(
     timeout_s: float = DEFAULT_GATEWAY_TIMEOUT_S,
 ) -> GithubGatewayResult:
     """Publish the request to the deployed gateway and validate its answer."""
+    payload = payload_over_bus(EnumScmNode.GATEWAY, request, timeout_s=timeout_s)
+    try:
+        result = _RESULT.validate_python(payload.get("result"))
+    except ValidationError as exc:
+        raise GatewayReadError(
+            f"gateway {request.operation.value}: untyped answer: {exc}"
+        ) from exc
+    return require_found(result)
+
+
+def payload_over_bus(
+    node: EnumScmNode,
+    request: ModelGithubGatewayRequest | ModelRepoWriteRequest,
+    *,
+    timeout_s: float,
+) -> dict[str, JsonValue]:
+    """Publish one source-control node command on the deployed lane; its terminal payload."""
     # Imported here: an in-process read must not need a bus client.
     from omnibase_infra.errors import InfraConnectionError
 
@@ -107,7 +125,7 @@ def read_over_bus(
     async def call() -> dict[str, JsonValue]:
         async with opener(**dict(zip(names, values, strict=True))) as bus:
             terminal = await ScmBusCaller(bus).call(
-                node=EnumScmNode.GATEWAY,
+                node=node,
                 request=request,
                 correlation_id=request.correlation_id,
                 timeout_s=timeout_s,
@@ -135,18 +153,12 @@ def read_over_bus(
                 payload = executor.submit(run_call).result()
     except TimeoutError as exc:
         raise GatewayReadError(
-            f"gateway {request.operation.value}: no answer on lane {lane!r} "
+            f"{node.value} {request.operation.value}: no answer on lane {lane!r} "
             f"within {timeout_s:.0f}s"
         ) from exc
     except (LabRunBusError, InfraConnectionError) as exc:
-        raise GatewayReadError(f"gateway bus lane {lane!r}: {exc}") from exc
-    try:
-        result = _RESULT.validate_python(payload.get("result"))
-    except ValidationError as exc:
-        raise GatewayReadError(
-            f"gateway {request.operation.value}: untyped answer: {exc}"
-        ) from exc
-    return require_found(result)
+        raise GatewayReadError(f"{node.value} bus lane {lane!r}: {exc}") from exc
+    return payload
 
 
 def _token_resolves() -> bool:

@@ -1778,6 +1778,17 @@ async def _repo_variable_get(run: _Run) -> ModelRepoWriteCompleted:
     )
 
 
+def _label_names(raw: object) -> tuple[str, ...]:
+    """The ``name`` of each label object GitHub lists for a runner."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        str(label["name"])
+        for label in raw
+        if isinstance(label, dict) and label.get("name")
+    )
+
+
 async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRunner]:
     """Every runner the organization has registered, page after page.
 
@@ -1803,6 +1814,7 @@ async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRun
                     name=name,
                     status=str(entry.get("status", "")),
                     busy=entry.get("busy") is True,
+                    labels=_label_names(entry.get("labels")),
                 )
             )
         if len(entries) < _RUNNERS_PAGE_SIZE:
