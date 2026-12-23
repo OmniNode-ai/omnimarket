@@ -290,6 +290,9 @@ class ModelRepoWriteRunner(BaseModel):
         description="GitHub's registration status: online, offline, ...",
     )
     busy: bool = Field(description="True while the runner is running a job.")
+    labels: tuple[str, ...] = Field(
+        default=(), description="The names of the labels the runner registered with."
+    )
 
 
 class ModelRepoWriteRequest(BaseModel):

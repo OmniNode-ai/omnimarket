@@ -571,6 +571,12 @@ class ModelRunJob(BaseModel):
     completed_at: str | None = None
     html_url: str | None = None
     steps: list[ModelJobStep] = Field(default_factory=list)
+    labels: list[str] = Field(
+        default_factory=list, description="The runner labels the job asks for."
+    )
+    created_at: str | None = Field(
+        default=None, description="When GitHub created the job, so when it queued."
+    )
 
 
 class ModelRunJobsResult(_ModelBoundedList):
