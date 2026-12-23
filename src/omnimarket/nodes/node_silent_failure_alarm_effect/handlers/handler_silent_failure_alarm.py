@@ -30,6 +30,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from omnimarket.handlers.alarm_post_policy_source import (
@@ -116,6 +117,17 @@ from .closer_record_reader import (
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
+from .failed_delivery import (
+    FAILED_DELIVERY,
+    DeliveryReader,
+    alarm_texts,
+    cursor_file,
+    episode_name,
+    read_failed,
+    read_since_of,
+    write_cursor,
+)
+from .failed_delivery_reader import read_delivery_results
 from .install_failure_io import read_failures, read_state, write_state
 from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
@@ -147,7 +159,7 @@ RESULTS = "throughput-results"
 CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 # Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
-LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT})
+LAB_WIDE = frozenset({QUIET, RESULTS, SETTINGS_WAIT, FAILED_DELIVERY})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -239,10 +251,12 @@ class HandlerSilentFailureAlarm:
         ledger: ProtocolAlarmLedger | None = None,
         policy_source: PostPolicySource | None = None,
         writer_wait: WriterWait | None = None,
+        delivery_reader: DeliveryReader | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
         self._writer_wait = writer_wait
+        self._delivery_reader = delivery_reader
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
@@ -650,6 +664,18 @@ class HandlerSilentFailureAlarm:
                         "recorded_at": _stamp(now),
                         "attempts": 1,
                     }
+        verdicts[FAILED_DELIVERY] = self._raise_failed_deliveries(
+            now,
+            request.apply,
+            sends_lab_wide,
+            opened=opened,
+            pending=pending,
+            delivered_log=delivered_log,
+            alarms=alarms,
+            rows=rows,
+            raised_now=raised_now,
+            warnings=warnings,
+        )
         retried = (
             self._retry_pending(now, pending, delivered_log, raised_now, warnings)
             if request.apply
@@ -894,6 +920,7 @@ class HandlerSilentFailureAlarm:
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
             f"settings_wait={verdicts[SETTINGS_WAIT]} "
+            f"delivery_results={verdicts[FAILED_DELIVERY]} "
             f"trend_age={_minutes(now, trend_at)} "
             f"job_exit={job_state} failing={','.join(jobs.failing) or 'none'} "
             f"episodes_opened={len(jobs.opened)} pushed={len(jobs.push)} "
@@ -913,6 +940,106 @@ class HandlerSilentFailureAlarm:
             rows=tuple(rows),
             capture_repairs=capture.repairs,
         )
+
+    def _raise_failed_deliveries(
+        self,
+        now: datetime,
+        apply: bool,
+        sends_lab_wide: bool,
+        *,
+        opened: dict[str, dict[str, object]],
+        pending: dict[str, dict[str, object]],
+        delivered_log: dict[str, dict[str, object]],
+        alarms: list[str],
+        rows: list[str],
+        raised_now: set[str],
+        warnings: list[str],
+    ) -> str:
+        """Raise each new cause of a failed lab alarm delivery once, and close the causes that ended (OMN-26619)."""
+        options = self._options
+        declared = options.delivery_results
+        if declared is None:
+            return "UNCONFIGURED"
+        if not sends_lab_wide:
+            return "not-sender"
+        reader = self._delivery_reader or partial(
+            read_delivery_results,
+            bus_lane=declared.bus_lane,
+            workspace_root=declared.workspace_root,
+        )
+        cursor = cursor_file(options.delivery_state_file)
+        reading = read_failed(reader, read_since_of(cursor, now))
+        if reading.problem:
+            warnings.append(
+                "silent_failure_alarm: the lab alarm delivery results are unread: "
+                f"{reading.problem}"
+            )
+        ticket = options.alarm_class_tickets.get(FAILED_DELIVERY)
+        for cause, count in sorted(reading.causes.items()):
+            name = episode_name(cause)
+            if name in opened:
+                opened[name]["healthy_ticks"] = 0
+                continue
+            cells, alert = alarm_texts(cause, count, reading.since, ticket)
+            row = f"{_stamp(now)} | {cells}"
+            alarms.append(name)
+            rows.append(row)
+            if not apply:
+                continue
+            appended, detail = self._ledger.append(row)
+            if not appended:
+                warnings.append(
+                    f"silent_failure_alarm: {name} ledger append failed: {detail}"
+                )
+            opened[name] = {"started": _stamp(now), "healthy_ticks": 0}
+            raised_now.add(name)
+            category = "failed_delivery_alarm"
+            delivered, detail, ref = self._deliver(category, alert)
+            if delivered:
+                pending.pop(name, None)
+                delivered_log[name] = {"at": _stamp(now), "message_ref": ref}
+            else:
+                warnings.append(
+                    f"silent_failure_alarm: {name} alert not delivered: {detail}"
+                )
+                pending[name] = {
+                    "category": category,
+                    "alert": alert,
+                    "recorded_at": _stamp(now),
+                    "attempts": 1,
+                }
+        # An unread reading says nothing about whether a cause ended.
+        if reading.state == "UNREAD":
+            return reading.state
+        ended = {episode_name(cause) for cause in reading.causes}
+        for name in sorted(opened):
+            if not name.startswith(f"{FAILED_DELIVERY}.") or name in ended:
+                continue
+            current = opened[name]
+            if count_healthy_tick(current, True) < HEALTHY_TICKS_TO_RESOLVE:
+                continue
+            minutes = _open_minutes(now, current)
+            row = (
+                f"{_stamp(now)} | STATUS | lane={LANE} | {ticket_cell(ticket)} | "
+                f"actor=launchd:{LANE} | episode={_episode_id(name, current)} | "
+                f"resolved={FAILED_DELIVERY} | open_minutes={minutes} | "
+                f"{name} alarm resolved after {minutes} minutes open"
+            )
+            rows.append(row)
+            if not apply:
+                continue
+            appended, detail = self._ledger.append(row)
+            if appended:
+                del opened[name]
+            else:
+                warnings.append(
+                    f"silent_failure_alarm: {name} resolved row append failed: {detail}"
+                )
+        if apply:
+            problem = write_cursor(cursor, now)
+            if problem:
+                warnings.append(f"silent_failure_alarm: {problem}")
+        return reading.state
 
     def _drainer_command(
         self, request: ModelSilentFailureAlarmRequest
@@ -1433,7 +1560,7 @@ class HandlerSilentFailureAlarm:
                     )
             elif row.row_type == "FRICTION" and row.token("lane") == LANE:
                 kind = row.token("class")
-                if kind == JOB_EXIT:
+                if kind in (JOB_EXIT, FAILED_DELIVERY):
                     continue
                 family = (
                     kind

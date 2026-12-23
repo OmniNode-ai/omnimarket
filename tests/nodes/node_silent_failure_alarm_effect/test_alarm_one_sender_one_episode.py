@@ -296,6 +296,7 @@ def test_no_umbrella_ticket_declared_maps_hold_no_umbrella() -> None:
     assert ALARM_CLASS_TICKETS == {
         "controller-merges": "OMN-26950",
         "drainer-dead": "OMN-23976",
+        "failed-delivery": "OMN-26619",
         "settings-store-wait": "OMN-24052",
     }
     assert JOB_TICKETS == {"ai.omninode.landing-tick-orchestrator": "OMN-26609"}
