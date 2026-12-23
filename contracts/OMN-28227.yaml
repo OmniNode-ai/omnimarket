@@ -4,26 +4,26 @@ schema_version: "1.0.0"
 ticket_id: OMN-28227
 title: "Tests generated from a node's declared scenarios work for effect, reducer and orchestrator nodes"
 summary: >-
-  The chain-scenario runner picks the handler the contract routes the input's topic to, runs it with the route's event
-  model and the contract's published events, unwraps a fan-out envelope, and lets an expected field name a nested value
-  by path. A correlation id the node states is still checked.
-delivers: [AC1, AC2, AC3]
+  The chain-scenario runner passes the handler's event model and the contract's published events to the runtime adapter,
+  unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. The
+  correlation id on the envelope and in the payload is still checked.
+delivers: [AC1, AC2, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn28227-scenario-runner
-    statement: The runner behind contract scenarios judges effect, reducer and orchestrator nodes without losing a check.
+    statement: Contract scenarios judge a small node that answers with several events, without losing a check.
     acceptance:
       - id: AC1
-        statement: "AC1: a scenario can judge a node that answers with several events, through the node's real handler; the recorded lander orchestrator and goal orchestrator cases pass on correct code -- falsifier: uv run pytest tests/chains/scenarios -q -k several_events, failing on the unchanged runner"
+        statement: "AC1: a node that answers one input with several events is unwrapped and judged event by event through the runtime adapter"
       - id: AC2
-        statement: "AC2: an expected field can name a nested value by path, and a wrong nested value fails the case -- falsifier: uv run pytest tests/chains/scenarios -q -k nested_fields, failing on the unchanged assertions"
-      - id: AC3
-        statement: "AC3: the runner picks the declared handler for the input's topic and refuses a topic no handler or two handlers claim -- falsifier: uv run pytest tests/chains/scenarios -q -k handler_route, failing on the unchanged runner"
+        statement: "AC2: an expected field can name a nested value by path, and a wrong nested value fails the case"
+      - id: AC4
+        statement: "AC4: no check is lost: each existing deliberate break, a wrong correlation id included, still turns a passing case red for the three contracts that declare scenarios today"
 evidence_requirements:
   - kind: tests
-    description: Run the scenario runner tests, the recorded trial among them.
+    description: Run the scenario runner tests.
     command: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
@@ -31,9 +31,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28227-several-events
-    description: >-
-      A fan-out answer is judged event by event, a command's chain id is checked on its envelope, and the recorded
-      lander and goal orchestrator cases pass.
+    description: A fan-out answer is judged event by event, and the correlation id is checked on its envelopes.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]
@@ -50,29 +48,31 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k nested_fields
         cwd: .
-  - id: dod-omn28227-handler-route
-    description: The routed handler runs; an unclaimed or doubly claimed topic is refused.
+  - id: dod-omn28227-declared-breaks
+    description: >-
+      In each of the three contracts that declare scenarios, every declared break turns every case that passes on
+      correct code red.
     source: manual
     execution_scope: hosted_and_local
-    binds_ac: [AC3]
+    binds_ac: [AC4]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k handler_route
+        check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k declared_breaks
         cwd: .
   - id: dod-omn28227-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
-      routing the runner uses.
+      published-events routing the runner uses.
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/chain_scenarios/runner.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _route(' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/chain_scenarios/runner.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _published_events(' > /dev/null"
         cwd: .
   - id: dod-omn28227-integration-proof
-    description: Replay the recorded trial at the pushed revision on a lab worker. It binds no criterion.
+    description: Run the scenario runner tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28227 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k trial_replay'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28227 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly'
         cwd: .

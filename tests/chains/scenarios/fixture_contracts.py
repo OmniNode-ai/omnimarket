@@ -9,7 +9,7 @@ effect, a reducer or an orchestrator node does.
 from __future__ import annotations
 
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import yaml
 from omnibase_core.enums.enum_chain_scenario_break import EnumChainScenarioBreak
@@ -49,8 +49,8 @@ _DECLARED = yaml.safe_load(
         encoding="utf-8"
     )
 )
-IN, OTHER_IN, UNCLAIMED_IN = _DECLARED["event_bus"]["subscribe_topics"]
-OPENED, READ, CLOSED, STAMPED = _DECLARED["event_bus"]["publish_topics"]
+(IN,) = _DECLARED["event_bus"]["subscribe_topics"]
+OPENED, READ, STAMPED = _DECLARED["event_bus"]["publish_topics"]
 MODULE = "tests.chains.scenarios.fixture_contracts"
 
 
@@ -83,11 +83,10 @@ class ModelFixtureOpened(BaseModel):
 
 
 class ModelFixtureRead(BaseModel):
-    """A command the node issues; it carries an id of its own."""
+    """A follow-up the node issues."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    correlation_id: UUID
     number: int
 
 
@@ -100,12 +99,6 @@ class ModelFixtureStamped(BaseModel):
     number: int
 
 
-class ModelFixtureClosed(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    number: int
-
-
 def opened(number: int) -> ModelFixtureOpened:
     return ModelFixtureOpened(
         state=ModelFixtureState(state="READY", number=number),
@@ -114,18 +107,10 @@ def opened(number: int) -> ModelFixtureOpened:
 
 
 class HandlerFanout:
-    """Answers one input with a command of its own, then a state event."""
+    """Answers one input with a follow-up, then a state event."""
 
     async def handle(self, request: ModelFixtureOpen) -> list[BaseModel]:
-        return [
-            ModelFixtureRead(correlation_id=uuid4(), number=request.number),
-            opened(request.number),
-        ]
-
-
-class HandlerCommandOnly:
-    async def handle(self, request: ModelFixtureOpen) -> list[BaseModel]:
-        return [ModelFixtureRead(correlation_id=uuid4(), number=request.number)]
+        return [ModelFixtureRead(number=request.number), opened(request.number)]
 
 
 class HandlerWrongStamp:
@@ -140,16 +125,8 @@ class HandlerOpened:
         return opened(request.number)
 
 
-class HandlerClosed:
-    def handle(self, request: ModelFixtureOpen) -> ModelFixtureClosed:
-        return ModelFixtureClosed(number=request.number)
-
-
-def route(handler: str, topic: str | None) -> dict[str, object]:
-    entry: dict[str, object] = {"handler": {"module": MODULE, "name": handler}}
-    if topic is not None:
-        entry["topic"] = topic
-    return entry
+def route(handler: str) -> dict[str, object]:
+    return {"handler": {"module": MODULE, "name": handler}, "topic": IN}
 
 
 def event(topic: str, **fields: JsonValue) -> ModelChainScenarioExpectedEvent:
@@ -158,18 +135,12 @@ def event(topic: str, **fields: JsonValue) -> ModelChainScenarioExpectedEvent:
 
 def case(
     *expected: ModelChainScenarioExpectedEvent,
-    topic: str = IN,
-    name: str = "golden",
-    correlation_field: str | None = "correlation_id",
-    payload: dict[str, JsonValue] | None = None,
 ) -> ModelChainScenarioCase:
     return ModelChainScenarioCase(
-        case_name=name,
+        case_name="golden",
         kind=EnumChainScenarioKind.GOLDEN,
         input=ModelChainScenarioInput(
-            topic=topic,
-            payload={"number": 7} if payload is None else payload,
-            correlation_field=correlation_field,
+            topic=IN, payload={"number": 7}, correlation_field="correlation_id"
         ),
         expected_events=expected,
         oracle=ModelChainScenarioOracle(
@@ -206,10 +177,9 @@ def node(
 async def verdict(
     subject: ChainScenarioNode,
     injected_break: EnumChainScenarioBreak | None = None,
-    name: str = "golden",
 ) -> EnumChainAssertionCode | None:
-    """The assertion code the named case fails with, or ``None`` when it holds."""
-    chosen = next(c for c in subject.scenario.cases if c.case_name == name)
+    """The assertion code the case fails with, or ``None`` when it holds."""
+    chosen = subject.scenario.cases[0]
     run = await subject.run(chosen, injected_break)
     try:
         assert_scenario(run, chosen, subject.scenario)

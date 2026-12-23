@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: MIT
 """Run one contract-declared scenario case through the node's real bus adapter.
 
-The input is published on the overlay's bus. The handler the contract routes that topic
-to, built with the case's bindings, is attached to it by ``LocalRuntimeBusAdapter``, the
-adapter ``RuntimeLocal`` uses, with the route's event model and the contract's
+The input is published on the overlay's bus. The node's own handler, built with the
+case's bindings, is attached to the input topic by ``LocalRuntimeBusAdapter``, the
+adapter ``RuntimeLocal`` uses, with the handler's event model and the contract's
 ``published_events``, so serialization, input coercion, fan-out and result publishing
 are the runtime's. Everything the node produces is read at the publish seam. A named
 break is injected at that same seam (a dropped terminal publish, a rewritten
 correlation id) or at the reducer-state binding (a skipped update), never in the test.
 
-A fan-out event travels in an envelope. The envelope states the chain's correlation id;
-the event judged is the envelope's payload. A command the node issues (a topic with the
-overlay's ``own_id_topic_prefix``) carries an id of its own in that payload, which is not
-compared; every other correlation id on the wire must be the chain's.
+A handler that answers with several events sends each in an envelope. The event judged is
+the envelope's payload; the correlation id on the envelope and the one in the payload must
+both be the chain's.
 
 The ledger failure row and the reading come from the observation relay below. It is the
 reference of the observability contract: any event that matches a declared failure
@@ -47,14 +46,12 @@ from omnibase_core.enums.enum_chain_scenario_fault_kind import (
     EnumChainScenarioFaultKind,
 )
 from omnibase_core.enums.enum_chain_scenario_reading import EnumChainScenarioReading
-from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.models.contracts.subcontracts.model_chain_scenario_case import (
     ModelChainScenarioCase,
 )
 from omnibase_core.models.contracts.subcontracts.model_chain_scenario_subcontract import (
     ModelChainScenarioSubcontract,
 )
-from omnibase_core.models.errors.model_onex_error import ModelOnexError
 from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
     ProtocolLocalRuntimeBus,
     UnsubscribeCallback,
@@ -85,12 +82,6 @@ def _resolve(path: str) -> Any:
     return getattr(importlib.import_module(module), name)
 
 
-def _declared_class(spec: dict[str, Any], name_key: str) -> type[Any]:
-    return cast(
-        "type[Any]", getattr(importlib.import_module(spec["module"]), spec[name_key])
-    )
-
-
 class ChainScenarioNode:
     """A node's contract, its parsed scenarios and the means to run a case."""
 
@@ -109,38 +100,30 @@ class ChainScenarioNode:
             self.contract["chain_scenarios"]
         )
 
-    def _route(self, topic: str) -> tuple[type[Any], type[BaseModel] | None]:
-        """The one handler the contract routes ``topic`` to, with its event model.
-
-        A routing entry claims the topic it names. An entry that names none, or a
-        contract with only a ``handler`` block, claims the subscribed topics no entry
-        names. A topic with no claim, or claimed by two different handlers, is refused.
-        """
-        routing = self.contract.get("handler_routing") or {}
-        entries: list[dict[str, Any]] = routing.get("handlers") or []
-        subscribed = topic in (self.contract.get("event_bus") or {}).get(
-            "subscribe_topics", ()
-        )
-        claims: dict[tuple[str, str], tuple[dict[str, Any], str]] = {}
-        for entry in [e for e in entries if e.get("topic") == topic] or [
-            e for e in entries if subscribed and "topic" not in e
-        ]:
-            spec = entry["handler"]
-            claims.setdefault((spec["module"], spec["name"]), (entry, "name"))
-        if not entries and subscribed:
-            spec = self.contract["handler"]
-            claims[(spec["module"], spec["class"])] = ({"handler": spec}, "class")
-        if len(claims) != 1:
-            found = "no handler" if not claims else "more than one handler"
-            raise ModelOnexError(
-                message=f"{found} of {self.name} claims the topic {topic}",
-                error_code=EnumCoreErrorCode.CONTRACT_VALIDATION_ERROR,
+    def _handler_class(self) -> type[Any]:
+        routing = self.contract.get("handler_routing", {})
+        entries = routing.get("handlers", []) if isinstance(routing, dict) else []
+        if entries:
+            spec = entries[0]["handler"]
+            return cast(
+                "type[Any]",
+                getattr(importlib.import_module(spec["module"]), spec["name"]),
             )
-        entry, name_key = next(iter(claims.values()))
-        model = entry.get("event_model")
-        return (
-            _declared_class(entry["handler"], name_key),
-            _declared_class(model, "name") if isinstance(model, dict) else None,
+        spec = self.contract["handler"]
+        return cast(
+            "type[Any]", getattr(importlib.import_module(spec["module"]), spec["class"])
+        )
+
+    def _input_model(self) -> type[BaseModel] | None:
+        """The event model the run handler's routing entry declares, if it declares one."""
+        routing = self.contract.get("handler_routing") or {}
+        entries = routing.get("handlers") or []
+        spec = entries[0].get("event_model") if entries else None
+        if not isinstance(spec, dict):
+            return None
+        return cast(
+            "type[BaseModel]",
+            getattr(importlib.import_module(spec["module"]), spec["name"]),
         )
 
     def _published_events(self) -> dict[str, str]:
@@ -151,10 +134,7 @@ class ChainScenarioNode:
         }
 
     def _build_handler(
-        self,
-        case: ModelChainScenarioCase,
-        context: BindingContext,
-        handler_class: type[Any],
+        self, case: ModelChainScenarioCase, context: BindingContext
     ) -> tuple[Any, dict[str, Any]]:
         kwargs: dict[str, Any] = {}
         attributes: dict[str, Any] = {}
@@ -175,7 +155,7 @@ class ChainScenarioNode:
                 kwargs[binding.attribute] = dependency
             else:
                 attributes[binding.attribute] = dependency
-        handler = handler_class(**kwargs)
+        handler = self._handler_class()(**kwargs)
         for attribute, dependency in attributes.items():
             setattr(handler, attribute, dependency)
         if (
@@ -207,56 +187,35 @@ class ChainScenarioNode:
         case: ModelChainScenarioCase,
         injected_break: EnumChainScenarioBreak | None,
     ) -> ModelChainScenarioRun:
-        handler_class, input_model = self._route(case.input.topic)
-        payload = dict(case.input.payload)
-        if case.input.correlation_field is not None:
-            correlation = str(uuid.uuid4())
-            payload[case.input.correlation_field] = correlation
-        else:
-            # An input that states its own correlation id starts that chain.
-            stated = payload.get("correlation_id")
-            correlation = stated if isinstance(stated, str) else str(uuid.uuid4())
+        correlation = str(uuid.uuid4())
         seen_correlation = (
             str(uuid.uuid4())
             if injected_break is EnumChainScenarioBreak.WRONG_CORRELATION_ID
             else correlation
         )
         with tempfile.TemporaryDirectory(prefix="chain-scenario-") as scratch:
-            handler, built = self._build_handler(
-                case, BindingContext(Path(scratch)), handler_class
-            )
+            handler, built = self._build_handler(case, BindingContext(Path(scratch)))
             if injected_break is EnumChainScenarioBreak.SKIPPED_REDUCER_UPDATE:
                 for binding in self.scenario.bindings:
                     if binding.role is EnumChainScenarioBindingRole.REDUCER_STATE:
                         built[binding.name].skip_writes = True
             return await self._drive(
-                case,
-                handler,
-                input_model,
-                payload,
-                built,
-                correlation,
-                seen_correlation,
-                injected_break,
+                case, handler, built, correlation, seen_correlation, injected_break
             )
 
     async def _drive(
         self,
         case: ModelChainScenarioCase,
         handler: Any,
-        input_model: type[BaseModel] | None,
-        input_payload: dict[str, JsonValue],
         built: dict[str, Any],
         correlation: str,
         seen_correlation: str,
         injected_break: EnumChainScenarioBreak | None,
     ) -> ModelChainScenarioRun:
         scenario = self.scenario
-        # The chain is over at a terminal, or at the last event the case states.
         terminal_topics = {scenario.success_topic} | {
             f.topic for f in scenario.failures
         }
-        terminal_topics |= {e.topic for e in case.expected_events[-1:]}
         bus = _SeamBus(create_bus(self.overlay))
         original_publish = bus.deliver
         done = asyncio.Event()
@@ -280,28 +239,22 @@ class ChainScenarioNode:
                 wire if "envelope_id" in wire and isinstance(inner, dict) else None
             )
             payload = wire if envelope is None else cast("dict[str, JsonValue]", inner)
-            # The mappings on the wire that state the chain's correlation id.
-            carriers: list[dict[str, JsonValue]] = []
-            if envelope is None:
-                if "correlation_id" in payload:
-                    carriers.append(payload)
-            else:
-                own_id = topic.startswith(self.overlay.own_id_topic_prefix)
-                if not own_id and payload.get("correlation_id") is not None:
-                    carriers.append(payload)
-                # An input that states no correlation id gives the envelope none.
-                if (
-                    envelope.get("correlation_id") is not None
-                    or "correlation_id" in input_payload
-                ):
-                    carriers.append(envelope)
-            source = "payload" if payload in carriers else "runtime"
+            source = "payload" if "correlation_id" in payload else "runtime"
+            # The mappings on the wire that state the chain's correlation id. An
+            # input that states none gives an envelope none.
+            carriers = [payload] if source == "payload" else []
+            if envelope is not None and (
+                envelope.get("correlation_id") is not None
+                or "correlation_id" in case.input.payload
+                or case.input.correlation_field == "correlation_id"
+            ):
+                carriers.append(envelope)
             if injected_break is EnumChainScenarioBreak.WRONG_CORRELATION_ID:
                 for carrier in carriers:
                     carrier["correlation_id"] = seen_correlation
                 if carriers:
                     value = json.dumps(wire).encode("utf-8")
-            ids = [str(carrier["correlation_id"]) for carrier in carriers]
+            ids = [str(carrier.get("correlation_id")) for carrier in carriers]
             carried = next(
                 (i for i in ids if i != correlation),
                 correlation if ids else seen_correlation,
@@ -353,23 +306,26 @@ class ChainScenarioNode:
             adapter = LocalRuntimeBusAdapter(
                 handler=handler,
                 handler_name=type(handler).__name__,
-                input_model_cls=input_model,
+                input_model_cls=self._input_model(),
                 output_topic=scenario.success_topic,
                 bus=bus,
                 on_error=on_error,
                 published_events=self._published_events(),
-                expected_correlation_id=_canonical_uuid(correlation),
+                expected_correlation_id=uuid.UUID(correlation),
             )
             await bus.subscribe(
                 case.input.topic,
                 on_message=adapter.on_message,
                 group_id=f"chain-scenario-{correlation}",
             )
+            payload = dict(case.input.payload)
+            if case.input.correlation_field is not None:
+                payload[case.input.correlation_field] = correlation
             # The in-memory bus runs subscribers inside publish(); a task keeps the
             # deadline below real when the handler is slow.
             delivery = asyncio.ensure_future(
                 original_publish(
-                    case.input.topic, None, json.dumps(input_payload).encode("utf-8")
+                    case.input.topic, None, json.dumps(payload).encode("utf-8")
                 )
             )
             deadline_ms = (
@@ -441,15 +397,6 @@ class _SeamBus:
         return await self._inner.subscribe(
             topic, on_message=on_message, group_id=group_id
         )
-
-
-def _canonical_uuid(value: str) -> uuid.UUID | None:
-    """The id the adapter's own-run predicate compares, or ``None`` for another form."""
-    try:
-        parsed = uuid.UUID(value)
-    except ValueError:
-        return None
-    return parsed if str(parsed) == value else None
 
 
 def _takes_one_dict(handle: Any) -> bool:

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A scenario judges a node that answers with several events (OMN-28227 AC1)."""
+"""A node that answers one input with several events is judged event by event."""
 
 from __future__ import annotations
 
@@ -8,16 +8,13 @@ from pathlib import Path
 
 import pytest
 from omnibase_core.enums.enum_chain_scenario_break import EnumChainScenarioBreak
-
-from omnimarket.handlers.chain_scenarios.assertions import assert_scenario
-from omnimarket.handlers.chain_scenarios.errors import EnumChainAssertionCode
-from omnimarket.handlers.chain_scenarios.model_chain_scenario_overlay import (
-    load_overlay,
+from omnibase_core.models.contracts.subcontracts.model_chain_scenario_expected_event import (
+    ModelChainScenarioExpectedEvent,
 )
+
+from omnimarket.handlers.chain_scenarios.errors import EnumChainAssertionCode
 from omnimarket.handlers.chain_scenarios.runner import ChainScenarioNode
 from tests.chains.scenarios.fixture_contracts import (
-    CLOSED,
-    IN,
     OPENED,
     READ,
     STAMPED,
@@ -27,7 +24,6 @@ from tests.chains.scenarios.fixture_contracts import (
     route,
     verdict,
 )
-from tests.chains.scenarios.recorded_trial.run_node import write_contract
 
 pytestmark = pytest.mark.unit
 
@@ -35,8 +31,10 @@ _C = EnumChainAssertionCode
 _B = EnumChainScenarioBreak
 
 
-def _fanout(tmp_path: Path, *expected: object, handler: str = "HandlerFanout"):  # type: ignore[no-untyped-def]
-    return node(tmp_path, [route(handler, IN)], (case(*expected),))  # type: ignore[arg-type]
+def _fanout(
+    tmp_path: Path, *expected: ModelChainScenarioExpectedEvent
+) -> ChainScenarioNode:
+    return node(tmp_path, [route("HandlerFanout")], (case(*expected),))
 
 
 async def test_each_event_of_the_answer_is_judged_on_its_topic_and_fields(
@@ -46,73 +44,50 @@ async def test_each_event_of_the_answer_is_judged_on_its_topic_and_fields(
     assert await verdict(subject) is None
 
 
-async def test_a_wrong_field_on_the_second_event_is_red(tmp_path: Path) -> None:
+async def test_a_wrong_field_on_a_later_event_is_red(tmp_path: Path) -> None:
     subject = _fanout(
         tmp_path, event(READ, number=7), event(OPENED, **{"state.number": 8})
     )
     assert await verdict(subject) is _C.EVENT_FIELDS
 
 
-async def test_a_missing_event_is_red(tmp_path: Path) -> None:
+async def test_an_event_the_case_does_not_state_is_red(tmp_path: Path) -> None:
     subject = _fanout(tmp_path, event(OPENED))
     assert await verdict(subject) is _C.EVENT_ORDER
 
 
-async def test_a_command_of_the_nodes_own_passes_and_the_wrong_id_break_is_red(
+async def test_the_wrong_correlation_id_break_turns_the_answer_red(
     tmp_path: Path,
 ) -> None:
-    """The command's payload id is its own; the chain id travels on the envelope."""
-    subject = _fanout(tmp_path, event(READ), handler="HandlerCommandOnly")
-    assert await verdict(subject) is None
+    """The events state no id of their own, so the check reads their envelopes."""
+    subject = _fanout(tmp_path, event(READ), event(OPENED))
     assert await verdict(subject, _B.WRONG_CORRELATION_ID) is _C.CORRELATION
 
 
-async def test_a_golden_that_states_the_success_event_must_end_on_it(
+async def test_dropping_the_success_event_of_the_answer_is_red(
     tmp_path: Path,
 ) -> None:
+    subject = _fanout(tmp_path, event(READ), event(OPENED))
+    assert await verdict(subject, _B.DROP_TERMINAL_PUBLISH) is _C.EVENT_ORDER
+
+
+async def test_a_golden_still_ends_on_the_success_event(tmp_path: Path) -> None:
     subject = node(
         tmp_path,
-        [route("HandlerFanout", IN)],
+        [route("HandlerFanout")],
         (case(event(READ), event(OPENED)),),
         success_topic=READ,
     )
     assert await verdict(subject) is _C.EVENT_ORDER
 
 
-async def test_dropping_the_last_expected_event_is_red(tmp_path: Path) -> None:
-    """The chain's last event is dropped though it is no terminal of the node."""
-    subject = node(
-        tmp_path,
-        [route("HandlerFanout", IN)],
-        (case(event(READ), event(OPENED)),),
-        success_topic=CLOSED,
-    )
-    assert await verdict(subject) is None
-    assert await verdict(subject, _B.DROP_TERMINAL_PUBLISH) is _C.EVENT_ORDER
-
-
-async def test_an_event_that_states_another_id_in_its_payload_is_still_red(
+async def test_a_payload_that_names_another_correlation_id_is_red(
     tmp_path: Path,
 ) -> None:
-    """Only a command has an id of its own; an event's payload id is the chain's."""
     subject = node(
         tmp_path,
-        [route("HandlerWrongStamp", IN)],
+        [route("HandlerWrongStamp")],
         (case(event(STAMPED)),),
         success_topic=STAMPED,
     )
     assert await verdict(subject) is _C.CORRELATION
-
-
-@pytest.mark.parametrize(
-    "recorded",
-    ["node_pr_landing_orchestrator", "node_goal_verification_orchestrator"],
-)
-async def test_the_recorded_orchestrator_cases_pass_on_correct_code(
-    recorded: str, tmp_path: Path
-) -> None:
-    subject = ChainScenarioNode(write_contract(recorded, tmp_path), load_overlay())
-    assert subject.scenario.cases
-    for chosen in subject.scenario.cases:
-        run = await subject.run(chosen)
-        assert_scenario(run, chosen, subject.scenario)

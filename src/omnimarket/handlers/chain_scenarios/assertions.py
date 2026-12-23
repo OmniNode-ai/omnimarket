@@ -115,13 +115,7 @@ def _golden(
     case: ModelChainScenarioCase,
     scenario: ModelChainScenarioSubcontract,
 ) -> None:
-    # A case that states the success event ends on it; one that states only the
-    # node's earlier events (a command it issues) ends where it says.
-    stated = {event.topic for event in case.expected_events}
-    if (
-        scenario.success_topic in stated
-        and run.events[-1].topic != scenario.success_topic
-    ):
+    if run.events[-1].topic != scenario.success_topic:
         raise ChainScenarioAssertionError(
             _C.EVENT_ORDER,
             f"the chain ends on {run.events[-1].topic}, not the success event {scenario.success_topic}",

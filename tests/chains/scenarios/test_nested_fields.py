@@ -12,7 +12,6 @@ from pydantic import JsonValue
 from omnimarket.handlers.chain_scenarios.assertions import fields_match
 from omnimarket.handlers.chain_scenarios.errors import EnumChainAssertionCode
 from tests.chains.scenarios.fixture_contracts import (
-    IN,
     OPENED,
     case,
     event,
@@ -77,7 +76,5 @@ async def test_a_wrong_nested_value_fails_the_case(
     fields: dict[str, JsonValue],
     code: EnumChainAssertionCode | None,
 ) -> None:
-    subject = node(
-        tmp_path, [route("HandlerOpened", IN)], (case(event(OPENED, **fields)),)
-    )
+    subject = node(tmp_path, [route("HandlerOpened")], (case(event(OPENED, **fields)),))
     assert await verdict(subject) is code
