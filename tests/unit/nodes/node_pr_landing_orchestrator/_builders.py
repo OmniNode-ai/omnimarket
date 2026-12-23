@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pydantic import BaseModel
 
@@ -328,7 +328,10 @@ async def admit_goal(
     """The watcher facts node's admitting judgment, once the row exists (OMN-20866)."""
     judged = ModelPrLandingGoalJudgedIngress.model_validate(
         {
-            "correlation_id": str(uuid4()),
+            # The same judgment redelivered is the same message: no second write.
+            "correlation_id": str(
+                uuid5(NAMESPACE_URL, f"{repository}#{pr_number}@{head_sha}@{at}")
+            ),
             "repository": repository,
             "pr_number": pr_number,
             "head_sha": head_sha,
