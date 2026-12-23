@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -36,6 +37,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingAutobindPrompt,
     ModelPrLandingGithubCompletedIngress,
+    ModelPrLandingGoalJudgedIngress,
     ModelPrLandingMergedIngress,
     ModelPrLandingReconcileCommand,
 )
@@ -314,3 +316,20 @@ def pending_command(
 def passing_gate_facts(*heads: str) -> FixedGateFacts:
     """No hold in force and a PASS lab proof for each head named (every head if none)."""
     return FixedGateFacts(lab_heads=heads, pass_every_head=not heads)
+
+
+async def admit_goal(
+    handler: Any, repository: str, pr_number: int, head_sha: str, at: datetime = T0
+) -> None:
+    """The watcher facts node's admitting judgment, once the row exists (OMN-20866)."""
+    judged = ModelPrLandingGoalJudgedIngress.model_validate(
+        {
+            "correlation_id": str(uuid4()),
+            "repository": repository,
+            "pr_number": pr_number,
+            "head_sha": head_sha,
+            "verdict": "admitted",
+            "observed_at": at,
+        }
+    )
+    assert requests_in(await handler.handle(judged)) == []

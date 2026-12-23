@@ -84,6 +84,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     NODE_ID,
     T0,
     FixedGateFacts,
+    admit_goal,
     answer,
     only_request,
     requests_in,
@@ -185,6 +186,7 @@ async def _green_head_answer(
     recorded = _recorded(3639)
     pr, head = recorded["pr_number"], recorded["head_sha"]
     read = only_request(await handler.handle(_observed(pr, head)))
+    await admit_goal(handler, CANARY, pr, head)
     head_read = only_request(
         await handler.handle(answer(read, pr_state=_pr_state(pr, head)))
     )

@@ -79,6 +79,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     REPO,
     FixedClassifier,
     FixedGateFacts,
+    admit_goal,
     answer,
     check_run,
     landing_reader,
@@ -175,6 +176,13 @@ async def test_a_green_mergeable_canary_pr_is_merged_not_left_unarmed(
     handler = _handler(EnumHeadCheckVerdict.GREEN, store)
 
     read = only_request(await handler.handle(model.model_validate(value)))
+    await admit_goal(
+        handler,
+        "OmniNode-ai/omnimarket",
+        value["pr_number"],
+        value["head_sha"],
+        at=datetime.fromisoformat(value["observed_at"]),
+    )
     pr_state = ModelGithubPrStateFact.model_validate(
         {
             "pr_node_id": scenario.command["pr_node_id"],

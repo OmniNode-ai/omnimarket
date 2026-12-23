@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
     EnumPrLandingAgentReason,
 )
@@ -185,7 +186,11 @@ class ModelPrLandingWorkflowRow(BaseModel):
     )
     write_refusal: str | None = Field(
         default=None,
-        description="Why the newest arm or enqueue was not sent, naming the moved member.",
+        description="Why the newest arm or enqueue was not sent: a moved member or the goal.",
+    )
+    goal: ModelPrLandingGoalJudged | None = Field(
+        default=None,
+        description="The newest goal-scope judgment of this PR; None refuses an arm.",
     )
     github_armed: bool = Field(
         default=False,

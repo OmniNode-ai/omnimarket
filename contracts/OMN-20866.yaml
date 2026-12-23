@@ -195,6 +195,52 @@ dod_evidence:
       - check_type: "command"
         check_value: >-
           gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -cF 'refusal_code = await mutation_refusal('
+  - id: "dod-omn20866-ac2-goal-held-never-armed"
+    description: "Recorded omnimarket pull requests the live controller held for the goal, their checks stated green, are not armed: the judgment is the real watcher facts handler's and the transition names goal_held. The test file is added by this pull request; it fails on the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_goal_hold_omn_20866.py -q -k recorded_held_pr_is_never_armed"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn20866-ac2-goal-admitted-armed"
+    description: "A recorded pull request the goal rule admits, green and clean, reaches READY with an enforce arm and then ARMED, its judgment read from the producer's own published event. The test file is added by this pull request; it fails on the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_goal_hold_omn_20866.py -q -k recorded_listed_pr_reaches_ready_then_armed"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn20866-ac2-goal-unknown-not-armed"
+    description: "No goal judgment, one older than its bound, one of another head and a malformed one each leave the arm unsent. The test file is added by this pull request; it fails on the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_goal_hold_omn_20866.py -q -k 'no_fact or older_than or another_head or malformed'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn20866-ac2-goal-judged-again-at-send"
+    description: "A pull request held after it was made ready, or whose judgment went stale, has its queued arm refused as it is sent. The test file is added by this pull request; it fails on the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_goal_hold_omn_20866.py -q -k 'held_after_ready or stale_before_the_send'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn20866-deploy-probe-goal-admission"
+    description: "Deploy probe. The landing orchestrator at the checked-out commit carries the goal check this change adds before an arm; the probe reads it from GitHub at that commit and exits nonzero on a tree without it, so it fails at the merge base. The lab readout after a deploy is a pr-landing-transitioned record whose withheld_reason starts with goal_held or goal_unknown."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_orchestrator/orchestration/goal_admission.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'def decide_goal'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20866-goal-hold-integration-proof"
+    description: "Run the goal-hold tests at the pushed revision on a lab worker: the real watcher facts handler judges the recorded pull requests and the real landing orchestrator reads what it published. The transport and the store are isolated; a live ARMED record on the dev lane stays AC3."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20866 --kind test -- uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_goal_hold_omn_20866.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
   - id: "dod-omn20866-deploy-probe"
     description: "Deploy probe. The GitHub landing effect handler at the checked-out commit carries the idempotent enqueue this change adds (an enqueue completes without a mutation when the PR is already in the merge queue or armed); the probe reads it from GitHub at that commit and exits nonzero on a tree without it, so it fails at the merge base. The dev-lane readout after the deploy agent rolls it is a pr-landing-github-requested record with operation enqueue for a PR already armed, followed by a completed outcome with no mutation sent."

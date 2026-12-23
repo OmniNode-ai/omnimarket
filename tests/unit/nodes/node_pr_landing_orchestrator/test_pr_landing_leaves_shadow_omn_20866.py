@@ -90,6 +90,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     NODE_ID,
     T0,
     FixedClassifier,
+    admit_goal,
     answer,
     only_request,
     passing_gate_facts,
@@ -207,6 +208,7 @@ async def _canary_to_head_check_read(
     pr, head = recorded["pr_number"], recorded["head_sha"]
     read = only_request(await handler.handle(_observed(CANARY, pr, head)))
     assert read.operation is EnumPrLandingGithubOperation.READ_PR_STATE
+    await admit_goal(handler, CANARY, pr, head)
     emitted = await handler.handle(
         answer(read, pr_state=_pr_state(pr, head, mergeable_state=mergeable_state))
     )
@@ -588,6 +590,7 @@ async def _ready_canary_requests(
     sent: list[ModelPrLandingGithubRequest] = []
     emitted = await handler.handle(_observed(CANARY, pr, head))
     sent += [e for e in emitted if isinstance(e, ModelPrLandingGithubRequest)]
+    await admit_goal(handler, CANARY, pr, head)
     emitted = await handler.handle(answer(sent[-1], pr_state=_pr_state(pr, head)))
     sent += [e for e in emitted if isinstance(e, ModelPrLandingGithubRequest)]
     assert sent[-1].operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
@@ -605,6 +608,7 @@ def test_overlay_unset_the_contract_declares_todays_config(
     assert load_contract_config() == replace(
         config_from_block(_SHIPPED_BLOCK),
         gate_facts=gate_facts_from_block(_SHIPPED_GATE_FACTS_BLOCK),
+        goal_fact_max_age=timedelta(seconds=900),
     )
 
 

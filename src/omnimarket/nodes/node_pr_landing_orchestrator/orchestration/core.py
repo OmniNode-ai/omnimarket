@@ -91,6 +91,7 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
 from omnimarket.models.pr_landing_github_failure_reason_rules import NO_REQUEST_REASONS
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
 )
@@ -127,6 +128,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingre
     ModelPrLandingCompanionOutcomeIngress,
     ModelPrLandingGithubCompletedIngress,
     ModelPrLandingGithubFailedIngress,
+    ModelPrLandingGoalJudgedIngress,
     ModelPrLandingMergedIngress,
     ModelPrLandingObservedPrompt,
     ModelPrLandingReconcileCommand,
@@ -157,6 +159,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workf
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
     decide_gate,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission import (
+    decide_goal,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
     PR_LANDING_NAMESPACE,
@@ -218,7 +223,7 @@ _READ_OPERATIONS = frozenset(
 )
 _PRE_SEND_REFUSALS = NO_REQUEST_REASONS | {EnumPrLandingGithubFailureReason.QUOTA_FLOOR}
 # GitHub mergeable_state values under which a green head is not yet ready.
-_MERGE_STATES_NOT_SETTLED = frozenset({"unknown", "blocked"})
+_MERGE_STATES_NOT_SETTLED = frozenset({"unknown", "blocked", "unstable"})
 # GitHub's mergeable_state for a PR that conflicts with its base (OMN-20750).
 _MERGE_STATE_CONFLICTED = "dirty"
 _OP_BY_COMPANION_KIND: Mapping[EnumPrLandingIntentKind, EnumPrLandingCompanionOp] = {
@@ -309,6 +314,9 @@ class PrLandingOrchestratorConfig:
     # (OMN-20866). None, the default of a hand-built config, reads none; the
     # contract declares them, so the runtime always reads them.
     gate_facts: PrLandingGateFactsConfig | None = None
+    # OMN-20866: how old a goal judgment may be and still allow an arm. The
+    # contract declares it; None reads no judgment (a hand-built config).
+    goal_fact_max_age: timedelta | None = None
 
     def companion_required(self, repository: str) -> bool:
         return repository not in self.companion_exempt_repos
@@ -800,7 +808,43 @@ class _Leg:
         self.row = row.model_copy(
             update={"landing": landing.model_copy(update={"outbox": remaining})}
         )
+        if self._goal_refuses(intent):
+            return
         self._send(intent, read_id=None)
+
+    def goal_decision(self, head_sha: str) -> ModelPrLandingGateDecision:
+        """The goal rule's answer for a head (OMN-20866), fail-closed.
+
+        The newest time the row knows stands for now: an effect's answer is
+        timed at its send, and a judgment folded since then is later.
+        """
+        landing = self.row.landing
+        bound = self.config.goal_fact_max_age
+        if bound is None or landing is None or landing.draft or landing.held:
+            return ModelPrLandingGateDecision()
+        return decide_goal(
+            self.row.goal,
+            head_sha,
+            now=max(self.now, self.row.updated_at),
+            max_age=bound,
+        )
+
+    def _goal_refuses(self, intent: ModelPrLandingIntent) -> bool:
+        """Judge an arm or enqueue of this PR again as it is sent (OMN-20866)."""
+        if intent.kind not in _LANDING_WRITE_KINDS or intent.target_pr is not None:
+            return False
+        refusal = self.goal_decision(intent.head_sha or "").reason_text
+        if refusal is None:
+            return False
+        # Never sent; like a moved frozen triple, the row is left to its bound.
+        _log.warning(
+            "pr-landing %s %s refused: %s",
+            self.row.landing_key,
+            intent.kind.value,
+            refusal,
+        )
+        self.row = self.row.model_copy(update={"write_refusal": refusal})
+        return True
 
     def _moved_members(self, intent: ModelPrLandingIntent) -> tuple[str, ...]:
         """The frozen members an arm or enqueue of this PR no longer matches."""
@@ -985,6 +1029,8 @@ async def run_leg(
         return PrLandingStepResult(
             row=None, dropped_reason="no landing row for this PR"
         )
+    if isinstance(message, ModelPrLandingGoalJudgedIngress):
+        return _on_goal_judged(row, message, config=config, ports=ports)
     if isinstance(message, ModelPrLandingReconcileCommand):
         return await _on_reconcile(row, message, config=config, ports=ports)
     if isinstance(message, ModelPrLandingMergedIngress):
@@ -1057,6 +1103,30 @@ async def _on_observed(
     leg = _Leg(start, now=message.observed_at, config=config, ports=ports)
     leg.want_read()
     leg.dispatch(read_detail=message.read_detail)
+    return _finish(leg, row)
+
+
+def _on_goal_judged(
+    row: ModelPrLandingWorkflowRow,
+    message: ModelPrLandingGoalJudgedIngress,
+    *,
+    config: PrLandingOrchestratorConfig,
+    ports: PrLandingOrchestratorPorts,
+) -> PrLandingStepResult:
+    """Keep the newest goal judgment on the row; it prompts no read of its own."""
+    if row.landing is not None and row.landing.state is EnumPrLandingState.MERGED:
+        return PrLandingStepResult(row=None, dropped_reason="terminal row")
+    if row.goal is not None and message.observed_at < row.goal.observed_at:
+        return PrLandingStepResult(row=None, dropped_reason="older goal judgment")
+    leg = _Leg(
+        row,
+        now=max(message.observed_at, row.updated_at),
+        config=config,
+        ports=ports,
+    )
+    judged = ModelPrLandingGoalJudged(**message.model_dump())
+    leg.row = leg.row.model_copy(update={"goal": judged})
+    leg.dispatch()
     return _finish(leg, row)
 
 
@@ -1467,6 +1537,8 @@ async def _apply_head_checks(
     withheld_reason: str | None = None
     if verdict.verdict is EnumHeadCheckVerdict.GREEN:
         gate = await leg.gate_decision(message.head_sha)
+        if gate.withheld is None:
+            gate = leg.goal_decision(message.head_sha)
         if gate.withheld is not None:
             # A hold in force, no PASS lab proof for this head, or facts that
             # cannot be read: never armed. The head stays pending, its reason
