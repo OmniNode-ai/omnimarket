@@ -59,10 +59,10 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "command"
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_runtime_argocd_sync_effect/adapters/__init__.py?ref=$MERGE_SHA --jq .content | base64 -d | grep -q 'def read_sync_state('"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_runtime_argocd_sync_effect/adapters/__init__.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -q 'def read_sync_state('"
         cwd: "."
       - check_type: "command"
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_runtime_argocd_sync_effect/handlers/handler_prod_runtime_argocd_sync.py?ref=$MERGE_SHA --jq .content | base64 -d | grep -q 'if not reading.settled:'"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_prod_runtime_argocd_sync_effect/handlers/handler_prod_runtime_argocd_sync.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -q 'if not reading.settled:'"
         cwd: "."
   - id: "dod-omn28219-integration-proof-live-sync"
     description: >-
