@@ -509,6 +509,18 @@ def open_labels(ticket: str, brief: str) -> tuple[str, ...]:
     return tuple(label for label, _ in _labelled(_quoted(ticket, brief)))
 
 
+def labels_one_lane_cannot_show(criteria: Mapping[str, str]) -> tuple[str, ...]:
+    """The labels of ``criteria`` (label to the criterion as the ticket writes it) that CRITERIA-FIT refuses in a code
+    line's ``proves:``."""
+    out: list[str] = []
+    for label, line in criteria.items():
+        item = _norm(line).lstrip("> ")
+        found = _QUOTE_LABEL.match(item)
+        if _outruns_lane(item[found.end() :].strip() if found else item):
+            out.append(label)
+    return tuple(out)
+
+
 def _outruns_lane(criterion: str) -> bool:
     """Whether one lane cannot show the criterion.
 
