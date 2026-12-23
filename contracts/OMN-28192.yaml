@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28192"
+title: "The pull request open step refuses a contract whose own evidence binds no acceptance criterion"
+summary: >-
+  contract_prerequisite, the one function the pre-push check and onex scm pr-create call, refuses a contract whose new
+  or changed evidence items bind no acceptance criterion, in the hosted check's own words and with the remedy. pr-create
+  reads the base contract in every gated repository. AC4 is a reading on the dev lane after the merge.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn28192-own-evidence-bound"
+    statement: >-
+      A contract whose own evidence proves no criterion is refused before the pull request opens.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: contract_prerequisite refuses a contract whose own new or changed evidence items bind no acceptance criterion, with the words \"zero bound checks\" and the remedy, on the two shapes recorded from the hosted check on 2026-12-22 (a new contract with an empty delivers list, and an existing contract that gains one unbound item) -- falsifier: uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q -k recorded_shape fails at the merge base"
+      - id: "AC2"
+        statement: "AC2: a contract with one own bound item beside an unbound item, and a contract new to the repository that binds its criterion, still pass -- falsifier: uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q -k still_passes"
+      - id: "AC3"
+        statement: "AC3: pr-create reads the base contract in every gated repository, so an item a pull request adds unbound to an existing contract is refused in the five oldest repositories too (recorded from omnibase_core#2461), while a pin-only pull request that carries its contract unchanged still opens there -- falsifier: uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q -k known_gated_repository fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28192-recorded-shapes-refused"
+    description: >-
+      The two contract shapes recorded from the hosted check's refusals are refused at the open step with the unbound
+      item named and the append-criteria remedy.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q --no-cov -p no:randomly -k recorded_shape"
+        cwd: "."
+  - id: "dod-omn28192-bound-evidence-still-passes"
+    description: >-
+      Bound evidence still opens beside the new refusal: the whole file, whose refusal cases fail without the change.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28192-known-gated-repository-reads-base"
+    description: >-
+      In a repository on the known gated list pr-create refuses an unbound item added to an existing contract and opens
+      nothing, and opens a pin-only pull request whose contract is carried unchanged.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q --no-cov -p no:randomly -k known_gated_repository"
+        cwd: "."
+  - id: "dod-omn28192-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the test file runs through the lab work unit. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28192 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q --no-cov -p no:randomly"
+        cwd: "."
