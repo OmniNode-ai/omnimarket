@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
+from omnibase_core.types import JsonType
 
 from omnimarket.handlers.lab_alarm_scheduled_tick import ModelLabAlarmTickOutcome
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
@@ -46,6 +48,9 @@ class Store:
         self.down = False
         self.holds = False
 
+    async def write_version(self, record: Mapping[str, JsonType]) -> bool:
+        return False
+
     async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
         if self.down:
             raise ConnectionError("down")
@@ -73,7 +78,7 @@ class Gate(ScheduleGate):
             OVERLAY_ID,
             ModelLabAlarmScheduleOverlay,
             {},
-            store=self.store,  # type: ignore[arg-type]
+            store=self.store,
             files=False,
         )
 
