@@ -50,10 +50,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.routed_delivery_adapters import (
     build_routed_delivery,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.runner_adapters import (
-    BusRunnerReader,
+    BusFleetReader,
     GatewayQueuedJobReader,
+    InMemoryFleetReader,
     InMemoryQueuedJobReader,
-    InMemoryRunnerReader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     FileGrowthStreaks,
@@ -576,16 +576,18 @@ def build_failed_jobs_reader(
 
 def _inmemory_idle_runner_ports(
     settings: ModelIdleRunnerSettings,
+    lane: str,
 ) -> tuple[ProtocolRunnerReader, ProtocolQueuedJobReader]:
-    return InMemoryRunnerReader(), InMemoryQueuedJobReader(
+    return InMemoryFleetReader(), InMemoryQueuedJobReader(
         default=ModelQueuedJobsReading(jobs=(), truncated=False)
     )
 
 
 def _runtime_idle_runner_ports(
     settings: ModelIdleRunnerSettings,
+    lane: str,
 ) -> tuple[ProtocolRunnerReader, ProtocolQueuedJobReader]:
-    return BusRunnerReader(settings), GatewayQueuedJobReader(
+    return BusFleetReader(settings, lane), GatewayQueuedJobReader(
         settings, lambda: datetime.now(UTC)
     )
 
@@ -593,7 +595,7 @@ def _runtime_idle_runner_ports(
 _IDLE_RUNNER_PORTS: dict[
     str,
     Callable[
-        [ModelIdleRunnerSettings],
+        [ModelIdleRunnerSettings, str],
         tuple[ProtocolRunnerReader, ProtocolQueuedJobReader],
     ],
 ] = {
@@ -810,7 +812,9 @@ def run_idle_runner_waiting_job(
         )
         return 1
     if handler is None:
-        runners, jobs = _IDLE_RUNNER_PORTS[overlay.bus.backend](settings)
+        runners, jobs = _IDLE_RUNNER_PORTS[overlay.bus.backend](
+            settings, overlay.bus.lane
+        )
         handler = HandlerIdleRunnerWaitingJob(
             settings=settings,
             runners=runners,

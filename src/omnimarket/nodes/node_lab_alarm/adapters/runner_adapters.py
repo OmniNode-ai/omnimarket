@@ -11,16 +11,17 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 
 from pydantic import JsonValue, ValidationError
 
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     _token_resolves,
-    payload_over_bus,
     read_in_process,
     read_over_bus,
 )
-from omnimarket.models.model_gateway_node_skew import GatewayReadError
+from omnimarket.handlers.scm.handler_scm_dispatch import load_topics
+from omnimarket.models.model_gateway_node_skew import GatewayReadError, failure_error
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     GithubGatewayResult,
@@ -37,6 +38,7 @@ from omnimarket.models.model_repo_write_io import (
 )
 from omnimarket.models.scm import EnumScmNode
 from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import (
+    BusQueryCaller,
     ProtocolGatewayReader,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
@@ -50,17 +52,17 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
 )
 
 __all__ = [
-    "BusRunnerReader",
+    "BusFleetReader",
     "GatewayQueuedJobReader",
+    "InMemoryFleetReader",
     "InMemoryQueuedJobReader",
-    "InMemoryRunnerReader",
 ]
 
 #: A queued job sits in a run not yet started, or in one already running its other jobs.
 _RUN_STATUSES = ("queued", "in_progress")
 
 
-class InMemoryRunnerReader:
+class InMemoryFleetReader:
     """Serves the fixture runners, or refuses with ``unreadable``."""
 
     def __init__(
@@ -104,24 +106,30 @@ class InMemoryQueuedJobReader:
 
 
 def _write_node_over_bus(
-    request: ModelRepoWriteRequest, timeout_s: float
+    lane: str, request: ModelRepoWriteRequest, timeout_s: float
 ) -> dict[str, JsonValue]:
-    """Publish one write-node command and return its terminal payload."""
-    return payload_over_bus(EnumScmNode.WRITE, request, timeout_s=timeout_s)
+    """Publish one write-node command on the overlay's lane and return its terminal payload."""
+    caller = BusQueryCaller(
+        lane, timeout_s, topics=lambda: load_topics(EnumScmNode.WRITE)
+    )
+    terminal = caller.ask(request, request.correlation_id)
+    if terminal.failed or terminal.payload.get("status") == "failed":
+        raise failure_error(request.operation.value, terminal.payload)
+    return terminal.payload
 
 
-class BusRunnerReader:
+class BusFleetReader:
     """``runner_list`` on the deployed write node."""
 
     def __init__(
         self,
         settings: ModelIdleRunnerSettings,
-        send: Callable[
-            [ModelRepoWriteRequest, float], dict[str, JsonValue]
-        ] = _write_node_over_bus,
+        lane: str,
+        send: Callable[[ModelRepoWriteRequest, float], dict[str, JsonValue]]
+        | None = None,
     ) -> None:
         self._settings = settings
-        self._send = send
+        self._send = send or partial(_write_node_over_bus, lane)
 
     def read(self, repository: str) -> tuple[ModelRepoWriteRunner, ...]:
         correlation_id = uuid.uuid4()

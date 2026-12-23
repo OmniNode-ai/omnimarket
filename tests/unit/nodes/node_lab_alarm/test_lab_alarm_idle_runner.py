@@ -9,13 +9,18 @@ the wait under the overlay's bound. INDETERMINATE: a runner list or a job read t
 
 from __future__ import annotations
 
+import contextlib
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from omnimarket.delegated_test_loop import lane_bus
+from omnimarket.handlers.scm import handler_scm_dispatch
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
@@ -25,11 +30,12 @@ from omnimarket.models.model_github_gateway_io import (
     ModelWorkflowRunSummary,
 )
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
+from omnimarket.models.scm import EnumScmNode
 from omnimarket.nodes.node_lab_alarm.adapters.runner_adapters import (
-    BusRunnerReader,
+    BusFleetReader,
     GatewayQueuedJobReader,
+    InMemoryFleetReader,
     InMemoryQueuedJobReader,
-    InMemoryRunnerReader,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_idle_runner_waiting_job import (
     HandlerIdleRunnerWaitingJob,
@@ -37,6 +43,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_idle_runner_waiting_job im
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
     EnumIdleRunnerOutcome,
     ModelIdleRunnerCommand,
+    ModelIdleRunnerResult,
     ModelQueuedJob,
     ModelQueuedJobsReading,
 )
@@ -108,10 +115,10 @@ def _jobs(*jobs: ModelQueuedJob) -> InMemoryQueuedJobReader:
 
 
 def _run(
-    runners: InMemoryRunnerReader,
+    runners: InMemoryFleetReader,
     jobs: InMemoryQueuedJobReader,
     settings: ModelIdleRunnerSettings | None = None,
-):  # type: ignore[no-untyped-def]
+) -> ModelIdleRunnerResult:
     handler = HandlerIdleRunnerWaitingJob(
         settings=settings or _settings(),
         runners=runners,
@@ -129,7 +136,7 @@ _RECORDED_JOBS = (
 
 
 def test_idle_runner_waiting_job_alarms_on_the_recorded_reading() -> None:
-    result = _run(InMemoryRunnerReader(_runners()), _jobs(*_RECORDED_JOBS))
+    result = _run(InMemoryFleetReader(_runners()), _jobs(*_RECORDED_JOBS))
     assert result.outcome is EnumIdleRunnerOutcome.ALARM
     assert len(result.alarms) == 1
     alarm = result.alarms[0]
@@ -142,20 +149,20 @@ def test_idle_runner_waiting_job_alarms_on_the_recorded_reading() -> None:
 
 
 def test_idle_runner_clear_or_unknown_every_runner_busy() -> None:
-    result = _run(InMemoryRunnerReader(_runners(queue_busy=15)), _jobs(*_RECORDED_JOBS))
+    result = _run(InMemoryFleetReader(_runners(queue_busy=15)), _jobs(*_RECORDED_JOBS))
     assert result.outcome is EnumIdleRunnerOutcome.OK
     assert result.alarms == ()
 
 
 @pytest.mark.parametrize("waited", [timedelta(seconds=299), timedelta(seconds=300)])
 def test_idle_runner_clear_or_unknown_wait_under_the_bound(waited: timedelta) -> None:
-    result = _run(InMemoryRunnerReader(_runners()), _jobs(_job(1, waited)))
+    result = _run(InMemoryFleetReader(_runners()), _jobs(_job(1, waited)))
     assert result.outcome is EnumIdleRunnerOutcome.OK
 
 
 def test_idle_runner_clear_or_unknown_idle_runner_of_the_same_label_only() -> None:
     result = _run(
-        InMemoryRunnerReader(_runners(general_busy=43, queue_busy=15)),
+        InMemoryFleetReader(_runners(general_busy=43, queue_busy=15)),
         _jobs(*_RECORDED_JOBS),
     )
     assert result.outcome is EnumIdleRunnerOutcome.OK
@@ -166,14 +173,12 @@ def test_idle_runner_clear_or_unknown_offline_runner_is_not_idle() -> None:
         r.model_copy(update={"status": "offline"}) if _QUEUE in r.labels else r
         for r in _runners()
     ]
-    result = _run(InMemoryRunnerReader(runners), _jobs(*_RECORDED_JOBS))
+    result = _run(InMemoryFleetReader(runners), _jobs(*_RECORDED_JOBS))
     assert result.outcome is EnumIdleRunnerOutcome.OK
 
 
 def test_idle_runner_clear_or_unknown_runner_list_failed() -> None:
-    result = _run(
-        InMemoryRunnerReader(unreadable="no terminal"), _jobs(*_RECORDED_JOBS)
-    )
+    result = _run(InMemoryFleetReader(unreadable="no terminal"), _jobs(*_RECORDED_JOBS))
     assert result.outcome is EnumIdleRunnerOutcome.INDETERMINATE
     assert result.alarms == ()
     assert "no terminal" in result.evidence
@@ -181,7 +186,7 @@ def test_idle_runner_clear_or_unknown_runner_list_failed() -> None:
 
 def test_idle_runner_clear_or_unknown_runner_list_without_labels() -> None:
     unlabelled = [r.model_copy(update={"labels": ()}) for r in _runners()]
-    result = _run(InMemoryRunnerReader(unlabelled), _jobs(*_RECORDED_JOBS))
+    result = _run(InMemoryFleetReader(unlabelled), _jobs(*_RECORDED_JOBS))
     assert result.outcome is EnumIdleRunnerOutcome.INDETERMINATE
 
 
@@ -191,7 +196,7 @@ def test_idle_runner_clear_or_unknown_job_read_failed() -> None:
         default=ModelQueuedJobsReading(jobs=(), truncated=False),
         unreadable={_REPOS[2]: "HTTP 403"},
     )
-    result = _run(InMemoryRunnerReader(_runners()), jobs)
+    result = _run(InMemoryFleetReader(_runners()), jobs)
     assert result.outcome is EnumIdleRunnerOutcome.INDETERMINATE
     assert result.alarms == ()
 
@@ -200,13 +205,13 @@ def test_idle_runner_clear_or_unknown_cut_read_with_idle_runners_is_not_ok() -> 
     jobs = InMemoryQueuedJobReader(
         default=ModelQueuedJobsReading(jobs=(), truncated=True)
     )
-    result = _run(InMemoryRunnerReader(_runners()), jobs)
+    result = _run(InMemoryFleetReader(_runners()), jobs)
     assert result.outcome is EnumIdleRunnerOutcome.INDETERMINATE
 
 
 def test_idle_runner_repositories_from_overlay_reads_each_declared_repository() -> None:
     jobs = _jobs()
-    runners = InMemoryRunnerReader(_runners())
+    runners = InMemoryFleetReader(_runners())
     _run(runners, jobs)
     assert tuple(jobs.calls) == _REPOS
     assert runners.calls == [_REPOS[0]]
@@ -215,7 +220,7 @@ def test_idle_runner_repositories_from_overlay_reads_each_declared_repository() 
 def test_idle_runner_repositories_from_overlay_bound_and_labels() -> None:
     assert (
         _run(
-            InMemoryRunnerReader(_runners()),
+            InMemoryFleetReader(_runners()),
             _jobs(*_RECORDED_JOBS),
             _settings(wait_bound_seconds=3600),
         ).outcome
@@ -308,9 +313,40 @@ def test_idle_runner_clear_or_unknown_write_node_refusal_is_unreadable() -> None
     def refuse(*_: object) -> dict[str, str]:
         return {"outcome": "failed", "failure_reason": "runner_not_allowed"}
 
-    reader = BusRunnerReader(_settings(), send=refuse)
+    reader = BusFleetReader(_settings(), "a-lane", send=refuse)
     with pytest.raises(RunnersUnreadableError, match="runner_not_allowed"):
         reader.read(_REPOS[0])
+
+
+def test_idle_runner_clear_or_unknown_default_send_asks_the_write_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[object] = []
+    lanes: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def opener(
+        bus: str, lane: str, kafka_bootstrap: str | None, root: Path | None
+    ) -> AsyncIterator[object]:
+        lanes.append(lane)
+        yield object()
+
+    class Caller:
+        def __init__(self, bus: object) -> None:
+            pass
+
+        async def call_topics(self, **kwargs: object) -> SimpleNamespace:
+            asked.append(kwargs["topics"])
+            return SimpleNamespace(
+                failed=True, payload={"status": "failed", "failure_reason": "refused"}
+            )
+
+    monkeypatch.setattr(lane_bus, "open_lab_run_bus", opener)
+    monkeypatch.setattr(handler_scm_dispatch, "ScmBusCaller", Caller)
+    with pytest.raises(RunnersUnreadableError, match="got no answer"):
+        BusFleetReader(_settings(), "a-lane").read(_REPOS[0])
+    assert lanes == ["a-lane"]
+    assert asked == [handler_scm_dispatch.load_topics(EnumScmNode.WRITE)]
 
 
 def test_idle_runner_waiting_job_scheduled_run_records_each_label(
@@ -328,7 +364,7 @@ def test_idle_runner_waiting_job_scheduled_run_records_each_label(
     raw.pop("alarm_delivery", None)
     handler = HandlerIdleRunnerWaitingJob(
         settings=_settings(),
-        runners=InMemoryRunnerReader(_runners()),
+        runners=InMemoryFleetReader(_runners()),
         jobs=_jobs(*_RECORDED_JOBS),
         clock=lambda: _NOW,
         delivery=None,
