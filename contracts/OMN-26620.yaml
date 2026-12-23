@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC188, AC189]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -59,6 +59,15 @@ requirements:
     statement: 'AC182: onex models list shows a Local Provider test only when the tested model is still set up on the server it names; otherwise it says not tested yet and names onex models test local; Falsifier: tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac182'
   - id: AC185
     statement: 'AC185: the Models and Providers pages, and the check that keeps the last model tasks can use, count a Local Provider test only for the model and the server it was run on; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stale_local_pages_omn26620_a29.py and tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac185'
+- id: req-omn26620-closes-counts-and-hand-written
+  statement: 'onex ends with its window, counts only tasks a model was asked, and shows a model kept in the settings file.'
+  acceptance:
+  - id: AC186
+    statement: 'AC186: when the terminal window is closed on any page, or while a task runs, onex and every run it started stop within 10 s; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_window_closed_omn26620_a30.py -k ac186'
+  - id: AC188
+    statement: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tasks_today_omn26620_a30.py -k ac188'
+  - id: AC189
+    statement: 'AC189: a model written in the settings file is listed by onex models list, the Models page and the check of the onex TUI, marked as kept in the settings file, and the TUI sends it a task; Falsifier: tests/unit/cli/test_hand_written_model_omn26620_a30.py -k ac189'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -394,4 +403,34 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stale_local_pages_omn26620_a29.py tests/unit/cli/test_stale_local_test_omn26620_a29.py -k ac185 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac186
+  description: 'AC186: when the terminal window is closed on any page, or while a task runs, onex and every run it started stop within 10 s.'
+  source: manual
+  binds_ac:
+  - AC186
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_window_closed_omn26620_a30.py -k ac186 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac188
+  description: 'AC188: the number of tasks today counts only tasks that reached a model; a failed answer from a model still counts.'
+  source: manual
+  binds_ac:
+  - AC188
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tasks_today_omn26620_a30.py -k ac188 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac189
+  description: 'AC189: a model written in the settings file is listed by onex models list, the Models page and the check of the onex TUI, marked as kept in the settings file, and the TUI sends it a task.'
+  source: manual
+  binds_ac:
+  - AC189
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_hand_written_model_omn26620_a30.py -k ac189 -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

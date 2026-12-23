@@ -41,6 +41,7 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
     shortfall_percent=25,
     max_parallel=2,
     max_attempts=4,
+    max_stop_answers_in_a_row=3,
     settle_seconds=900,
     claim_grace_seconds=900,
     claim_lookback_seconds=10800,

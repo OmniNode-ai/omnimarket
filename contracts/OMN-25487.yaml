@@ -159,3 +159,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_batches.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn25487-ac7-budget-test-server-clock
+  description: 'AC7: the run-budget test spends its budget on the Temporal test server clock, so a slow ticket listing cannot use the budget up before the first batch starts.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_batches.py -k no_batch_starts_after_the_budget -q --no-cov -m unit -p no:randomly
+    cwd: .

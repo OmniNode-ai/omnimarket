@@ -199,11 +199,15 @@ def raise_disk_alarms(
     persist: bool,
     channel: ProtocolAlarmChannel | None = None,
     new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+    judged: str = "",
 ) -> tuple[ModelDiskAlarm, ...]:
     """One alarm per fault; its row is appended once, and again only after the fault has cleared and the quiet hours have passed.
 
     The alert channel gets one post when a fault begins and one when it ends (OMN-28174). A row or a post that did not go out is
-    not remembered, so the next tick tries again, and the alarm says why."""
+    not remembered, so the next tick tries again, and the alarm says why.
+
+    ``judged`` is the key prefix ``faults`` is complete for: a remembered fault outside it is neither over nor forgotten.
+    Empty means every fault of the host."""
     stamp = now.strftime(STAMP_FORMAT)
     known = _load_state(state_file)
     present = {fault.key for fault in faults}
@@ -212,12 +216,15 @@ def raise_disk_alarms(
     state = {
         key: at
         for key, at in known.items()
-        if key.startswith(_POSTED) or key in present or now - _parse(at, now) < quiet
+        if not _fault_key(key).startswith(judged)
+        or key.startswith(_POSTED)
+        or key in present
+        or now - _parse(at, now) < quiet
     }
     if persist and channel is not None:
         for key in [k for k in state if k.startswith(_POSTED)]:
             fault_key = key.removeprefix(_POSTED)
-            if fault_key in present:
+            if fault_key in present or not fault_key.startswith(judged):
                 continue
             ended = channel.send(
                 category=CATEGORY,
@@ -271,6 +278,10 @@ def raise_disk_alarms(
     if persist and state != known:
         _write_atomic(state_file, json.dumps(state, sort_keys=True) + "\n")
     return tuple(alarms)
+
+
+def _fault_key(state_key: str) -> str:
+    return state_key.removeprefix(_POSTED).removeprefix(_ENDED)
 
 
 def _parse(stamp: str, fallback: datetime) -> datetime:

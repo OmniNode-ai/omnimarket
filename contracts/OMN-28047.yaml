@@ -9,7 +9,7 @@ summary: >-
   sample size and margin beside it, and the reading unit limit moves from 600 s to 900 s. The disk watermark keeps 270 s:
   two hosts still end runs on it, and a higher limit needs a longer interval. AC4 is the integrated read on a lab host
   after the install and is carried by the pull request's lab proof.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,11 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the delivery bound of the mirror contract (tick period plus tick run limit plus projection lag, 300 s) still holds with the new limit and the test that holds it is not edited -- falsifier: uv run pytest tests/nodes/node_work_ledger_host_mirror_effect -q -k delivery"
+  - id: "req-omn28047-ac5"
+    statement: "the daily RSD report unit declares its run limit with the measurement behind it, at 1.5 times its longest finished run or more"
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: the rsd-arm-outcomes unit declares its run limit with its measured maximum, sample size and margin beside it, and the limit is at least 1.5 times the longest finished run (535 s on 2026-12-23; six of that day's runs were ended at the present 600 s) -- falsifier: `uv run pytest tests/nodes/node_host_installer_registry_units -q -k rsd_arm_outcomes_run_limit` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -68,6 +73,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_run_limit_basis_omn28047.py -q --no-cov -p no:randomly -k onex"
+        cwd: "."
+  - id: "dod-omn28047-rsd-arm-outcomes-run-limit"
+    description: >-
+      The daily RSD report unit declares its limit with a measurement basis, at 1.5 times its longest finished run or more.
+      The test fails at the merge base, where the unit declares no basis.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units -q --no-cov -p no:randomly -k rsd_arm_outcomes_run_limit"
         cwd: "."
   - id: "dod-omn28047-integration-proof"
     description: >-
