@@ -147,6 +147,7 @@ def run_once(
     status = "ok"
     refusals: list[str] = []
     errors: list[str] = []
+    left: list[str] = []
     removed = 0
     kept = 0
     host = host_name
@@ -167,6 +168,7 @@ def run_once(
         if dry_run:
             for item in result.items:
                 _log_would_remove(item.class_name, item.path, item.bytes, item.action)
+        left.extend(k.path for k in result.kept if k.reason == "not_removable")
         class_errors = [str(error) for error in result.errors]
         class_removed = sum(totals.removed_count for totals in result.totals)
         removed += class_removed
@@ -208,6 +210,8 @@ def run_once(
         "kept": kept,
         "refusals": refusals,
         "errors": errors,
+        # What another user holds: the pass could not remove it and left it (OMN-28189).
+        "left": sorted(set(left)),
     }
     if status == "refused":
         code = EXIT_REFUSED

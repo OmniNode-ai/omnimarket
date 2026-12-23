@@ -33,6 +33,7 @@ _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 _DUMP = "store.dump"
 _MANIFEST = "manifest.json"
 _VERIFIED = "VERIFIED"
+_MARKER_READ_SECONDS = 60
 
 #: One line per user table, ``T|<schema.table>|<row count>``, counted inside the caller's transaction.
 _COUNT_SQL = (
@@ -129,6 +130,27 @@ class KubeStoreDumps:
             return int(out.strip())
         except ValueError as exc:
             raise CopyStepError("space", "free space could not be read") from exc
+
+    def newest_verified(self, store: str) -> str | None:
+        """The newest run directory of ``store`` that holds the verified marker; none when there is none.
+
+        The read is bounded well under the hourly unit's run limit, so a host that hangs on one store still leaves
+        time to read the others.
+        """
+        directory = shlex.quote(f"{self._s.directory}/{store}")
+        command = (
+            f"if [ -d {directory} ]; then for d in $(ls -1 {directory}); do "
+            f'if [ -f {directory}/"$d"/{_VERIFIED} ]; then echo "$d"; fi; done; fi'
+        )
+        done = self._run(
+            [*_SSH, self._s.ssh_target, command],
+            None,
+            min(self._s.timeout_seconds, _MARKER_READ_SECONDS),
+        )
+        if done.returncode:
+            raise CopyStepError("marker", f"marker read exit {done.returncode}")
+        runs = [n for n in done.stdout.split() if _RUN_ID.match(n)]
+        return max(runs, default=None)
 
     # -- dump -------------------------------------------------------------
     def dump(self, store: str, run_id: str) -> ModelStoreManifest:

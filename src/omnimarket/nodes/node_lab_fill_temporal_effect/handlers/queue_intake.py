@@ -14,10 +14,14 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from itertools import dropwhile, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.handlers.rules_frozen_repo import frozen_destination
 from omnimarket.models.model_brief_prerequisites import (
     ModelBriefPrerequisitesRequest,
 )
@@ -63,10 +67,23 @@ KeptOut = Callable[[str], str]
 OpenChanges = Callable[[str, str], Sequence[str]]
 WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
 _NAMES_CHANGE = re.compile(r"(?:continues|supersedes|cites)-pr=([\w.-]+#\d+)")
+#: A brief that repairs a live fault in code whose move has not landed names the ticket that moves it.
+_PATCH_ONLY = re.compile(r"(?<![\w-])patch-only=(\S*)")
+_TICKET = re.compile(r"OMN-\d+")
 #: Newest partial reading TERMINAL time of a ticket (None when it has none or its newest reading ended done).
 PartialAt = Callable[[str], str | None]
 #: Time of the latest dev image roll.
 RollAt = Callable[[], str | None]
+
+
+class ModelFrozenRepo(BaseModel):
+    """A repository that takes no new work, as the queue's settings record it: where the work goes and what stays there."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    destination: str = Field(min_length=1)
+    #: Paths a line may still change there; one ending in ``/`` covers everything under it.
+    stays: tuple[str, ...] = ()
 
 
 def _unfenced(brief: str) -> str:
@@ -208,6 +225,7 @@ def intake_problems(
     open_changes: OpenChanges | None = None,
     dev_read_prefix: str = "",
     live_criteria: Collection[str] = (),
+    frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
 ) -> tuple[str, ...]:
     """Every refusal of the runner's own checks that the line's cells show."""
     problems: list[str] = []
@@ -243,6 +261,8 @@ def intake_problems(
         )
     problems.extend(_criteria_fit_refusals(ticket, brief, live_criteria))
     problems.extend(_docker_dev_read_refusals(brief, dev_read_prefix))
+    if pr == "-":
+        problems.extend(_frozen_repo_refusals(repo, brief, frozen_repos or {}))
     if pr == "-" and open_changes is not None and repo:
         named = set(_NAMES_CHANGE.findall(_unfenced(brief)))
         problems.extend(
@@ -389,6 +409,36 @@ def _site_refusals(
         )
         + "; fix: carry a `fix-site: <repo>@<base>:<path>` or `creates: <repo>@<base>:<path>` line naming a file "
         "that exists at the base, or `kind: analysis` for a read-only lane"
+    ]
+
+
+def _frozen_repo_refusals(
+    repo: str, brief: str, frozen_repos: Mapping[str, ModelFrozenRepo]
+) -> list[str]:
+    """REPO-FROZEN for a code line whose repository takes no new work, unless every site it declares there stays there."""
+    if is_read_only(brief):
+        return []
+    own = _own_lines(brief)
+    destination = frozen_destination(
+        _PATCH_ONLY.sub("", own),
+        repo,
+        {k: v.destination for k, v in frozen_repos.items()},
+    )
+    patch = _PATCH_ONLY.search(own)
+    if destination is None or (patch and _TICKET.fullmatch(patch[1].rstrip(".,;"))):
+        return []
+    short = repo.split("/")[-1]
+    sites = [m["path"] for m in _SITE_LINE.finditer(own) if m["repo"] == short]
+    stays = frozen_repos[short].stays
+    if sites and all(
+        any(fnmatchcase(site, p + "*" if p.endswith("/") else p) for p in stays)
+        for site in sites
+    ):
+        return []
+    return [
+        f"REPO-FROZEN: {short} takes no new work and {', '.join(sites) or 'the line'} is not on its list of what stays "
+        f"there; fix: build it at {destination} and name that repository and site, or, for a live fault in code that has "
+        "not moved yet, carry `patch-only=OMN-<n>` naming the ticket that moves it and make the file no larger"
     ]
 
 

@@ -266,7 +266,9 @@ class HandlerWorkLedgerReader:
         return ModelPointAnswer(
             lines=tuple(lines),
             matched=len(lines),
-            watermark=min(marks) if len(marks) == len(halves) else None,
+            # Each half reports the newest projection inside it, so the newest of the two is the window's: the older
+            # half of a long range carries projections of weeks ago and read as a stale store (OMN-28005).
+            watermark=max(marks) if len(marks) == len(halves) else None,
         )
 
     def _read_pages(

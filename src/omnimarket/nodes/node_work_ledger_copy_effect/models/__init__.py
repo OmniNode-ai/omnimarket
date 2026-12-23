@@ -29,6 +29,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_dail
     ModelDailyResult,
     ModelFreshnessRequest,
     ModelFreshnessResult,
+    ModelStoreFreshness,
     ModelTableFacts,
     find_mismatches,
 )
@@ -88,6 +89,7 @@ __all__ = [
     "ModelSnapshotResult",
     "ModelSnapshotSource",
     "ModelSnapshotStore",
+    "ModelStoreFreshness",
     "ModelTableFacts",
     "digest_of_digests",
     "find_mismatches",

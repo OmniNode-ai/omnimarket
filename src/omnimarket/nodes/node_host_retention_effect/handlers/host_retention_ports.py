@@ -103,6 +103,30 @@ def read_references_portable() -> ProcessReferences | None:
     return ProcessReferences(blobs=list(lines), commands=list(lines))
 
 
+class RemovalDeniedError(OSError):
+    """``rm`` was refused only over files another user holds; ``paths`` names them and they are left (OMN-28189)."""
+
+    def __init__(self, paths: tuple[str, ...]) -> None:
+        super().__init__(
+            errno.EACCES, "removal denied over another user's files", paths[0]
+        )
+        self.paths = paths
+
+
+#: One line of GNU ``rm`` that was refused for permission.
+_RM_DENIED = re.compile(r"rm: cannot remove .+: Permission denied")
+
+# The runner user seals a CI env read-only (``chmod -R a-w``), so it lifts its own write bit before it removes; a symlink is
+# never followed. When rm still fails, the entries under the path that another user owns are printed for the caller.
+_REMOVE_SCRIPT = (
+    'p="$HOME/$1"; nice=""; command -v ionice >/dev/null && nice="ionice -c3"; '
+    '[ -L "$p" ] || $nice chmod -R u+w -- "$p" 2>/dev/null; '
+    '$nice rm -rf -- "$p"; rc=$?; '
+    '[ "$rc" -eq 0 ] || find "$p" ! -user "$(id -u)" -print 2>/dev/null | head -n 20; '
+    'exit "$rc"'
+)
+
+
 class CiHostStatePort(Protocol):
     """Whether a runner container is idle."""
 
@@ -439,13 +463,17 @@ class DockerCiHostRemove:
                 container,
                 "sh",
                 "-c",
-                'if command -v ionice >/dev/null; then exec ionice -c3 rm -rf -- "$HOME/$1"; fi; rm -rf -- "$HOME/$1"',
+                _REMOVE_SCRIPT,
                 "sh",
                 path,
             ],
             timeout_s=timeout_s or self.timeout_s,
         )
         if proc.returncode != 0:
+            foreign = tuple(line for line in proc.stdout.splitlines() if line)
+            refused = [line for line in proc.stderr.splitlines() if line]
+            if foreign and refused and all(map(_RM_DENIED.fullmatch, refused)):
+                raise RemovalDeniedError(foreign)
             raise OSError(proc.stderr[:200])
 
     def set_aside(
@@ -477,7 +505,10 @@ class DockerCiHostRemove:
                 "-c",
                 'root="$HOME/$1"; aside="$HOME/$2"; shift 2; '
                 'mkdir -p -- "$aside" && dest="$(mktemp -d "$aside/XXXXXX")" || exit 1; '
-                'for name in "$@"; do [ ! -e "$root/$name" ] || mv -- "$root/$name" "$dest/" || exit 1; done',
+                'for name in "$@"; do e="$root/$name"; [ -e "$e" ] || continue; '
+                # A folder moved to another parent needs its own write bit.
+                '[ -L "$e" ] || [ ! -d "$e" ] || chmod u+w -- "$e" 2>/dev/null; '
+                'mv -- "$e" "$dest/" || exit 1; done',
                 "sh",
                 container_root,
                 aside,
@@ -567,6 +598,10 @@ class ScanIncompleteError(OSError):
         self.entries = entries
 
 
+class ScanDeadlineError(ScanIncompleteError):
+    """The scan ran out of its time budget with every tree it met readable."""
+
+
 class FilesystemUvArchive:
     """Scan and remove whole entries of a uv cache bucket on the filesystem.
 
@@ -588,7 +623,7 @@ class FilesystemUvArchive:
         try:
             entries.extend(self.walk(bucket_dir, depth, timeout_s, marker_suffix))
         except ScanIncompleteError as exc:
-            raise ScanIncompleteError(
+            raise type(exc)(
                 exc.errno or errno.EIO,
                 exc.strerror or "scan incomplete",
                 str(exc.filename),
@@ -613,7 +648,15 @@ class FilesystemUvArchive:
 
         def check_time() -> None:
             if time.monotonic() > deadline:
-                raise ScanIncompleteError(
+                if first_failure:  # an unreadable tree outranks the spent budget
+                    failure = first_failure[0]
+                    raise ScanIncompleteError(
+                        failure.errno or errno.EIO,
+                        failure.strerror or "unreadable entry",
+                        str(failure.filename),
+                        entries=[],
+                    )
+                raise ScanDeadlineError(
                     errno.ETIMEDOUT,
                     "scan past the deadline",
                     bucket_dir,
