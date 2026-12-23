@@ -52,6 +52,7 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
 input_subscriptions:

@@ -7,7 +7,7 @@ summary: >-
   The work ledger read node is what every reader asks once the file is gone, so it must answer a point query fast.
   A read process now parses the node contract once, skips the SPI protocol import and asks point pages for lines
   only. This change is part of AC1; the reader default flip and the end of the file write land in their own changes.
-delivers: ["AC1", "AC2"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +26,12 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: the overlay setter accepts a set of the rows loader overlay as a whole-document setting -- falsifier: set the loader overlay with the setter at the merge base and it is refused as undeclared, uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q"
+  - id: "req-omn27896-store-wiring-names-store"
+    statement: >-
+      The settings store wiring names the store it reads in one log line.
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the settings store wiring logs one line naming the store it reads and no address or credential -- falsifier: uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -107,4 +113,34 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-store-wiring-log"
+    description: >-
+      The store wiring logs one line with the store's kind and name, and none of the address, port, login or secret.
+      The test file is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: dod-omn27896-deploy-store-wiring-head-content
+    description: >-
+      Deploy-gate evidence: the store wiring gains one log line; no topic, migration or image is added. Reads the
+      pushed head's wiring module.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/overlay_store/store_wiring.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "settings store: kind=" > /dev/null'
+        cwd: "."
+  - id: "dod-omn27896-store-wiring-log-after-other-builds"
+    description: >-
+      The wiring log test passes when another test file has already built the in-memory store in the same process.
+      The same command fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_store_wiring.py tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
         cwd: "."

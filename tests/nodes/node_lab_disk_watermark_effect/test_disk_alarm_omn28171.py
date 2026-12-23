@@ -194,7 +194,9 @@ def test_reports_every_fault_of_one_run(
     host.used = 870
     host.dead = (("onex-worktree-reconcile.service", ("three-failed-runs",)),)
     monkeypatch.setattr(
-        runtime_lab_disk_watermark, "HandlerLabDiskWatermark", host.handler
+        runtime_lab_disk_watermark,
+        "HandlerLabDiskWatermark",
+        lambda **_: host.handler(),
     )
     err = io.StringIO()
     with redirect_stdout(io.StringIO()), redirect_stderr(err):

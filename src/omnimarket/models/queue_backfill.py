@@ -20,6 +20,8 @@ class ModelTicketFact(BaseModel):
     repo: str = ""
     fix_site: str = ""
     criteria: list[str] = Field(default_factory=list)
+    # A merged change already cites the ticket, so its line acknowledges it (OMN-28116).
+    merged_change: bool = False
 
 
 class ModelUnreadSource(BaseModel):

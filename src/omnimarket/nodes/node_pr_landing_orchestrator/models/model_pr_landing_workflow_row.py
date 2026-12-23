@@ -33,6 +33,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
+    ModelLandingFrozenTriple,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_agent_reason import (
     EnumPrLandingAgentReason,
 )
@@ -157,6 +160,17 @@ class ModelPrLandingWorkflowRow(BaseModel):
             "The base branch's head from the newest PR read, half of the "
             "conflict request key (OMN-20750)."
         ),
+    )
+    frozen_triple: ModelLandingFrozenTriple | None = Field(
+        default=None,
+        description=(
+            "The base and head the newest green verdict decided to land, checked again "
+            "before the arm or enqueue is sent (OMN-28008)."
+        ),
+    )
+    write_refusal: str | None = Field(
+        default=None,
+        description="Why the newest arm or enqueue was not sent, naming the moved member.",
     )
     github_armed: bool = Field(
         default=False,

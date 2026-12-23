@@ -39,7 +39,9 @@
 # and the class plan's deferred actions, into the controller's row kinds and
 # outcome words.
 name: node_pr_landing_github_effect
-contract_version: {major: 1, minor: 5, patch: 0}
+# 1.6.0 (OMN-28008): an arm or enqueue may carry the frozen base_ref and base_sha it was decided on;
+# the effect compares them with its own read and fails base_moved, naming the member.
+contract_version: {major: 1, minor: 6, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
