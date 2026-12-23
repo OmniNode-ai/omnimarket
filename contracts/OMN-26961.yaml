@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-26961"
-title: "omnimarket pins an omnibase-core that carries the contract delivers list"
+title: "a merged change that delivers part of its ticket queues the rest once"
 summary: >-
-  The omnimarket part of the delivers work: the omnibase-core pin moves to dev-20261206105256-8641939dc9c2, the first
-  core tag that carries the optional delivers list of ModelTicketContract, so a ticket contract here can declare it.
-  The hand-off check and the closer live in other repositories.
+  The queue plan step of the lane queue fill reads the merged changes whose contract delivers list leaves a criterion of
+  the ticket out and loads one follow-up line for each, once, through the queue's own load. An earlier change of this
+  ticket in this repository moved the omnibase-core pin to the first tag that carries delivers.
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,12 +16,28 @@ requirements:
     statement: >-
       A ticket contract in this repository that carries a top-level delivers list loads under the pinned omnibase-core.
     acceptance: []
+  - id: "req-omn26961-owed-criteria"
+    statement: >-
+      A merged change that leaves a criterion of its ticket out queues one follow-up line, once.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a merged change whose contract delivers list leaves a labelled criterion of its ticket out produces one follow-up queue line naming the ticket and the missing labels, and a second read of the same merge produces none -- falsifier: uv run pytest tests/unit/nodes/node_lab_fill_temporal_effect/test_owed_criteria_lines.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn26961-owed-criteria-lines"
+    description: >-
+      Real commits of a throwaway clone and a stand-in ticket read: a merge that leaves criteria out stores one line naming
+      the ticket and the labels, a second read stores none, and the queue plan step runs the read before it leases.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lab_fill_temporal_effect/test_owed_criteria_lines.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn26961-core-pin-delivers-loads"
     description: >-
       A ticket contract with a top-level delivers list loads under the pinned core, and every ticket contract still loads.

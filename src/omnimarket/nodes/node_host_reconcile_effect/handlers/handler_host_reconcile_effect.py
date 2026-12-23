@@ -31,7 +31,6 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
-from omnimarket.models.host_installer_registry_units import ModelRegistryUnitsRequest
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -55,6 +54,7 @@ from omnimarket.nodes.node_host_reconcile_effect.protocols import (
     ProtocolHostReconcileEventPublisher,
 )
 
+from . import pinned_trees as trees
 from .adapter_holder import (
     ReconcileStopError,
     _live,
@@ -64,12 +64,6 @@ from .adapter_holder import (
     terminate_holder,
 )
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
-from .pinned_trees import (
-    branch_facts,
-    decide,
-    drift_line,
-    pinned_trees,
-)
 from .reconcile_failure_alarm import (
     append_friction,
     failure_alert_text,
@@ -1344,24 +1338,19 @@ class _ReconcilePass:
 
     def rerender(self, unit: str) -> bool:
         """Re-render one installed unit onto the canonical clone through the registry-units installer node."""
-        request = ModelRegistryUnitsRequest(
-            unit=unit,
-            mode="install",
+        request = trees.rerender_request(
+            self.root,
+            unit,
             home=str(Path.home()),
-            registry_root=str(self.root),
         )
         done = self.command(
             [sys.executable, "-m", _INSTALLER_MODULE],
             input_text=request.model_dump_json(),
         )
         if done.returncode:
-            try:
-                why = str(json.loads(done.stdout)["stderr"])
-            except (ValueError, KeyError, TypeError):
-                why = done.stderr or ""
             self.say(
                 f"pinned tree {unit}: re-render exited {done.returncode}: "
-                f"{' '.join(why.split())[-300:] or 'no reason given'}"
+                f"{trees.installer_reason(done.stdout, done.stderr)[-300:] or 'no reason given'}"
             )
         return done.returncode == 0
 
@@ -1377,7 +1366,7 @@ class _ReconcilePass:
                 ["git", "-C", str(canonical), *args], input_text=input_text
             )
 
-        for tree in pinned_trees(self.root):
+        for tree in trees.pinned_trees(self.root):
             revision, behind, dirty = "", None, False
             facts = None
             head = self.command(["git", "-C", str(tree.project), "rev-parse", "HEAD"])
@@ -1400,12 +1389,14 @@ class _ReconcilePass:
                 if count.returncode == 0 and count.stdout.strip().isdigit():
                     behind = int(count.stdout.strip())
                 # A branch checkout's own origin refs are frozen at install; the canonical clone's are current.
-                facts = branch_facts(git, revision, f"origin/{self.request.branch}")
+                facts = trees.branch_facts(
+                    git, revision, f"origin/{self.request.branch}"
+                )
                 if facts is not None:
                     behind = len(facts.lacks)
             else:
                 tree = replace(tree, readable=False)
-            action = decide(
+            action = trees.decide(
                 tree,
                 dirty=dirty,
                 now=datetime.now(UTC),
@@ -1414,7 +1405,7 @@ class _ReconcilePass:
                 merged=bool(facts and facts.merged),
             )
             if action == "stale" and repair:
-                action = decide(
+                action = trees.decide(
                     tree,
                     dirty=dirty,
                     now=datetime.now(UTC),
@@ -1437,7 +1428,7 @@ class _ReconcilePass:
                 f"behind_dev={row.behind_dev} action={row.action}"
             )
             if row.action != "rerendered":
-                self.say(drift_line(tree, revision, facts, row.action))
+                self.say(trees.drift_line(tree, revision, facts, row.action))
 
     def run(self) -> ModelHostReconcileRunResult:
         try:
@@ -1491,7 +1482,7 @@ class _ReconcilePass:
             host=self.host,
             correlation_id=self.request.correlation_id,
             surfaces=tuple(self.surfaces),
-            diagnostics=tuple(self.diagnostics),
+            diagnostics=trees.downgrade_verdict(self.diagnostics, self.pinned),
             floor_stamped=self.floor_stamped,
             pinned_trees=tuple(self.pinned),
         )

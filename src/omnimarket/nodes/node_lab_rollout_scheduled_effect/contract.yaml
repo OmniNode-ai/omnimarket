@@ -87,6 +87,13 @@ config:
     # again after pin_alarm_repeat_seconds. LAB_ROLLOUT_PIN_NAMESPACES and LAB_ROLLOUT_MAX_AGE_HOURS override (OMN-28116).
     pin_namespaces: [lab-mac-jobs, lab-landing, lab-checks, lab-factory]
     pin_alarm_repeat_seconds: 3600
+    # A CronJob whose image lacks a change merged more than this long ago to a node its command runs raises one STATUS row
+    # (verdict merged_not_running) naming it, repeated as the pin alarm is. LAB_ROLLOUT_MERGED_MAX_AGE_HOURS overrides.
+    merged_not_running_max_age_hours: 6
+  # Where merged history is read: the registry clone under the run's --omni-home and its dev ref (OMN-28116).
+  lab_merged_lag:
+    clone_name: omnimarket
+    ref: refs/remotes/origin/dev
   # The factory image of the proven build: its repository name beside the runtime image (LAB_ROLLOUT_IMAGE_FACTORY
   # overrides the whole reference), and the namespaces the apply's --factory-image writes, which the deploy credential
   # must be able to patch before the image is passed (OMN-28116).
@@ -147,6 +154,7 @@ settings_store:
   image_factory: LAB_ROLLOUT_IMAGE_FACTORY
   pin_namespaces: LAB_ROLLOUT_PIN_NAMESPACES
   max_age_hours: LAB_ROLLOUT_MAX_AGE_HOURS
+  merged_max_age_hours: LAB_ROLLOUT_MERGED_MAX_AGE_HOURS
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
