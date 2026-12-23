@@ -9342,6 +9342,7 @@
         "node_host_observability_install_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
+        "node_install_canary_effect",
         "node_item_owner_dispatch_effect",
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",

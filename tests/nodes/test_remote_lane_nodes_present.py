@@ -27,6 +27,8 @@ NODES = (
     "node_lane_report_relay_effect",
 )
 ROOT = Path(__file__).resolve().parents[2]
+# OMN-22955: the install canary's daily trigger subscribes it to the runtime tick.
+TICK_TOPICS = {"node_install_canary_effect": "onex.intent.platform.runtime-tick.v1"}
 
 
 def node_files():
@@ -42,7 +44,8 @@ def node_files():
 
 def test_43_moved_files_plus_eleven_metadata_files():
     files = node_files()
-    assert len(files) == 61
+    # 61 moved files plus the install canary's overlay.py (OMN-22955).
+    assert len(files) == 62
     assert sum(path.name == "metadata.yaml" for path in files) == 11
     for name in NODES:
         root = ROOT / "src/omnimarket/nodes" / name
@@ -54,7 +57,7 @@ def test_43_moved_files_plus_eleven_metadata_files():
 
 def test_moved_files_do_not_name_the_old_registry_variable():
     files = node_files()
-    assert len(files) == 61
+    assert len(files) == 62
     legacy_name = "OMNI" + "_HOME"
     assert not [
         str(path.relative_to(ROOT)) for path in files if legacy_name in path.read_text()
@@ -96,14 +99,16 @@ def test_command_and_terminal_are_wired_to_the_handler(name):
     )
     command = contract["runtime_dispatch"]["command_topic"]
     terminal = contract["terminal_event"]
+    tick = TICK_TOPICS.get(name)
+    topics = [command, tick] if tick else [command]
     assert contract["event_bus"] == {
-        "subscribe_topics": [command],
+        "subscribe_topics": topics,
         "publish_topics": [terminal],
     }
     assert contract["externally_consumed_topics"] == [terminal]
-    assert contract["metadata"]["transport_type"] == "inmemory"
-    assert all(
-        route["topic"] == command for route in contract["handler_routing"]["handlers"]
+    assert contract["metadata"]["transport_type"] == ("kafka" if tick else "inmemory")
+    assert {route["topic"] for route in contract["handler_routing"]["handlers"]} == set(
+        topics
     )
 
 
