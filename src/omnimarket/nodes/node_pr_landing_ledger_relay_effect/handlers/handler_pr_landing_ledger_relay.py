@@ -288,7 +288,9 @@ class HandlerPrLandingLedgerRelay:
                     await self._append(request, row, identity) if act else (True, "")
                 )
                 if ok and act:
-                    self._record(self._settings.told_topic, key, {"at": request.now})
+                    self.publish_record(
+                        self._settings.told_topic, key, {"at": request.now}
+                    )
                 outcomes.append(
                     ModelRelayOutcome(
                         kind="parent_msg",
@@ -383,7 +385,7 @@ class HandlerPrLandingLedgerRelay:
             outcome = "deduped"
         else:
             try:
-                self._record(self._settings.evidence_topic, key, verdict)
+                self.publish_record(self._settings.evidence_topic, key, verdict)
                 outcome = "delivered"
             except (OSError, RuntimeError, ValueError) as exc:
                 outcome, detail = "undelivered", f"{type(exc).__name__}: {exc}"[:200]
@@ -425,7 +427,7 @@ class HandlerPrLandingLedgerRelay:
                     "age_minutes": item.get("age_minutes"),
                 }
             )
-        self._record(
+        self.publish_record(
             self._settings.evidence_topic,
             f"{request.scope}:snapshot",
             {"written_at": request.now, "verdicts": verdicts},
@@ -442,7 +444,7 @@ class HandlerPrLandingLedgerRelay:
             datetime.strptime(now, _TS) - then
         ).total_seconds() >= self._settings.retell_seconds
 
-    def _record(self, topic: str, key: str, value: dict[str, Any]) -> None:
+    def publish_record(self, topic: str, key: str, value: dict[str, Any]) -> None:
         self._log.append(topic, key, json.dumps(value, sort_keys=True).encode())
 
     def _last(self, topic: str, key: str) -> dict[str, Any] | None:
