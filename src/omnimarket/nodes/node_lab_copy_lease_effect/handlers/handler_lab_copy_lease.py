@@ -180,7 +180,7 @@ class HandlerLabCopyLease:
                 if execute:
                     self._restore(namespace, record)
                 return verdict(
-                    EnumLabCopyAction.RESTORE, switched=record, applied=execute
+                    EnumLabCopyAction.RESTORE, switched=tuple(record), applied=execute
                 )
             if live:
                 return verdict(EnumLabCopyAction.LEASE_LIVE)

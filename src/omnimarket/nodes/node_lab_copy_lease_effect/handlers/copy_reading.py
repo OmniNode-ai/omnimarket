@@ -108,5 +108,5 @@ def unpinned_volume(
                 continue
             spec = kube.persistent_volume(str(claims[claim]))["spec"]
             if ("hostPath" in spec or "local" in spec) and not spec.get("nodeAffinity"):
-                return claim
+                return str(claim)
     return None
