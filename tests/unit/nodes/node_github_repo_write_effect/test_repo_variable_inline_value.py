@@ -167,6 +167,6 @@ def test_the_setting_set_contract_declares_the_write_nodes_repo_variables() -> N
         ("comment_author_logins", "comment_author_logins"),
     ]
     assert declared[0]["document_model"] == (
-        "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteOverlay"
+        "omnimarket.nodes.node_github_repo_write_effect.overlay:ModelRepoWriteSettableOverlay"
     )
     assert not declared[0].get("whole_document")
