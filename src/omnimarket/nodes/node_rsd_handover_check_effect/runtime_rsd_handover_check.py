@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
+import subprocess
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
+    ModelRsdRepositoryChecks,
 )
 
 if TYPE_CHECKING:
@@ -48,10 +50,10 @@ def load_policy() -> ModelRsdHandoverCheckPolicy:
     )
 
 
-def resolve_time_limit_s(
+def resolve_policy(
     policy: ModelRsdHandoverCheckPolicy, store: ProtocolOverlayStore | None = None
-) -> float:
-    """The settings store's value when a declared store holds one, else the contract's default.
+) -> ModelRsdHandoverCheckPolicy:
+    """The contract's defaults with the settings store's document over them.
 
     A declared store that cannot be read raises, so the command answers CANNOT-CHECK.
     """
@@ -61,7 +63,29 @@ def resolve_time_limit_s(
         store=store,
         default=ModelRsdHandoverCheckOverlay(),
     )
-    return policy.time_limit_s if overlay.time_limit_s is None else overlay.time_limit_s
+    update = {
+        name: value
+        for name in (
+            "time_limit_s",
+            "workers",
+            "direct_test_seconds",
+            "heavy_test_seconds",
+        )
+        if (value := getattr(overlay, name)) is not None
+    }
+    repositories = {**policy.repositories, **overlay.repositories}
+    return policy.model_copy(update={**update, "repositories": repositories})
+
+
+def repository_of(worktree: Path) -> str:
+    """The repository's name from its origin, so a worktree folder may have any name."""
+    done = subprocess.run(
+        ["git", "-C", str(worktree), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.strip().rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
 
 def build_request(
@@ -71,14 +95,21 @@ def build_request(
     policy: ModelRsdHandoverCheckPolicy | None = None,
     store: ProtocolOverlayStore | None = None,
 ) -> ModelRsdHandoverCheckRequest:
-    """The command's request, with the time limit resolved from the store and contract."""
-    policy = policy or load_policy()
+    """The command's request, with the settings resolved from the store and the contract."""
+    settings = resolve_policy(policy or load_policy(), store)
+    root = Path(worktree).resolve()
     return ModelRsdHandoverCheckRequest(
         ticket=ticket,
-        worktree=str(Path(worktree).resolve()),
+        worktree=str(root),
         base=base,
-        time_limit_s=resolve_time_limit_s(policy, store),
-        output_tail_lines=policy.output_tail_lines,
+        time_limit_s=settings.time_limit_s,
+        output_tail_lines=settings.output_tail_lines,
+        workers=settings.workers,
+        direct_test_seconds=settings.direct_test_seconds,
+        heavy_test_seconds=settings.heavy_test_seconds,
+        checks=settings.repositories.get(
+            repository_of(root), ModelRsdRepositoryChecks()
+        ),
     )
 
 
@@ -108,6 +139,7 @@ async def _run(request: ModelRsdHandoverCheckRequest, timeout_s: int) -> int:
             sys.stdout.write(f"note: {note}\n")
         if result.tail:
             sys.stdout.write(f"{result.tail}\n")
+        sys.stdout.write(f"note: the check took {result.seconds}s\n")
         sys.stdout.write(f"{result.line}\n")
         return _EXIT_CODES[result.verdict]
 
@@ -117,9 +149,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--base", required=True)
+    parser.add_argument(
+        "--time-limit-s",
+        type=float,
+        help="Replaces the time limit. The version 2 steps, a setting, carry it to a lab host, "
+        "whose jobs declare no settings store.",
+    )
     args = parser.parse_args(argv)
     try:
         request = build_request(args.ticket, args.worktree, args.base)
+        if args.time_limit_s is not None:
+            request = ModelRsdHandoverCheckRequest.model_validate(
+                {**request.model_dump(), "time_limit_s": args.time_limit_s}
+            )
         timeout_s = math.ceil(request.time_limit_s) + _RUNTIME_MARGIN_S
         return asyncio.run(_run(request, timeout_s))
     except Exception as exc:  # no verdict was reached, which is never READY
