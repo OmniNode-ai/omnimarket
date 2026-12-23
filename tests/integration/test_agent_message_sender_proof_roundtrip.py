@@ -39,8 +39,8 @@ def _handler(
         bus=bus,
         registry=directory,
         signing_keys=directory if signs else None,
-        read_window_seconds=0.05,
-        quiet_gap_seconds=0.02,
+        # The fake registry names no real login, so the host's declared broker login must not be read.
+        login_principal=lambda: None,
     )
 
 
