@@ -1521,6 +1521,7 @@ node_remote_lane_start_orchestrator = "omnimarket.nodes.node_remote_lane_start_o
 node_remote_lane_stop_effect = "omnimarket.nodes.node_remote_lane_stop_effect"
 node_renderer_capability_projection = "omnimarket.nodes.node_renderer_capability_projection"
 node_replay_bundle_writer_effect = "omnimarket.nodes.node_replay_bundle_writer_effect"
+node_repo_commit_checks_compute = "omnimarket.nodes.node_repo_commit_checks_compute"
 node_repo_health_classify_compute = "omnimarket.nodes.node_repo_health_classify_compute"
 node_repo_health_repair_effect = "omnimarket.nodes.node_repo_health_repair_effect"
 node_repo_state_query_effect = "omnimarket.nodes.node_repo_state_query_effect"
