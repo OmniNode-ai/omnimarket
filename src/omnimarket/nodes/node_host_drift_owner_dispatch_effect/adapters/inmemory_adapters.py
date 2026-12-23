@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping
+from datetime import datetime
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
@@ -14,6 +15,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelLaneEnd,
     ModelLiveLanes,
     ModelPlaceOutcome,
+    ModelSilentHostRead,
 )
 
 
@@ -24,6 +26,13 @@ class InMemoryDriftOpenItems:
 
     def read(self) -> ModelDriftState:
         return ModelDriftState(host=self.host, items=self.items)
+
+
+class NullSilentHosts:
+    """Reads no fleet record: the backends with no record to read name no silent host."""
+
+    def read(self, own_host: str, now: datetime) -> ModelSilentHostRead:
+        return ModelSilentHostRead()
 
 
 class InMemoryLiveLanes:
@@ -140,6 +149,7 @@ __all__ = [
     "InMemoryDriftOpenItems",
     "InMemoryLanePlacer",
     "InMemoryLiveLanes",
+    "NullSilentHosts",
 ]
 
 

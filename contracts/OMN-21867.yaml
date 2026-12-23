@@ -3,6 +3,8 @@ ticket_id: OMN-21867
 title: The host_drift_fleet drift effect moves to omnimarket as a contract-driven node that reads with one stable group per host
 summary: The host drift fleet reader minted a new consumer group on every replay (a 12-hex uuid in the group id). The fleet read and fold now live in omnimarket as node_host_drift_fleet, which reads with one stable group per host built from an overlay prefix and the host key, and the old entry point is left untouched until the new node runs.
 is_seam_ticket: false
+delivers:
+  - AC4
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -61,6 +63,23 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_host_drift_fleet/test_host_drift_fleet_contract.py -k host_drift_fleet_contract -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21867-ac4-retirement-step
+    description: AC4 also asks that the retirement step be named. This checks only that the node contract states it; the entry point being unchanged is covered by the other AC4 item.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_drift_fleet/test_host_drift_fleet_contract.py -k host_drift_fleet_contract_retirement_step -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21867-integration-proof
+    description: On a lab host, at the pushed sha, the node contract and replay test files pass. It binds no acceptance criterion; the node ships no scheduled caller, so this is the surface its contract declares.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21867 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_drift_fleet/test_host_drift_fleet_contract.py tests/nodes/node_host_drift_fleet/test_host_drift_fleet_replays.py -q --no-cov -p no:randomly
         cwd: .
   - id: dod-omn21867-deploy-replay-check
     description: 'Hosted-runner deploy smoke: a disposable Python 3.13 container runs the node contract and in-memory replay tests against this checkout and its locked dependencies, mounted read-only. The contract, overlay example and source scan must hold, and twenty replays per host must reuse one stable consumer group; a handler that mints a group per replay fails it. The container has no network. This checks the evaluated checkout in an isolated runtime, not a production rollout.'

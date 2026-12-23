@@ -17,7 +17,9 @@ or an out-of-order delivery leaves the same rows; a pass with the held
 fails after the pass committed is not published again: the redelivered pass
 matches what the table holds and is skipped. An empty newer pass leaves no rows, and
 the held pass is kept in table floor_integration_pass, so a late older pass after it
-still changes nothing. A payload
+still changes nothing. A pass too large for one record arrives in parts (OMN-26167)
+and is applied only when every part is here, because applying a partial pass would
+delete the rows the missing parts name. A payload
 that is not a pass is refused before the store is opened, so it goes to the
 contract's DLQ topic whether or not the database answers. The dashboard's
 Running figure is the number of rows whose ``state`` is ``running``, which
@@ -37,6 +39,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from omnimarket.handlers.floor_projection import EnvelopeAssembler
 from omnimarket.models.floor_projection import ModelFloorProjectionEnvelope
 from omnimarket.models.integration_reading import (
     ModelIntegrationProjection,
@@ -172,10 +175,19 @@ def _row(
     }
 
 
-def projection_from_payload(payload: dict[str, Any]) -> ModelIntegrationProjection:
-    """The integration pass one floor projection envelope carries."""
-    envelope = ModelFloorProjectionEnvelope.model_validate(payload)
+def projection_from_payload(
+    payload: dict[str, Any], assembler: EnvelopeAssembler
+) -> ModelIntegrationProjection | None:
+    """The integration pass the delivered envelope completes; None while a part of it is still missing."""
+    envelope, _ = assembler.add(ModelFloorProjectionEnvelope.model_validate(payload))
+    if envelope is None:
+        return None
     return ModelIntegrationProjection.model_validate(envelope.payload)
+
+
+def _awaiting_parts() -> dict[str, Any]:
+    """A part was taken and held; the table is not touched until the whole pass is here."""
+    return {"rows_upserted": 0, "rows_deleted": 0, "awaiting_parts": True}
 
 
 class FloorIntegrationProjectionWriter(BaseProjectionRunner):
@@ -204,6 +216,7 @@ class FloorIntegrationProjectionWriter(BaseProjectionRunner):
         )
         self._injected_store = store
         self._dispatch_lock = threading.Lock()
+        self._assembler = EnvelopeAssembler()
 
     @property
     def subscribe_topics(self) -> list[str]:
@@ -268,7 +281,9 @@ class FloorIntegrationProjectionWriter(BaseProjectionRunner):
     async def _project_one_message(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any]:
-        projection = projection_from_payload(data)
+        projection = projection_from_payload(data, self._assembler)
+        if projection is None:
+            return _awaiting_parts()
         store = self._store()
         await store.connect()
         try:
@@ -281,7 +296,9 @@ class FloorIntegrationProjectionWriter(BaseProjectionRunner):
         self, topic: str, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
         """Standalone entrypoint: validate, connect, project, report consumed."""
-        projection = projection_from_payload(data)
+        projection = projection_from_payload(data, self._assembler)
+        if projection is None:
+            return True
         store = self._store()
         await store.connect()
         try:

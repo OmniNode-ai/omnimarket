@@ -14,8 +14,9 @@ overlay, and prints the result model as one JSON object on stdout:
 ``retention``          the instant the proof's log may be removed.
 ``record-substitute``  write one substitute receipt (a node's own run on a lab host, bound to a head).
 ``contract-surface``   read the contract of each node directory the given paths (or ``--changed-since REF``) touch and refuse a
-                       node whose contract leaves open where the lab can see it run (OMN-28118). Needs no deployment overlay;
-                       the pre-commit hook and the CI step run it.
+                       node whose contract leaves open where the lab can see it run, or whose command topic has no publisher,
+                       schedule, unit or workflow step naming it and no ``caller_owed`` block (OMN-28118). Needs no
+                       deployment overlay; the pre-commit hook and the CI step run it.
 
 Exit codes: 0 answered; 1 contract-surface refused a node; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
 """
@@ -33,6 +34,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.handlers.adapter_command_topic_callers import named_topics
 from omnimarket.handlers.adapter_lab_proof_receipt_store import (
     DirectoryReceiptStore,
 )
@@ -42,6 +44,7 @@ from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_contract_surface import (
     HandlerContractSurface,
+    command_topics,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_focused_tests import (
     HandlerFocusedTests,
@@ -144,24 +147,25 @@ def _changed_since(ref: str) -> list[str]:
 
 
 def _contract_surface(args: argparse.Namespace) -> int:
-    """Refuse a touched node whose contract says nothing the lab can use (OMN-28118); no overlay is read."""
+    """Refuse a touched node the lab cannot see run or that nothing calls (OMN-28118); no overlay is read."""
     paths = list(args.paths)
     if args.changed_since:
         paths.extend(_changed_since(args.changed_since))
     nodes = sorted({m.group("node") for p in paths if (m := _NODE_PATH.match(p))})
-    contracts = []
+    documents = {}
     for node in nodes:
         contract = Path("src/omnimarket/nodes") / node / "contract.yaml"
         if contract.is_file():
-            contracts.append(
-                ModelNodeContractDocument(
-                    node=node, document=yaml.safe_load(contract.read_text()) or {}
-                )
-            )
+            documents[node] = yaml.safe_load(contract.read_text()) or {}
+    named = named_topics({n: command_topics(d) for n, d in documents.items()})
+    contracts = [
+        ModelNodeContractDocument(node=n, document=d, named_topics=named[n])
+        for n, d in documents.items()
+    ]
     handler = HandlerContractSurface()
     result = handler.handle(ModelContractSurfaceRequest(contracts=tuple(contracts)))
     for v in result.verdicts:
-        if v.kind is EnumSurfaceKind.UNDETERMINED:
+        if v.kind in (EnumSurfaceKind.UNDETERMINED, EnumSurfaceKind.UNCALLED):
             sys.stderr.write(f"REFUSED {v.node}: {v.detail}\n")
     return 0 if result.ok else 1
 

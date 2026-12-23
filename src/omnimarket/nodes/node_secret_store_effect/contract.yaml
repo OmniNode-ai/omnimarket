@@ -271,6 +271,9 @@ runtime_dispatch:
   on_demand:
     command: python -m omnimarket.nodes.node_secret_store_effect write-env-file --overlay-key <section.key> --folder <folder>
     owner: OmniNode Platform Team
+# The node's callers run its command line (runtime_dispatch.on_demand); none sends its command topic yet. The next caller is the
+# init container of the lab's capacity mirror, OMN-24239 AC28.
+caller_owed: {ticket: OMN-24239, criterion: AC28}
 externally_consumed_topics:
   - onex.evt.omnimarket.secret-store-completed.v1
 

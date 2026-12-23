@@ -29,7 +29,10 @@ description: >
   typed lane entry with started false and is not recorded, so the next pass retries it. With the overlay's
   lane_follow_up section the record's lane is read on each pass: no CLAIM past the bound, or a partial or failed
   TERMINAL, gets a successor (capped per cause per window); a blocked one gets one message and no successor. Every bound, actor, path,
-  command and brief line is the overlay's.
+  command and brief line is the overlay's. With the overlay's silent_hosts section, a pass on an enabled host
+  also reads the fleet record and the host drift manifest: a required host (not read-only, its drift job not switched
+  off) whose heartbeat is stale or never received is one item with one cause key, under the same exclusion, bound,
+  window and live-lane rules; a record that hears no other host, or cannot be read, yields none and says why.
 
 handler:
   module: omnimarket.nodes.node_host_drift_owner_dispatch_effect.handlers.handler_host_drift_owner_dispatch
@@ -102,6 +105,9 @@ dod_evidence:
 
   - test: tests/nodes/node_host_drift_owner_dispatch_effect/test_lane_end_omn24239.py
     description: "A recorded lane that never started or ended partial or failed gets a successor, at most three per window, and a blocked one gets one message"
+
+  - test: tests/test_host_drift_owner_silent_host.py
+    description: "A required host's stale or never-received heartbeat is one owned item with one live lane at a time; a read-only, switched-off or removed host yields none"
 
   - test: tests/nodes/node_host_drift_owner_dispatch_effect/test_brief_check.py
     description: "A brief the lane-brief check refuses is never handed to the runner and is not recorded; the bytes the check stamped are the bytes at the path the runner is given; the runner refuses a brief the check never stamped"

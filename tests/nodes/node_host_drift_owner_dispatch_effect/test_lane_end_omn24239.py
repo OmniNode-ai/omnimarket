@@ -22,6 +22,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_ad
     InMemoryDriftOpenItems,
     InMemoryLanePlacer,
     InMemoryParkNotice,
+    NullSilentHosts,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
     LedgerQueryLiveLanes,
@@ -112,6 +113,7 @@ class World:
             live=LedgerQueryLiveLanes(
                 ("ledger",), 72, 50, 30, lambda: self.now, run=self.ledger
             ),
+            silent=NullSilentHosts(),
             record=self.record,
             briefs=self.briefs,
             runner=self.runner,
