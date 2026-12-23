@@ -305,6 +305,8 @@ model_table:
   # After a row's provider once its kept list (24 hours) has expired: the row's
   # facts then come from models.dev (OMN-23413 AC4, operator 2026-11-22).
   listing_expired: "provider list expired"
+  # A model written in the settings file, not added in onex (OMN-26620 AC189).
+  kept: "settings file"
   # A model on the user's own server: the provider, then the server that answered.
   server_label: "{provider} · {server}"
   # Shown for any value no source states (price, context, capabilities).
@@ -563,6 +565,14 @@ words:
   # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
   # omnimarket.handlers.cli_failure. Each says what is wrong, then the fix; the raw text goes to
   # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
+  # onex doctor's page in a terminal (AC195).
+  doctor_fixing: "Needs fixing ({count})"
+  doctor_nothing: "Nothing needs fixing."
+  doctor_working: "Working ({count})"
+  # A check that failed only because no model is set up: there is nothing else to do for it.
+  doctor_waits: "Adding a model also settles: {checks}"
+  doctor_left: "{count} checks have no result. See why: onex doctor --verbose"
+  doctor_left_one: "1 check has no result. See why: onex doctor --verbose"
   cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
   cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
   # OMN-27629 AC16 words: onex models add
@@ -573,6 +583,14 @@ words:
   setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
   models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
   models_local_pick: "Which model should onex use? Type its number (1-{count})"
+  # OMN-26620 AC190 words: the model servers that answer on this computer
+  models_server_none: "No model server answers on this computer: onex looked for {names}. {how}"
+  models_server_stopped: "{server} does not answer on this computer. Start it and run this again, or give its address: onex models add local --url <address> --model <name>. Nothing was saved."
+  models_server_name_one: "No server was named, so nothing was saved. These answer on this computer; run the line of the one to add:\n{servers}"
+  models_server_use: "{server} answers on this computer at {address}. Use it?"
+  models_servers_here: "These model servers answer on this computer:"
+  models_server_pick: "Which one should onex use? Type its number, or 0 for none (0-{count})"
+  models_server_declined: "Nothing was saved. To add a server by its address: onex models add local --url <address> --model <name>"
   # a25 words: settings and plugins
   settings_value_not_json: 'The value you gave onex CLI is not JSON. Write it as JSON, for example ["a"] or true, then run the command again.'
   settings_unknown_key: "onex CLI cannot set {key} for the overlay {overlay}. Run onex settings list to see the settings it can set."
@@ -628,6 +646,11 @@ words:
   model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed."
   model_setup_default_unavailable: "onex CLI has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>."
   model_setup_overlay_unwritable: "onex CLI could not write {file}. Check that you can write to it, then run the command again."
+  # Local models written in the settings file, not added in onex (OMN-26620 AC189).
+  local_kept_one: "in the settings file {file}: {models} (used only while no model added in onex works)"
+  local_kept_more: "in the settings file {file}: {models} (onex picks one for each task, only while no model added in onex works)"
+  local_kept_unused: "in the settings file {file}: {models} (not used: onex asks the models added in onex)"
+  local_kept_edit: "{model} is in the settings file {file}. Change or remove it there; onex uses it only while no model added in onex works."
   # a25 words: metering, local and dashboard
   metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
   metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
@@ -828,6 +851,13 @@ words:
   hint_config_local: "enter models · t test · x remove · esc back · ? keys"
   hint_config_available: "enter add · esc back · ? keys"
   hint_config_none: "esc back · ? keys"
+  # OMN-26620 AC190: a model server found on this computer
+  hint_config_here: "enter models · r refresh · esc back · ? keys"
+  hint_config_here_empty: "enter look again · esc back · ? keys"
+  config_here_pick: "enter to pick models"
+  config_here_again: "enter to look again"
+  config_here_about: "{server} answers on this computer and needs no key. Nothing is added until you pick a model."
+  config_here_empty: "{server} answers on this computer, but it has no models yet. Load one there, then press enter."
   config_details: "Details"
   config_available: "AVAILABLE TO ADD"
   config_add_key: "enter to add a key"
@@ -926,6 +956,8 @@ words:
   model_row_failed: "Not working"
   model_row_refused: "Key refused"
   model_skipped: "SKIPPED: NOT WORKING"
+  # Above the models of the settings file while no run asks them (AC189).
+  model_not_used: "NOT USED: A MODEL IS ADDED IN ONEX"
   # A23 item 27 (AC139): what is tried when 1 fails. Verified in code: the pick,
   # then selected_model_routes' order (a model not working skipped), then
   # Claude Code.
@@ -934,6 +966,8 @@ words:
   model_line_pick_three: "1 is your pick. If it fails, 2 is tried, then 3, then Claude Code."
   model_line_pick_more: "1 is your pick. If it fails, 2 to {last} are tried in turn, then Claude Code."
   model_line_auto: "No pick yet: this is delegation's own order."
+  # Several in the settings file (AC189): the kind of task decides which is asked.
+  model_line_file: "onex picks one of these for each task. If it fails, Claude Code does the task."
   model_line_pick_skipped: "Your pick is not working: this is delegation's own order."
   # Only a Ready model can be 1st (AC74).
   model_test_first: "Test {model} first: press t. Only a Ready model can be 1st."
@@ -969,6 +1003,7 @@ words:
   model_press_test: "Press t to test it again."
   model_provider: "Provider"
   model_address: "Address"
+  model_kept_in: "Kept in"
   model_never_tested: "Not tested"
   model_price_here: "$0, this computer"
   model_price_here_host: "$0, on {host}"
@@ -1171,7 +1206,9 @@ words:
   nothing_set_up: "No model is set up yet. Add one on Providers (/config)."
   tab_too_small: "This window is {width}×{height}. The tabs need at least {min_width}×{min_height}: make the window bigger, or press esc to go back."
   help_keys: "/ commands · ↑↓ history · tab complete · ctrl+p palette · esc back · ctrl+c quit"
-  task_no_model: "No model is set up yet, so there is nothing to delegate to. Add a provider key or a local server on Providers (/config)."
+  # OMN-26620 AC191: the task waits, in memory only, for the first model
+  task_no_model: "No model is set up yet. onex keeps this task and runs it once you add one on Providers (/config)."
+  task_kept_new: "No model is set up yet. onex keeps this task in place of the one before and runs it once you add one on Providers (/config)."
   now_first: "{model} is now tried first ({provider})"
   # The model tried first, and the server it runs on when it was added by URL.
   first_model: "{model} ({provider})"
@@ -1356,6 +1393,7 @@ words:
   add_models_title: "Add {provider} models"
   providers_title: Providers
   providers_empty: "No provider is set up yet. Choose one and press enter to add its key."
+  providers_task_kept: "onex kept your task and runs it once a model is added. Choose where from and press enter."
   col_provider: Provider
   col_status: Status
   status_not_set_up: not set up
@@ -2339,6 +2377,7 @@ doctor_page:
   # Said only once a model is set up: before that it can only need attention.
   wait_for_model:
     - Delegation identity
+  model_check: Delegation local model
 
 # The figures of the Usage panel (OMN-26620 AC48).
 metering_page:

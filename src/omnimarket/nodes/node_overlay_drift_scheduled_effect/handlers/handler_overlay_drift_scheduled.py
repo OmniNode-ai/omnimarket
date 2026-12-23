@@ -25,6 +25,9 @@ from omnimarket.handlers.overlay_drift_scheduled_tick import (
     ModelOverlayDriftTickOutcome,
     run_overlay_drift_tick,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    SETTINGS_UNLOADABLE_ERRORS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
@@ -79,9 +82,10 @@ class HandlerOverlayDriftScheduled:
                 raise NodeOverlayNotFoundError(
                     f"{NODE_NAME}: the overlay is not an overlay drift schedule overlay"
                 )
-        except NodeOverlayNotFoundError as exc:
+        except SETTINGS_UNLOADABLE_ERRORS as exc:
             self._refusals.refuse(exc)
             return None
+        self._refusals.recovered()
         now = request.now.astimezone(UTC)
         if not self._gate.due(now):
             return None

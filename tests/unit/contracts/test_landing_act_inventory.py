@@ -127,6 +127,13 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
         assert row["recorded"] == expected, row["kind"]
 
 
+def test_the_contract_heal_row_is_ported_by_its_node() -> None:
+    (row,) = [r for r in _rows() if r["kind"] == "contract_heal"]
+    assert row["status"] == "ported"
+    assert row["nodes"] == ["node_pr_landing_heal_effect"]
+    assert (NODES / "node_pr_landing_heal_effect" / "contract.yaml").is_file()
+
+
 QUEUE_ROWS = {
     "queue_jump": "node_pr_landing_queue_plan_compute",
     "red_base_dequeue": "node_pr_landing_queue_plan_compute",

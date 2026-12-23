@@ -164,6 +164,7 @@ def run_once(
     status = "ok"
     refusals: list[str] = []
     errors: list[str] = []
+    absent: list[str] = []
     left: list[str] = []
     removed = 0
     kept = 0
@@ -192,6 +193,7 @@ def run_once(
         removed += class_removed
         kept += sum(totals.kept_count for totals in result.totals)
         errors.extend(e for e in class_errors if e not in errors)
+        absent.extend(a for a in result.absent if a not in absent)
         refusals.extend(r for r in result.refusals if r not in refusals)
         if result.status == "refused":
             status = "refused"
@@ -228,6 +230,7 @@ def run_once(
         "kept": kept,
         "refusals": refusals,
         "errors": errors,
+        "absent": absent,
         # What another user holds: the pass could not remove it and left it (OMN-28189).
         "left": sorted(set(left)),
     }

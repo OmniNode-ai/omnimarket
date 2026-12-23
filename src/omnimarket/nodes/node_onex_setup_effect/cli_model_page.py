@@ -43,6 +43,8 @@ class ShownModel:
     last_test: str | None
     context: str | None
     price: str
+    #: The settings file the model is written in (OMN-26620 AC189).
+    kept_in: str | None = None
 
 
 #: A failed test's words, and the plain reason said instead of them.
@@ -192,6 +194,8 @@ def details(
     fact("model_provider", model.provider)
     if model.server:
         fact("model_address", model.server)
+    if model.kept_in:
+        fact("model_kept_in", model.kept_in)
     fact("model_context", model.context or say("config_not_measured"))
     fact("model_price", model.price)
     if then:

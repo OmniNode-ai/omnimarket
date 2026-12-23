@@ -70,7 +70,6 @@ src/omnimarket/handlers/model_catalog.py 1
 src/omnimarket/handlers/model_default_listing.py 1
 src/omnimarket/handlers/model_key_add.py 2
 src/omnimarket/handlers/model_key_snapshot.py 2
-src/omnimarket/handlers/model_provider_labels.py 1
 src/omnimarket/handlers/model_removal_undo.py 1
 src/omnimarket/handlers/models_add_flow.py 2
 src/omnimarket/handlers/models_first_command.py 2
@@ -764,9 +763,6 @@ src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py 3
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/kafka_publisher.py 1
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_batch_pull_effect/overlay.py 1
-src/omnimarket/nodes/node_gateway_command_door_effect/asgi.py 2
-src/omnimarket/nodes/node_gateway_command_door_effect/delegation_step.py 2
-src/omnimarket/nodes/node_gateway_command_door_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/handler_gateway_workflow_terminal.py 5
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/wiring_overlay.py 2
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/models/model_gateway_terminal_applied.py 1

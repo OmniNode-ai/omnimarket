@@ -95,11 +95,13 @@ def test_refused_in_claude_code_counts_as_handed_to_claude(tmp_path: Path) -> No
     db = _store(tmp_path)
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
     # local midnight (here UTC); the third number is the failures: the terminal
-    # run that was refused and did not go back to Claude.
+    # run that was refused and did not go back to Claude. Amended 2026-12-23
+    # (Amendment 30, AC188): the fourth is the handoffs that no model was asked.
     assert cli_usage._today(db, datetime(*_DAY.timetuple()[:3], tzinfo=UTC)) == (
         3,
         2,
         1,
+        0,
     )
     flags = {task.title: task.returned_to_claude for task in read_history(db)}
     assert flags["What happened with Nvidia CEO?"] is True
