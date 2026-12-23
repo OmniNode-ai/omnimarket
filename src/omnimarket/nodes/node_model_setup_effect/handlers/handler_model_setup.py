@@ -295,7 +295,7 @@ def local_base_url(url: str) -> str:
             f"{url!r} is not an http(s) URL with a host, such as "
             "http://<host>:<port>. Nothing was changed"
         )
-    return base
+    return parsed.geturl()  # with http in small letters, as every later check reads it
 
 
 @contextmanager
@@ -423,6 +423,8 @@ def local_server_models(base: str) -> tuple[tuple[str, ...], str | None]:
     except Exception as error:  # any failure is the answer: no list
         return (), f"GET /v1/models: {type(error).__name__}: {error}"[:300]
     data = listed.get("data") if isinstance(listed, dict) else None
+    if data is None and isinstance(listed, dict) and listed.get("object") == "list":
+        data = []  # Ollama before its first model (OMN-26620 AC190)
     if not isinstance(data, list):
         return (), "GET /v1/models: no model list in the answer"
     ids = tuple(

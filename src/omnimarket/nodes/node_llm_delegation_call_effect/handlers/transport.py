@@ -39,6 +39,7 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
     installed_overlay_document,
     packaged_contract_value,
 )
+from omnimarket.handlers.network_bindings import on_this_computer
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,19 @@ def _require_http_url(endpoint_url: str) -> None:
             "(OMN-12815/OMN-13159); it is posted verbatim with no construction. "
             f"Got: {endpoint_url!r}"
         )
+
+
+def _client(url: str, **options: Any) -> httpx.Client:
+    """The client for ``url``: a server on this computer is asked itself, whatever
+    proxy this computer uses for all others (OMN-26620 AC190)."""
+    if on_this_computer(url):
+        options["transport"] = httpx.HTTPTransport()
+    return httpx.Client(**options)
+
+
+def _curl_direct(url: str) -> tuple[str, ...]:
+    """curl's flags for the same rule."""
+    return ("--noproxy", "*") if on_this_computer(url) else ()
 
 
 def health_probe_url(endpoint_url: str) -> str:
@@ -282,7 +296,7 @@ def get_served_model_ids(
 
 
 def _httpx_get_json(url: str, *, timeout_seconds: float) -> dict[str, Any] | None:
-    with httpx.Client(timeout=timeout_seconds) as client:
+    with _client(url, timeout=timeout_seconds) as client:
         resp = client.get(url, timeout=timeout_seconds)
     if resp.status_code >= 400:
         return None
@@ -297,6 +311,7 @@ def _curl_get_json(url: str, *, timeout_seconds: float) -> dict[str, Any] | None
             "-sS",
             "--max-time",
             str(int(timeout_seconds)),
+            *_curl_direct(url),
             url,
         ],
         capture_output=True,
@@ -338,7 +353,8 @@ def get_provider_json(
     """
     _require_http_url(url)
     with (
-        httpx.Client(
+        _client(
+            url,
             timeout=timeout_seconds,
             trust_env=trust_env,
             follow_redirects=follow_redirects,
@@ -416,7 +432,7 @@ def _httpx_probe_health(probe_url: str, *, timeout_seconds: float) -> bool:
     the caller fails loud instead of quietly paying for cloud.
     """
     try:
-        with httpx.Client(timeout=timeout_seconds) as client:
+        with _client(probe_url, timeout=timeout_seconds) as client:
             resp = client.get(probe_url, timeout=timeout_seconds)
         return resp.status_code < 500
     except (httpx.HTTPError, OSError):
@@ -434,6 +450,7 @@ def _curl_probe_health(probe_url: str, *, timeout_seconds: float) -> bool:
             "%{http_code}",
             "--max-time",
             str(int(timeout_seconds)),
+            *_curl_direct(probe_url),
             probe_url,
         ],
         capture_output=True,
@@ -457,7 +474,7 @@ def _httpx_post(
 ) -> ModelTransportResponse:
     headers = {"Content-Type": "application/json", **extra_headers}
     t0 = time.monotonic_ns()
-    with httpx.Client(timeout=timeout_seconds) as client:
+    with _client(endpoint_url, timeout=timeout_seconds) as client:
         # OMN-12815/OMN-13159: post the COMPLETE endpoint URL VERBATIM.
         hear = answer_parts.listener.get()
         if hear is None:
@@ -515,6 +532,7 @@ def _curl_post(
             "-sS",
             "--max-time",
             str(int(timeout_seconds)),
+            *_curl_direct(endpoint_url),
             *header_args,
             "-X",
             "POST",
