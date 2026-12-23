@@ -109,6 +109,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     ConfigReader,
     base_config_reader,
+    base_file_reader,
     controller_kept_out_reader,
     delivers_of,
     open_labels,
@@ -1234,21 +1235,18 @@ def load_text(
     held: bool = False,
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
     """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
+    clones = config["pr_state"]
+    at_base = (Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"]))
     lines, refused = split_lines(
         text,
         controller_kept_out_reader(env),
         require_read_at=True,
         open_changes=watcher_open_changes_reader(env),
         **_load_settings(queue),
+        base_file=base_file_reader(*at_base),
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    clones = config["pr_state"]
-    lines = _with_repo_checks(
-        lines,
-        base_config_reader(
-            Path(str(clones["clone_root"])), int(clones["git_timeout_seconds"])
-        ),
-    )
+    lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(lines, held=held)
     loaded = _stamp(now())
     for lane in lines:

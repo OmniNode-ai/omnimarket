@@ -55,22 +55,22 @@ lab_proof_surface:
     host_classes: [lab]
 
 # The one agent message topic. send publishes it through the emit effect's durable spool
-# (registries/topics.yaml, event type agent.message, duty_critical); read subscribes to it below.
+# (registries/topics.yaml, event type agent.message, duty_critical); read reads it below.
 # Kept equal to that registry entry by tests/unit/nodes/node_agent_message_effect/test_agent_message_contract.py.
 event_bus:
   subscribe_topics: []
   publish_topics:
     - onex.evt.omnimarket.agent-message.v1
 
-# read is a bounded one-shot scan, so it uses a fresh consumer group per call (prefix + random suffix)
-# from the earliest offset and leaves no committed offsets for a later read to skip.
+# read joins no consumer group and commits nothing: it takes the topic's partitions and reads from the oldest record to
+# the end offsets they had when the read began. read_budget_seconds is not a listening window: a read ends as soon as it
+# reaches those offsets, and one that has not reached them by then is refused (read_failed), never answered in part.
+# The value is descriptor.timeout_ms.
 caller_subscription:
-  mode: fresh_group_per_read
+  mode: ungrouped
   topics:
     - onex.evt.omnimarket.agent-message.v1
-  group_id_prefix: agent-message-read
-  auto_offset_reset: earliest
-  read_window_seconds: 5
+  read_budget_seconds: 30
 
 # The typed message the topic carries: one frozen model, its fields, the proof a sender attaches and the typed reasons a
 # reader refuses with. Kept equal to the model and the refusal enum by test_agent_message_sender_proof.py.
@@ -115,7 +115,8 @@ message_contract:
     accept_legacy_name: accept_legacy
 
 # The runtime principal holds the grants a sender and a reader need on the topic. Per-host agent logins are declared by the
-# broker permission piece of the agent message bus, not here.
+# broker permission piece of the agent message bus, not here. The GROUP grant serves installed clients that still read
+# with a fresh group; this node's read needs the topic grants only.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:

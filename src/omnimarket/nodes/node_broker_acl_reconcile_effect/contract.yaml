@@ -17,6 +17,13 @@ broker_acl_reconcile:
   # The overlay scope naming which login runs which node (node_broker_acl_overlay_render_compute derives its rows from
   # the contracts' topics). Absent overlay: nothing is derived and only declared rows apply.
   derive_principals_scope: broker_acl_principals
+  # OMN-24005: a placeholder whose login is not yet assigned to anyone. It is a login that exists nowhere, so its rows are
+  # declared and hold no access. Without a fill the whole run is refused as unset and the scheduled tick creates nothing.
+  # A value from the overlay or the environment replaces it; when the login is decided, declare it there and drop the entry.
+  unassigned_placeholder_logins:
+    # The lane that calls node_branch_deploy_orchestrator's entry: lanes run under each host's own login and a
+    # placeholder holds exactly one, so no single login is assigned.
+    ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL: "User:unassigned-branch-deploy-caller"
   # Reconcile may remove a live row no declaration holds only when its resource type is listed
   # here and its name starts with one of these prefixes; every other undeclared row is reported
   # and left alone.
@@ -126,8 +133,8 @@ terminal_event: onex.evt.omnimarket.broker-acl-reconcile-effect-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.broker-acl-reconcile-effect-requested.v1
   # OMN-24005: on the broker host, the host timer of node_host_installer_registry_units runs runtime_broker_acl_check_tick.
-  # It is the dry run only: it lists, names each missing row and exits non-zero when a row is missing or the broker is
-  # unread, which fails the unit. It never creates or removes a row.
+  # It is the apply: it creates each missing declared or derived row, reads the broker back, names each row still
+  # missing and exits non-zero when one is or the broker is unread, which fails the unit. It never removes a row.
   host_unit:
     unit: broker-acl-check-systemd
   # OMN-26490: a person or a lane runs the reconcile when broker rows change, dry run first.

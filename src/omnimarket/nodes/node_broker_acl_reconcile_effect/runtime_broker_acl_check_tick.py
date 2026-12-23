@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One read-only check of the development broker's permission rows, the unit the host installer renders (OMN-24005).
+"""One scheduled apply of the development broker's permission rows, the unit the host installer renders (OMN-24005).
 
-The unit runs on the broker host and passes ``--omni-home`` and ``--state-dir``. The check is the reconcile's dry run
+The unit runs on the broker host and passes ``--omni-home`` and ``--state-dir``. The tick is the reconcile's apply
 with the packaged driver run locally: no ssh, and the broker login is read by name from the env file the contract
-declares on this host. It prints one JSON line that names each missing row, keeps the same line in
-``<state-dir>/last-run.json`` and exits 0 when no row is missing, 1 when one is, 2 when the broker or the declared
-logins cannot be read. It never creates or removes a row.
+declares on this host. It creates each declared or derived row the broker lacks and reads the broker back. It prints
+one JSON line that names each row it created and each row still missing, keeps the same line in
+``<state-dir>/last-run.json`` and exits 0 when no row is missing after the readback, 1 when one is, 2 when the broker
+or the declared logins cannot be read. It only creates: it never removes a row and never runs the reconcile mode.
 """
 
 from __future__ import annotations
@@ -36,11 +37,11 @@ EXIT_UNREAD = 2
 def check(
     environ: Mapping[str, str] | None, remote_runner: driver_broker_acl.RemoteRunner
 ) -> ModelBrokerAclReconcileResult:
-    """The reconcile's dry run as the broker host runs it: no ssh target and no command override."""
+    """The reconcile's apply as the broker host runs it: no ssh target and no command override."""
     handler = HandlerBrokerAclReconcile(
         environ=environ, remote_runner=remote_runner, on_broker_host=True
     )
-    return handler.handle(ModelBrokerAclReconcileRequest(mode="dry_run"))
+    return handler.handle(ModelBrokerAclReconcileRequest(mode="apply"))
 
 
 def reading(result: ModelBrokerAclReconcileResult) -> tuple[int, dict[str, object]]:
@@ -64,6 +65,7 @@ def reading(result: ModelBrokerAclReconcileResult) -> tuple[int, dict[str, objec
         "missing": result.missing,
         "derived": result.derived,
         "missing_rows": list(result.missing_rows),
+        "created_rows": list(result.created_rows),
         "error": error,
     }
 
