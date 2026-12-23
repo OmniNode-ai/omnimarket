@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.handlers.operator_capture_raw_rows import (
+    STAMP_FORMAT,
     build_raw_rows,
     read_captures,
 )
@@ -361,13 +362,13 @@ def dead_letter(
     record: dict[str, Any],
     *,
     capture_id: str,
-    stamp: str,
+    now: datetime,
     friction_existing: str,
     append: LedgerAppender,
 ) -> str:
     """Move a prompt that failed its last allowed append out of the inbox, with a FRICTION row."""
     friction = (
-        f"{stamp} | FRICTION | lane=operator-capture | existing={friction_existing} "
+        f"{now.strftime(STAMP_FORMAT)} | FRICTION | lane=operator-capture | existing={friction_existing} "
         f"| class=capture-dead-letter | cost=~0.1 lane-hours per stuck prompt | "
         f"capture {capture_id} moved to dead-letter after "
         f"{record['attempts']} failed appends"

@@ -179,9 +179,7 @@ class HandlerCaptureProcess:
                             path,
                             record,
                             capture_id=utterance.capture_id,
-                            stamp=(self._now or datetime.now(UTC)).strftime(
-                                STAMP_FORMAT
-                            ),
+                            now=self._now or datetime.now(UTC),
                             friction_existing=request.friction_existing,
                             append=self._append,
                         )
