@@ -1,5 +1,6 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28118
+delivers: [AC5]
 title: A node's own contract declares where it runs and what proves it, the lab proof judge reads that, and a node with no determinable surface is refused at pre-commit and in the PR's CI
 summary: >-
   The landing lab proof refused 29 revisions with changed_path_live from 2026-12-16 to 2026-12-21, 27 because the silent node was absent from a hand-kept declaration list outside the node. A node contract can now carry a lab_proof_surface block (runs_by, reason, substitute_proof) that the judge reads from the probe text beside the overlay entries; a repository the overlay does not name is judged by its contracts alone. The judge node's contract-surface command classifies each touched node contract as local, consumed, declared or undetermined and refuses the undetermined ones at pre-commit and in the PR's CI. A silent runtime node, and a declared node with no substitute receipt, are still refused in the lab.
