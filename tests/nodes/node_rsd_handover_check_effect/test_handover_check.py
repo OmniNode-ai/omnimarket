@@ -531,3 +531,20 @@ async def test_bounded_minutes_the_switch_and_the_checks_settings_are_settable(
 
     record = json.loads(bus.on(result.loaded_topic)[-1][1])
     assert record["document"] == (value if key == "document" else {key: value})
+
+
+def test_bounded_minutes_a_red_command_shows_only_what_the_base_does_not_print(
+    tmp_path: Path,
+) -> None:
+    probe = (
+        "import pathlib, sys; bad = pathlib.Path('bad.txt').exists(); "
+        "print('old finding'); print('new finding' if bad else 'clean'); "
+        "print('done'); sys.exit(bad)"
+    )
+    root = _repo(tmp_path, contract=_contract(), change_files={"bad.txt": "x\n"})
+    result = _check(
+        root, policy=_policy(_checks(commands={"scan": ["{python}", "-c", probe]}))
+    )
+
+    assert result.line == "RSD-HANDOVER NOT-READY item=scan", result
+    assert result.tail == "new finding"

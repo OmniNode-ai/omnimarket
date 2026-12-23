@@ -143,10 +143,17 @@ class ChangeParts:
         if code != 1:
             raise CannotCheckError(f"{name} exited {code}: {self.runner.tail(output)}")
         with self._lock:
-            base_code, _ = self.runner.run(
+            base_code, on_base = self.runner.run(
                 filled, name, cwd=self._base_tree, env=self._env
             )
-        return self._own(name, output, red_on_base=base_code != 0)
+        # Such a check prints its whole reading of the tree; what the base does not print is new.
+        known = set(on_base.splitlines())
+        new = [line for line in output.splitlines() if line not in known]
+        return self._own(
+            name,
+            "\n".join(new[: self.runner.tail_lines]) or output,
+            red_on_base=base_code != 0,
+        )
 
     def _own(self, item: str, output: str, *, red_on_base: bool) -> list[Red]:
         if red_on_base:
