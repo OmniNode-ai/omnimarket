@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -27,8 +29,15 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
+    lane_queue,
+    placement_brief,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_brief import (
+    PlacementCheck,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    WATCHER_STATE_ENV,
     intake_problems,
 )
 from tests.nodes.node_lab_fill_temporal_effect.recorded_exit3_lines import RECORDED
@@ -136,13 +145,22 @@ def test_a_load_names_every_refused_line_at_once() -> None:
 
 
 def _run(
-    argv: list[str], store: InMemoryFloorStateStore, environ: dict[str, str]
+    argv: list[str],
+    store: InMemoryFloorStateStore,
+    environ: dict[str, str],
+    *,
+    placement_check: PlacementCheck | None = lambda _line: (),
 ) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="verb", required=True)
     for verb in fill.VERBS:
         fill.add_arguments(sub.add_parser(verb), verb)
-    return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
+    return fill.run_verb(
+        parser.parse_args(argv),
+        store=store,
+        placement_check=placement_check,
+        environ=environ,
+    )
 
 
 def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_says_which(
@@ -296,3 +314,228 @@ def test_stored_line_without_proves_is_refused() -> None:
     row = queue.row("q-nofit-0001c") or {}
     assert row["state"] == "refused"
     assert "CRITERIA-FIT OMN-1" in str(row["reason"])
+
+
+def test_intake_placement_parity(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC9. Only the placement reader knows the refusal and the remedy for each site."""
+    fixes = {
+        "shrink": "baseline only shrinks; fix: state the deletion step",
+        "freeze": "frozen repository; fix: cite the ruling",
+        "site": "open change at site; fix: continue pkg#12",
+        "ticket": "open change on ticket; fix: continue pkg#17",
+    }
+    calls: list[lane_queue.ModelLaneQueueLine] = []
+
+    def check(line: lane_queue.ModelLaneQueueLine) -> tuple[str, ...]:
+        calls.append(line)
+        key = line.lane.split("-")[1]
+        return (fixes[key],) if key in fixes else ()
+
+    monkeypatch.setattr(
+        fill, "queue_load_readers", lambda *_args: (lambda *_: (), check)
+    )
+    monkeypatch.setattr(fill, "refusal_appender", lambda *_: lambda *_row: None)
+    store = InMemoryFloorStateStore()
+    source = tmp_path / "batch.tsv"
+    rows = [
+        _fit_line(f"q-{key}-0001c", "proves: AC1").replace("mod.py", f"{key}.py")
+        for key in (*fixes, "allowed")
+    ]
+    source.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    root = ["--registry-root", str(tmp_path)]
+    assert _run(
+        ["queue-load", "--file", str(source), *root], store, {}, placement_check=None
+    ) == (fill.EXIT_LINE_REFUSED)
+    answer = json.loads(capsys.readouterr().out)
+    assert calls == [lane_queue.parse_line(row) for row in rows]
+    assert answer["stored_names"] == ["q-allowed-0001c"]
+    assert answer["refused_names"] == [f"q-{key}-0001c" for key in fixes]
+    reasons = {r["lane"]: r["reason"] for r in answer["refused"]}
+    for key, fix in fixes.items():
+        assert fix in reasons[f"q-{key}-0001c"]
+    assert _run(["queue-read", *root], store, {}) == 0
+    assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
+
+
+@pytest.mark.parametrize(
+    ("code", "reply", "admitted"),
+    [
+        (0, {"verdict": "clear"}, True),
+        (
+            0,
+            {
+                "verdict": "clear",
+                "unknowns": [{"check": "open-pr", "missing": "holders"}],
+            },
+            False,
+        ),
+        (2, {"verdict": "clear"}, False),
+        (0, {"verdict": "clear", "unknowns": None}, False),
+        (
+            3,
+            {
+                "verdict": "unknown",
+                "unknowns": [{"check": "open-pr", "missing": "files"}],
+            },
+            False,
+        ),
+        (
+            2,
+            {
+                "verdict": "refused",
+                "refusals": [{"check": "open-pr", "message": "fix: continue pkg#12"}],
+            },
+            False,
+        ),
+    ],
+)
+def test_intake_placement_parity_wire(
+    tmp_path: Path, code: int, reply: dict[str, Any], admitted: bool
+) -> None:
+    """The checker receives the actual brief and pinned revisions. Only positive evidence admits it."""
+    config = fill.load_queue_config(str(tmp_path))
+    state = tmp_path / "state.json"
+    _watcher(state, "OMN-2")
+    env = {
+        WATCHER_STATE_ENV: str(state),
+        config["placement_check"]["command_env"]: "reader --stdin",
+    }
+    _, check = placement_brief.queue_load_readers(config, env, lambda: NOW)
+    line = lane_queue.parse_line(
+        _fit_line("q-proof-0001c", "proves: AC1").replace("\t-\t", "\tpkg#12\t")
+    )
+    with patch.object(subprocess, "run") as run:
+        result = json.dumps({"refusals": [], "unknowns": [], **reply})
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, "mod.py\0"),
+            subprocess.CompletedProcess([], code, result),
+        ]
+        if reply["verdict"] == "clear" and not admitted:
+            with pytest.raises(placement_brief.PlacementInputError):
+                check(line)
+            return
+        problems = check(line)
+    diff, call = run.call_args_list
+    assert "a" * 40 + "..." + "b" * 40 in diff.args[0]
+    assert call.args[0] == ["reader", "--stdin"]
+    sent = json.loads(call.kwargs["input"])
+    assert sent["claim_prs"] == ["pkg#12"]
+    assert sent["brief"] == line.brief
+    assert sent["ticket"] == line.ticket
+    assert sent["revision"] == "a" * 40
+    assert sent["state_age_s"] == 4
+    assert sent["pull_requests"][0]["files"] == ["mod.py"]
+    assert (not problems) == admitted
+    if reply.get("refusals"):
+        assert problems == ("fix: continue pkg#12",)
+
+
+def test_intake_placement_parity_reader_required(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "batch.tsv"
+    source.write_text(
+        _fit_line("q-proof-0001c", "proves: AC1") + "\n", encoding="utf-8"
+    )
+    args = ["queue-load", "--file", str(source), "--registry-root", str(tmp_path)]
+    assert (
+        _run(args, InMemoryFloorStateStore(), {}, placement_check=None)
+        == fill.EXIT_INPUT_UNAVAILABLE
+    )
+    output = capsys.readouterr()
+    assert not output.out
+    assert "configure" in output.err
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_intake_placement_parity_one_watcher_snapshot(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    override: bool,
+) -> None:
+    """An undeclared open change must be caught using the same watcher read as placement."""
+    config = fill.load_queue_config(str(tmp_path))
+    state = Path(config["pr_state"]["watcher_state"])
+    env = {config["placement_check"]["command_env"]: "reader --stdin"}
+    if override:
+        state = tmp_path / "selected.json"
+        env[WATCHER_STATE_ENV] = str(state)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    _watcher(state, "OMN-1")
+    source = tmp_path / "batch.tsv"
+    source.write_text(
+        _fit_line("q-proof-0001c", "proves: AC1") + "\n", encoding="utf-8"
+    )
+    args = ["queue-load", "--file", str(source), "--registry-root", str(tmp_path)]
+    original = Path.read_text
+    reads: list[Path] = []
+
+    def observed(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == state:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", observed)
+    with patch.object(fill, "refusal_appender"), patch.object(subprocess, "run") as run:
+        code = _run(args, InMemoryFloorStateStore(), env, placement_check=None)
+    assert code == fill.EXIT_LINE_REFUSED
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["stored_names"] == []
+    assert "continues-pr=pkg#12" in answer["refused"][0]["reason"]
+    assert reads == [state]
+    run.assert_not_called()
+
+
+def _watcher(state: Path, ticket: str) -> None:
+    state.write_text(
+        json.dumps(
+            {
+                "operator": "op",
+                "last_tick": "2026-12-15T21:29:56Z",
+                "repos": {"pkg": {"default_branch": "dev"}},
+                "branches": {"pkg@dev": {"sha": "a" * 40}},
+                "prs": {
+                    "pkg#12": {
+                        "facts": {
+                            "state": "OPEN",
+                            "repo": "pkg",
+                            "head_sha": "b" * 40,
+                            "base": "dev",
+                            "title": ticket,
+                            "author": "op",
+                            "head_ref": "other",
+                            "body": "",
+                            "draft": False,
+                            "updated_at": "2026-12-15T21:00:00Z",
+                        },
+                        "queued": False,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("missing", ["operator", "facts"])
+def test_intake_placement_parity_unreadable_watcher(
+    tmp_path: Path, missing: str
+) -> None:
+    config = fill.load_queue_config(str(tmp_path))
+    state = tmp_path / "state.json"
+    _watcher(state, "OMN-1")
+    current = json.loads(state.read_text())
+    if missing == "operator":
+        del current["operator"]
+    else:
+        del current["prs"]["pkg#12"]["facts"]
+    state.write_text(json.dumps(current), encoding="utf-8")
+    env = {
+        WATCHER_STATE_ENV: str(state),
+        config["placement_check"]["command_env"]: "reader --stdin",
+    }
+    with pytest.raises(placement_brief.PlacementInputError):
+        placement_brief.queue_load_readers(config, env, lambda: NOW)

@@ -100,7 +100,12 @@ def _run(
     sub = parser.add_subparsers(dest="verb", required=True)
     for verb in fill.VERBS:
         fill.add_arguments(sub.add_parser(verb), verb)
-    return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
+    return fill.run_verb(
+        parser.parse_args(argv),
+        store=store,
+        placement_check=lambda _line: (),
+        environ=environ,
+    )
 
 
 def test_a_placement_judged_refuse_appends_exactly_one_status_row_naming_lane_ticket_and_reason() -> (
