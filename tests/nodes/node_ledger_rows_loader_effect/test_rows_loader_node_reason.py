@@ -8,11 +8,16 @@ stale watermark, a timeout, a bus error and a reader that is not moved all print
 
 from __future__ import annotations
 
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
+from omnimarket.handlers.ledger_rows_via_node import (
+    LedgerRowsUnreadableError,
+    read_ledger_rows_via_node,
+)
 from omnimarket.models.model_work_ledger_reader import ModelPointAnswer
 from omnimarket.nodes.node_ledger_rows_loader_effect.runtime_rows_loader import main
 from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
@@ -110,3 +115,19 @@ def test_an_unreadable_range_line_carries_the_node_reason(
         window=("--since", (SEAM_NOW - timedelta(hours=2)).isoformat()),
     )
     assert line.endswith("node_reason=node-read-failed-bus-session-closed")
+
+
+def test_the_callers_error_carries_the_node_reason_with_its_line_uncut() -> None:
+    line = (
+        "ROWS-LOADER reader=lane-pr-open status=unreadable source=none "
+        "reason=node-failed-and-no-file-source rows=0 fallback_count=0 "
+        "node_status=unreadable node_reason=node-read-failed-bus-session-failed-"
+        "delegatelaneselectionerror-cannot-locate-the-lane-declaration"
+    )
+
+    def runner(argv: list[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 69, stdout="", stderr=f"{line}\n")
+
+    with pytest.raises(LedgerRowsUnreadableError) as raised:
+        read_ledger_rows_via_node("lane-pr-open", 168, runner=runner)
+    assert str(raised.value).endswith(line)
