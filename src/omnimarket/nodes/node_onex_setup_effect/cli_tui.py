@@ -3515,8 +3515,15 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _last_check(self, provider: str) -> str | None:
         app = self.app
-        when = app.usage.tested_at.get(provider) if isinstance(app, OnexTui) else None
-        return _when_words(when)
+        if not isinstance(app, OnexTui):
+            return None
+        usage, mine = app.usage, self._entries_of(provider)
+        if not any(e.server_url for e in mine):
+            return _when_words(usage.tested_at.get(provider))
+        # The provider's newest test can be of a model since removed (AC185).
+        tests = [usage.test_of(provider, e.model_id, e.server_url) for e in mine]
+        times = [test.tested_at for test in tests if test and test.tested_at]
+        return _when_words(max(times, default=None))
 
     def hint_key(self) -> str:
         provider = self.current()
@@ -6982,8 +6989,8 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def _shown_model(self, entry: ModelCatalogEntry) -> ShownModel:
         app = self.app
-        tests = app.usage.tests if isinstance(app, OnexTui) else {}
-        test = tests.get(f"{entry.provider}\t{entry.model_id}")
+        usage = app.usage if isinstance(app, OnexTui) else ModelTuiUsage()
+        test = usage.test_of(entry.provider, entry.model_id, entry.server_url)
         price_in, price_out = entry.input_usd_per_million, entry.output_usd_per_million
         if entry.deployment == "local":
             price = where_words([entry.server_url], "model_price_here", _say)
@@ -7002,10 +7009,9 @@ class ModelPickScreen(_TabbedScreen[None]):
         )
         dot, state, role = row_status(entry)
         tested = test.tested_at if test else None
-        if tested is None and entry.status != "untested":
+        if tested is None and entry.status != "untested" and not entry.server_url:
             # Tested, with no record of this model's own: its provider's.
-            seen = app.usage.tested_at if isinstance(app, OnexTui) else {}
-            tested = seen.get(entry.provider)
+            tested = usage.tested_at.get(entry.provider)
         last = _when_words(tested)
         if last is None and entry.status != "untested":
             last = _say("model_test_unrecorded")
@@ -14178,6 +14184,7 @@ class OnexTui(ToastApp):
             str(cloud_runs_dir()),
         )
         code, out, err = await self._runner.capture(argv)
+        waited = time.monotonic() - started  # AC181: as a local task's card
         document = _last_json_object(out)
         failed = _style("error")
         if not document:
@@ -14233,14 +14240,13 @@ class OnexTui(ToastApp):
         model = _printable(str(document.get("model") or "")) or _say(
             "run_unknown_model"
         )
-        latency = _finite(document.get("latency_ms"))
         badge = badge_for(self._environment[0])
         record: dict[str, object] = {
             "model": model,
             "state": STATE_DONE,
             "task": title,
             "total_tokens": _whole(document.get("total_tokens")),
-            "seconds": latency / 1000 if latency and latency > 0 else None,
+            "seconds": waited,
             "cost": None,
             "where": _say(
                 "card_where_cloud",
@@ -14280,6 +14286,8 @@ class OnexTui(ToastApp):
             code, out, err = await live(argv, self._debug_hear)
         else:
             code, out, err = await self._runner.capture(argv)
+        # AC180: latency_ms is the last model call alone; the person waited this.
+        waited = time.monotonic() - started
         document = _last_json_object(out)
         self._debug_attempts(document)
         result = document.get("result") if document else None
@@ -14309,7 +14317,6 @@ class OnexTui(ToastApp):
         model = "".join(c for c in named if c.isprintable())
         model = model or _say("run_unknown_model")
         cost = _measured_cost(metrics)
-        latency = _finite(metrics.get("latency_ms"))
         savings = _finite(metrics.get("cost_savings_usd"))
         record: dict[str, object] = {
             "model": model,
@@ -14318,7 +14325,7 @@ class OnexTui(ToastApp):
             "tokens_in": _whole(metrics.get("input_tokens")),
             "tokens_out": _whole(metrics.get("output_tokens")),
             "total_tokens": _whole(metrics.get("total_tokens")),
-            "seconds": latency / 1000 if latency and latency > 0 else None,
+            "seconds": waited,
             "cost": cost,
             "where": _say("card_where_local"),
         }
