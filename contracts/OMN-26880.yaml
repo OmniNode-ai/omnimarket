@@ -43,6 +43,14 @@ dod_evidence:
         check_value: "uv run pytest tests/test_host_reconcile_lock.py -q -p no:randomly -k check_leaves_root_identical"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn26880-check-writes-no-receipt"
+    description: "A check with no receipt requested leaves the registry root byte-identical, writes no default check receipt and names no receipt in its verdict lines."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_host_reconcile_lock.py tests/test_host_reconcile_effect.py -q -p no:randomly -k 'check_leaves_root_identical or check_run_leaves_the_repair_receipt_intact'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
   - id: "dod-omn26880-integration-proof-check-0555"
     description: "The real handler runs on a lab host placed over the bus with a real git clone fixture: a check on a 0555 registry root returns its verdict without creating the lock, and repair on the same root still refuses."
     source: "manual"
