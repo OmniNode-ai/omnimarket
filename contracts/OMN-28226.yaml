@@ -11,6 +11,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC1", "AC2"]
 requirements:
   - id: "req-omn28226-refused-read-held"
     statement: "A refused declaration is not read again on each tick, and a corrected one is picked up within a minute."
