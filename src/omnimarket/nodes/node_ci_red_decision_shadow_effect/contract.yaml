@@ -68,6 +68,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ci-red-decision-shadow-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1, operation: DESCRIBE}
+# OMN-26912 AC1 adds the shadow tap, which sends one request per new failed check attempt (OMN-28118).
+caller_owed:
+  ticket: OMN-26912
+  criterion: AC1
 runtime_profiles: [effects]
 descriptor:
   runtime_profiles: [effects]

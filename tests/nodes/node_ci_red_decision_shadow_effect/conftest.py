@@ -5,10 +5,11 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.models.ci_red_shadow import ModelCiRedShadowRequest
 from omnimarket.nodes.node_ci_red_decision_shadow_effect import (
@@ -96,7 +97,7 @@ def handler_for(
     handler = HandlerCiRedDecisionShadow()
     handler.transport = transport
     handler.environ = {}
-    handler.store = store  # type: ignore[assignment]
+    handler.store = cast("ProtocolOverlayStore", store)
     return handler
 
 

@@ -88,6 +88,10 @@ overlay:
   defaults:
     projection_path: "~/.local/state/omni/ci-red-shadow/projection.sqlite"
     case_link_template: "{repo}/pull/{pr}/commits/{head_sha}"
+# OMN-26913 AC4, the first report over real records, adds the request's caller; none is on dev yet (OMN-28118).
+caller_owed:
+  ticket: OMN-26913
+  criterion: AC4
 runtime_profiles: [effects]
 descriptor:
   runtime_profiles: [effects]
