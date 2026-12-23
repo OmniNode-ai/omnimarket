@@ -21,12 +21,12 @@ from pathlib import Path
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
-from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
-    git_show,
-)
-from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
+from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     ModelEvidenceCheckResult,
+)
+from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
+    git_show,
 )
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     contract_prerequisite,
