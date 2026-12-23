@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
     create_handler_standup_milestone,
@@ -1120,8 +1121,8 @@ def _rsd_lines(
 ) -> list[str]:
     asked: list[str] = []
 
-    def rows(reader: list[str], grep: str) -> tuple[int, str, str]:
-        asked.append(grep)
+    def rows(reader: list[str], grep: str, since: str) -> tuple[int, str, str]:
+        asked.append(f"{grep} {since}")
         assert answer is not None
         return answer
 
@@ -1137,7 +1138,7 @@ def _rsd_lines(
         )
     )
     if answer is not None:
-        assert asked == ["state=rsd-versions"]
+        assert asked == ["state=rsd-versions 2026-12-05T19:00:00Z"]
     return result.lines
 
 
@@ -1174,3 +1175,29 @@ def test_rsd_versions_says_when_none_was_written_in_26_hours(tmp_path: Path) -> 
 def test_rsd_versions_unread_ledger_is_not_reported_as_no_row(tmp_path: Path) -> None:
     for answer in ((1, "", "boom"), (0, "fault: no source", ""), None):
         assert _rsd_lines(tmp_path, answer)[-1].startswith("rsd versions: unread, ")
+
+
+def test_rsd_versions_default_read_asks_for_the_writers_lane_and_window(
+    tmp_path: Path,
+) -> None:
+    kept = tmp_path / "argv.txt"
+    script = f"import sys, pathlib; pathlib.Path({str(kept)!r}).write_text(' '.join(sys.argv[1:]))"
+    handler = create_handler_standup_milestone(no_gh, fetcher({}), no_linear)
+    handler.handle(
+        ModelStandupMilestoneRequest(
+            env={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)},
+            now=NOW_TEXT,
+            ledger_reader=[sys.executable, "-c", script],
+        )
+    )
+    writer = yaml.safe_load(
+        (
+            Path(node.__file__).parents[2]
+            / "node_rsd_arm_outcomes_compute"
+            / "contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    assert kept.read_text(encoding="utf-8") == (
+        f"query --kind STATUS --lane {writer['ledger_append']['lane']} --grep state=rsd-versions "
+        "--since 2026-12-05T19:00:00Z --limit 20 --cut 4000"
+    )

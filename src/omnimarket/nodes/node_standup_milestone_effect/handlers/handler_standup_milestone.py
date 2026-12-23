@@ -253,15 +253,13 @@ def http_fetch(url: str, timeout: float) -> tuple[int, str, str]:
         return 0, "", str(getattr(error, "reason", error))
 
 
-def ledger_runner(
-    reader: list[str], grep: str, kind: str = "RULING"
-) -> tuple[int, str, str]:
-    """The newest rows of ``kind`` naming ``grep``, through the caller's own ledger reader (never the ledger's storage)."""
+def ledger_runner(reader: list[str], grep: str) -> tuple[int, str, str]:
+    """The newest RULING rows naming ``grep``, through the caller's own ledger reader (never the ledger's storage)."""
     command = [
         *reader,
         "query",
         "--kind",
-        kind,
+        "RULING",
         "--grep",
         grep,
         "--limit",

@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime
+import subprocess
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -22,7 +23,6 @@ from omnimarket.nodes.node_standup_milestone_effect.handlers.handler_standup_mil
     LedgerFetch,
     LinearFetch,
     Runner,
-    ledger_runner,
 )
 from omnimarket.nodes.node_standup_milestone_effect.models import (
     ModelStandupMilestoneRequest,
@@ -33,9 +33,31 @@ from omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milesto
 
 __all__ = ["create_handler_standup_milestone", "read_p0"]
 
+#: (reader, grep, since stamp) to (exit code, stdout, stderr).
+RsdRows = Callable[[list[str], str, str], tuple[int, str, str]]
+
+
+def _query_rsd_rows(
+    lane: str, timeout_seconds: int, reader: list[str], grep: str, since: str
+) -> tuple[int, str, str]:
+    """The version rows since ``since``, through the caller's own ledger reader."""
+    command = [*reader, "query", "--kind", "STATUS", "--lane", lane]
+    command += ["--grep", grep, "--since", since, "--limit", "20", "--cut", "4000"]
+    try:
+        done = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 1, "", str(error)
+    return done.returncode, done.stdout, done.stderr
+
 
 def _read_rsd_versions(
-    fetch: LedgerFetch,
+    fetch: RsdRows,
     max_age_hours: float,
     request: ModelStandupMilestoneRequest,
     now: datetime,
@@ -43,7 +65,12 @@ def _read_rsd_versions(
     """The newest RSD version row of the ledger with its time (OMN-28205); an unread ledger is never "no row"."""
     if not request.ledger_reader:
         return ["rsd versions: unread, the caller gave no ledger reader"]
-    code, out, error = fetch(list(request.ledger_reader), STATE_CELL)
+    since = now - timedelta(hours=max_age_hours)
+    code, out, error = fetch(
+        list(request.ledger_reader),
+        STATE_CELL,
+        since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
     fault = next((x for x in out.splitlines() if x.startswith("fault:")), "")
     if code or fault:
         reason = fault or error.strip() or f"exit {code}"
@@ -56,7 +83,7 @@ def create_handler_standup_milestone(
     fetch: Fetch | None = None,
     linear: LinearFetch | None = None,
     ledger: LedgerFetch | None = None,
-    rsd_rows: LedgerFetch | None = None,
+    rsd_rows: RsdRows | None = None,
 ) -> HandlerStandupMilestone:
     """Build the handler with its default readers (gh, an HTTP GET, Linear's GraphQL, the caller's ledger reader), or the ones given."""
     settings = ModelRsdVersionsRowSettings.model_validate(
@@ -71,7 +98,10 @@ def create_handler_standup_milestone(
         ledger=ledger,
         rsd_versions=partial(
             _read_rsd_versions,
-            rsd_rows or partial(ledger_runner, kind="STATUS"),
+            rsd_rows
+            or partial(
+                _query_rsd_rows, settings.row_lane, settings.read_timeout_seconds
+            ),
             settings.max_age_hours,
         ),
     )

@@ -19,6 +19,8 @@ class ModelRsdVersionsRowSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     max_age_hours: float = Field(gt=0)
+    row_lane: str = Field(min_length=1)
+    read_timeout_seconds: int = Field(gt=0)
 
 
 class ModelStandupMilestoneRequest(BaseModel):
