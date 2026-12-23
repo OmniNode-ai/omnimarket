@@ -15,6 +15,7 @@ capabilities:
   side_effect_class: subprocess
 dependencies:
   - omnibase_core>=0.47.53
+  - omnibase-spi
   - pydantic>=2.11.0
   - PyYAML>=6.0.1
 authors: [OmniNode Team]
