@@ -1557,16 +1557,12 @@ async def _run_effect_handler_with_killable_timeout(
         progress.stage = "effect_boot"
     boot_started = time.monotonic()
     await model_process.settled()
-    context: Any = _resolve_effect_process_context()
-    result_queue = context.Queue()
     in_parts = run_progress.heard() and _can_come_in_parts(request)
-    target, args = model_process.as_it_is_now(
-        context,
+    process, result_queue = model_process.start(
+        _resolve_effect_process_context(),
         _effect_handler_worker_in_parts if in_parts else _effect_handler_worker,
-        (effect_handler, request, result_queue),
+        (effect_handler, request),
     )
-    process = context.Process(target=target, args=args, daemon=True)
-    process.start()
 
     boot_budget_seconds = _resolve_child_boot_budget_seconds(
         observed_boot_seconds=_observed_child_boot_seconds

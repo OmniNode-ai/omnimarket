@@ -12,9 +12,8 @@ all of it is drawn again each time.
 from __future__ import annotations
 
 import json
-import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final
@@ -38,10 +37,10 @@ _THOUGHTS: Final = ("reasoning_content", "reasoning", "thinking")
 #: Letters to a token, for a server that sends more than one token in a part.
 _LETTERS_A_TOKEN: Final = 4
 #: The statuses a server answers a request it cannot take with. 500 is llama.cpp's for
-#: parts together with tools.
+#: parts together with tools. Not every server says what it is that it cannot take.
 _CANNOT_TAKE: Final = (400, 404, 405, 415, 422, 500, 501)
-#: The wish for parts by its name, and not the word "upstream".
-_NAMES_PARTS: Final = re.compile(r"\bstream", re.IGNORECASE)
+#: How the lines of a stream begin that are no part: a comment, and what nobody needs.
+_NO_PART: Final = (":", "event:", "id:", "retry:")
 
 
 @dataclass(frozen=True)
@@ -72,9 +71,11 @@ class _Reply:
         self._texts: dict[str, list[str]] = {}
         self._calls: list[tuple[Any, dict[str, Any]]] = []
         self._parts = 0
+        self.begun = False
         self.ended = False
 
     def add(self, part: dict[str, Any]) -> None:
+        self.begun = True
         # The id and the model are in every part, the usage or an error in the last one.
         self._body.update(
             {name: value for name, value in part.items() if value is not None}
@@ -140,11 +141,17 @@ class _Reply:
         return {**self._body, "object": "chat.completion", "choices": choices}
 
 
-def _events(lines: Iterable[str]) -> Iterable[str]:
-    """What each event of a stream holds; comments, sent to keep the line open, do not count."""
-    for line in lines:
-        if line.startswith("data:"):
-            yield line[len("data:") :].strip()
+def _lines(sent: httpx.Response) -> Iterator[str]:
+    """The lines of a reply as they come. CR, LF or both end one, a mark may come first.
+
+    httpx's own reader also ends a line at U+2028 and its like, which an answer may hold.
+    """
+    rest = b""
+    for some in sent.iter_bytes():
+        *lines, rest = (rest + some).replace(b"\r", b"\n").split(b"\n")
+        yield from (line.decode("utf-8-sig", errors="replace") for line in lines)
+    if rest:
+        yield rest.decode("utf-8-sig", errors="replace")
 
 
 def read_in_parts(
@@ -159,8 +166,8 @@ def read_in_parts(
     """POST ``payload`` and ask for the answer in parts; the reply as if sent in one piece.
 
     Raises:
-        PartsRefusedError: the server cannot send parts.
-        httpx.HTTPStatusError: the server refused the request itself, with its own text.
+        PartsRefusedError: the server cannot take the request, perhaps for the parts.
+        httpx.HTTPStatusError: the server refused the call itself, with its own text.
         httpx.HTTPError: no answer in ``timeout_seconds``, or it broke off half way.
     """
     ends_at = time.monotonic() + timeout_seconds
@@ -168,32 +175,46 @@ def read_in_parts(
     with client.stream(
         "POST", url, json=asked, headers=headers, timeout=timeout_seconds
     ) as sent:
-        if sent.is_error or "json" in sent.headers.get("content-type", ""):
+        if not sent.is_success:
             sent.read()
-            if sent.status_code in _CANNOT_TAKE and _NAMES_PARTS.search(sent.text):
+            if sent.status_code in _CANNOT_TAKE:
                 raise PartsRefusedError(sent.text[:300])
             sent.raise_for_status()
-            return sent  # it sent the whole answer all the same
         reply = _Reply()
+        no_parts: list[str] = []
         tell_at = 0.0
-        for event in _events(sent.iter_lines()):
-            now = time.monotonic()
-            if now > ends_at:
-                raise httpx.ReadTimeout(
-                    "the answer took too long", request=sent.request
-                )
-            if event == "[DONE]":
-                reply.ended = True
-                break
-            part = json.loads(event)
-            reply.add(part)
-            if "error" in part:  # it failed half way, and says why
-                reply.ended = True
-            if now >= tell_at:
-                so_far = reply.so_far()
-                pause = max(_EVERY_SECONDS, len(so_far.text) / _LETTERS_A_SECOND)
-                tell_at = now + pause
-                hear(so_far)
+        try:
+            for line in _lines(sent):
+                now = time.monotonic()
+                if now > ends_at:
+                    raise httpx.ReadTimeout(
+                        "the answer took too long", request=sent.request
+                    )
+                if not line.startswith("data:"):
+                    if line.strip() and not line.startswith(_NO_PART):
+                        no_parts.append(line)
+                    continue
+                event = line[len("data:") :].strip()
+                if event == "[DONE]":
+                    reply.ended = True
+                    break
+                part = json.loads(event)
+                reply.add(part)
+                if part.get("error"):  # it failed half way, and says why
+                    reply.ended = True
+                if now >= tell_at:
+                    so_far = reply.so_far()
+                    pause = max(_EVERY_SECONDS, len(so_far.text) / _LETTERS_A_SECOND)
+                    tell_at = now + pause
+                    hear(so_far)
+        except httpx.TransportError:
+            # A complete answer stays one, however its connection ends.
+            if not reply.ended:
+                raise
+        if no_parts and not reply.begun:  # the whole answer all the same
+            return httpx.Response(
+                sent.status_code, text="\n".join(no_parts), request=sent.request
+            )
         if not reply.ended:
             raise httpx.RemoteProtocolError(
                 "the server closed the connection before the answer was complete",

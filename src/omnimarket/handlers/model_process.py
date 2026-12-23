@@ -15,6 +15,8 @@ started, a model call starts a fresh Python as before.
 
 The second process writes nowhere. A copy is given the environment and the outputs
 the run has when it asks a model, as a fresh Python would be.
+
+Neither of them takes any code from the folder the run was started in.
 """
 
 from __future__ import annotations
@@ -36,11 +38,11 @@ from typing import Any, Final
 __all__ = [
     "LOADED_AHEAD",
     "SecondProcess",
-    "as_it_is_now",
     "load_ahead",
     "loaded_context",
     "second_process",
     "settled",
+    "start",
 ]
 
 #: What the second process loads.
@@ -59,6 +61,8 @@ _LOAD_SECONDS: Final = 60.0
 _COPY_SECONDS: Final = 10.0
 #: The numbers of a process's two outputs, the answer's and the one for messages.
 _OUTPUTS: Final = (1, 2)
+#: The environment name that keeps Python from looking for code where it is started.
+_SAFE_PATH: Final = "PYTHONSAFEPATH"
 
 
 @dataclass
@@ -83,7 +87,7 @@ def load_ahead() -> None:
     context = multiprocessing.get_context("forkserver")
     context.set_forkserver_preload([*LOADED_AHEAD, _LOADED_LAST])
     try:
-        with _writing_nowhere():
+        with _writing_nowhere(), _no_code_from_here():
             forkserver.ensure_running()
     except OSError:  # its socket has no room, or no process can be started
         return
@@ -127,6 +131,24 @@ def _writing_nowhere() -> Iterator[None]:
             os.dup2(own, number)
             os.close(own)
         os.close(nowhere)
+
+
+@contextlib.contextmanager
+def _no_code_from_here() -> Iterator[None]:
+    """A Python that starts now takes no code from the folder it is started in.
+
+    multiprocessing starts it with ``-c``, so it looks there first: in a project with a
+    ``signal.py`` that file was run in place of Python's own, and no model answered.
+    """
+    was = os.environ.get(_SAFE_PATH)
+    os.environ[_SAFE_PATH] = "1"
+    try:
+        yield
+    finally:
+        if was is None:
+            del os.environ[_SAFE_PATH]
+        else:
+            os.environ[_SAFE_PATH] = was
 
 
 def _try_a_copy(second: SecondProcess, context: Any) -> None:
@@ -178,19 +200,27 @@ def loaded_context() -> Any:
     return None if second is None else second.context
 
 
-def as_it_is_now(
+def start(
     context: Any, target: Callable[..., None], args: tuple[Any, ...]
-) -> tuple[Callable[..., None], tuple[Any, ...]]:
-    """``target`` and ``args`` for ``context``, with this process's outputs and environment
-    for a copy.
+) -> tuple[Any, Any]:
+    """Start ``target`` in a process of ``context``, with ``args`` and a queue it answers in.
 
-    A copy has those of the second process, and a run sets where it keeps its files and
-    where its parts write after that. A fresh Python gets the ones of now anyway.
+    It gets this run's outputs and environment: a copy has those of the second process,
+    and a run sets where it keeps its files and where its parts write after that. Returns
+    the process and the queue.
     """
-    if context is None or context is not loaded_context():
-        return target, args
-    outputs = tuple(_Output(number) for number in _open_outputs())
-    return _in_a_copy, (outputs, dict(os.environ), target, args)
+    forks = context.get_start_method() == "fork"  # it is this process, copied
+    environment = dict(os.environ)
+    with contextlib.nullcontext() if forks else _no_code_from_here():
+        answers = context.Queue()  # it starts a Python too, one that keeps count of it
+        args = (*args, answers)
+        if not forks:
+            copied = context is loaded_context()
+            outputs = tuple(_Output(number) for number in _open_outputs() if copied)
+            target, args = _as_this_run_is, (outputs, environment, target, args)
+        process = context.Process(target=target, args=args, daemon=True)
+        process.start()
+    return process, answers
 
 
 class _Output:
@@ -210,13 +240,13 @@ def _write_there(number: int, sent: Any) -> None:
     os.close(own)
 
 
-def _in_a_copy(
+def _as_this_run_is(
     _outputs: tuple[None, ...],
     environment: dict[str, str],
     target: Callable[..., None],
     args: tuple[Any, ...],
 ) -> None:
-    """In a copy that has its outputs: take over ``environment``, then run ``target``."""
+    """There, with its outputs in place: take over ``environment``, then run ``target``."""
     os.environ.clear()
     os.environ.update(environment)
     target(*args)

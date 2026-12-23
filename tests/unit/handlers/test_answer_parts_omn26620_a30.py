@@ -10,23 +10,33 @@ Failure modes:
   A2  an error that comes half way, after status 200, is taken for an answer.
   A3  what a model thinks is mixed into its answer, or not counted.
   A4  the lines a server sends to keep the connection open break the reader.
-  A5  a server that sends a few letters for ever is never given up.
+  A5  a server that sends a few letters for ever, or only the lines that keep the
+      connection open, or empty ones, is never given up.
   A6  the provider's own charge for the call is lost.
   A7  a reply without the closing ``[DONE]`` is refused although it is complete.
   A8  the provider's own words for a refusal are lost.
-  A9  a refusal that has nothing to do with parts sends the request again.
+  A9  a refused key is sent again.
   A10 the listener is told so often that it slows the reading down.
   A11 a long answer is told as often as a short one, although each time all of it has
       to be drawn again, so the screen falls behind and Esc waits.
   A12 a file the model asks for is lost: its name and its path come in parts too, two
       files at once are mixed up, or a server gives both the same number.
   A13 a server that can send parts, but not to a model that may ask for files, fails
-      the task; and any text with "upstream" in it is taken for such a refusal.
+      the task, because its refusal does not name the parts.
+  A14 a server that knows nothing of parts sends the whole answer and does not say
+      that it is JSON, and the answer is lost.
+  A15 a letter at which Python ends a line and JSON does not, such as U+2028, breaks a
+      part in two.
+  A16 a stream that ends its lines with CR alone, or begins with a byte order mark, as
+      the standard for such streams allows, loses its answer or the first words of it.
+  A17 an answer that was complete in time is thrown away, because the connection ends
+      after the limit, never, or not as it should.
+  A18 a server names an error in every part, and it is none: a part of an answer is taken
+      for the whole one.
 """
 
 from __future__ import annotations
 
-import itertools
 import json
 import time
 from collections.abc import Iterable, Iterator
@@ -83,7 +93,7 @@ def _read(
     content: bytes | httpx.SyncByteStream,
     *,
     status: int = 200,
-    kind: str = "text/event-stream; charset=utf-8",
+    kind: str | None = "text/event-stream; charset=utf-8",
     seconds: float = 5,
 ) -> tuple[dict[str, Any], list[AnswerSoFar], list[dict[str, Any]]]:
     heard: list[AnswerSoFar] = []
@@ -93,7 +103,8 @@ def _read(
         asked.append(json.loads(request.content))
         how = {"stream": content} if not isinstance(content, bytes) else {}
         whole = {"content": content} if isinstance(content, bytes) else {}
-        return httpx.Response(status, headers={"Content-Type": kind}, **how, **whole)
+        named = {"Content-Type": kind} if kind else {}
+        return httpx.Response(status, headers=named, **how, **whole)
 
     with httpx.Client(transport=httpx.MockTransport(answer)) as client:
         reply = read_in_parts(
@@ -185,17 +196,67 @@ def test_lines_that_only_keep_the_connection_open_do_not_count() -> None:
     assert _message(body)["content"] == "It adds."
 
 
-def test_a_server_that_never_ends_is_given_up() -> None:
-    """A5: each part comes in time, the answer never does."""
-
-    def for_ever() -> Iterator[bytes]:
-        while True:
-            yield _stream([_part("and ")], done=False)
+@pytest.mark.parametrize("line", [_part("and "), ": OPENROUTER PROCESSING", ""])
+def test_a_server_that_never_ends_is_given_up(line: dict[str, Any] | str) -> None:
+    """A5: each line comes in time, the answer never does."""
 
     began = time.monotonic()
+
+    def for_ever() -> Iterator[bytes]:
+        while time.monotonic() - began < 4:  # long enough, and a fault is seen at once
+            yield _stream([line], done=False)
+
     with pytest.raises(httpx.TimeoutException):
         _read(_Slow(for_ever(), 0.05), seconds=0.6)
     assert time.monotonic() - began < 3
+
+
+def test_a_complete_answer_is_kept_when_only_the_connection_ends_late(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A17: only empty lines come after its end."""
+    now = SimpleNamespace(at=1000.0, monotonic=lambda: now.at)
+    monkeypatch.setattr(answer_parts, "time", now)
+
+    def written() -> Iterator[bytes]:
+        yield _stream([_part("It adds.", finish="stop")], done=False)
+        for _ in range(100):  # long enough, and a fault is seen at once
+            now.at += 10
+            yield b"\n"
+        pytest.fail("it is still waiting for the end")
+
+    body, _, _ = _read(_Slow(written(), 0), seconds=5)
+    assert _message(body)["content"] == "It adds."
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [httpx.ReadTimeout("silence"), httpx.RemoteProtocolError("cut off")],
+    ids=["silence", "cut off"],
+)
+def test_only_a_complete_answer_is_kept_when_the_connection_fails(
+    fault: httpx.TransportError,
+) -> None:
+    """A17: and one that is not complete still fails."""
+
+    def written(part: dict[str, Any]) -> Iterator[bytes]:
+        yield _stream([part], done=False)
+        raise fault
+
+    body, _, _ = _read(_Slow(written(_part("It adds.", finish="stop")), 0))
+    assert _message(body)["content"] == "It adds."
+    with pytest.raises(type(fault)):
+        _read(_Slow(written(_part("It ")), 0))
+
+
+@pytest.mark.parametrize("none", [None, {}, ""])
+def test_an_error_that_is_none_does_not_end_the_answer(none: object) -> None:
+    """A18."""
+    begun = _part("It ", error=none)
+    with pytest.raises(httpx.RemoteProtocolError):
+        _read(_stream([begun], done=False))
+    body, _, _ = _read(_stream([begun, _part("adds.", finish="stop", error=none)]))
+    assert _message(body)["content"] == "It adds."
 
 
 def test_the_providers_own_charge_is_kept() -> None:
@@ -219,9 +280,6 @@ def test_a_refused_key_keeps_the_providers_words_and_is_not_asked_again() -> Non
     with pytest.raises(httpx.HTTPStatusError) as refused:
         _read(said, status=401, kind="application/json")
     assert "this key has expired" in refused.value.response.text
-    long = json.dumps({"error": {"message": "the prompt is too long"}}).encode()
-    with pytest.raises(httpx.HTTPStatusError):
-        _read(long, status=400, kind="application/json")
 
 
 @pytest.mark.parametrize(
@@ -230,20 +288,59 @@ def test_a_refused_key_keeps_the_providers_words_and_is_not_asked_again() -> Non
         (400, "`stream_options` is unknown"),
         (422, "`stream_options` is unknown"),
         (500, "Cannot use tools with stream"),
+        (500, "tools are not supported with this model"),
+        (400, "Bad Request"),
     ],
 )
-def test_a_server_that_refuses_parts_says_so(status: int, words: str) -> None:
-    """A13: the last one is what llama.cpp said for a long time."""
+def test_a_server_that_cannot_take_the_request_is_asked_for_the_whole_answer(
+    status: int, words: str
+) -> None:
+    """A13: the third is what llama.cpp said for a long time. The last two do not say
+    what they refuse, and the same task without parts may well get its answer."""
     said = json.dumps({"error": {"message": words}}).encode()
     with pytest.raises(PartsRefusedError):
         _read(said, status=status, kind="application/json")
 
 
-def test_another_refusal_is_not_asked_again() -> None:
-    """A13, the other half."""
-    said = json.dumps({"error": {"message": "the upstream model is busy"}}).encode()
-    with pytest.raises(httpx.HTTPStatusError):
-        _read(said, status=400, kind="application/json")
+@pytest.mark.parametrize("kind", ["application/json", "text/plain", None])
+@pytest.mark.parametrize("indent", [None, 2], ids=["one line", "many lines"])
+def test_a_whole_answer_is_taken_whatever_it_is_called(
+    kind: str | None, indent: int | None
+) -> None:
+    """A14: and nobody hears it before it is there."""
+    message = {"role": "assistant", "content": "It adds.\n\nBoth numbers."}
+    one = {"index": 0, "finish_reason": "stop", "message": message}
+    whole = {"id": "a1", "model": MODEL, "choices": [one], "usage": USAGE}
+    body, heard, _ = _read(json.dumps(whole, indent=indent).encode(), kind=kind)
+    assert body == whole
+    assert heard == []
+
+
+def test_a_reply_that_is_no_answer_stays_what_it_is() -> None:
+    """A14: a page of some proxy, as it is without parts."""
+    with pytest.raises(json.JSONDecodeError):
+        _read(b"<html>\nplease log in\n</html>", kind="text/html")
+
+
+@pytest.mark.parametrize("letter", ["\u2028", "\u2029", "\x85"])
+def test_a_letter_that_ends_a_line_for_python_only(letter: str) -> None:
+    """A15: servers send the letters of an answer as they are."""
+    text = f"one{letter}two"
+    parts = [
+        f"data: {json.dumps(part, ensure_ascii=False)}\r"
+        for part in (_part(text), _part(finish="stop"))
+    ]
+    body, _, _ = _read(_stream(parts))
+    assert _message(body)["content"] == text
+
+
+@pytest.mark.parametrize("mark", ["", "\ufeff"], ids=["no mark", "a mark"])
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_a_stream_ends_its_lines_as_it_likes(end: str, mark: str) -> None:
+    """A16."""
+    sent = _stream([_part("It "), _part("adds.", finish="stop")]).decode()
+    body, _, _ = _read((mark + sent.replace("\n", end)).encode())
+    assert _message(body)["content"] == "It adds."
 
 
 def _asks(*calls: dict[str, Any]) -> dict[str, Any]:
@@ -330,11 +427,16 @@ def test_a_long_answer_is_told_less_often(
     monkeypatch: pytest.MonkeyPatch, letters: int, least: int, most: int
 ) -> None:
     """A11: two seconds of writing after a first part of that many letters."""
-    clock = itertools.count(1000, 0.02)
-    now = SimpleNamespace(monotonic=lambda: next(clock))
+    now = SimpleNamespace(at=1000.0, monotonic=lambda: now.at)
     monkeypatch.setattr(answer_parts, "time", now)
-    parts = [_part("x" * letters), *(_part("x") for _ in range(100))]
-    _, heard, _ = _read(_stream([*parts, _part(finish="stop")]))
+
+    def written() -> Iterator[bytes]:
+        for part in [_part("x" * letters), *(_part("x") for _ in range(100))]:
+            yield _stream([part], done=False)
+            now.at += 0.02
+        yield _stream([_part(finish="stop")])
+
+    _, heard, _ = _read(_Slow(written(), 0))
     assert least <= len(heard[:-1]) <= most  # the last one is the whole answer
     assert len(heard[-1].text) == letters + 100
 

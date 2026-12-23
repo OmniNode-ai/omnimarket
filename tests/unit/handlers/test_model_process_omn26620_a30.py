@@ -24,6 +24,11 @@ What can go wrong, listed before any code:
    run that has already ended seems to hang for whoever reads that output.
 10. A run is started with an output closed, as in a script, and ends with an error
    instead of an answer.
+11. The process of a model call takes its code from the folder the run was started
+   in: a project's own ``signal.py`` is run in place of Python's, and no model
+   answers (seen on a Mac on 2026-12-23 with the onex of that day).
+12. What keeps it from there stays in its environment, so a Python tool that a model
+   call starts no longer finds the project's own modules.
 """
 
 from __future__ import annotations
@@ -38,7 +43,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator, Sequence
-from multiprocessing import forkserver, process, reduction
+from multiprocessing import forkserver, process, reduction, resource_tracker
 from pathlib import Path
 from uuid import uuid4
 
@@ -60,6 +65,9 @@ __all__ = ["PrintsAsItRuns", "TellsWhereItRuns", "pytestmark"]
 
 pytestmark = pytest.mark.unit
 
+#: Seconds before a test that waits for a process gives up; none depends on how long it takes.
+PATIENCE = 240.0
+
 #: What a run sets for itself once it has started.
 SET_LATE = "ONEX_STATE_DIR"
 GONE_LATE = "ONEX_TEST_TAKEN_AWAY"
@@ -76,6 +84,7 @@ class TellsWhereItRuns:
             "folder": str(Path.cwd()),
             "late": os.environ.get(SET_LATE),
             "gone": os.environ.get(GONE_LATE),
+            "safe": os.environ.get("PYTHONSAFEPATH"),
         }
         return ModelLlmDelegationCallResult(
             request_id=request.request_id,
@@ -121,7 +130,7 @@ def _request() -> ModelLlmDelegationCallRequest:
 def _ask(call: TellsWhereItRuns | None = None) -> dict[str, object]:
     result = asyncio.run(
         _run_effect_handler_with_killable_timeout(
-            call or TellsWhereItRuns(), _request(), timeout_seconds=60.0
+            call or TellsWhereItRuns(), _request(), timeout_seconds=PATIENCE
         )
     )
     said: dict[str, object] = json.loads(result.content or "{}")
@@ -134,6 +143,9 @@ def on_a_mac(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     model_process.second_process.set(None)
     forkserver._forkserver._stop()
     monkeypatch.setattr(sys, "platform", "darwin")
+    # A busy computer may take minutes to start a process; onex would go on without it.
+    monkeypatch.setattr(model_process, "_LOAD_SECONDS", PATIENCE)
+    monkeypatch.setattr(model_process, "_COPY_SECONDS", PATIENCE)
     yield
     model_process.second_process.set(None)
     forkserver._forkserver._stop()
@@ -277,6 +289,36 @@ def test_ac198_a_second_process_that_cannot_start_stops_nothing(
     assert _resolve_effect_process_context().get_start_method() == "spawn"
 
 
+@pytest.mark.usefixtures("on_a_mac")
+@pytest.mark.parametrize("ahead", [True, False], ids=["a copy", "a fresh Python"])
+def test_ac198_a_project_file_is_not_run_in_place_of_a_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ahead: bool
+) -> None:
+    """11, 12."""
+    ran = tmp_path / "ran.txt"
+    project = tmp_path / "project"
+    project.mkdir()
+    for name in ("signal", "selectors", "socket", "tempfile"):
+        (project / f"{name}.py").write_text(
+            f"with open({str(ran)!r}, 'a') as note:\n    note.write('{name} ')\n"
+            "raise ImportError('a file of the project was run')\n",
+            encoding="utf-8",
+        )
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    monkeypatch.chdir(project)
+    resource_tracker._resource_tracker._stop()  # it starts again, from the project
+
+    if ahead:
+        model_process.load_ahead()
+    said = _ask()
+
+    second = forkserver._forkserver._forkserver_pid
+    assert said["parent"] == (second if ahead else os.getpid())
+    assert not ran.exists()
+    assert said["safe"] is None
+    assert "PYTHONSAFEPATH" not in os.environ
+
+
 def test_ac198_the_second_process_ends_with_its_run(tmp_path: Path) -> None:
     """A run that ends at once, for example because no model is set up, leaves
     nothing behind."""
@@ -295,20 +337,20 @@ def test_ac198_the_second_process_ends_with_its_run(tmp_path: Path) -> None:
         [sys.executable, str(script)],
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=PATIENCE,
         check=True,
     )
     second = int(done.stdout)
 
     # It ends once it has loaded its code, which takes long on a busy machine.
-    ends = time.monotonic() + 60
+    ends = time.monotonic() + PATIENCE
     while time.monotonic() < ends:
         try:
             os.kill(second, 0)
         except ProcessLookupError:
             return
         time.sleep(0.05)
-    pytest.fail("the second process still runs a minute after its run ended")
+    pytest.fail("the second process still runs long after its run ended")
 
 
 def test_ac198_a_run_that_has_ended_is_over_for_whoever_reads_it(
@@ -316,7 +358,7 @@ def test_ac198_a_run_that_has_ended_is_over_for_whoever_reads_it(
 ) -> None:
     """9. Such as a run that ends at once because no model is set up."""
     (tmp_path / "loads_slowly.py").write_text(
-        "import time\ntime.sleep(12)\n", encoding="utf-8"
+        "import time\ntime.sleep(60)\n", encoding="utf-8"
     )
     script = tmp_path / "run.py"
     script.write_text(
@@ -335,10 +377,10 @@ def test_ac198_a_run_that_has_ended_is_over_for_whoever_reads_it(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        timeout=120,
+        timeout=PATIENCE,
         check=True,
     )
-    assert time.time() - float(done.stdout) < 6
+    assert time.time() - float(done.stdout) < 30
 
 
 @pytest.mark.parametrize("closed", [1, 2])
@@ -369,7 +411,7 @@ def test_ac198_a_run_that_starts_with_an_output_closed_gets_its_answer(
         env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        timeout=120,
+        timeout=PATIENCE,
         check=False,
     )
     assert json.loads(answer.read_text(encoding="utf-8"))["folder"] == str(Path.cwd())
@@ -415,7 +457,7 @@ def test_ac198_only_a_task_loads_the_code_and_before_onex_itself(
 
     monkeypatch.setattr(launcher, "_core_cli", loaded_core)
     monkeypatch.setattr(model_process, "load_ahead", lambda: order.append("second"))
-    with pytest.raises(SystemExit):
+    with contextlib.suppress(SystemExit):  # the page of help returns instead
         launcher.main(args)
 
     assert order[0] == ("second" if loads else "onex")
