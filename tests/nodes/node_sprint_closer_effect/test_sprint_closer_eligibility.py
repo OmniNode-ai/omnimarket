@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The one eligibility rule: close only when every criterion has a passing check that answers its falsifier. Each test
-loosens one condition and expects the ticket to be left."""
+"""The one eligibility rule: on the checks basis, close only when every criterion has a passing check that answers its
+falsifier. Each test loosens one condition and expects the ticket to be left."""
 
 from __future__ import annotations
 
@@ -202,7 +202,7 @@ def test_parse_criteria_and_dod_mapping() -> None:
     assert err == "CONTRACT_MISSING: none"
 
 
-# A merged PR that names the ticket is reported, and is not the evidence any falsifier asks for.
+# The second basis: a merged PR that names the ticket (the closer's by-PR ruling), decided by closer_by_pr_rules.decide.
 def _by_pr(**kw: object) -> ModelTicketEvidence:
     base: dict[str, object] = {
         "ticket_id": "OMN-1",
@@ -216,14 +216,48 @@ def _by_pr(**kw: object) -> ModelTicketEvidence:
     return ModelTicketEvidence.model_validate(base)
 
 
-def test_merged_pr_alone_does_not_close() -> None:
+def test_merged_pr_alone_closes() -> None:
     el = decide_eligibility(_by_pr())
+    assert el.verdict is EnumCloserVerdict.CLOSE
+    assert el.basis == "merged_pr"
+    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
+    assert not el.missing
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"child_count": 2}, "epic"),
+        ({"open_prs": ("OmniNode-ai/omnimarket#11",)}, "open-pr"),
+        ({"merged_prs": ()}, "no-merged-pr"),
+    ],
+)
+def test_by_pr_exceptions_leave_with_named_reason(
+    kw: dict[str, object], reason: str
+) -> None:
+    el = decide_eligibility(_by_pr(**kw))
     assert el.verdict is EnumCloserVerdict.LEAVE
     assert el.basis == ""
-    assert any("OmniNode-ai/omnimarket#10" in e for e in el.evidence)
-    assert any("no criterion's falsifier is answered" in m for m in el.missing)
+    assert any(reason in m for m in el.missing)
+
+
+def test_unread_child_count_is_left() -> None:
+    el = decide_eligibility(_by_pr(child_count=None))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+    assert any("child" in m for m in el.missing)
 
 
 def test_merged_pr_does_not_override_failing_check() -> None:
     el = decide_eligibility(_by_pr(checks=(_check("c1", "AC1", FAIL),)))
+    assert el.verdict is EnumCloserVerdict.LEAVE
+
+
+def test_seen_running_alone_does_not_close_when_no_merged_pr() -> None:
+    el = decide_eligibility(
+        _by_pr(
+            merged_prs=(),
+            seen_running=("integration row r1",),
+            criteria_ticked=("AC1",),
+        )
+    )
     assert el.verdict is EnumCloserVerdict.LEAVE

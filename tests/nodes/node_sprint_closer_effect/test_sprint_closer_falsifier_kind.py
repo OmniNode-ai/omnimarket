@@ -144,17 +144,13 @@ def test_a_criterion_with_no_falsifier_is_open(tmp_path: Path) -> None:
     assert any("declares no falsifier" in m for m in outcome.missing)
 
 
-@pytest.mark.parametrize(
-    "evidence",
-    [
-        {"seen_running": ("integration row r1",), "criteria_ticked": ("AC1",)},
-        {"merged_prs": ("OmniNode-ai/omnimarket#10",), "child_count": 0},
-    ],
-)
-def test_a_reading_or_a_merged_pull_request_alone_never_closes(
-    evidence: dict[str, object],
-) -> None:
+def test_a_seen_running_reading_and_ticked_boxes_never_close() -> None:
     ev = ModelTicketEvidence.model_validate(
-        {"ticket_id": "OMN-1", "criteria": ("AC1",), **evidence}
+        {
+            "ticket_id": "OMN-1",
+            "criteria": ("AC1",),
+            "seen_running": ("integration row r1",),
+            "criteria_ticked": ("AC1",),
+        }
     )
     assert decide_eligibility(ev).verdict is EnumCloserVerdict.LEAVE

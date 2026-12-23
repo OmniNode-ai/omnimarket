@@ -63,7 +63,7 @@ class _Linear:
         return LinearIssue(
             identifier=ticket_id,
             title=ticket_id,
-            description="- [ ] AC1: one -- falsifier: uv run pytest tests/test_one.py\n",
+            description="- [ ] AC1: one\n",
             state="Done" if ticket_id in self.done else "In Review",
             assignee="Owner",
             child_count=0,
@@ -95,18 +95,18 @@ def _run(state: dict[str, object] | None, ticket: str) -> tuple[Any, _Linear]:
     return sources.run_ticket(plan, ticket), linear
 
 
-def test_merged_pr_in_watcher_state_is_reported_and_does_not_close() -> None:
+def test_merged_pr_in_watcher_state_closes_the_ticket() -> None:
     outcome, linear = _run(STATE, "OMN-1")
-    assert outcome.action is EnumCloserAction.COMMENT_MISSING
-    assert linear.done == []
+    assert outcome.action is EnumCloserAction.SET_DONE
+    assert linear.done == ["OMN-1"]
     assert any("OmniNode-ai/omnimarket#10" in e for e in outcome.evidence)
-    assert any("no criterion's falsifier is answered" in m for m in outcome.missing)
 
 
 def test_open_pr_keeps_the_ticket_open() -> None:
     outcome, linear = _run(STATE, "OMN-3")
     assert outcome.action is not EnumCloserAction.SET_DONE
     assert linear.done == []
+    assert any("open-pr" in m for m in outcome.missing)
 
 
 def test_unreadable_watcher_state_closes_nothing() -> None:

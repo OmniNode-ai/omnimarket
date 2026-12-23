@@ -5,8 +5,9 @@ summary: >-
   The closer types each criterion's falsifier and meets it only with a passing behaviour check bound to it that ran the
   tests the falsifier names; dod_verify names those commands on a passing result. A ticket whose assignee is not read is
   not set Done. The state changes first, is read back as Done, and only then one comment is written. The replay over the
-  recorded tickets (AC5) is run on a lab host and is not bound here.
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+  recorded tickets (AC5) is run on a lab host and is not bound here. AC1 is not delivered in full and is not bound:
+  its merged pull request clause would undo the by-PR basis of RULING 2026-12-08T22:26:58Z, which this change keeps.
+delivers: ["AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -40,15 +41,6 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-omn28224-falsifier-kind"
-    description: "The two recorded wrong closes are left, and a check that does not answer its falsifier leaves the criterion open."
-    source: "manual"
-    binds_ac: ["AC1"]
-    execution_scope: "hosted_and_local"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_falsifier_kind.py -q --no-cov"
-        cwd: "."
   - id: "dod-omn28224-unread-assignee"
     description: "An unread assignee gets an evidence comment and no state change, through the ticket write node."
     source: "manual"

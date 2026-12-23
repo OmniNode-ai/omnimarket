@@ -2,17 +2,32 @@
 # SPDX-License-Identifier: MIT
 """The one eligibility rule of the sprint closer. Every caller (the one-time triage and the workflow) calls this.
 
-A ticket closes on one basis only: dod_verify ran the ticket's contract, no check of the run failed or was left unrun,
-and every acceptance criterion the ticket labels is met. A criterion is met only by evidence of the kind its own
-falsifier asks for (``sprint_closer_falsifier``): a passing behaviour check bound to it that ran every test the
-falsifier names. A falsifier that is not a test run, and a criterion with no falsifier, leave the criterion open,
-because the closer cannot tell that any bound check answers it.
+A ticket may close on one of two bases, and on nothing else:
 
-A SEEN RUNNING reading of the change, a ticked box and a merged pull request naming the ticket are reported, and none
-of them meets a criterion. ``missing`` names each reason a ticket is left.
+* checks: dod_verify ran the ticket's contract, no check of the run failed or was left unrun, and every acceptance
+  criterion the ticket labels is met. A criterion is met only by evidence of the kind its own falsifier asks for
+  (``sprint_closer_falsifier``): a passing behaviour check bound to it that ran every test the falsifier names. A
+  falsifier that is not a test run, and a criterion with no falsifier, leave the criterion open, because the closer
+  cannot tell that any bound check answers it;
+* merged_pr: checks are absent, a merged pull request names the ticket, and ``closer_by_pr_rules.decide`` finds no
+  exception (an epic, an open pull request naming the ticket). RULING 2026-12-08T22:26:58Z: this basis does not read
+  the criteria.
+
+A SEEN RUNNING reading of the change and a ticked box are reported and meet no criterion. ``missing`` names each reason
+a ticket is left.
 """
 
 from __future__ import annotations
+
+from temporalio import workflow
+
+# The package __init__ imports this module inside the Temporal workflow sandbox; the by-PR rules' package reads paths.
+with workflow.unsafe.imports_passed_through():
+    from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rules import (
+        DECISION_CLOSE,
+        TicketFacts,
+        decide,
+    )
 
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
     answering_checks,
@@ -88,13 +103,15 @@ def decide_eligibility(ev: ModelTicketEvidence) -> ModelEligibility:
                 )
 
     if not ev.checks:
-        evidence.extend(
-            f"merged PR {pr} names the ticket" for pr in ev.merged_prs or ()
-        )
         missing.append(
-            "no dod_verify check ran, so no criterion's falsifier is answered; a SEEN RUNNING reading, a ticked "
-            "box or a merged pull request is not that evidence"
+            "no dod_verify check ran, so no criterion's falsifier is answered; a SEEN RUNNING reading or a ticked "
+            "box is not that evidence"
         )
+        if ev.merged_prs is not None:
+            by_pr = _decide_by_pr(ev)
+            if by_pr is not None:
+                return by_pr
+            missing.append(_by_pr_reason(ev))
 
     if missing:
         return ModelEligibility(
@@ -140,6 +157,44 @@ def _falsifiers(
             continue
         answered.append(f"{label} falsifier answered by {', '.join(ids)}")
     return answered, unanswered
+
+
+def _by_pr_facts(ev: ModelTicketEvidence) -> TicketFacts:
+    return TicketFacts(state="", child_count=ev.child_count or 0, issue_class="")
+
+
+def _decide_by_pr(ev: ModelTicketEvidence) -> ModelEligibility | None:
+    """CLOSE on a merged PR naming the ticket, by ``closer_by_pr_rules.decide``; None when it keeps the ticket open."""
+    if ev.child_count is None:
+        return None
+    ticket = ev.ticket_id
+    verdict = decide(
+        ticket,
+        {ticket: ev.merged_prs or ()},
+        {ticket: ev.open_prs},
+        _by_pr_facts(ev),
+    )
+    if verdict.decision != DECISION_CLOSE:
+        return None
+    return ModelEligibility(
+        ticket_id=ticket,
+        verdict=EnumCloserVerdict.CLOSE,
+        basis="merged_pr",
+        evidence=tuple(f"merged PR {pr} names the ticket" for pr in verdict.merged),
+    )
+
+
+def _by_pr_reason(ev: ModelTicketEvidence) -> str:
+    if ev.child_count is None:
+        return "merged-pr basis: child ticket count not read, so an epic cannot be ruled out"
+    ticket = ev.ticket_id
+    verdict = decide(
+        ticket,
+        {ticket: ev.merged_prs or ()},
+        {ticket: ev.open_prs},
+        _by_pr_facts(ev),
+    )
+    return f"merged-pr basis: {verdict.exception}"
 
 
 class HandlerSprintCloserEligibility:

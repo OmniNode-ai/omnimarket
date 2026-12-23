@@ -139,7 +139,7 @@ class ModelEligibility(BaseModel):
 
     ticket_id: str
     verdict: EnumCloserVerdict
-    basis: str = Field(default="", description="checks, or empty when left.")
+    basis: str = Field(default="", description="checks | merged_pr | empty when left.")
     evidence: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
 
