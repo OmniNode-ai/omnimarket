@@ -6426,12 +6426,6 @@ entries:
   - path: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/adapters/adapter_lab_rollout_ports.py
     family: O
     content_sha1: 7b6094cedb44689c035196013f2ea3d73b960b4f
-  - path: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/runtime_lab_branch_deploy.py
-    family: O
-    content_sha1: 2e1619bf800027f178cfee145c3a0fdb64e70a59
-  - path: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/runtime_lab_branch_deploy.py
-    family: O
-    content_sha1: 2e1619bf800027f178cfee145c3a0fdb64e70a59
   - path: src/omnimarket/nodes/node_lab_rollout_scheduled_effect/runtime_lab_rollout_check.py
     family: O
     content_sha1: c9f9db3fb71aadb5ca1099e43a7f9a545378f3dc
