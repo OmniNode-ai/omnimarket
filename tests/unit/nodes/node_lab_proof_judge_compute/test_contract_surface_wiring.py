@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[4]
 COMMAND = "omnimarket.nodes.node_lab_proof_judge_compute contract-surface"
 
 
-def _hook_flags() -> list[str]:
+def _surface_hook() -> dict[str, object]:
     config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
     hooks = [
         h
@@ -30,15 +30,22 @@ def _hook_flags() -> list[str]:
         if h["id"] == "contract-lab-surface"
     ]
     assert len(hooks) == 1
-    hook = hooks[0]
-    assert COMMAND in hook["entry"]
-    assert hook["always_run"] is True
-    assert hook["pass_filenames"] is True
-    assert hook["files"] == "^src/omnimarket/nodes/[^/]+/"
-    return shlex.split(hook["entry"].split(COMMAND, 1)[1])
+    hook: dict[str, object] = hooks[0]
+    return hook
+
+
+def _hook_flags() -> list[str]:
+    entry = _surface_hook()["entry"]
+    assert isinstance(entry, str)
+    assert COMMAND in entry
+    return shlex.split(entry.split(COMMAND, 1)[1])
 
 
 def test_pre_commit_hook_runs_the_command_over_touched_node_files() -> None:
+    hook = _surface_hook()
+    assert hook.get("always_run") is True
+    assert hook["pass_filenames"] is True
+    assert hook["files"] == "^src/omnimarket/nodes/[^/]+/"
     assert _hook_flags() == ["--staged"]
 
 
@@ -147,15 +154,13 @@ def test_contract_removal_requires_removing_the_node(
         if args[0] == "diff":
             assert ("--cached" in args) == staged
             return ("D\0" if staged else "") + contract + "\0"
-        if args[0] in {"ls-files", "ls-tree"}:
-            assert args[0] == ("ls-files" if staged else "ls-tree")
-            assert "--cached" in args if staged else "HEAD" in args
-            if args[-1] == contract:
-                return ""
-            assert args[-1] == node
-            assert "-z" in args
-            return f"{node}/handler.py\0" if survives else ""
-        pytest.fail(f"Unexpected git operation: {args[0]}")
+        assert args[0] == ("ls-files" if staged else "ls-tree")
+        assert "--cached" in args if staged else "HEAD" in args
+        if args[-1] == contract:
+            return ""
+        assert args[-1] == node
+        assert "-z" in args
+        return f"{node}/handler.py\0" if survives else ""
 
     monkeypatch.setattr(judge, "_git", read_tree)
     flags = _hook_flags() if staged else ["--changed-since", "base"]
@@ -197,7 +202,7 @@ def test_caller_and_contract_use_the_same_snapshot(
     )
     node.write_text(node.read_text() + "name: node_example_effect\n")
     git("add", "--", str(node))
-    staged = ["contract-surface", "--staged", str(node)]
+    staged = ["contract-surface", *_hook_flags(), str(node)]
     # An unchanged caller outside this batch counts, even after an unstaged edit.
     caller.write_text("")
     assert judge.main(staged) == 0
