@@ -19,6 +19,9 @@ description: >
   Asks the red-check decision model's serving unit about one failed check attempt and publishes one shadow
   record. An unbound or invalid overlay, a refusal, a timeout or an error is recorded as decider=refused.
   The model never acts.
+# No overlay file: the node reads its record from the settings store and records a refusal without one.
+overlay:
+  required: false
 input_model:
   name: "ModelCiRedShadowRequest"
   module: "omnimarket.models.ci_red_shadow.model_ci_red_shadow_request"
