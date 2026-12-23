@@ -334,6 +334,19 @@ def _no_real_byok_model_list_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_model_servers_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test looks for the model servers of the machine it runs on (OMN-26620).
+
+    The Providers page and ``onex models add local`` ask the usual ports of Ollama, LM
+    Studio, llama.cpp and vLLM on 127.0.0.1, and one may answer on a developer's machine.
+    A test about them names its own ports (``test_find_local_servers_omn26620_a30.py``).
+    """
+    from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
+
+    monkeypatch.setattr(local_server_search, "known_servers", lambda: ())
+
+
+@pytest.fixture(autouse=True)
 def _ensure_delegation_routing_tiers_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bind DELEGATION_ROUTING_TIERS_PATH to the canonical packaged file,
     UNCONDITIONALLY (OMN-16435, tightening OMN-15628).

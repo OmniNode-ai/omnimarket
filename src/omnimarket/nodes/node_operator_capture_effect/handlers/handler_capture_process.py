@@ -106,7 +106,7 @@ class HandlerCaptureProcess:
         root = request.store_dir
         processed = rows_appended = machine = 0
         errors: list[str] = []
-        prior_cache: list[tuple[str, ...]] = []
+        prior_cache: list[tuple[str, ...] | None] = []
         for path in capture_store.pending(root)[: request.max_captures]:
             try:
                 record = capture_store.read_pending(path)
@@ -202,7 +202,7 @@ class HandlerCaptureProcess:
         self,
         request: ModelCaptureProcessRequest,
         utterance: ModelUtterance,
-        prior_cache: list[tuple[str, ...]],
+        prior_cache: list[tuple[str, ...] | None],
         prompt_id: str,
     ) -> tuple[ModelUtteranceClassification, tuple[str, ...]]:
         answer = (

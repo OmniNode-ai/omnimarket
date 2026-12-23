@@ -123,6 +123,9 @@ class ModelLaneFillTickResult(BaseModel):
     p0_unplaced: tuple[str, ...] = ()
     #: What the floor step did; None on a pass that did not run it.
     floor: ModelFloorBackfillResult | None = None
+    #: The lines this pass named to the parent lane in its one MSG, and why that MSG could not be sent.
+    waiting_report: tuple[str, ...] = ()
+    waiting_report_failed: str = ""
 
     def tick_line(self) -> str:
         """The one line the pass prints; a refusal reads ``REFUSED <kind>: <detail>`` first."""
@@ -130,8 +133,15 @@ class ModelLaneFillTickResult(BaseModel):
         floor = (
             "".join(f"\n{each}" for each in self.floor.lines()) if self.floor else ""
         )
+        report = (
+            f"\nWAITING-REPORT {','.join(self.waiting_report)}"
+            if self.waiting_report
+            else ""
+        )
+        if self.waiting_report_failed:
+            report += f"\nWAITING-REPORT-FAILED {self.waiting_report_failed}"
         if self.refusal is not None:
-            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}{floor}{left}"
+            return f"FILL REFUSED {self.refusal.kind.value}: {self.refusal.detail}{floor}{left}{report}"
         label = "FILL DRY-RUN" if self.dry_run else "FILL"
         line = (
             f"{label} running={self.running} floor={self.min_lanes} ceiling={self.ceiling} "
@@ -148,4 +158,4 @@ class ModelLaneFillTickResult(BaseModel):
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
         if self.shortfall:
             line += f"\nSHORTFALL {self.shortfall}"
-        return line + floor + left
+        return line + floor + left + report

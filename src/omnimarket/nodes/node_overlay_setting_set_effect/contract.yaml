@@ -149,6 +149,27 @@ settable_settings:
     key: scenarios.{scenario}.source.repo
     path: "scenarios/[id={scenario}]/source/repo"
     document_model: "omnimarket.models.floor_17a.model_mvp_launch:ModelMvpLaunchOverlay"
+  # OMN-28204: the RSD version split and its version 2 steps, and the settings of the check a version 2 job runs before its
+  # hand-over. Each node's contract holds the defaults, so a document names only what it replaces; the switch is set on its own.
+  - overlay_id: rsd_version
+    loader_asserted: false
+    key: split_enabled
+    path: split_enabled
+    document_model: "omnimarket.models.rsd_version.model_rsd_version:ModelRsdSettingsOverride"
+    first_document: {}
+  - overlay_id: rsd_version
+    loader_asserted: false
+    key: v2_steps
+    path: v2_steps
+    document_model: "omnimarket.models.rsd_version.model_rsd_version:ModelRsdSettingsOverride"
+    first_document: {}
+  - overlay_id: node_rsd_handover_check_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check:ModelRsdHandoverCheckOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
   - overlay_id: github_job_logs
@@ -364,6 +385,15 @@ settable_settings:
     key: bound
     path: bound
     document_model: "omnimarket.nodes.node_delegate_skill_orchestrator.models.model_handler_execution_budget:ModelDelegationReaperConfig"
+    first_document: {}
+    whole_document: true
+  # OMN-28167: the delegate skill's time budget. A record replaces the measured default of
+  # configs/delegation_limits.v1.yaml at the next runtime start; with no record the default holds.
+  - overlay_id: delegate_skill_time_budget
+    loader_asserted: false
+    key: time_budget_seconds
+    path: time_budget_seconds
+    document_model: "omnimarket.models.delegation.model_delegate_skill_time_budget:ModelDelegateSkillTimeBudget"
     first_document: {}
     whole_document: true
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing

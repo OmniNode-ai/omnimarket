@@ -31,6 +31,7 @@ STATUS = "watcher-state-unavailable"
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
+    max_stop_answers_in_a_row=3,
     shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,

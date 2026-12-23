@@ -19,6 +19,10 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError, find_node_overlay
+from omnimarket.handlers.routing.delegation_limits import (
+    TIME_BUDGET_OVERLAY_ID,
+    stored_delegate_skill_time_budget,
+)
 from omnimarket.inference.task_class_authority import (
     ModelTaskClassAuthority,
     ModelTaskClassExecutionBudget,
@@ -83,23 +87,33 @@ def _resolve(
             f"no declared execution budget for task class: {task_class}"
         ) from exc
     override = None if loaded is None else loaded[1].execution_budgets.get(task_class)
-    if loaded is None or override is None:
-        return ModelResolvedExecutionBudget(
-            budget=base,
-            source=f"{_CONTRACT_SOURCE}#execution_budgets.{task_class}",
+    merged = base.model_dump()
+    source = f"{_CONTRACT_SOURCE}#execution_budgets.{task_class}"
+    origin = "contract"
+    if loaded is not None and override is not None:
+        merged.update(override.model_dump(exclude_none=True))
+        source = f"overlay:{loaded[0]}#execution_budgets.{task_class}"
+        origin = f"execution budget overlay {loaded[0]}"
+    # OMN-28167: a stored time budget sets the execution window, unless the
+    # site overlay names this class's ceiling itself.
+    stored = stored_delegate_skill_time_budget()
+    if stored is not None and (
+        override is None or override.task_class_timeout_ceiling_seconds is None
+    ):
+        merged["task_class_timeout_ceiling_seconds"] = (
+            stored.time_budget_seconds - merged["terminal_delivery_margin_seconds"]
         )
-    merged = {**base.model_dump(), **override.model_dump(exclude_none=True)}
+        source = f"{source}+settings_store:{TIME_BUDGET_OVERLAY_ID}"
+        origin = f"{origin} with settings store record {TIME_BUDGET_OVERLAY_ID}"
+    elif override is None:
+        return ModelResolvedExecutionBudget(budget=base, source=source)
     try:
         budget = ModelTaskClassExecutionBudget.model_validate(merged)
     except ValidationError as exc:
         raise NodeOverlayError(
-            f"execution budget overlay {loaded[0]} sets an invalid budget for "
-            f"{task_class}: {exc}"
+            f"{origin} sets an invalid budget for {task_class}: {exc}"
         ) from None
-    return ModelResolvedExecutionBudget(
-        budget=budget,
-        source=f"overlay:{loaded[0]}#execution_budgets.{task_class}",
-    )
+    return ModelResolvedExecutionBudget(budget=budget, source=source)
 
 
 def resolve_for_authority(

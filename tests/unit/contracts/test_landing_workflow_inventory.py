@@ -218,6 +218,18 @@ def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_step
     assert "companion_rebuild" in step["role"]
 
 
+def test_the_contract_heal_step_replaces_the_controller_step_with_its_own_topic() -> (
+    None
+):
+    steps = [s for s in _workflow()["steps"] if s["id"] == "contract_heal"]
+    assert [s["node"] for s in steps] == ["node_pr_landing_heal_effect"]
+    contract = (NODES / "node_pr_landing_heal_effect" / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert steps[0]["command_topic"] in contract
+    assert "contract_heals" in steps[0]["role"]
+
+
 QUEUE_STEPS = {
     "queue_plan": (
         "node_pr_landing_queue_plan_compute",
@@ -377,3 +389,14 @@ def test_the_criteria_hold_node_is_the_step_that_replaces_the_controller_criteri
     )
     assert "criteria_check" in steps, "the criteria hold has no read step before it"
     assert list(steps).index("criteria_check") < list(steps).index("criteria_hold")
+
+
+def test_the_worker_release_node_is_the_step_that_replaces_the_controller_release_step() -> (
+    None
+):
+    """OMN-27682: the step exists and names the command topic the node's own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    step = steps["worker_release"]
+    assert step["node"] == "node_pr_landing_worker_release_effect"
+    contract = _load(NODES / step["node"] / "contract.yaml")
+    assert step["command_topic"] == contract["runtime_dispatch"]["command_topic"]

@@ -88,7 +88,7 @@ metadata:
   description: Prove each merged change runs where it belongs, one durable workflow per change.
   author: OmniNode Team
   created: '2026-11-16'
-# The declared settings of workflow 1. Every step argv names a node command; {python} is the worker's interpreter.
+# The declared settings of workflow 1. Every step argv names a node command; {python} stays in a stored plan and is the serving worker's interpreter at run time.
 prove_running:
   task_queue: onex-prove-running
   namespace: default

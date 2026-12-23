@@ -76,6 +76,9 @@ from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_hosts i
 from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_merge_sha import (
     CliMergeShaResolver,
 )
+from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
+    resolve_interpreter,
+)
 from omnimarket.nodes.node_prove_running_workflow.models.model_prove_running import (
     EnumProveRunningOutcome,
     ModelProveRunningAnswer,
@@ -139,15 +142,10 @@ def worker_options(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _argv(template: list[str]) -> tuple[str, ...]:
-    """The contract's step argv with ``{python}`` as this interpreter, so the worker runs the steps in its own venv."""
-    return tuple(sys.executable if part == "{python}" else part for part in template)
-
-
 def build_plan(
     change: ModelProveRunningChange, cfg: dict[str, Any], *, batch_id: str = ""
 ) -> ModelProveRunningPlan:
-    steps = {name: _argv(list(argv)) for name, argv in cfg["steps"].items()}
+    steps = {name: tuple(argv) for name, argv in cfg["steps"].items()}
     return ModelProveRunningPlan(
         change=change,
         steps=ModelProveRunningSteps(**steps),
@@ -162,7 +160,7 @@ def build_plan(
 
 def build_batch_plan(cfg: dict[str, Any]) -> ModelProveRunningBatchPlan:
     batch = cfg["batch"]
-    steps = {name: _argv(list(argv)) for name, argv in batch["steps"].items()}
+    steps = {name: tuple(argv) for name, argv in batch["steps"].items()}
     return ModelProveRunningBatchPlan(
         steps=ModelProveRunningBatchSteps(**steps),
         step_timeout_seconds=int(batch["step_timeout_seconds"]),
@@ -264,7 +262,12 @@ def cmd_install(cfg: dict[str, Any]) -> int:
     detail = str(entry["detail"])
     argv = list(entry.get("argv") or [])
     if argv:
-        proc = subprocess.run(_argv(argv), capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            resolve_interpreter(tuple(argv)),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if proc.returncode != 0:
             sys.stderr.write(
                 f"installer exited {proc.returncode}: {proc.stderr[-300:]}\n"

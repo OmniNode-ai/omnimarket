@@ -48,6 +48,7 @@ handler_routing:
       topic: onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1
       message_category: event
       event_model: omnimarket.models.ci_red_shadow.model_ci_red_shadow_record.ModelCiRedShadowRecord
+      input_model: omnimarket.models.ci_red_shadow.model_ci_red_shadow_record.ModelCiRedShadowRecord
       handler_module: omnimarket.nodes.node_ci_red_shadow_report_effect.handlers.handler_ci_red_shadow_projection
       handler:
         name: HandlerCiRedShadowProjection
@@ -69,9 +70,6 @@ event_bus:
   publish_topics:
     - "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
     - "onex.evt.omnimarket.ci-red-shadow-projected.v1"
-externally_produced_topics:
-  - topic: "onex.evt.omnimarket.ci-red-decision-shadow-predicted.v1"
-    producer: "the red-check shadow serving node, which publishes ModelCiRedShadowRecord; it is not on dev, so none publishes yet and the projection stays empty until it does"
 externally_consumed_topics:
   - "onex.evt.omnimarket.ci-red-shadow-report-rendered.v1"
   - "onex.evt.omnimarket.ci-red-shadow-projected.v1"
@@ -90,6 +88,10 @@ overlay:
   defaults:
     projection_path: "~/.local/state/omni/ci-red-shadow/projection.sqlite"
     case_link_template: "{repo}/pull/{pr}/commits/{head_sha}"
+# OMN-26913 AC4, the first report over real records, adds the request's caller; none is on dev yet (OMN-28118).
+caller_owed:
+  ticket: OMN-26913
+  criterion: AC4
 runtime_profiles: [effects]
 descriptor:
   runtime_profiles: [effects]
