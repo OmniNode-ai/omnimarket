@@ -1,0 +1,23 @@
+name: node_pr_landing_criteria_hold_compute
+version: "0.1.0"
+description: "PR landing criteria hold: drift entries and the inherited and undelivered verdicts of the criteria check, pure"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_pr_landing_criteria_hold_compute: "omnimarket.nodes.node_pr_landing_criteria_hold_compute"
+capabilities:
+  standalone: true
+  # false until the landing workflow runtime is the only caller.
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "pr-landing", "criteria-hold", "pure"]
+pack: "pr_lifecycle"
+display_name: "PR Landing Criteria Hold"
+node_role: "compute"

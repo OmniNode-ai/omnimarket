@@ -447,8 +447,13 @@ def load_bifrost_backends(
     overlay_path: Path | None = None,
     store: ProtocolSecretStore | None = None,
     provenance_sink: list[ModelBifrostOverlayProvenance] | None = None,
+    announce: bool = True,
 ) -> list[dict[str, Any]]:
     """Load and merge bifrost_delegation.yaml with the active overlay.
+
+    ``announce=False`` leaves the two log lines below out. It is only for a page
+    that lists the file and routes nothing: its log is the person's terminal, and
+    the run that routes says both (OMN-26620 AC189).
 
     ``provenance_sink`` is an optional out-parameter: when a list is passed,
     the per-field provenance record for this merge is appended to it
@@ -561,7 +566,7 @@ def load_bifrost_backends(
         )
     else:
         # No store provided: log deprecation for the file overlay path.
-        if overlay_path is not None and overlay_path.is_file():
+        if announce and overlay_path is not None and overlay_path.is_file():
             logger.warning(
                 "delegation_backend_resolution: using DEV-ONLY file overlay at %s "
                 "(bifrost_overrides.yaml). "
@@ -587,6 +592,7 @@ def load_bifrost_backends(
             contract_source=str(config_path),
             overlay_source=str(overlay_path),
             sink=provenance_sink,
+            announce=announce,
         )
         return append_eval_arm_backends(backends, provider_rules=provider_rules)
 
@@ -607,6 +613,7 @@ def _record_overlay_provenance(
     contract_source: str,
     overlay_source: str | None,
     sink: list[ModelBifrostOverlayProvenance] | None,
+    announce: bool = True,
 ) -> None:
     """Build the per-field provenance and announce any authoritative shadow.
 
@@ -624,9 +631,10 @@ def _record_overlay_provenance(
         contract_source=contract_source,
         overlay_source=overlay_source,
     )
-    # The WARN fires on EVERY load, whether or not anybody asked for the
-    # record — that is AC2, and it is why this is not gated on ``sink``.
-    warn_overlay_shadowed_authoritative_fields(provenance)
+    # The WARN fires on EVERY load that routes, whether or not anybody asked for
+    # the record — that is AC2, and it is why this is not gated on ``sink``.
+    if announce:
+        warn_overlay_shadowed_authoritative_fields(provenance)
     if sink is not None:
         sink.append(provenance)
 
@@ -1063,7 +1071,9 @@ def resolve_declared_local_model(
     tenant_id: str | None,
     backend: ModelResolvedDelegationBackend,
     house_refs: frozenset[str],
-    is_local_rung: Callable[[str], bool],
+    local_models: Callable[
+        [list[dict[str, Any]], Path | None], Sequence[Mapping[str, object]]
+    ],
     backends: list[dict[str, Any]] | None = None,
 ) -> ModelResolvedDelegationBackend:
     """Route a customer's work to the local model they declared (OMN-19442).
@@ -1087,11 +1097,14 @@ def resolve_declared_local_model(
     keeps its own resolution: there, binding a class to an off-capability rung
     by file order is the defect OMN-15630 removed.
 
-    ``is_local_rung`` says whether a backend id is a chat rung of the routing
-    ladder's local tier. It is a parameter, not a read of the routing tiers
-    here, so this module does not import the routing authority; the caller
-    passes the authority's own ``tier_for_backend``. A local-tier backend that
-    is not a ladder rung (the embedding backend) never answers a chat prompt.
+    ``local_models`` picks, from the merged entries and the overlay's path, the
+    models the customer runs that answer a chat prompt (the embedding backend
+    does not), the one to ask first. It reads the entries and not the routing
+    ladder: a local rung that states no input size is not on a customer's
+    ladder (OMN-23631), so asking the ladder refused the very entry the refusal
+    above tells them to write, and any entry under a name of their own
+    (OMN-26620 AC189). It is a parameter because the module that holds the rule
+    imports this one.
 
     Returns the declared local rung, or ``backend`` unchanged when there is
     nothing to substitute.
@@ -1102,27 +1115,23 @@ def resolve_declared_local_model(
     if not refs & house_refs:
         return backend
     merged = backends if backends is not None else load_bifrost_backends()
-    for entry in merged:
-        backend_id = entry.get("backend_id")
-        if (
-            isinstance(backend_id, str)
-            and entry.get("tier") == _LOCAL_TIER
-            and entry.get("endpoint_url")
-            and is_local_rung(backend_id)
-        ):
-            declared = resolve_delegation_backend(
-                task_type, backend_id=backend_id, backends=merged
-            )
-            logger.info(
-                "delegation_backend_resolution: task_type=%s has no declared "
-                "rung of its own; the customer's declared local model %s "
-                "answers it instead of %s (OMN-19442)",
-                task_type,
-                backend_id,
-                backend.backend_id,
-            )
-            return declared
-    return backend
+    _, overlay_path = _resolve_effective_bifrost_paths(None, None)
+    own = local_models(merged, overlay_path)
+    if not own:
+        return backend
+    backend_id = str(own[0]["backend_id"])
+    declared = resolve_delegation_backend(
+        task_type, backend_id=backend_id, backends=merged
+    )
+    logger.info(
+        "delegation_backend_resolution: task_type=%s has no declared "
+        "rung of its own; the customer's declared local model %s "
+        "answers it instead of %s (OMN-19442)",
+        task_type,
+        backend_id,
+        backend.backend_id,
+    )
+    return declared
 
 
 def resolve_effective_max_tokens(

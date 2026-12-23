@@ -679,6 +679,43 @@ units:
       LAB_WORK_HOST_NAME: "{host_name}"
     evidence_file: .local/state/omni/lane-result-sweep/last-run.json
     state_directory: .onex_state/lane-result-sweep
+  # The development broker permission check (OMN-24005): installed on the broker host only. Every 3600 s and at load one
+  # tick runs the reconcile's dry run against the broker of that host, prints one line naming each missing row and exits
+  # 1 when a row is missing or 2 when the broker or the declared logins are unread, so the unit fails and the host's
+  # onex- unit failure drop-in (unit-failure-emit-systemd) queues an exception row. It creates and removes nothing. It
+  # runs the broker commands on its own host (no ssh), and the broker login is read by name from the env file the node's
+  # contract declares there; the unit holds no credential.
+  broker-acl-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-broker-acl-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_broker_acl_reconcile_effect.runtime_broker_acl_check_tick
+    entry_file: src/omnimarket/nodes/node_broker_acl_reconcile_effect/runtime_broker_acl_check_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    evidence_file: .local/state/omni/broker-acl-check/last-run.json
+    state_directory: .onex_state/broker-acl-check
   # The overlay environment probe on a lab host (node_host_installer_overlay_env_probe, OMN-26549): its contract declares direct
   # invocation by the host installer as its only trigger, and until this unit nothing called it. Every 900 s and at load one tick
   # reads the overlays under ONEX_SKILL_OVERLAY_ROOTS for this host (LAB_WORK_HOST_NAME), probes each node that has an overlay,
@@ -980,7 +1017,15 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 86400
-      run_timeout_s: 600
+      run_timeout_s: 900
+      run_limit_basis:
+        longest_run_s: 535
+        finished_runs: 12
+        margin: 1.5
+        limit_cuts_runs: true
+        measured: >-
+          The unit's lab host, read 2026-12-23: 12 runs finished (the early ones read a short window), the longest in 535 s,
+          and 6 runs were ended at the 600 s limit of that day, so the need may be above the longest finished run.
       run_at_load: true
       description: once a day and at load
     registry_project: omnimarket
@@ -4650,6 +4695,12 @@ units:
         - /usr/bin/python3.12
         - /usr/bin/python3.13
         - /usr/local/bin/python3.13
+    # The commands this unit's module runs: the timer's tick, and the drainer operations the alarm sends to a quiet
+    # host over its declared execution command (OMN-28118 reads these as the alarm node's callers).
+    command_topics:
+      - onex.cmd.omnimarket.silent-failure-alarm-requested.v1
+      - onex.cmd.omnimarket.silent-failure-drainer-observe-requested.v1
+      - onex.cmd.omnimarket.silent-failure-drainer-repair-requested.v1
     module: omnimarket.nodes.node_silent_failure_alarm_effect.runtime_silent_failure_alarm
     entry_file: src/omnimarket/nodes/node_silent_failure_alarm_effect/runtime_silent_failure_alarm.py
     project_path_override:
