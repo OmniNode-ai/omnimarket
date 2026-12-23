@@ -137,6 +137,10 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  # OMN-26490: a person or a lane runs the triage from the CLI, dry run first.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_linear_triage --dry-run
+    owner: OmniNode Platform Team
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.linear-triage-start.v1
 
@@ -152,3 +156,4 @@ timeouts:
   occ_git_timeout_seconds: 15.0  # Bounds the git ls-tree and git show reads of the OCC receipt probe.
   dod_verify_timeout_seconds: 300.0  # Bounds a dod_verify subprocess run, which executes the contract's checks.
   local_git_timeout_seconds: 60.0  # Bounds each git read against a canonical clone for local PR state.
+  run_timeout_seconds: 300.0  # Wall-clock bound of one CLI triage run; --timeout overrides it.
