@@ -258,6 +258,26 @@ def test_the_scratch_pod_gets_its_login_setting_inside_the_overrides(
         assert not [a for a in argv if a.startswith("--env")]
 
 
+def test_a_store_with_named_tables_dumps_and_counts_only_those(lab: _Lab) -> None:
+    named = {"pod": "settings-pg-0", "tables": ["app.records", "app.audit"]}
+    dumps = KubeStoreDumps(lab.settings(settings_store=named))
+    lab.state["tables"] = {"app.records": 3, "app.audit": 1}
+    lab.state_file.write_text(json.dumps(lab.state))
+    manifest = dumps.dump("settings_store", RUN)
+    dumps.restore("settings_store", RUN)
+    calls = lab.log.read_text()
+    assert "--strict-names -t app.records -t app.audit" in calls
+    assert "c.relname in ('app.records', 'app.audit')" in calls
+    assert "create schema app" in calls
+    assert {t.table for t in manifest.tables} == {"app.records", "app.audit"}
+
+
+@pytest.mark.parametrize("name", ["records", "app.records; drop table x", "app.'r'"])
+def test_a_table_name_that_is_not_a_plain_pair_is_refused(lab: _Lab, name: str) -> None:
+    with pytest.raises(ValueError, match="tables"):
+        lab.settings(settings_store={"pod": "settings-pg-0", "tables": [name]})
+
+
 def test_the_second_host_must_not_run_the_store(
     lab: _Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
