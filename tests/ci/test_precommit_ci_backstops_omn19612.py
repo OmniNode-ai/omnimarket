@@ -141,7 +141,7 @@ def _load_yaml(path: Path) -> dict:
 
 
 def _staged_scoped_hook_ids() -> set[str]:
-    """Hooks that receive staged paths from pre-commit."""
+    """Hooks pre-commit hands only the staged diff at commit time."""
     config = _load_yaml(PRECOMMIT_CONFIG)
     ids: set[str] = set()
     for repo in config["repos"]:
