@@ -28,6 +28,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_merged_
     GitMergedHistory,
     ImageCommitReader,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm import (
+    HandlerFailedRollAlarm,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
@@ -37,6 +40,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
     ProtocolBranchPin,
+    ProtocolFailedRollAlarmState,
     ProtocolPinAlarmHold,
     ProtocolProvenBuild,
     ProtocolRollHold,
@@ -60,6 +64,15 @@ def load_lab_rollout_keys() -> dict[str, str]:
     return {str(name): str(key) for name, key in block.items()}
 
 
+def load_lab_alarm_channel_settings() -> tuple[str, int]:
+    """The contract's ``config.lab_rollout_alarm`` block: the alert library under the registry root and the send bound."""
+    config = _contract()["config"]
+    assert isinstance(config, dict)
+    block = config["lab_rollout_alarm"]
+    assert isinstance(block, dict)
+    return str(block["alert_channel_library"]), int(block["send_timeout_seconds"])
+
+
 def load_lab_branch_deploy_settings() -> dict[str, Any]:
     """The contract's ``config.lab_branch_deploy`` block: the branch build recipe, the hold and its bounds."""
     config = _contract()["config"]
@@ -81,6 +94,9 @@ def create_handler(
     pin_alarm: ProtocolPinAlarmHold | None = None,
     registry_root: Path | None = None,
     lag_alarm: ProtocolPinAlarmHold | None = None,
+    alarm_state: ProtocolFailedRollAlarmState | None = None,
+    alarm_send: Callable[[str], str] | None = None,
+    alarm_gate_file: Path | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -104,12 +120,25 @@ def create_handler(
             ctx, registry_root / str(lag["clone_name"]), str(lag["ref"])
         )
     )
+    status = DeclaredStatusWriter(ctx)
+    alarm = (
+        HandlerFailedRollAlarm(
+            state=alarm_state,
+            send=alarm_send,
+            status=status,
+            gate_state_file=alarm_gate_file,
+        )
+        if alarm_state is not None
+        and alarm_send is not None
+        and alarm_gate_file is not None
+        else None
+    )
     ports = LabRolloutPorts(
         registry=tags,
         workloads=workloads,
         applier=DeclaredApplier(ctx, tags, workloads),
         check=DeclaredCheck(ctx),
-        status=DeclaredStatusWriter(ctx),
+        status=status,
         hold=hold,
         pin=pin,
         proven=proven,
@@ -125,6 +154,7 @@ def create_handler(
         image_commits=None if history is None else ImageCommitReader(ctx),
         history=history,
         lag_alarm=lag_alarm,
+        alarm=alarm,
     )
     namespace = reader.read(keys["namespace"])
     defaults = dict(config["lab_rollout"])
@@ -155,6 +185,7 @@ def create_handler(
 
 __all__: list[str] = [
     "create_handler",
+    "load_lab_alarm_channel_settings",
     "load_lab_branch_deploy_settings",
     "load_lab_rollout_keys",
 ]

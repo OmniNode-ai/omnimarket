@@ -24,6 +24,10 @@ from pydantic import (
 )
 
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+# spliced into the dump's arguments and its count query, so nothing but plain identifiers
+_QualifiedTable = Annotated[
+    str, StringConstraints(pattern=r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+]
 
 #: The stores the daily run must hold a copy of. Each is a required key of the overlay, so none can be left out.
 LAB_STORES: tuple[str, ...] = ("settings_store", "key_store_dev", "key_store_stability")
@@ -42,20 +46,25 @@ class EnumStoreOutcome(StrEnum):
 
 
 class ModelStoreDatabase(BaseModel):
-    """One database: the pod that runs it and, when it is not the pod's default, the database name."""
+    """One database: the pod that runs it and, when it is not the pod's default, the database name.
+
+    ``tables`` names the ``schema.table`` set that is the store, for a store that shares a database with other data;
+    empty means the whole database.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     pod: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]*$")
     database: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_-]*$")
+    tables: tuple[_QualifiedTable, ...] = ()
 
     @model_serializer(mode="wrap")
-    def _omit_unset_database(
-        self, handler: SerializerFunctionWrapHandler
-    ) -> dict[str, Any]:
+    def _omit_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
         if data.get("database") is None:
             data.pop("database", None)
+        if not data.get("tables"):
+            data.pop("tables", None)
         return data
 
 

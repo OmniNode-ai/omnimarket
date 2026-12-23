@@ -63,6 +63,12 @@ _BASE_VERSION = "1.1"
 _NEW_VERSION = "2"
 _PR_RE = re.compile(r"(?:[A-Za-z0-9_.-]+/)?([A-Za-z0-9_.-]+)#([0-9]+)")
 _READY_RE = re.compile(r"READY\b")
+# A job whose work was already done says so on its TERMINAL; a line the check before sending ends has no job, only a STATUS row.
+_NO_CHANGE_RE = re.compile(r"NO-CHANGE\b")
+_ALREADY_MET_STATE = "already-met"
+# The answers of the check before hand-over, as a job's TERMINAL writes them in rsd-handover=. CANNOT-CHECK says nothing about
+# the change, so it is counted apart from NOT-READY.
+_HANDOVER_RE = re.compile(r"(READY|NOT-READY|CANNOT-CHECK)\b")
 
 _PrKey = tuple[str, int]
 
@@ -233,8 +239,20 @@ def _ready(job: _Job) -> dict[_PrKey, datetime]:
     return ready
 
 
+def _ended_before_sending(rows: Sequence[_Row]) -> dict[tuple[str, str], str]:
+    """The lines the check before sending ended with no job, as (lane, ticket) to the RSD version on the row."""
+    return {
+        (row.cells.get("lane", ""), tickets[0]): row.cells.get("rsd-version", "")
+        for row in rows
+        if row.kind == "STATUS"
+        and row.cells.get("state") == _ALREADY_MET_STATE
+        and (tickets := row.tickets())
+    }
+
+
 def _version_reports(
     jobs: Sequence[_Job],
+    unsent: dict[tuple[str, str], str],
     request: ModelRsdArmOutcomesRequest,
     cfg: ModelRsdArmOutcomesConfig,
 ) -> tuple[ModelRsdVersionReport, ...]:
@@ -287,6 +305,25 @@ def _version_reports(
             for j in of_version
             if j.ended_at is not None
         )
+        no_change = [
+            j for j in of_version if _NO_CHANGE_RE.match(j.end.get("rsd-check", ""))
+        ]
+        # an ended line sent no job, so it adds to the count and nothing to the minutes
+        ended_lines = {
+            key
+            for key, of_line in unsent.items()
+            if of_line == version and key[1] not in excluded
+        } - {(j.lane, j.ticket) for j in no_change}
+        found_minutes = sum(
+            _hours(j.ended_at - j.claimed_at) * 60
+            for j in no_change
+            if j.ended_at is not None
+        )
+        handover = Counter(
+            match[1]
+            for j in of_version
+            if (match := _HANDOVER_RE.match(j.end.get("rsd-handover", "")))
+        )
         merged: int | None = None
         if source is not None:
             merged = 0
@@ -309,6 +346,11 @@ def _version_reports(
             merged_prs=merged,
             job_minutes=minutes,
             minutes_per_merged_pr=per_merged,
+            found_done=len(no_change) + len(ended_lines),
+            found_done_job_minutes=found_minutes,
+            handover_ready=handover["READY"],
+            handover_not_ready=handover["NOT-READY"],
+            handover_cannot_check=handover["CANNOT-CHECK"],
             line="",
         )
         reports.append(report.model_copy(update={"line": _version_line(report, cfg)}))
@@ -325,7 +367,10 @@ def _version_line(r: ModelRsdVersionReport, cfg: ModelRsdArmOutcomesConfig) -> s
     return (
         f"rsd={r.version} tickets={r.n_tickets} jobs={r.n_jobs} open_jobs={r.open_jobs} | ready_prs={r.ready_prs} "
         f"came_back_{cfg.version_return_window_hours:g}h={r.came_back} share={share} pending_window={r.pending_window} "
-        f"reds_unread={r.reds_unread} | merged_prs={merged} job_min={r.job_minutes:.1f} min_per_merged_pr={per_merged}"
+        f"reds_unread={r.reds_unread} | merged_prs={merged} job_min={r.job_minutes:.1f} min_per_merged_pr={per_merged} "
+        f"| found_done={r.found_done} found_done_job_min={r.found_done_job_minutes:.1f} "
+        f"| handover_ready={r.handover_ready} handover_not_ready={r.handover_not_ready} "
+        f"handover_cannot_check={r.handover_cannot_check}"
     )
 
 
@@ -371,10 +416,8 @@ class HandlerRsdArmOutcomes:
         standing = {t for t in tickets if t in cfg.standing_tickets}
         # the rollout's own build work (the ticket of this comparison and its children) is in neither arm: its lanes were briefed by hand, before the assignment ran
         rollout = {t for t in tickets if t in cfg.rollout_tickets} - standing
-        jobs = _jobs(
-            tuple(r for r in parse_rows(request.rows.rows) if r.at <= request.now),
-            cfg.handoff_recipient,
-        )
+        rows = tuple(r for r in parse_rows(request.rows.rows) if r.at <= request.now)
+        jobs = _jobs(rows, cfg.handoff_recipient)
         # the January comparison judges one process: a ticket any of whose CLAIMs runs version 2 is in neither arm
         version2 = {j.ticket for j in jobs if j.claim.get("rsd") == _NEW_VERSION}
         version2 -= standing | rollout
@@ -384,7 +427,7 @@ class HandlerRsdArmOutcomes:
             cfg,
             request.rows.covers_from,
         )
-        versions = _version_reports(jobs, request, cfg)
+        versions = _version_reports(jobs, _ended_before_sending(rows), request, cfg)
         verdict, verdict_line = _version_verdict(versions, cfg)
         prs = self._pr_index(request)
         arm_of = {name: arm for arm, names in groups.items() for name in names}

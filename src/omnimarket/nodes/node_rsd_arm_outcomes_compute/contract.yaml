@@ -28,7 +28,8 @@ description: >-
   while any mature ticket has an unknown fact, or while more than max_unassigned_share of the tickets carry no arm cell. A source
   nobody read prints `unread`, never 0. It also prints one line per RSD version (the rsd= cell, control, 1.1 or 2) with tickets,
   jobs, ready pull requests, how many came back within the return window, merged pull requests and job minutes per merged pull
-  request, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
+  request, the jobs that found their work already done (rsd-check=NO-CHANGE, or a line the check before sending ended) with their
+  job minutes, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
 
 input_model:
   name: "ModelRsdArmOutcomesRequest"
@@ -68,6 +69,13 @@ scheduled_report:
   report_relpath: .onex_state/rsd-arm-outcomes/latest.txt
   # The PR watcher's state file; when the host holds none, merges print unread.
   watcher_state_relpath: .claude_scratch/pr-watcher/state.json
+# After a report is written, the tick appends one STATUS row (state=rsd-versions) with the version lines and verdict, so a host
+# that cannot read the report file reads them from the ledger (OMN-28205).
+ledger_append:
+  command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  host_env: ONEX_HOST_NAME
+  lane: rsd-arm-outcomes
+  timeout_seconds: 60
 descriptor:
   node_archetype: compute
   purity: pure

@@ -42,7 +42,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: false
-  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, alarm-delivery, state-file-write]
+  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, ledger-msg-append, alarm-delivery, state-file-write]
   timeout_ms: 590000
 
 input_model:
@@ -128,6 +128,10 @@ floor_backfill:
   shrink_only_baselines:
     - .onex_ratchets/canonical_file_shape_baseline.txt
   commit_log_limit: 3000
+  # AC8: the step ends inside the pass's deadline less its margin. A derivation with less than derive_min_s left is
+  # skipped, and one that is running stops store_reserve_s before the end, which is left for storing lines and the alarm.
+  derive_min_s: 30
+  store_reserve_s: 20
 
 # A placement host that takes no lane while lines wait (OMN-28116 AC15). On 2026-12-22 one host was refused for every line from
 # 20:00Z to 00:27Z while the others ran 11 to 21 lanes, so the floor alarm, raised once at 16:55Z, said nothing new. A host is
@@ -143,6 +147,16 @@ host_idle_decision:
   handler:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle
     class: HandlerHostIdle
+
+# The waiting report (OMN-28116 AC18). After each pass the parent lane named by the stored settings' --parent flag gets one
+# ledger MSG naming the P0 lines waiting longer than p0_after_s (the 600 s schedule), the lines the pass closed, and, when it
+# had room and placed nothing, every waiting line; each line and reason once.
+waiting_report:
+  p0_after_s: 600
+waiting_report_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
+    class: HandlerWaitingReport
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:

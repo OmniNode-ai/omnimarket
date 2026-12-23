@@ -5357,9 +5357,6 @@ entries:
     content_sha1: 7f3f6b5ab24a4e5a77cf4f3ab1e9304134a31b97
   - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
     family: O
-    content_sha1: 8b8ee0ca4252344ee3f3481207e1fbee647d64d6
-  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
-    family: O
     content_sha1: e7b8b48fd72b0f2834801f358f9df5b0c05618b4
   - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
     family: O

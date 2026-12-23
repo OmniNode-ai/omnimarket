@@ -6,9 +6,11 @@ node_type: EFFECT_GENERIC
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
-  RSD hand-over check. Refuses a worktree that is dirty or whose HEAD is on no remote branch,
-  then runs the contract's static checks, the tests the repository's own CI selector picks for
-  the files changed against the base, and the dod_evidence commands of contracts/<ticket>.yaml.
+  RSD hand-over check. Refuses a worktree that is dirty or whose HEAD is on no remote branch, then
+  runs side by side, within one time limit, the part of CI that returned most changes: the
+  contract's static checks, the hooks and commands only CI runs, the tests of the evidence items the
+  change adds, the tests the CI selector runs for every change, the changed tests and the tests that
+  name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
 input_model:
   name: ModelRsdHandoverCheckRequest
@@ -48,9 +50,66 @@ runtime_dispatch:
     owner: OmniNode Platform Team
 metadata:
   transport_type: local
-# The time limit of one whole check. A settings-store row `time_limit_s` of this node's overlay,
-# read from the process's declared settings store, replaces the default.
+# The settings of the check. A settings-store row of this node's overlay, read from the process's
+# declared settings store, replaces any of them (a repository named there is replaced whole).
+#
+#   time_limit_s         one whole check. Measured on 2026-12-23 over 24 changes: median 3.9 minutes, one
+#                        at 9.6 on a host with two jobs per processor. A job's longest command is
+#                        ten minutes, so the limit stays under it and the check always answers.
+#   workers              parts at a time; a lab job may use four processors.
+#   direct_test_seconds  seconds of the tests that name a changed file, quickest first: each file's
+#                        recorded seconds and three for its import.
+#   heavy_test_seconds   recorded seconds above which one test file is left to CI: a lab host's
+#                        processor takes two to five times the recorded time.
+#   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
+#                        commands, and the tests run for every change. Listed are the ones that
+#                        named a fault in the changes returned after a hand-over.
 handover_check:
-  time_limit_s: 1800
+  time_limit_s: 540
   overlay_id: node_rsd_handover_check_effect
   output_tail_lines: 30
+  workers: 4
+  direct_test_seconds: 120
+  heavy_test_seconds: 60
+  repositories:
+    omnimarket:
+      hook_stage: manual
+      hooks:
+        - canonical-file-shape
+        - state-coverage-gate
+        - no-noncanonical-lifecycle-classes
+      commands:
+        compliance-sweep:
+          - "{python}"
+          - "-m"
+          - omnimarket.nodes.node_compliance_sweep
+          - "--target-dirs"
+          - "."
+        imperative-contract-guard:
+          - "{python}"
+          - "-m"
+          - omnibase_core.nodes.node_imperative_contract_guard_check_effect.runtime_imperative_contract_guard_check
+          - "--repo-root"
+          - "."
+          - "--allowlist-path"
+          - imperative-contract-allowlist.yaml
+          - "--ratchet-base-ref"
+          - "{base}"
+          - "--scan-freestanding"
+      tests:
+        - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
+      pytest_args:
+        - "--no-cov"
+        - "-m"
+        - not kafka and not release_proof and not tui_pilot
+        - "--timeout=300"
+    omnibase_infra:
+      hook_stage: manual
+      hooks:
+        - onex-validate-patterns
+      tests:
+        - tests/ci/test_config_value_audit_omn26732.py
+      pytest_args:
+        - "--no-cov"
+        - "-m"
+        - not kafka

@@ -233,6 +233,14 @@ class ModelRsdVersionReport(BaseModel):
     merged_prs: int | None
     job_minutes: float
     minutes_per_merged_pr: float | None
+    #: jobs that ended rsd-check=NO-CHANGE plus lines the check before sending ended with no job
+    found_done: int
+    #: CLAIM to TERMINAL minutes of the NO-CHANGE jobs; an ended line sent no job and adds none
+    found_done_job_minutes: float
+    #: the rsd-handover= cells of the version's TERMINALs, one per job
+    handover_ready: int
+    handover_not_ready: int
+    handover_cannot_check: int
     line: str
 
 

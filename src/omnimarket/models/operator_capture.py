@@ -119,7 +119,10 @@ class ModelRulingDriftRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     item: ModelUtteranceItem
-    prior: tuple[ModelPriorRuling, ...] = ()
+    prior: tuple[ModelPriorRuling, ...] | None = Field(
+        default=(),
+        description="the earlier rulings; None means they were not read",
+    )
     said_at: datetime | None = Field(
         default=None,
         description="when the operator said it; rulings stamped at or after it are not earlier",
@@ -136,11 +139,15 @@ class ModelDriftMatch(BaseModel):
 
 
 class ModelRulingDrift(BaseModel):
-    """The earlier rulings a decision re-rules; empty when the subject is new."""
+    """The earlier rulings a decision re-rules; empty when the subject is new or the rulings were unread."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     matches: tuple[ModelDriftMatch, ...] = ()
+    unread: bool = Field(
+        default=False,
+        description="the earlier rulings were not read, so a re-ruling is unknown",
+    )
 
     @property
     def contradicts(self) -> bool:

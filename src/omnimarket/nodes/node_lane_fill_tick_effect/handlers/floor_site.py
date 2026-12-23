@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 _PATH = re.compile(
     r"(?<![\w./-])(?:(?P<repo>[\w-]+)@[\w.-]+:)?(?P<path>(?:[\w.-]+/)+[\w.-]+\.\w+)(?![\w/])"
 )
+_TICKET = re.compile(r"(?<![\w-])OMN-\d+")
 _NODE = re.compile(r"(?<![\w-])node_[a-z0-9_]*[a-z0-9](?![\w-])")
 _NODE_CONTRACT = re.compile(r"(?:^|/)nodes/(?P<node>node_\w+)/contract\.yaml$")
 _FILE_NAME = re.compile(
@@ -63,14 +64,18 @@ class SiteIndex:
                 self.names[path.rpartition("/")[2]].append((repo.repo, path))
                 if found := _NODE_CONTRACT.search(path):
                     self.nodes[found["node"]].append((repo.repo, path))
-
-    def _citing(self, ticket: str) -> Iterator[tuple[str, str, tuple[str, ...]]]:
-        """``(repo, subject, paths)`` of each commit whose subject cites the ticket, newest first per repository."""
-        mark = re.compile(rf"(?<![\w-]){re.escape(ticket)}(?!\d)")
-        for repo in self.repos.values():
+        # Indexed once: a scan of every subject for every ticket cost most of the derivation's time (AC8).
+        self.cited: defaultdict[str, list[tuple[str, str, tuple[str, ...]]]] = (
+            defaultdict(list)
+        )
+        for repo in repos:
             for commit in repo.commits:
-                if mark.search(commit.subject):
-                    yield repo.repo, commit.subject, commit.paths
+                for ticket in dict.fromkeys(_TICKET.findall(commit.subject)):
+                    self.cited[ticket].append((repo.repo, commit.subject, commit.paths))
+
+    def _citing(self, ticket: str) -> Sequence[tuple[str, str, tuple[str, ...]]]:
+        """``(repo, subject, paths)`` of each commit whose subject cites the ticket, newest first per repository."""
+        return self.cited.get(ticket, ())
 
     def merged_change(self, ticket: str) -> bool:
         return any(

@@ -9,7 +9,18 @@
 #                    interpreter's path, and how long it may take. With revision_source set the
 #                    models are omnimarket's source tree at the revision the runtime's build
 #                    provenance file names (read over ssh from its container, exported from the
-#                    clone the clone_env variable holds); without it, the interpreter's own
+#                    clone the clone_env variable holds); without it, the interpreter's own.
+#                    A runtime on Kubernetes declares kubectl_command, namespace and deployment in
+#                    place of ssh_host_env, compose_project and service (the login needs pods/exec):
+#                      revision_source:
+#                        kubectl_command: [example-kubectl]
+#                        namespace: example-namespace
+#                        deployment: example-runtime
+#                        provenance_path: /app/build-provenance.json
+#                        ref_path: [per_repo_vcs_provenance, siblings, omnimarket, vcs_ref]
+#                        clone_env: EXAMPLE_OMNIMARKET_CLONE
+#                        read_timeout_seconds: 30
+#                        git_timeout_seconds: 60
 #   ledger_append    the command in command_env appends rows; host_env holds the host name
 #   publish          the rows' lane and actor, how long a row stays fresh, how many failing overlays
 #                    a row names

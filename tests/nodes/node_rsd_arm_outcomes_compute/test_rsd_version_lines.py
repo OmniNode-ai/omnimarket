@@ -18,11 +18,20 @@ Hand count, job minutes being CLAIM to TERMINAL:
 
 from __future__ import annotations
 
+import io
+import json
+import shlex
+import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_rsd_arm_outcomes_compute import (
+    runtime_rsd_arm_outcomes,
+    runtime_rsd_arm_outcomes_tick,
+)
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.readers import (
     load_rsd_arm_outcomes_config,
 )
@@ -107,15 +116,18 @@ def test_a_recorded_day_gives_the_numbers_of_a_hand_count() -> None:
     result = _run(_day(), _facts())
     assert _line(result, "rsd=control ") == (
         "rsd=control tickets=3 jobs=3 open_jobs=0 | ready_prs=3 came_back_24h=2 share=0.6667 "
-        "pending_window=0 reds_unread=3 | merged_prs=2 job_min=164.1 min_per_merged_pr=82.0"
+        "pending_window=0 reds_unread=3 | merged_prs=2 job_min=164.1 min_per_merged_pr=82.0 | found_done=0 found_done_job_min=0.0"
+        " | handover_ready=0 handover_not_ready=0 handover_cannot_check=0"
     )
     assert _line(result, "rsd=1.1 ") == (
         "rsd=1.1 tickets=2 jobs=3 open_jobs=0 | ready_prs=2 came_back_24h=2 share=1.0000 "
-        "pending_window=0 reds_unread=2 | merged_prs=2 job_min=133.1 min_per_merged_pr=66.6"
+        "pending_window=0 reds_unread=2 | merged_prs=2 job_min=133.1 min_per_merged_pr=66.6 | found_done=0 found_done_job_min=0.0"
+        " | handover_ready=0 handover_not_ready=0 handover_cannot_check=0"
     )
     assert _line(result, "rsd=2 ") == (
         "rsd=2 tickets=4 jobs=4 open_jobs=0 | ready_prs=3 came_back_24h=1 share=0.3333 "
-        "pending_window=0 reds_unread=3 | merged_prs=3 job_min=153.1 min_per_merged_pr=51.0"
+        "pending_window=0 reds_unread=3 | merged_prs=3 job_min=153.1 min_per_merged_pr=51.0 | found_done=0 found_done_job_min=0.0"
+        " | handover_ready=0 handover_not_ready=0 handover_cannot_check=0"
     )
     assert "verdict=none" in _line(result, "rsd versions verdict")
 
@@ -234,3 +246,190 @@ def test_january_comparison_rollout_list_holds_the_version_2_build_tickets() -> 
     assert {"OMN-28202", "OMN-28203", "OMN-28204", "OMN-28205"} <= set(
         config.rollout_tickets
     )
+
+
+def _ended(at: datetime, lane: str, ticket: int, rsd_check: str) -> str:
+    return (
+        f"{at:%Y-%m-%dT%H:%M:%SZ} | TERMINAL | lane={lane} | ticket=OMN-{ticket} | outcome=done "
+        f"| rsd-check={rsd_check} | done"
+    )
+
+
+def _already_met(at: datetime, lane: str, ticket: int) -> str:
+    """The row the check before sending (node_lab_fill_temporal_effect) writes for a line it ends with no job."""
+    return (
+        f"{at:%Y-%m-%dT%H:%M:%SZ} | STATUS | lane={lane} | state=already-met | ticket=OMN-{ticket} "
+        "| repo=omnimarket | head=abc | rsd-version=2 | readings=criterion=AC1 exit=0"
+    )
+
+
+def test_work_already_done_counts_no_change_jobs_and_their_minutes() -> None:
+    start = datetime(2026, 12, 22, tzinfo=UTC)
+    rows = [
+        _claim(start, "found", 4001, "1.1"),
+        _ended(start + timedelta(minutes=12), "found", 4001, "NO-CHANGE"),
+        _claim(start, "built", 4002, "1.1"),
+        _ended(start + timedelta(minutes=30), "built", 4002, "READY"),
+        _claim(start, "open", 4003, "1.1"),
+    ]
+    result = _run(rows, [])
+    assert (
+        "job_min=42.0 min_per_merged_pr=none-merged | found_done=1 found_done_job_min=12.0 |"
+        in _line(result, "rsd=1.1 ")
+    )
+    assert "found_done=0 found_done_job_min=0.0 |" in _line(result, "rsd=2 ")
+
+
+def test_work_already_done_counts_a_line_ended_before_sending() -> None:
+    at = datetime(2026, 12, 22, tzinfo=UTC)
+    rows = [
+        _already_met(at, "unsent", 4010),
+        # the same line's row read twice counts once
+        _already_met(at, "unsent", 4010),
+        # a rollout ticket is in no version line
+        _already_met(at, "own-build", 28205),
+    ]
+    line = _line(_run(rows, []), "rsd=2 ")
+    assert "jobs=0 " in line
+    assert "found_done=1 found_done_job_min=0.0 |" in line
+
+
+def _handed_over(
+    at: datetime, lane: str, ticket: int, version: str, answer: str
+) -> list[str]:
+    return [
+        _claim(at, lane, ticket, version),
+        f"{at + timedelta(minutes=5):%Y-%m-%dT%H:%M:%SZ} | TERMINAL | lane={lane} | ticket=OMN-{ticket} "
+        f"| outcome=done | rsd-handover={answer} | done",
+    ]
+
+
+def _handover_rows() -> list[str]:
+    at = datetime(2026, 12, 22, tzinfo=UTC)
+    answers = (
+        "READY",
+        "READY",
+        "NOT-READY",
+        "CANNOT-CHECK",
+        "CANNOT-CHECK",
+        "CANNOT-CHECK",
+    )
+    rows = [
+        row
+        for i, answer in enumerate(answers)
+        for row in _handed_over(at, f"v2-{i}", 4101 + i, "2", answer)
+    ]
+    return rows + _handed_over(at, "v11", 4201, "1.1", "NOT-READY")
+
+
+def test_handover_answers_are_counted_apart_on_each_version_line() -> None:
+    result = _run(_handover_rows(), [])
+    assert _line(result, "rsd=2 ").endswith(
+        "| handover_ready=2 handover_not_ready=1 handover_cannot_check=3"
+    )
+    assert _line(result, "rsd=1.1 ").endswith(
+        "| handover_ready=0 handover_not_ready=1 handover_cannot_check=0"
+    )
+    assert _line(result, "rsd=control ").endswith(
+        "| handover_ready=0 handover_not_ready=0 handover_cannot_check=0"
+    )
+
+
+def _tick(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    environ: dict[str, str],
+    loader_code: int = 0,
+) -> tuple[int, str]:
+    """One pass of the daily tick over ``_handover_rows``, the bus read replaced; the report and handler are the real ones."""
+
+    def loader(argv: Sequence[str]) -> int:
+        if loader_code == 0:
+            print("\n".join(_handover_rows()))
+        return loader_code
+
+    load = runtime_rsd_arm_outcomes.load_rsd_arm_outcomes_config
+    monkeypatch.setattr(runtime_rsd_arm_outcomes, "rows_loader_main", loader)
+    monkeypatch.setattr(
+        runtime_rsd_arm_outcomes,
+        "load_rsd_arm_outcomes_config",
+        lambda path: load(path).model_copy(update={"history_min_rows_per_day": 0}),
+    )
+    out = io.StringIO()
+    code = runtime_rsd_arm_outcomes_tick.main(
+        ["--omni-home", str(tmp_path / "omni"), "--state-dir", str(tmp_path / "state")],
+        stdout=out,
+        environ=environ,
+    )
+    return code, out.getvalue()
+
+
+def _append_command(tmp_path: Path, exit_code: int = 0) -> dict[str, str]:
+    """A stand-in for the bus append command: keeps what it was given and answers one receipt."""
+    script = tmp_path / "append.py"
+    script.write_text(
+        "import json, pathlib, sys\n"
+        f"kept = pathlib.Path({str(tmp_path / 'appended.jsonl')!r})\n"
+        "with kept.open('a') as held:\n"
+        "    held.write(json.dumps({'argv': sys.argv[1:], 'rows': sys.stdin.read()}) + '\\n')\n"
+        "print(json.dumps({'status': 'accepted'}))\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    return {
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": shlex.join([sys.executable, str(script)]),
+        "ONEX_HOST_NAME": "a-host",
+    }
+
+
+def _appended(tmp_path: Path) -> list[dict[str, object]]:
+    kept = tmp_path / "appended.jsonl"
+    if not kept.exists():
+        return []
+    return [json.loads(line) for line in kept.read_text("utf-8").splitlines()]
+
+
+def test_handover_answers_reach_one_status_row_after_a_passing_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, printed = _tick(tmp_path, monkeypatch, _append_command(tmp_path))
+    assert code == 0
+    (sent,) = _appended(tmp_path)
+    row = str(sent["rows"]).rstrip("\n")
+    assert "\n" not in row
+    cells = row.split(" | ")
+    assert cells[1:4] == ["STATUS", "lane=rsd-arm-outcomes", "state=rsd-versions"]
+    for version in ("control", "1.1", "2"):
+        (cell,) = [c for c in cells if c.startswith(f"version rsd={version} ")]
+        assert "handover_cannot_check=" in cell
+    assert any(c.startswith("rsd versions verdict; verdict=none;") for c in cells), (
+        cells
+    )
+    argv = sent["argv"]
+    assert isinstance(argv, list)
+    assert argv[argv.index("--lane") + 1] == "rsd-arm-outcomes"
+    assert argv[argv.index("--host") + 1] == "a-host"
+    assert "rsd versions row written" in capsys.readouterr().err
+    assert "rsd versions row" not in printed
+
+
+def test_handover_answers_row_needs_a_declared_command_and_keeps_the_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _ = _tick(tmp_path, monkeypatch, {})
+    assert code == 0
+    assert (
+        "rsd versions row not written: ONEX_LEDGER_BUS_APPEND_COMMAND is not set"
+        in capsys.readouterr().err
+    )
+    code, _ = _tick(tmp_path, monkeypatch, _append_command(tmp_path, 65))
+    assert code == 0
+    assert "rsd versions row not written: append refused" in capsys.readouterr().err
+
+
+def test_handover_answers_row_is_not_written_by_a_failed_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, _ = _tick(tmp_path, monkeypatch, _append_command(tmp_path), loader_code=69)
+    assert code != 0
+    assert _appended(tmp_path) == []
