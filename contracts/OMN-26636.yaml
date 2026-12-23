@@ -89,6 +89,13 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26636 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_store -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26636-regression-no-duplicate-contract-keys
+  description: 'Regression from this ticket''s own change: the caller_owed block it added to node_host_hygiene_orchestrator sat beside one #8722 had already declared, and the duplicate-rejecting loader refuses two keys in one mapping, so every check that loads the node tree went red on dev. One key here; the check fails at the merge base with DuplicateYamlMappingKeyError and passes at this head.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_seam_depends_on_overlay.py -q -n 0 --no-cov -p no:cacheprovider -k well_formed
+    cwd: .
 context:
   ac_binding_provenance:
     dod-omn26636-ac2:
