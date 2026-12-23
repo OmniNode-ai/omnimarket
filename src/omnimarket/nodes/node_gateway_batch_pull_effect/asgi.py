@@ -29,7 +29,7 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.asgi import (
     BatchIngestApp,
     OverlayBindings,
     UnconfiguredApp,
-    claims_for,
+    door_claims,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.ingress import (
     IngressRefusedError,
@@ -186,7 +186,7 @@ def create_app(
     return BatchPullApp(
         settings=loaded,
         caller_rules=rules,
-        claims=claims or claims_for(rules.claims),
+        claims=claims or door_claims(rules),
         handler=HandlerGatewayBatchPull(
             settings=loaded,
             bindings=OverlayBindings(rules),
