@@ -42,7 +42,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: false
-  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, alarm-delivery, state-file-write]
+  side_effects: [queue-lease, queue-enqueue, lane-placement, ledger-status-append, ledger-terminal-append, ledger-msg-append, alarm-delivery, state-file-write]
   timeout_ms: 590000
 
 input_model:
@@ -143,6 +143,16 @@ host_idle_decision:
   handler:
     module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_host_idle
     class: HandlerHostIdle
+
+# The waiting report (OMN-28116 AC18). After each pass the parent lane named by the stored settings' --parent flag gets one
+# ledger MSG naming the P0 lines waiting longer than p0_after_s (the 600 s schedule), the lines the pass closed, and, when it
+# had room and placed nothing, every waiting line; each line and reason once.
+waiting_report:
+  p0_after_s: 600
+waiting_report_decision:
+  handler:
+    module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
+    class: HandlerWaitingReport
 
 # The floor step's pure decision, built by the node's CLI: which lines the step derives and whether it alarms.
 floor_decision:
