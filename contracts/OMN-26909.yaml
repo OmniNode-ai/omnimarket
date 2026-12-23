@@ -49,8 +49,8 @@ dod_evidence:
   ac_bindings:
   - label: AC1
     criterion_hash: 'c0c88e07bdc9b4c4b6b21bcee08c31d73ca8c11ddc7dbec46f03f78cc00a16a3'
-    accepted_by: 'lane=q-lf-omn-26909'
-    accepted_at: '2026-12-22T23:50:00Z'
+    accepted_by: 'landing-L69059'
+    accepted_at: '2026-12-23T01:21:59Z'
     proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
@@ -64,8 +64,8 @@ dod_evidence:
   ac_bindings:
   - label: AC2
     criterion_hash: '0b5064cabdb081de118d5585a182e8e8e7846ae356921f0e5ad6fa955f94788d'
-    accepted_by: 'lane=q-lf-omn-26909'
-    accepted_at: '2026-12-22T23:50:00Z'
+    accepted_by: 'landing-L69059'
+    accepted_at: '2026-12-23T01:21:59Z'
     proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
@@ -79,8 +79,8 @@ dod_evidence:
   ac_bindings:
   - label: AC4
     criterion_hash: 'ba41905a066d9cf7802541bdcb07343419afb32a196bf6a99bbe4185e48e2e4a'
-    accepted_by: 'lane=q-lf-omn-26909'
-    accepted_at: '2026-12-22T23:50:00Z'
+    accepted_by: 'landing-L69059'
+    accepted_at: '2026-12-23T01:21:59Z'
     proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
@@ -94,8 +94,8 @@ dod_evidence:
   ac_bindings:
   - label: AC5
     criterion_hash: 'fa5f3c04ffa564e51c891c5883046eaffb1b31e4f326c549d965e73dcee06e9f'
-    accepted_by: 'lane=q-lf-omn-26909'
-    accepted_at: '2026-12-22T23:50:00Z'
+    accepted_by: 'landing-L69059'
+    accepted_at: '2026-12-23T01:21:59Z'
     proposed_by: 'lane=q-lf-omn-26909'
   checks:
   - check_type: test_passes
