@@ -81,6 +81,7 @@ terminal_event: onex.evt.omnimarket.work-ledger-graph-query-completed.v1
 descriptor:
   runtime_profiles:
     - main
+    - effects
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.work-ledger-graph-query-requested.v1]
   publish_topics: [onex.evt.omnimarket.work-ledger-graph-query-completed.v1]
