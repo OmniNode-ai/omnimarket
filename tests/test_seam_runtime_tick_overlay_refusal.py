@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The seam from a runtime tick to a node load: no tick-bound node raises when its overlay is absent.
+"""The seam from a runtime tick to a node load: no tick-bound node raises when its setting is undeclared.
 
 Every node whose contract names ``onex.intent.platform.runtime-tick.v1`` must survive a runtime
 that loads the package without the node's overlay: the first tick refuses, the handler returns
 nothing on every tick and logs one ERROR per distinct cause, never raising into the runtime's
-shared tick topic. A handler that cannot be constructed without arguments, or that has no
-callable ``handle``, is measured by neither list. The failing control proves the probe finds a
+shared tick topic. A raise there dead-letters every tick (OMN-28167). Any ``NodeOverlayError``
+counts, not only an absent overlay: a node whose packaged defaults leave a required setting out
+is as undeclared as one with no overlay at all. A handler routed on another topic only is not
+ticked and is not probed. A handler that cannot be constructed without arguments, or that has no
+callable ``handle``, is measured by neither list. The failing controls prove the probe finds a
 handler that still raises per tick.
 """
 
@@ -24,7 +27,10 @@ import pytest
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -37,6 +43,13 @@ class RaisingTickHandler:
 
     def handle(self, tick: ModelRuntimeTick) -> None:
         raise NodeOverlayNotFoundError("x")
+
+
+class MissingSettingTickHandler:
+    """The second control: the overlay loaded and a required setting is not declared in it."""
+
+    def handle(self, tick: ModelRuntimeTick) -> None:
+        raise NodeOverlayError("the overlay names no setting")
 
 
 def make_tick() -> ModelRuntimeTick:
@@ -71,8 +84,7 @@ def overlay_refusals(root: Path) -> tuple[list[str], list[str]]:
     ``handler_routing.handlers[]`` entries, else the top-level ``handler``) is imported,
     constructed without arguments and called with a tick. ``measured`` names each
     ``<node>.<class>`` whose call returns or raises anything other than
-    ``NodeOverlayNotFoundError``; ``raising`` names each that raises
-    ``NodeOverlayNotFoundError``.
+    ``NodeOverlayError``; ``raising`` names each that raises ``NodeOverlayError``.
     """
     measured: list[str] = []
     raising: list[str] = []
@@ -84,6 +96,8 @@ def overlay_refusals(root: Path) -> tuple[list[str], list[str]]:
         handlers: list[tuple[str, str]] = []
         for entry in (document.get("handler_routing") or {}).get("handlers") or []:
             handler = entry.get("handler") or {}
+            if entry.get("topic") not in (None, TICK_TOPIC):
+                continue
             if handler.get("module") and handler.get("name"):
                 handlers.append((handler["module"], handler["name"]))
         if not handlers and document.get("handler"):
@@ -105,7 +119,7 @@ def overlay_refusals(root: Path) -> tuple[list[str], list[str]]:
                 result = handle(tick)
                 if inspect.isawaitable(result):
                     asyncio.run(result)
-            except NodeOverlayNotFoundError:
+            except NodeOverlayError:
                 raising.append(label)
                 continue
             except Exception:
@@ -114,7 +128,7 @@ def overlay_refusals(root: Path) -> tuple[list[str], list[str]]:
     return measured, raising
 
 
-def test_no_tick_bound_node_raises_on_a_missing_overlay(
+def test_no_tick_bound_node_raises_a_settings_error(
     isolated_overlay_roots: Path,
 ) -> None:
     measured, raising = overlay_refusals(NODES_ROOT)
@@ -126,8 +140,9 @@ def test_no_tick_bound_node_raises_on_a_missing_overlay(
     )
 
 
+@pytest.mark.parametrize("control", ["RaisingTickHandler", "MissingSettingTickHandler"])
 def test_failing_control_a_handler_that_raises_per_tick_is_found(
-    isolated_overlay_roots: Path, tmp_path: Path
+    isolated_overlay_roots: Path, tmp_path: Path, control: str
 ) -> None:
     node = tmp_path / "node_raising_control"
     node.mkdir()
@@ -137,7 +152,7 @@ def test_failing_control_a_handler_that_raises_per_tick_is_found(
                 "name": "node_raising_control",
                 "handler": {
                     "module": "tests.test_seam_runtime_tick_overlay_refusal",
-                    "class": "RaisingTickHandler",
+                    "class": control,
                 },
                 "input_subscriptions": [{"topic": TICK_TOPIC}],
             }
@@ -145,7 +160,7 @@ def test_failing_control_a_handler_that_raises_per_tick_is_found(
         encoding="utf-8",
     )
     measured, raising = overlay_refusals(tmp_path)
-    assert "node_raising_control.RaisingTickHandler" in raising, (
+    assert f"node_raising_control.{control}" in raising, (
         f"the failing control was not found raising; measured={measured} "
         f"raising={raising}"
     )

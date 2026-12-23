@@ -61,6 +61,8 @@ def run_scan(
             publisher=ports.publisher,
         )
         result = handler.handle(ModelRegressionScanRequest(now=now, write=write))
+    if result is None:  # only a handler that loads its own settings refuses a scan
+        return 3
     out.write(result.model_dump_json(indent=1) + "\n")
     if result.unread or result.publish_failures:
         return 3

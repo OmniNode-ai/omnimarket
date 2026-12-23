@@ -21,6 +21,8 @@ one alarm that says the scan cannot run to the same delivery path; the next tick
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -29,7 +31,11 @@ import yaml
 from pydantic import BaseModel
 
 from omnimarket.config.state_root import resolve_onex_state_root
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayStoreUnansweredError,
+)
+from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
@@ -57,6 +63,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
     ModelWatchedCheck,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.overlay import (
+    OVERLAY_ID,
     load_settings,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
@@ -81,6 +88,9 @@ REFUSED_AT: dict[str, datetime] = {}
 
 #: The refusals this process has already raised an alarm for; a tick with a route empties it.
 ALARMED_REFUSALS: set[str] = set()
+
+#: How long a tick refused for its settings waits before the settings are read again (OMN-28167).
+REFUSED_SETTINGS_RETRY_SECONDS = 60.0
 
 #: The one subject of the refused scan alarm, so the delivery keeps one episode whichever setting is missing.
 REFUSED_SCAN_SUBJECT = "delegation_check_scan"
@@ -450,11 +460,16 @@ class RegressionScan:
 class HandlerDelegationCheckRegression:
     """EFFECT handler bound by the contract: the runtime builds it with no argument and its ports are made from the node's
     overlay on each request. A caller that passes every port (the tests, a replay) gets exactly those ports; a partial set is
-    refused."""
+    refused.
+
+    A tick on a runtime that declares no ``registry_root`` does not run: it returns nothing, logs one error per cause and
+    reads the settings again after ``REFUSED_SETTINGS_RETRY_SECONDS``. Raising there dead-lettered every tick
+    (OMN-28167)."""
 
     def __init__(
         self,
         *,
+        monotonic: Callable[[], float] = time.monotonic,
         settings: ModelRegressionSettings | None = None,
         runs: ProtocolProbeRunSource | None = None,
         changes: ProtocolChangeSource | None = None,
@@ -465,6 +480,9 @@ class HandlerDelegationCheckRegression:
     ) -> None:
         self._scan: RegressionScan | None = None
         self._topics = topics
+        self._monotonic = monotonic
+        self._refused_at: float | None = None
+        self._refusals: ScheduledOverlayRefusalLatch | None = None
         given = (settings, runs, changes, claims, seen, publisher)
         if any(p is not None for p in given):
             if (
@@ -488,14 +506,29 @@ class HandlerDelegationCheckRegression:
                 topics=topics,
             )
 
-    def handle(self, request: ModelRegressionScanRequest) -> ModelRegressionScanResult:
+    def handle(
+        self, request: ModelRegressionScanRequest
+    ) -> ModelRegressionScanResult | None:
         if self._scan is not None:
             return self._scan.handle(request)
-        settings = load_settings()
+        if (
+            self._refused_at is not None
+            and self._monotonic() - self._refused_at < REFUSED_SETTINGS_RETRY_SECONDS
+        ):
+            return None
+        try:
+            settings = load_settings()
+        except NodeOverlayStoreUnansweredError as exc:
+            return self._refuse_tick(exc)
         if settings.registry_root is None:
-            raise NodeOverlayError(
-                "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state"
+            return self._refuse_tick(
+                NodeOverlayError(
+                    "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state",
+                    overlay_id=OVERLAY_ID,
+                )
             )
+        self._refused_at = None
+        self._latch().recovered()
         try:
             with open_ports(
                 settings,
@@ -521,6 +554,17 @@ class HandlerDelegationCheckRegression:
         except LedgerRouteError as exc:
             self._refuse_once_per_hour(str(exc), request.now)
             return self._refused_scan(settings, request, str(exc))
+
+    def _refuse_tick(self, error: NodeOverlayError) -> None:
+        """The scan does not run: one error line and one open alarm per cause, and no settings read until the retry."""
+        self._refused_at = self._monotonic()
+        self._latch().refuse(error)
+
+    def _latch(self) -> ScheduledOverlayRefusalLatch:
+        """Built on the first tick; its first recovery closes the alarm an earlier process left open."""
+        if self._refusals is None:
+            self._refusals = ScheduledOverlayRefusalLatch(OVERLAY_ID)
+        return self._refusals
 
     def _refused_scan(
         self,
