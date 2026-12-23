@@ -23,7 +23,7 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-omn27883-ac12-interpreter-start"
+  - id: dod-omn27883-ac12-interpreter-start
     description: >-
       A ready shared venv whose interpreter does not start is rebuilt, a failed or non-starting build is never marked
       ready, and the host script does the same. These cases fail at the merge base.
@@ -34,7 +34,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_shared_venv_interpreter_start.py -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27883-deploy-probe"
+  - id: dod-omn27883-deploy-probe
     description: >-
       Deploy probe: the shared venv payload at the checked-out commit starts the interpreter, which the merge base does not.
     source: "manual"
@@ -43,7 +43,7 @@ dod_evidence:
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_remote_lane_effect/handlers/plugin_shared_venv.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _interpreter_starts" > /dev/null'
         cwd: "."
-  - id: "dod-omn27883-integration-proof"
+  - id: dod-omn27883-integration-proof
     description: >-
       On a lab host, at the pushed sha, the interpreter-start cases pass. It binds no acceptance criterion.
     source: "manual"
