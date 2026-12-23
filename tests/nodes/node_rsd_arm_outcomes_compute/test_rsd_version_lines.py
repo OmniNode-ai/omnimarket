@@ -107,15 +107,15 @@ def test_a_recorded_day_gives_the_numbers_of_a_hand_count() -> None:
     result = _run(_day(), _facts())
     assert _line(result, "rsd=control ") == (
         "rsd=control tickets=3 jobs=3 open_jobs=0 | ready_prs=3 came_back_24h=2 share=0.6667 "
-        "pending_window=0 reds_unread=3 | merged_prs=2 job_min=164.1 min_per_merged_pr=82.0"
+        "pending_window=0 reds_unread=3 | merged_prs=2 job_min=164.1 min_per_merged_pr=82.0 | found_done=0 found_done_job_min=0.0"
     )
     assert _line(result, "rsd=1.1 ") == (
         "rsd=1.1 tickets=2 jobs=3 open_jobs=0 | ready_prs=2 came_back_24h=2 share=1.0000 "
-        "pending_window=0 reds_unread=2 | merged_prs=2 job_min=133.1 min_per_merged_pr=66.6"
+        "pending_window=0 reds_unread=2 | merged_prs=2 job_min=133.1 min_per_merged_pr=66.6 | found_done=0 found_done_job_min=0.0"
     )
     assert _line(result, "rsd=2 ") == (
         "rsd=2 tickets=4 jobs=4 open_jobs=0 | ready_prs=3 came_back_24h=1 share=0.3333 "
-        "pending_window=0 reds_unread=3 | merged_prs=3 job_min=153.1 min_per_merged_pr=51.0"
+        "pending_window=0 reds_unread=3 | merged_prs=3 job_min=153.1 min_per_merged_pr=51.0 | found_done=0 found_done_job_min=0.0"
     )
     assert "verdict=none" in _line(result, "rsd versions verdict")
 
@@ -234,3 +234,48 @@ def test_january_comparison_rollout_list_holds_the_version_2_build_tickets() -> 
     assert {"OMN-28202", "OMN-28203", "OMN-28204", "OMN-28205"} <= set(
         config.rollout_tickets
     )
+
+
+def _ended(at: datetime, lane: str, ticket: int, rsd_check: str) -> str:
+    return (
+        f"{at:%Y-%m-%dT%H:%M:%SZ} | TERMINAL | lane={lane} | ticket=OMN-{ticket} | outcome=done "
+        f"| rsd-check={rsd_check} | done"
+    )
+
+
+def _already_met(at: datetime, lane: str, ticket: int) -> str:
+    """The row the check before sending (node_lab_fill_temporal_effect) writes for a line it ends with no job."""
+    return (
+        f"{at:%Y-%m-%dT%H:%M:%SZ} | STATUS | lane={lane} | state=already-met | ticket=OMN-{ticket} "
+        "| repo=omnimarket | head=abc | rsd-version=2 | readings=criterion=AC1 exit=0"
+    )
+
+
+def test_work_already_done_counts_no_change_jobs_and_their_minutes() -> None:
+    start = datetime(2026, 12, 22, tzinfo=UTC)
+    rows = [
+        _claim(start, "found", 4001, "1.1"),
+        _ended(start + timedelta(minutes=12), "found", 4001, "NO-CHANGE"),
+        _claim(start, "built", 4002, "1.1"),
+        _ended(start + timedelta(minutes=30), "built", 4002, "READY"),
+        _claim(start, "open", 4003, "1.1"),
+    ]
+    result = _run(rows, [])
+    assert _line(result, "rsd=1.1 ").endswith(
+        "job_min=42.0 min_per_merged_pr=none-merged | found_done=1 found_done_job_min=12.0"
+    )
+    assert _line(result, "rsd=2 ").endswith("found_done=0 found_done_job_min=0.0")
+
+
+def test_work_already_done_counts_a_line_ended_before_sending() -> None:
+    at = datetime(2026, 12, 22, tzinfo=UTC)
+    rows = [
+        _already_met(at, "unsent", 4010),
+        # the same line's row read twice counts once
+        _already_met(at, "unsent", 4010),
+        # a rollout ticket is in no version line
+        _already_met(at, "own-build", 28205),
+    ]
+    line = _line(_run(rows, []), "rsd=2 ")
+    assert "jobs=0 " in line
+    assert line.endswith("found_done=1 found_done_job_min=0.0")
