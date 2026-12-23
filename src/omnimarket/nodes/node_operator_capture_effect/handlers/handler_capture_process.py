@@ -15,7 +15,10 @@ first, for each prompt in the inbox:
    inbox MSG (node_operator_capture_compute's promote_operator_words, joined to the session's
    assistant reply before the prompt), planned and appended with the capture rows (OMN-19513);
 6. only when every row is appended is the prompt removed from the inbox and its record written
-   to ``captures.jsonl``. A failed append leaves the prompt in the inbox for the next run, which
+   to ``captures.jsonl``, a projection derived from the ledger rows. Every prompt, chat
+   included, first gets raw rows (``kind=raw``, ``part=n/m`` over the row cap). A failed append
+   is counted; after ``dead_letter_after_attempts`` the record moves to ``dead-letter/`` with a
+   FRICTION row. A failed append leaves the prompt in the inbox for the next run, which
    is the session-start digest's pending count until it clears.
 """
 
@@ -123,10 +126,10 @@ class HandlerCaptureProcess:
                 # A run that appended part of this prompt's rows planned them; the rest go out
                 # as planned (restamped to now), never reclassified, so no row is written twice.
                 stamp = (self._now or datetime.now(UTC)).strftime(STAMP_FORMAT)
-                rows = tuple(_restamp(str(r), stamp) for r in planned)
+                rows = tuple(capture_store.restamp(str(r), stamp) for r in planned)
                 classification = None
             elif is_machine_injection(text):
-                capture_store.record_capture(
+                capture_store.record_machine(
                     root,
                     {**record, "capture_id": utterance.capture_id, "status": "machine"},
                 )
@@ -135,14 +138,19 @@ class HandlerCaptureProcess:
                 processed += 1
                 continue
             else:
-                classification, rows = self._classify(request, utterance, prior_cache)
+                classification, rows = self._classify(
+                    request, utterance, prior_cache, str(record.get("prompt_id") or "")
+                )
             remaining = list(rows)
             failed = False
             if not isinstance(planned, list):
                 # Plan before the first append, so a crash after it resumes from the plan and
                 # never reclassifies a prompt that already has rows in the ledger.
                 record["rows_planned"] = remaining[:]
-                record.setdefault("classification", _summary(classification))
+                record.setdefault(
+                    "classification",
+                    capture_store.classification_summary(classification),
+                )
                 capture_store.rewrite_pending(path, record)
             if remaining:
                 # OMN-20275: all of a prompt's rows go as ONE append, so one request carries them to the
@@ -159,20 +167,27 @@ class HandlerCaptureProcess:
                     capture_store.rewrite_pending(path, record)
             if failed:
                 record["rows_planned"] = remaining
-                record.setdefault("classification", _summary(classification))
-                capture_store.rewrite_pending(path, record)
+                record["attempts"] = int(record.get("attempts", 0)) + 1
+                record.setdefault(
+                    "classification",
+                    capture_store.classification_summary(classification),
+                )
+                if record["attempts"] >= request.dead_letter_after_attempts:
+                    errors.append(
+                        capture_store.dead_letter(
+                            root,
+                            path,
+                            record,
+                            capture_id=utterance.capture_id,
+                            now=self._now or datetime.now(UTC),
+                            friction_existing=request.friction_existing,
+                            append=self._append,
+                        )
+                    )
+                else:
+                    capture_store.rewrite_pending(path, record)
                 continue
-            summary = _summary(classification) or record.get("classification") or {}
-            capture_store.record_capture(
-                root,
-                {
-                    **{k: v for k, v in record.items() if k != "rows_planned"},
-                    "capture_id": utterance.capture_id,
-                    "status": "recorded",
-                    "classification": summary,
-                    "rows": list(rows),
-                },
-            )
+            capture_store.record_capture(root, rows)
             path.unlink(missing_ok=True)
             processed += 1
         return ModelCaptureProcessResult(
@@ -188,6 +203,7 @@ class HandlerCaptureProcess:
         request: ModelCaptureProcessRequest,
         utterance: ModelUtterance,
         prior_cache: list[tuple[str, ...]],
+        prompt_id: str,
     ) -> tuple[ModelUtteranceClassification, tuple[str, ...]]:
         answer = (
             self._delegate(build_classify_prompt(utterance.text), RESPONSE_CONTRACT)
@@ -215,7 +231,8 @@ class HandlerCaptureProcess:
                         )
                     )
         stamp = self._now or datetime.now(UTC)
-        rows = (
+        raw = capture_store.raw_rows(request, utterance, prompt_id, stamp)
+        classified = (
             HandlerCaptureRows()
             .handle(
                 ModelCaptureRowsRequest(
@@ -227,7 +244,8 @@ class HandlerCaptureProcess:
             )
             .rows
         )
-        if request.promotion_lane and rows:
+        rows = raw + classified
+        if request.promotion_lane and classified:
             # The operator's words also become a RULING, an OPERATOR-CONSENT or an inbox MSG
             # to the orchestrator, planned with the capture rows so a crash writes none twice.
             promotion = HandlerWordsPromotion().handle(
@@ -246,28 +264,6 @@ class HandlerCaptureProcess:
             )
             rows += promotion.rows
         return classification, rows
-
-
-def _restamp(row: str, stamp: str) -> str:
-    """The planned row stamped now; a message's id carries its stamp, so it moves with it."""
-    old = row[:20]
-    out = stamp + row[20:]
-    return out.replace(f" | id={old}-", f" | id={stamp}-", 1)
-
-
-def _summary(
-    classification: ModelUtteranceClassification | None,
-) -> dict[str, Any] | None:
-    if classification is None:
-        return None
-    return {
-        "origin": classification.origin.value,
-        "classifier": classification.classifier.value,
-        "classifier_model": classification.classifier_model,
-        "reason": classification.reason,
-        "items": [i.model_dump(mode="json") for i in classification.items],
-        "drops": list(classification.drops),
-    }
 
 
 __all__ = ["HandlerCaptureProcess", "capture_id_for"]
