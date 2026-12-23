@@ -17,13 +17,30 @@ import os
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
 from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
-__all__ = ["READER_MODULE", "SubprocessLedgerRowsReader"]
+__all__ = ["READER_MODULE", "SubprocessLedgerRowsReader", "read_time_limit"]
+
+_LIMIT_SECONDS: ContextVar[float | None] = ContextVar(
+    "ledger_read_limit_seconds", default=None
+)
+
+
+@contextmanager
+def read_time_limit(seconds: float) -> Iterator[None]:
+    """Give up a read made inside this block after ``seconds``, when that is under the reader's own limit (OMN-27481)."""
+    token = _LIMIT_SECONDS.set(seconds)
+    try:
+        yield
+    finally:
+        _LIMIT_SECONDS.reset(token)
+
 
 READER_MODULE = "omnimarket.nodes.node_work_ledger_reader_effect"
 READ_COMMAND_ENV = "ONEX_LEDGER_BUS_READ_COMMAND"
@@ -123,18 +140,20 @@ class SubprocessLedgerRowsReader:
         ]
 
     def _answer(self, reader: str, argv: list[str]) -> tuple[str, ...]:
+        limit = _LIMIT_SECONDS.get()
+        timeout = self._timeout if limit is None else min(self._timeout, limit)
         try:
             done = self._run(
                 argv,
                 capture_output=True,
                 text=True,
-                timeout=self._timeout,
+                timeout=timeout,
                 check=False,
                 env=dict(self._environ),
             )
         except subprocess.TimeoutExpired as exc:
             raise LedgerReadError(
-                f"reader {reader} timed out after {self._timeout:g}s"
+                f"reader {reader} timed out after {timeout:g}s"
             ) from exc
         except OSError as exc:
             raise LedgerReadError(

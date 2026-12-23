@@ -77,6 +77,11 @@ Rules this handler enforces:
   DELETE; a name GitHub does not register answers completed ``replayed`` with
   ``runner_removed`` false. Like a variable, a runner is read back from GitHub on
   every call, so runner operations keep no idempotency record.
+- **Runner group members.** runner_group_member_add moves one named runner into a
+  runner group and reads the members back; runner_group_member_list reads them. A
+  move is served only for a ``runner_group_moves`` entry, a list only for a
+  ``runner_group_reads`` pair. A runner already in the group answers completed
+  ``replayed`` with no PUT; a read back without the runner is refused.
 - **Claim.** pr_close is refused with ``claim_not_held`` unless the requesting
   lane and run hold a live claim on the PR in node_pr_claim_registry_effect.
   The claim is checked in dry_run too, since it needs no GitHub call.
@@ -249,9 +254,11 @@ from omnimarket.nodes.node_github_repo_write_effect.services.required_context im
     read_required_checks_request,
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration import (
+    add_runner_to_group_request,
     delete_runner_request,
     get_runner_group_request,
     list_runner_group_repositories_request,
+    list_runner_group_runners_request,
     list_runners_request,
 )
 
@@ -419,6 +426,8 @@ class _Run:
         variable_in_sync: bool | None = None,
         runners: tuple[ModelRepoWriteRunner, ...] | None = None,
         runner_group: ModelRepoWriteRunnerGroup | None = None,
+        runner_group_members: tuple[ModelRepoWriteRunner, ...] | None = None,
+        runner_moved: bool | None = None,
         runner_name: str | None = None,
         runner_removed: bool | None = None,
         secret_name: str | None = None,
@@ -451,6 +460,8 @@ class _Run:
             variable_in_sync=variable_in_sync,
             runners=runners,
             runner_group=runner_group,
+            runner_group_members=runner_group_members,
+            runner_moved=runner_moved,
             runner_name=runner_name,
             runner_removed=runner_removed,
             secret_name=secret_name,
@@ -786,6 +797,8 @@ class HandlerGithubRepoWriteEffect:
             EnumRepoWriteOperation.RUNNER_LIST,
             EnumRepoWriteOperation.RUNNER_REMOVE,
             EnumRepoWriteOperation.RUNNER_GROUP_GET,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST,
         ):
             return None
         try:
@@ -799,7 +812,26 @@ class HandlerGithubRepoWriteEffect:
             )
         organization, _ = split_repository(request.repo)
         lowered_organization = organization.lower()
-        if request.operation is EnumRepoWriteOperation.RUNNER_GROUP_GET:
+        if request.operation is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD:
+            moves = self._write_overlay.runner_group_moves
+            if moves is not None and any(
+                entry.organization.lower() == lowered_organization
+                and entry.group_id == request.runner_group_id
+                and entry.name == request.runner_name
+                for entry in moves.entries
+            ):
+                return None
+            return self._preflight_refusal(
+                request,
+                EnumRepoWriteRefusal.RUNNER_NOT_ALLOWED,
+                f"moving runner {request.runner_name} into runner group "
+                f"{request.runner_group_id} on organization {organization} is not "
+                "in the node's runner_group_moves overlay; no call made",
+            )
+        if request.operation in (
+            EnumRepoWriteOperation.RUNNER_GROUP_GET,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST,
+        ):
             group_reads = self._write_overlay.runner_group_reads
             if group_reads is None:
                 return self._preflight_refusal(
@@ -812,7 +844,7 @@ class HandlerGithubRepoWriteEffect:
                 return self._preflight_refusal(
                     request,
                     EnumRepoWriteRefusal.RUNNER_NOT_ALLOWED,
-                    "runner_group_get requires runner_group_id; no call made",
+                    f"{request.operation.value} requires runner_group_id; no call made",
                 )
             if any(
                 entry.organization.lower() == lowered_organization
@@ -1051,6 +1083,8 @@ class HandlerGithubRepoWriteEffect:
             EnumRepoWriteOperation.RUNNER_LIST,
             EnumRepoWriteOperation.RUNNER_REMOVE,
             EnumRepoWriteOperation.RUNNER_GROUP_GET,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD,
+            EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST,
         ):
             self._done[key] = (digests, result)
             if run.org_secret_digest is not None:
@@ -1228,6 +1262,10 @@ class HandlerGithubRepoWriteEffect:
             return await _runner_remove(run)
         if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:
             return await _runner_group_get(run)
+        if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD:
+            return await _runner_group_member_add(run)
+        if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST:
+            return await _runner_group_member_list(run)
         if op is EnumRepoWriteOperation.ORG_SECRET_SET:
             return await _org_secret_set(run, self._org_secret_reader)
         if op is EnumRepoWriteOperation.PR_REVIEW_POST:
@@ -1789,16 +1827,21 @@ def _label_names(raw: object) -> tuple[str, ...]:
     )
 
 
-async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRunner]:
-    """Every runner the organization has registered, page after page.
+async def _runners_pages(
+    run: _Run,
+    organization: str,
+    page_request: Callable[[str, int], ModelGithubHttpRequest] = list_runners_request,
+) -> list[ModelRepoWriteRunner]:
+    """Every runner a listing answers with, page after page.
 
-    ``list_runners_request`` asks 100 runners per page; a page holding fewer
-    than that ends the paging.
+    The default listing is the organization's registered runners; a group's
+    members are the same shape. Pages hold 100 runners, and a page holding
+    fewer than that ends the paging.
     """
     runners: list[ModelRepoWriteRunner] = []
     page = 1
     while True:
-        body = (await run.send(list_runners_request(organization, page))).body or {}
+        body = (await run.send(page_request(organization, page))).body or {}
         registered = body.get("runners")
         entries = registered if isinstance(registered, list) else []
         for entry in entries:
@@ -1916,6 +1959,74 @@ async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
             ),
             repositories=tuple(repositories),
         )
+    )
+
+
+async def _group_members(
+    run: _Run, organization: str, group_id: int
+) -> tuple[ModelRepoWriteRunner, ...]:
+    """Every runner in one runner group, as GitHub lists them."""
+    return tuple(
+        await _runners_pages(
+            run,
+            organization,
+            lambda org, page: list_runner_group_runners_request(org, group_id, page),
+        )
+    )
+
+
+async def _runner_group_member_list(run: _Run) -> ModelRepoWriteCompleted:
+    c = run.command
+    organization, _ = split_repository(c.repo)
+    return run.completed(
+        runner_group_members=await _group_members(
+            run, organization, c.runner_group_id or 0
+        )
+    )
+
+
+async def _runner_group_member_add(run: _Run) -> ModelRepoWriteCompleted:
+    """Move one named runner into one runner group and read the members back.
+
+    A runner already in the group is answered replayed with no PUT. GitHub
+    answers the PUT with no body, so only the read back shows the move: a
+    listing without the runner is a refusal, never a completed move.
+    """
+    c = run.command
+    name = c.runner_name or ""
+    group_id = c.runner_group_id or 0
+    organization, _ = split_repository(c.repo)
+    found = next(
+        (
+            runner
+            for runner in await _runners_pages(run, organization)
+            if runner.name == name
+        ),
+        None,
+    )
+    if found is None:
+        raise run.refused(
+            EnumRepoWriteRefusal.NOT_FOUND,
+            f"runner {name} is not registered on {organization}; no PUT sent",
+        )
+    members = await _group_members(run, organization, group_id)
+    if any(member.id == found.id for member in members):
+        return run.completed(
+            replayed=True,
+            runner_name=name,
+            runner_moved=False,
+            runner_group_members=members,
+        )
+    await run.send(add_runner_to_group_request(organization, group_id, found.id))
+    members = await _group_members(run, organization, group_id)
+    if all(member.id != found.id for member in members):
+        raise run.refused(
+            EnumRepoWriteRefusal.GITHUB_REFUSED,
+            f"runner {name} is not listed in runner group {group_id} on "
+            f"{organization} after the PUT",
+        )
+    return run.completed(
+        runner_name=name, runner_moved=True, runner_group_members=members
     )
 
 
@@ -2080,6 +2191,19 @@ def planned_requests(
         # runner is offline and idle; the DELETE it may send is only known
         # after that read answers.
         return (list_runners_request(split_repository(c.repo)[0], 1),)
+    if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST:
+        return (
+            list_runner_group_runners_request(
+                split_repository(c.repo)[0], c.runner_group_id or 0, 1
+            ),
+        )
+    if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_ADD:
+        # The PUT is only known after the runner's id and the members are read.
+        organization = split_repository(c.repo)[0]
+        return (
+            list_runners_request(organization, 1),
+            list_runner_group_runners_request(organization, c.runner_group_id or 0, 1),
+        )
     if op is EnumRepoWriteOperation.ORG_SECRET_SET and secret_plan is not None:
         return planned_org_secret_requests(secret_plan.entry)
     if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:

@@ -29,7 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -68,6 +68,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     key_provider_hint,
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.routing.hand_written_models import (
+    hand_written_models,
+    settings_file_rows,
+)
 from omnimarket.handlers.routing.local_byok_route import (
     LOCAL_URL_BACKEND,
     is_local_url_backend,
@@ -91,6 +95,9 @@ from omnimarket.inference.provider_response_error import scrub_secrets
 from omnimarket.models.delegation.llm_cost_routing import ModelLlmModelRegistryLoader
 from omnimarket.models.model_provider_name import DECLARED_PROVIDERS, RETIRED_PROVIDERS
 from omnimarket.nodes.node_model_setup_effect import credential_read_adapter
+from omnimarket.nodes.node_model_setup_effect.connection_storage import (
+    read_named_connections,
+)
 from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
     delegate_envelope,
     verified_receipt,
@@ -288,7 +295,7 @@ def local_base_url(url: str) -> str:
             f"{url!r} is not an http(s) URL with a host, such as "
             "http://<host>:<port>. Nothing was changed"
         )
-    return base
+    return parsed.geturl()  # with http in small letters, as every later check reads it
 
 
 @contextmanager
@@ -324,6 +331,14 @@ def _own_test(entry: dict[str, Any], recorded: object) -> ModelModelTestResult |
 def _entry_base(entry: dict[str, Any]) -> str:
     """The base URL of the server a local model entry runs on."""
     return server_of(str(entry.get("endpoint_url") or ""))
+
+
+def _named_by(entry: dict[str, Any], model: str | None, base: str | None) -> bool:
+    """Whether a command that named ``model`` on ``base`` means ``entry``; ``None`` is any."""
+    return model in (None, entry["model_name"]) and base in (
+        None,
+        _entry_base(entry),
+    )
 
 
 def spelled_local_models(entries: Sequence[dict[str, Any]]) -> list[str]:
@@ -408,6 +423,8 @@ def local_server_models(base: str) -> tuple[tuple[str, ...], str | None]:
     except Exception as error:  # any failure is the answer: no list
         return (), f"GET /v1/models: {type(error).__name__}: {error}"[:300]
     data = listed.get("data") if isinstance(listed, dict) else None
+    if data is None and isinstance(listed, dict) and listed.get("object") == "list":
+        data = []  # Ollama before its first model (OMN-26620 AC190)
     if not isinstance(data, list):
         return (), "GET /v1/models: no model list in the answer"
     ids = tuple(
@@ -886,11 +903,13 @@ class HandlerModelSetup:
                     for model in request.models
                 ),
             )
-        providers = (
-            (request.provider,)
-            if request.provider is not None
-            else tuple(p for p in self._providers() if self.is_set_up(p))
-        )
+        if request.provider is not None:
+            providers: tuple[ModelProvider, ...] = (request.provider,)
+        else:
+            providers = tuple(p for p in self._providers() if self.is_set_up(p))
+            if not self._local_url_entries() and not self._asks_settings_file():
+                # AC189: no run asks one left in the settings file.
+                providers = tuple(p for p in providers if p != LOCAL_URL_PROVIDER)
         # OMN-26620 AC97: each local model is routed by its own test, so a test
         # of Local runs them all; otherwise a skipped one could not come back.
         tests = tuple(
@@ -936,7 +955,8 @@ class HandlerModelSetup:
                 names = tuple(
                     local.model
                     for local in status.local_models
-                    if not local_model_test_failed(
+                    if local.kept_in is None
+                    and not local_model_test_failed(
                         local.base_url,
                         local.model,
                         last_test=local.last_test.model_dump()
@@ -945,6 +965,14 @@ class HandlerModelSetup:
                     )
                 )
             ordered.extend((provider, name) for name in names)
+        # OMN-26620 AC189: a run asks one of the settings file's models, and none
+        # after it, so all of them are first.
+        kept = [
+            local.model
+            for local in statuses[LOCAL_URL_PROVIDER].local_models
+            if local.kept_in and not local.not_used
+        ]
+        ordered.extend((LOCAL_URL_PROVIDER, model) for model in kept)
         first = next(
             (
                 (s.provider, s.first_model)
@@ -958,7 +986,7 @@ class HandlerModelSetup:
             ordered.insert(0, first)
         return tuple(
             ModelModelLadderEntry(
-                position=index,
+                position=1 if kept else index,
                 provider=provider,
                 model=model,
                 cost_class=model_cost_class(provider, model),
@@ -1123,6 +1151,9 @@ class HandlerModelSetup:
         OMN-23413: the entry is found by name and, when two servers run the
         name, by URL; it moves as one entry, so the other server stays declared.
         """
+        self._refuse_kept(
+            [(request.models[0] if request.models else None, request.url)]
+        )
         entries = self._local_url_entries()
         if request.models:
             chosen = local_named(entries, request.models[0], request.url)
@@ -1272,6 +1303,7 @@ class HandlerModelSetup:
         OMN-23413: with ``url``, only that server's entries go (all of them when
         no model is named); a model two servers run is refused without it.
         """
+        self._refuse_kept([(model, url) for model in models] or [(None, url)])
         entries = self._local_url_entries()
         if not entries:
             raise ModelSetupRefusedError("no local model URL is set up")
@@ -1297,8 +1329,15 @@ class HandlerModelSetup:
 
     def _edit_local(self, request: ModelModelSetupRequest) -> ModelModelSetupResult:
         """Reorder the local models, or remove some of them (OMN-21211)."""
-        entries = self._local_url_entries()
         asked = request.models
+        self._refuse_kept(
+            [
+                (model, url or request.url)
+                for model, url in map(split_local_model, asked)
+            ]
+            or [(None, request.url)]
+        )
+        entries = self._local_url_entries()
         if not entries:
             raise ModelSetupRefusedError(
                 f"no local model URL is set up. {_LOCAL_ADD_HOW}"
@@ -1408,12 +1447,69 @@ class HandlerModelSetup:
 
     def _local_url_entry(self) -> dict[str, Any] | None:
         """The first local model, the one tried first."""
-        entries = self._local_url_entries()
+        entries = self._local_entries_in_use()
         return entries[0] if entries else None
 
+    def _local_entries_in_use(self) -> list[dict[str, Any]]:
+        """The local models added in onex or, with none, those of the settings file:
+        a run asks one of them, by the kind of task (OMN-26620 AC189)."""
+        return self._local_url_entries() or self._kept_entries()
+
     def _local_url_entries(self) -> list[dict[str, Any]]:
-        """The local models, first tried first (OMN-21211)."""
+        """The local models added in onex, first tried first (OMN-21211)."""
         return local_url_entries(self.overrides_path())
+
+    def _kept_entries(self) -> list[dict[str, Any]]:
+        """The local models written in the settings file, not added in onex
+        (OMN-26620 AC189): shown, never changed. One that was also added in
+        onex is that one."""
+        own = {
+            (entry["model_name"], entry["endpoint_url"])
+            for entry in self._local_url_entries()
+        }
+        return [
+            entry
+            for entry in hand_written_models(self.overrides_path())
+            if (entry["model_name"], entry["endpoint_url"]) not in own
+        ]
+
+    def _asks_settings_file(self) -> bool:
+        """Whether a run asks a model of the settings file (OMN-26620 AC189).
+
+        It does only while nothing added in onex can answer: no local model (one
+        whose test failed keeps the run for itself), no named connection, and no
+        key but those whose last test failed. Routing decides the same from
+        ``selected_model_routes``.
+        """
+        return not (
+            self._local_url_entries()
+            or read_named_connections()
+            or any(
+                self.is_set_up(p) and not local_byok_key_test_failed(p)
+                for p in self._providers()
+                if p not in _LOCAL_PROVIDERS
+            )
+        )
+
+    def _refuse_kept(self, asked: Iterable[tuple[str | None, str | None]]) -> None:
+        """Refuse an edit when what it names is only in the settings file.
+
+        ``asked`` holds each (model, server) the command named; ``None`` is any.
+        """
+        own, kept = self._local_url_entries(), self._kept_entries()
+        for model, url in asked:
+            base = None if url is None else local_base_url(url)
+            if any(_named_by(entry, model, base) for entry in own):
+                continue
+            for entry in kept:
+                if _named_by(entry, model, base):
+                    raise ModelSetupRefusedError(
+                        say(
+                            "local_kept_edit",
+                            model=entry["model_name"],
+                            file=shown_path(self.overrides_path()),
+                        )
+                    )
 
     # -- where things live -------------------------------------------------
 
@@ -1636,11 +1732,15 @@ class HandlerModelSetup:
         url: str | None = None,
         models: tuple[str, ...] = (),
     ) -> ModelModelStatus:
-        set_up = self.is_set_up(provider)
         result_key = str(provider)
-        local_entries = (
-            self._local_url_entries() if provider == LOCAL_URL_PROVIDER else []
-        )
+        local_entries: list[dict[str, Any]] = []
+        kept: list[dict[str, Any]] = []
+        if provider == LOCAL_URL_PROVIDER:
+            local_entries = self._local_url_entries()
+            kept = [] if url else self._kept_entries()
+            set_up = bool(local_entries or kept)
+        else:
+            set_up = self.is_set_up(provider)
         wanted: dict[str, Any] | None = None
         if provider == LOCAL_URL_PROVIDER and url:
             endpoint = f"{local_base_url(url)}/v1/chat/completions"
@@ -1665,26 +1765,29 @@ class HandlerModelSetup:
         last = _recorded_test(recorded)
         # One for each entry: two blocks of an edited file can share an id.
         own_tests = [
-            _own_test(e, results.get(f"local:{e['backend_id']}")) for e in local_entries
+            _own_test(e, results.get(f"local:{e['backend_id']}"))
+            for e in (*local_entries, *kept)
         ]
         if provider == LOCAL_URL_PROVIDER:
-            models = tuple(str(e["model_name"]) for e in local_entries)
+            models = tuple(str(e["model_name"]) for e in local_entries or kept)
             if wanted:  # the one model asked for
                 last = _own_test(wanted, recorded)
             else:
                 # The first model's test or, when it has none (OMN-26620 AC182),
                 # another model's: a failure before a pass. The provider's record
                 # was kept for the model that was first then: it speaks only for
-                # a model with no record of its own (AC185).
+                # a model with no record of its own (AC185). None of those in the
+                # settings file goes before another (AC189).
                 tests = [
                     own or _own_test(e, recorded)
-                    for e, own in zip(local_entries, own_tests, strict=True)
+                    for e, own in zip(local_entries or kept, own_tests, strict=False)
                 ]
+                lead = 1 if local_entries else 0
                 ranked = sorted(
-                    (test for test in tests[1:] if test),
+                    (test for test in tests[lead:] if test),
                     key=lambda test: test.status != "failed",
                 )
-                last = next(filter(None, (*tests[:1], *ranked)), None)
+                last = next(filter(None, (*tests[:lead], *ranked)), None)
         else:
             read_models = (
                 credential_read_adapter.credential_models
@@ -1727,6 +1830,7 @@ class HandlerModelSetup:
                 provider != LOCAL_URL_PROVIDER and local_byok_key_test_failed(provider)
             )
         )
+        kept_asked = bool(kept) and self._asks_settings_file()
         return ModelModelStatus(
             provider=provider,
             set_up=set_up,
@@ -1747,8 +1851,17 @@ class HandlerModelSetup:
                     base_url=_entry_base(e),
                     backend_id=str(e["backend_id"]),
                     last_test=own,
+                    kept_in=file,
+                    not_used=file is not None and not kept_asked,
                 )
-                for e, own in zip(local_entries, own_tests, strict=True)
+                for (e, file), own in zip(
+                    (
+                        *((e, None) for e in local_entries),
+                        *((e, shown_path(self.overrides_path())) for e in kept),
+                    ),
+                    own_tests,
+                    strict=True,
+                )
                 if e.get("endpoint_url")
             ),
         )
@@ -1783,7 +1896,7 @@ class HandlerModelSetup:
         reads; every model's is kept under its own name.
         """
         if provider == LOCAL_URL_PROVIDER:
-            entries = self._local_url_entries()
+            entries = self._local_entries_in_use()
             if entries:
                 return tuple(
                     self._test(
@@ -2073,7 +2186,7 @@ class HandlerModelSetup:
         return next(
             (
                 str(e.get("endpoint_url"))
-                for e in self._local_url_entries()
+                for e in self._local_entries_in_use()
                 if e.get("backend_id") == backend_id
             ),
             None,
@@ -2166,17 +2279,10 @@ def _free_local_url_id(entries: Sequence[dict[str, object]]) -> str:
 
 def local_url_entries(path: Path) -> list[dict[str, Any]]:
     """The local models the overlay at ``path`` declares, first tried first (OMN-21211)."""
-    try:
-        overrides = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return []
-    if not isinstance(overrides, dict):
-        return []
     return [
         backend
-        for backend in overrides.get("backends") or []
-        if isinstance(backend, dict)
-        and is_local_url_backend(backend.get("backend_id"))
+        for backend in settings_file_rows(path)
+        if is_local_url_backend(backend.get("backend_id"))
         and backend.get("endpoint_url")
         and backend.get("model_name")
     ]

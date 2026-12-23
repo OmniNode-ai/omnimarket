@@ -46,6 +46,8 @@ requirements:
       with their read_at values'
   - id: AC7
     statement: 'AC7: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+  - id: AC9
+    statement: 'AC9: one hourly pass over 2000 NOT RUNNING lines completes: no step result passes the server payload limit, and the pass starts no more child workflows than the contract declares, oldest first, each other line ending in its row without a start -- falsifier: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q, failing at the merge base'
 - id: req-omn24901-step-interpreter
   statement: A stored plan keeps the {python} placeholder and the serving worker substitutes its own interpreter when it runs a step.
   acceptance:
@@ -127,6 +129,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_workflow.py -q --no-cov -p no:randomly -k 'never_runs or proves_running'
+    cwd: .
+- id: dod-omn24901-ac4-pass-budget
+  description: The hourly batch pass ends inside its period and a pass that cannot finish writes a row naming its lines. The read step stops asking for merge shas when its read budget is spent, the workflow ends itself before its execution timeout and writes one pass-budget-spent row per line it did not finish, and the recorded 03:00Z run (one step whose three 1800 s attempts could not fit a 3240 s run) ends COMPLETED with its alarm row at the recorded ratios.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_pass_budget.py tests/nodes/node_prove_running_workflow/test_prove_running_starter.py -q --no-cov -p no:randomly -k 'pass_budget or recorded or read_budget_spent or changes_still_open'
     cwd: .
 - id: dod-omn24901-ac5
   description: a starter feeds the workflow the integration ledger's bottom-layer NOT RUNNING lines, one start per line
@@ -242,4 +253,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_step_interpreter.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24901-ac9-pass-size
+  description: A pass over 2000 lines keeps every payload under the server limit and starts no more than the declared number of child workflows, oldest first, with a row for every other line.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prove_running_workflow/test_prove_running_pass_size.py -q --no-cov -p no:randomly
     cwd: .

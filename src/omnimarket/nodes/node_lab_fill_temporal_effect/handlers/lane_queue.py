@@ -26,7 +26,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from threading import Condition, Event
+from threading import Condition, Event, Lock
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -82,7 +82,9 @@ class StoppedBy(StrEnum):
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
-RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
+RUN_STOPPED = (
+    "not tried: earlier lines of the run in a row found no host or a host fault"
+)
 RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
 RUN_FULL = "not tried: the run placed as many lines as it had room for"
 STOPPED_BY_DONE = StoppedBy.DONE
@@ -195,6 +197,8 @@ class ModelLaneQueueBounds(BaseModel):
 
     max_parallel: int = Field(ge=1)
     max_attempts: int = Field(ge=1)
+    #: This many no-host or host-fault answers in a row, with no line placed between them, stop the run.
+    max_stop_answers_in_a_row: int = Field(ge=1)
     #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
     shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
@@ -245,8 +249,10 @@ Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 ALREADY_MET_REASON_PREFIX = "already-met"
 ALREADY_MET = "already-met"
 #: Reads a line before its job is sent: why the line is already met, or None to place it. Given the last moment a
-#: placement may start, so a reading that could run past it is not begun.
-AlreadyMet = Callable[[ModelLaneQueueLine, datetime], str | None]
+#: placement may start, so a reading that could run past it is not begun, and the step's hold on the line's lease: the
+#: reader calls it after a reading that finds the line met and before it writes the line's row, and writes none when it
+#: answers False. A met answer means that row was written, so the line is closed only with its receipt (OMN-28209).
+AlreadyMet = Callable[[ModelLaneQueueLine, datetime, Callable[[], bool]], str | None]
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -910,8 +916,11 @@ def launch_tick(
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. At most ``fill`` lines are placed (every leased one when it is None), so a run may lease more lines than its
     room and still never pass it: a refused line's slot goes to the next, and the lines left over go back uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
-    a placement finds no host, or that this host cannot place, the lines not yet started go back."""
+    ``bounds.max_stop_answers_in_a_row`` placements in a row find no host, or that this host cannot place, the lines not
+    yet started go back; a placed line starts the count again."""
     stopped = Event()
+    stop_answers = 0
+    counting = Lock()
     out_of_time = Event()
     started: list[str] = []
     room = _Room(plan.leased if fill is None else fill)
@@ -930,6 +939,16 @@ def launch_tick(
             return settled
         finally:
             room.settle(placed=held)
+
+    def count(verdict: ModelPlacementVerdict) -> None:
+        nonlocal stop_answers
+        with counting:
+            if verdict.action == "placed":
+                stop_answers = 0
+            elif verdict.stops_run:
+                stop_answers += 1
+                if stop_answers >= bounds.max_stop_answers_in_a_row:
+                    stopped.set()
 
     def tried(lane: str) -> ModelLaneQueuePlacement:
         def said(
@@ -953,10 +972,19 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
-        if already_met is not None and (met := already_met(line, start_by)):
-            if not queue.complete(lane, plan.placer, met):
-                return said("lost-lease")
-            return said(ALREADY_MET, met)
+        if already_met is not None:
+            met = already_met(line, start_by, lambda: queue.renew(lane, plan.placer))
+            if met:
+                # The lease was renewed just before the row, for longer than a ledger write may take.
+                if not queue.complete(lane, plan.placer, met):
+                    return said("lost-lease", "its already-met row was written")
+                return said(ALREADY_MET, met)
+        # The reading may have taken past start_by; release before placing.
+        if now() > start_by and queue.release(
+            lane, plan.placer, RUN_OUT_OF_TIME, counted=False
+        ):
+            out_of_time.set()
+            return said("release", RUN_OUT_OF_TIME)
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
         started.append(lane)
@@ -972,11 +1000,10 @@ def launch_tick(
             attempts=int(row.get("attempts", 0)),
             max_attempts=bounds.max_attempts,
         )
+        count(verdict)
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         else:
-            if verdict.stops_run:
-                stopped.set()
             _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
         return said(verdict.action, verdict.reason, code)
 

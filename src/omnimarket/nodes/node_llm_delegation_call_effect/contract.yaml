@@ -370,6 +370,12 @@ runtime_dispatch:
   callers:
     - path: src/omnimarket/nodes/node_delegate_skill_orchestrator/ports/port_local_delegation_dispatch.py
 
+# No file in this repository sends delegation-target-execute yet: its callers come in through the runtime (see
+# externally_produced_topics below). The ticket and criterion here keep this node as the way to start a coding harness.
+caller_owed:
+  ticket: OMN-21289
+  criterion: AC1
+
 externally_consumed_topics:
   - "onex.evt.omnimarket.delegation-target-completed.v1"
   # OMN-20910: the review cost record. The projection that subscribes to it is a
