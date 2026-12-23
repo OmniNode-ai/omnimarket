@@ -149,9 +149,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--base", required=True)
+    parser.add_argument(
+        "--time-limit-s",
+        type=float,
+        help="Replaces the time limit. The version 2 steps, a setting, carry it to a lab host, "
+        "whose jobs declare no settings store.",
+    )
     args = parser.parse_args(argv)
     try:
         request = build_request(args.ticket, args.worktree, args.base)
+        if args.time_limit_s is not None:
+            request = ModelRsdHandoverCheckRequest.model_validate(
+                {**request.model_dump(), "time_limit_s": args.time_limit_s}
+            )
         timeout_s = math.ceil(request.time_limit_s) + _RUNTIME_MARGIN_S
         return asyncio.run(_run(request, timeout_s))
     except Exception as exc:  # no verdict was reached, which is never READY

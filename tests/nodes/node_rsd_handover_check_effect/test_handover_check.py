@@ -27,6 +27,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handov
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdHandoverCheckPolicy,
+    ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
     ModelRsdRepositoryChecks,
 )
@@ -489,6 +490,25 @@ def test_bounded_minutes_the_version_2_steps_hand_off_on_cannot_check() -> None:
     assert "On NOT-READY fix every `red:` it names" in steps
     assert "On CANNOT-CHECK hand off too" in steps
     assert "rsd-handover=<READY|NOT-READY|CANNOT-CHECK>" in steps
+
+
+def test_bounded_minutes_the_launch_text_may_carry_the_time_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[float] = []
+
+    async def record(request: ModelRsdHandoverCheckRequest, _timeout_s: int) -> int:
+        asked.append(request.time_limit_s)
+        return 0
+
+    monkeypatch.setattr(runtime, "_run", record)
+    command = ["--ticket", "OMN-1", "--worktree", str(tmp_path), "--base", "origin/dev"]
+
+    assert runtime.main(command) == 0
+    assert runtime.main([*command, "--time-limit-s", "240"]) == 0
+    assert runtime.main([*command, "--time-limit-s", "0"]) == 2
+    assert asked == [load_policy().time_limit_s, 240]
 
 
 @pytest.mark.parametrize(
