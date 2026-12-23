@@ -16,6 +16,10 @@ that cannot be read or renewed refuses with the same sentence, never a traceback
 The contract's ``require_browser_login`` (default false, OMN-26044) makes an API key a complete sign-in: with
 it false the key sign-in commands run signed out and a stored key or the contract's variable passes the check.
 ``python -m omnibase_core.cli.cli_commands`` does not pass through here and stays as it was.
+
+Before the check, the line is read by ``handlers/front_door.py`` (OMN-26620 AC193): a task
+in quotes becomes ``delegate``, which the check then covers, and the help page is onex's own.
+``onex doctor`` and ``onex health`` show their result through ``omnimarket.handlers.doctor_view``.
 """
 
 from __future__ import annotations
@@ -34,6 +38,12 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
     EnvironmentFlagError,
     badge_for,
     take_environment_flags,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.front_door import (
+    OwnHelp,
+    help_page,
+    meant,
+    refuse_unknown_word,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
@@ -82,7 +92,11 @@ ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
 def _core_cli() -> click.Group:
     from omnibase_core.cli.cli_commands import cli
 
-    return cli
+    from omnimarket.handlers.doctor_view import with_own_checks
+
+    group = with_own_checks(cli)
+    group.context_class = OwnHelp
+    return group
 
 
 def _answers_alone(command: click.Command, ctx: click.Context) -> frozenset[str | None]:
@@ -233,18 +247,23 @@ def main(argv: Sequence[str] | None = None) -> None:
         click.echo(str(exc), err=True)
         sys.exit(2)
     group = _core_cli()
+    args = meant(args, group)
+    page = help_page(args, group)
+    if page is not None:
+        click.echo(page)
+        return
     if _gate_applies() and not _runs_signed_out(args, group) and not _signed_in():
         path, _ = resolve(args, group)
-        if path == CLOUD_DELEGATE and _cloud_delegate_credential_present():
-            hand_over(args)
-            return
-        if (
-            _api_key_signs_in()
-        ):  # OMN-26044: an API key is a complete sign-in, no browser
-            hand_over(args)
-            return
-        click.echo(SIGN_IN_FIRST, err=True)
-        sys.exit(1)
+        cloud = path == CLOUD_DELEGATE and _cloud_delegate_credential_present()
+        # OMN-26044: an API key is a complete sign-in, no browser
+        if not cloud and not _api_key_signs_in():
+            click.echo(SIGN_IN_FIRST, err=True)
+            sys.exit(1)
+    try:
+        refuse_unknown_word(args, group)
+    except click.UsageError as refused:
+        refused.show()
+        sys.exit(refused.exit_code)
     hand_over(args)
 
 
