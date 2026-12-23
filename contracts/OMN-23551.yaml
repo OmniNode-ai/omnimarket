@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-23551
 title: Prepush login rows give paths relative to the login's home
 summary: A per-login prepush row (label, login, uv path, run folder) may give the uv path and run folder relative to the login's home. The guard script reads the home from the host's account database and hands it to node_pytest_full_suite_host_guard as login_home; the node resolves relative paths under it, so no overlay names a home directory path. Absolute rows keep working; a relative row for a login with no home, a tilde path and a parent segment refuse.
+delivers:
+- AC1
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -11,6 +14,11 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: a prepush login row may give uv and run folder relative to the login''s home, resolved from the account database at run time, absolute rows keep working, and an unknown account or a path with .. is refused -- falsifier: pytest tests/nodes/node_pytest_full_suite_host_guard/test_login_relative_paths.py -q fails at the merge base'
+- id: req-omn23551-overlay-row
+  statement: The private settings repository holds the h051 per-login row with paths relative to the login's home, and its step for home directory paths passes unchanged.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: the private settings repository holds the h051 row for the dashboard owner''s login with no home directory path in it, and its CI step for home directory paths passes unchanged -- falsifier: pytest tests/test_prepush_logins_overlay.py -q in that repository, and the grep of its settings folder for /home/ finds nothing'
 evidence_requirements:
 - kind: tests
   description: Golden and error chain tests of the node, the script level test and the size test of the guard script
@@ -28,6 +36,23 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_pytest_full_suite_host_guard/test_login_relative_paths.py tests/scripts/test_prepush_per_login_rows.py tests/scripts/test_prepush_guard_script_shrunk.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23551-ac1-decision-command
+  description: Runs the guard's decision command over a home-relative row against the host's account database. An absolute row keeps working; an unknown account and a parent segment are refused. The test file is absent at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/scripts/test_prepush_login_relative_rows.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23551-ac2-overlay-row
+  description: Reads the clone of the private settings repository that the first skill overlay root points into, which hosted CI of this repository cannot reach, so only the local Done gate runs it and it binds no criterion here. Runs the row test there, runs that repository's own home path step and requires the grep of its settings folder for a home directory path to find nothing.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'root="${ONEX_SKILL_OVERLAY_ROOTS%%:*}" && cd "$root/.." && uv run --no-project --with pytest --with pyyaml python -m pytest tests/test_prepush_logins_overlay.py -q -p no:cacheprovider && python3 -B tests/overlay_home_paths.py "$root" && ! grep -rn "/home/" "$root"'
     cwd: .
 - id: dod-omn23551-integration-proof-lab
   description: Runs the node's tests and the guard script's tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
