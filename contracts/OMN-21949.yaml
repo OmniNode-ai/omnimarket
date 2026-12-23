@@ -3,6 +3,8 @@ ticket_id: OMN-21949
 title: 'Model before build for the work ledger reducer as the single writer: a TLA+ model with six invariants, three negative controls and a reviewer verdict'
 summary: formal/ledger_reducer_judge is a TLA+ model of the reducer as the single writer of the work ledger (plan task L9, model before build for L10 to L13). A command passes the guard decision, one transaction, the event and receipt through a transactional outbox, and the offset commit, with a worker crash in every gap, a writer redelivery and a relay crash between publish and mark. Two adopted configs pass the six invariants (and a seventh, GuardEffective) and two liveness properties; three controls the plan names (receipt before the commit, ledger_seq outside the transaction, a guard reading a lagging projection) are each rejected by TLC on their named invariant, with five more controls and five reachability witnesses. The results are checked in under formal/ledger_reducer_judge/results. The reviewer verdict of AC3 is in formal/ledger_reducer_judge/REVIEW.txt, written by the review lane.
 is_seam_ticket: false
+delivers:
+  - AC1
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -38,6 +40,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/formal/test_ledger_reducer_judge_model.py -q --no-cov --tb=line -k "committed_model or adopted or reach"
+        cwd: .
+  - id: dod-omn21949-ac1-runner
+    description: AC1 runs the model runner's TLC step with a stubbed java and checks that the metadir it passes is a path inside the model directory, the only directory the container fallback mounts, so the runner reaches TLC on a host without java.
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/formal/test_ledger_reducer_judge_runner.py -q --no-cov --tb=line
         cwd: .
   - id: dod-omn21949-ac2
     description: AC2 checks, from each control's own TLC output, that C1 violates ReceiptTruth, C2 violates SeqGapless and C3 violates GuardSeesAllPriorRows, each from a config that differs from its adopted base only in the control's knob, and the five further controls on their property.

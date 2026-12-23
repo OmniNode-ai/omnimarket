@@ -91,12 +91,15 @@ def _java() -> list[str]:
 def _tlc(java: list[str], name: str) -> None:
     heap = os.environ.get("TLC_HEAP", "8g")
     workers = os.environ.get("TLC_WORKERS", "4")
-    with tempfile.TemporaryDirectory() as meta:
+    # states/ is gitignored; relative path works for native and docker.
+    states_dir = MODEL_DIR / "states"
+    states_dir.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=states_dir) as meta:
         proc = subprocess.run(
             [
                 *java, "-XX:+UseParallelGC", f"-Xmx{heap}", "-cp", "tla2tools.jar",
                 "tlc2.TLC", "-config", f"{name}.cfg", "-workers", workers,
-                "-metadir", meta, "-cleanup", MODEL,
+                "-metadir", os.path.relpath(meta, MODEL_DIR), "-cleanup", MODEL,
             ],
             cwd=MODEL_DIR, capture_output=True, text=True, check=False,
         )  # fmt: skip
