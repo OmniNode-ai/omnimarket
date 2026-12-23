@@ -29,7 +29,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: command
-    check_value: "gh pr view 8546 --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq '^Lab: '"
+    check_value: "gh pr view omn-24955-ledger-read-command --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq '^Lab: '"
   - check_type: command
     check_value: git diff --name-only origin/dev...HEAD > /tmp/omn24955-files.txt && test -s /tmp/omn24955-files.txt && ! grep -Eiq 'alarm|routing|mut(e|ing)' /tmp/omn24955-files.txt
     cwd: .
