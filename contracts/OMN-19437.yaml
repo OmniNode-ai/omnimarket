@@ -6,6 +6,7 @@ summary: "The delegation trace context in the delegate-skill wire models. Consum
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC5"]
 requirements:
   - id: "req-trace-context-consumer-first"
     statement: |-
@@ -14,7 +15,17 @@ requirements:
       - id: "AC1"
         statement: |-
           AC1 (consumer half): the delegate-skill request and terminal models decode a payload carrying trace_id and span_id, and a misspelt key still raises extra_forbidden -- falsifier: uv run pytest tests/unit/delegation/test_omn19437_trace_span_consumer_first.py -q
+  - id: "req-terminal-command-id-consumer"
+    statement: |-
+      The delegate-skill terminal wire models accept the id of the command that produced the terminal and still refuse every other unknown key.
+    acceptance:
+      - id: "AC5"
+        statement: |-
+          AC5: the delegate-skill terminal wire models accept the id of the command that produced the terminal (the delivering message id the OMN-18887 claim keys on) as a command_id key, added consumer first, and still refuse every other unknown key -- falsifier: uv run pytest tests/unit/delegation/test_omn19437_terminal_accepts_command_id.py -q
 evidence_requirements:
+  - kind: "tests"
+    description: "The terminal command_id wire model tests pass."
+    command: "uv run pytest tests/unit/delegation/test_omn19437_terminal_accepts_command_id.py -q"
   - kind: "tests"
     description: "The consumer-first wire model tests pass."
     command: "uv run pytest tests/unit/delegation/test_omn19437_trace_span_consumer_first.py -q"
@@ -49,3 +60,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF '(\"trace_id\", request.trace_id)'"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn19437-terminal-command-id-ac5"
+    description: "The wire model tests prove the terminals decode command_id, including two commands sharing one correlation, and that a misspelt key raises extra_forbidden."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn19437_terminal_accepts_command_id.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
+    ac_bindings:
+      - label: "AC5"
+        criterion_hash: "9e18f6212e248665381163bd025fec0b8f5787640a5529ce37db8a9d83b87202"
+        proposed_by: "q-sprint-omn-19437"
