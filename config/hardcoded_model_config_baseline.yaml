@@ -5565,12 +5565,6 @@ entries:
   - path: src/omnimarket/nodes/node_gateway_batch_pull_effect/overlay.py
     family: F
     content_sha1: 1f1089208b0d7a6d2d5108308f71959d1afb5bd0
-  - path: src/omnimarket/nodes/node_gateway_command_door_effect/asgi.py
-    family: F
-    content_sha1: 1f1089208b0d7a6d2d5108308f71959d1afb5bd0
-  - path: src/omnimarket/nodes/node_gateway_command_door_effect/runtime_poller.py
-    family: O
-    content_sha1: cc7c30957671a2fc8d656570403b87e3344bb7db
   - path: src/omnimarket/nodes/node_generation_consumer/handlers/handler_generation_consumer.py
     family: O
     content_sha1: a1aacc7d90faef7a8d55022ddfec797461b798b5
@@ -14331,54 +14325,6 @@ entries:
   - path: tests/nodes/node_floor_delegation_history_effect/support.py
     family: M
     content_sha1: f275e51cc108711258e6cd1b021658a3e48020f5
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 1ecf45fa189e69c2561923a0fa875c07f11419b7
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 2cccdb80355ac51b3554ebbfe0ebdfba6ee33c38
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 31826b2f520cc00a0561b915f8972d17a93fc14b
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 355e1a417a71d4d9816cedaab65f08801cbdd01d
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 43b30d05f633f1fdd964eb5be5cb8707f7196f4a
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 4cf0a51396740fb908859ccacf174591220263ae
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 4dc2b05f19eaad94cbb97273a73b8561d852f051
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 594c4cf24526c15137a3fb1598cf5b0b78ea3871
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 7b82efc691306b2565e16da9f64eb24d4c8d28d7
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: 91823fff2472069ae2187c1b7093676619812718
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: a501913192e6bd67f503399a4f0971b8fde56970
-  - path: tests/nodes/node_gateway_command_door_effect/test_delegation_step.py
-    family: M
-    content_sha1: ac901a93aedee9ebf31ad48b98737c1404466850
-  - path: tests/nodes/node_gateway_command_door_effect/test_golden_chain_gateway_command_door.py
-    family: M
-    content_sha1: 39465f7c4b9480ed32c96b71cb8d6dbbb0c63007
-  - path: tests/nodes/node_gateway_command_door_effect/test_golden_chain_gateway_command_door.py
-    family: M
-    content_sha1: 79f97d4db5463ede642714b43f77b05ab37cb5af
-  - path: tests/nodes/node_gateway_command_door_effect/test_runtime_poller.py
-    family: M
-    content_sha1: 2cccdb80355ac51b3554ebbfe0ebdfba6ee33c38
-  - path: tests/nodes/node_gateway_command_door_effect/test_runtime_poller.py
-    family: M
-    content_sha1: 79f97d4db5463ede642714b43f77b05ab37cb5af
   - path: tests/nodes/node_gateway_workflow_terminal_effect/fixtures/dev_delivery_20261123T0504Z.json
     family: M
     content_sha1: 9d51790e0bdde1344fbe674d230bae2318089c5f

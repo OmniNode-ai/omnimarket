@@ -16,6 +16,7 @@ from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
 
 from ..host_table import HostTableError, own_host_id, read_host_aliases
 from .model_closer_liveness_options import ModelCloserLivenessOptions
+from .model_delivery_results_options import ModelDeliveryResultsOptions
 from .model_drainer_watch_options import ModelDrainerWatchOptions
 from .model_quiet_host_repair import ModelHostDrainerCommand
 from .model_settings_wait_options import ModelSettingsWaitOptions
@@ -26,8 +27,9 @@ from .model_settings_wait_options import ModelSettingsWaitOptions
 ALARM_CLASS_TICKETS: dict[str, str] = {
     "controller-merges": "OMN-26950",  # sibling on the same count: OMN-27710
     "drainer-dead": "OMN-23976",
-    "failed-units": "OMN-28152",
     "daily-backup": "OMN-26619",
+    "failed-delivery": "OMN-26619",
+    "failed-units": "OMN-28152",
     "settings-store-wait": "OMN-24052",
 }
 # The open ticket that owns each launchd job, by label: the rows loader and answerer timeout.
@@ -208,6 +210,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # The settings store's writer this host watches (OMN-24052). None means this caller configured none, which the
     # tick reports as UNCONFIGURED and never treats as a pass.
     settings_wait: ModelSettingsWaitOptions | None = None
+    # The bus the lab alarm delivery publishes its results on (OMN-26619). None means this caller configured none,
+    # which the tick reports as UNCONFIGURED and never treats as a pass.
+    delivery_results: ModelDeliveryResultsOptions | None = None
     bash: str = "bash"
     python: str = Field(default_factory=lambda: sys.executable)
 

@@ -249,8 +249,10 @@ Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 ALREADY_MET_REASON_PREFIX = "already-met"
 ALREADY_MET = "already-met"
 #: Reads a line before its job is sent: why the line is already met, or None to place it. Given the last moment a
-#: placement may start, so a reading that could run past it is not begun.
-AlreadyMet = Callable[[ModelLaneQueueLine, datetime], str | None]
+#: placement may start, so a reading that could run past it is not begun, and the step's hold on the line's lease: the
+#: reader calls it after a reading that finds the line met and before it writes the line's row, and writes none when it
+#: answers False. A met answer means that row was written, so the line is closed only with its receipt (OMN-28209).
+AlreadyMet = Callable[[ModelLaneQueueLine, datetime, Callable[[], bool]], str | None]
 
 #: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
 RefusedHook = Callable[[str, str, str], None]
@@ -970,10 +972,19 @@ def launch_tick(
             queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
             return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
-        if already_met is not None and (met := already_met(line, start_by)):
-            if not queue.complete(lane, plan.placer, met):
-                return said("lost-lease")
-            return said(ALREADY_MET, met)
+        if already_met is not None:
+            met = already_met(line, start_by, lambda: queue.renew(lane, plan.placer))
+            if met:
+                # The lease was renewed just before the row, for longer than a ledger write may take.
+                if not queue.complete(lane, plan.placer, met):
+                    return said("lost-lease", "its already-met row was written")
+                return said(ALREADY_MET, met)
+        # The reading may have taken past start_by; release before placing.
+        if now() > start_by and queue.release(
+            lane, plan.placer, RUN_OUT_OF_TIME, counted=False
+        ):
+            out_of_time.set()
+            return said("release", RUN_OUT_OF_TIME)
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
         started.append(lane)

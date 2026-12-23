@@ -34,6 +34,11 @@ requirements:
   acceptance:
   - id: AC7
     statement: 'AC7 (Linear AC12): with --register-file the check reads the register from the settings export and refuses a missing file, a file that is not JSON, an empty or non-mapping document, another overlay, a sha256 that does not match, an exported_at that is missing, unreadable, naive, older than the limit (24 h by default) or dated in the future, as INDETERMINATE (exit 3); --register-file with --register-from-store is a usage error; the undeclared-read-check job downloads the newest export from a successful export run on main through the GitHub app token; Falsifier: uv run pytest tests/test_undeclared_read_register_file_omn21261.py fails, or the undeclared-read-check job passes with no export, a stale export, or an added undeclared read.'
+- id: req-omn21261-review-fixes
+  statement: "The settings export, the register-file flag and the settable register list each refuse what the undeclared-read check could otherwise trust or skip."
+  acceptance:
+  - id: AC9
+    statement: 'AC9 (spec AC14): a file committed at the export path does not survive a failed download; the set refuses a declared_repo_variables line the undeclared-read check cannot read and publishes nothing; an empty --register-file is INDETERMINATE (exit 3) in the diff check and the tree ceiling; the undeclared-read job runs the download step tests. Falsifier: test_d7, the unreadable-line cases of the set test or test_f11 fail, or the Undeclared Read Check job log does not run the download step tests.'
 evidence_requirements:
 - kind: tests
   description: The register's repository-variable list is set through the store and read by the undeclared-read check.
@@ -50,6 +55,9 @@ evidence_requirements:
 - kind: tests
   description: The register export reader refuses each untrusted export and admits a fresh one.
   command: uv run pytest tests/test_undeclared_read_register_file_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
+- kind: tests
+  description: The download step names each failure and leaves no export file after one, even when the pull request committed a file there.
+  command: uv run pytest tests/test_register_export_download_step_omn21261.py -q --no-cov -n 0 -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
@@ -59,6 +67,7 @@ delivers:
 - AC5
 - AC6
 - AC7
+- AC9
 dod_evidence:
 - id: dod-omn21261-ac8-register-list-settable
   description: "A set of the register's repository-variable list keeps the added line as operator-set and the undeclared-read check counts its name declared; a value that is not a list of strings publishes nothing."
@@ -147,4 +156,21 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_undeclared_read_check_compute/runtime_undeclared_read_check.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def register_file_reader" > /dev/null'
+    cwd: .
+- id: dod-omn21261-ac9-review-fixes
+  description: "A committed export does not survive a failed download, the set refuses a line the check cannot read, an empty --register-file is INDETERMINATE, and the job runs the download step tests."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_register_export_download_step_omn21261.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_declared_repo_variables_omn21261.py tests/test_undeclared_read_register_file_omn21261.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn21261-ac9-deploy-probe
+  description: 'Deploy probe: the pushed head clears the export folder before the download.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/.github/workflows/ci.yml?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "the check cannot trust a committed one" > /dev/null'
     cwd: .

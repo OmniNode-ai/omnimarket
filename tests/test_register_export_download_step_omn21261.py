@@ -8,8 +8,10 @@ to be named as an API error, not passed on as if it were a run id, or a missing 
 
 Failure modes, each with its test below: D1 listing the export runs fails (HTTP 404, e.g. the workflow is not on main, or
 the app cannot see the repository); D2 the listing has no successful run; D3 listing the run's artifacts fails (HTTP 403);
-D4 the run has no unexpired export artifact; D5 downloading the artifact fails. Positive control D6: a run with the
-artifact yields the export file. The real step script is taken from .github/workflows/ci.yml and run against a stub gh.
+D4 the run has no unexpired export artifact; D5 downloading the artifact fails; D7 a file committed at the export path,
+which sits inside the pull request's checkout, survives a failed download, and the check then trusts it. Positive control
+D6: a run with the artifact yields the export file. The real step script is taken from .github/workflows/ci.yml and run
+against a stub gh.
 """
 
 from __future__ import annotations
@@ -88,7 +90,7 @@ def _step_script() -> str:
 
 
 def _run(
-    tmp_path: Path, scenario: str
+    tmp_path: Path, scenario: str, *, plant: bool = False
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]], Path]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -106,6 +108,12 @@ def _run(
     script.write_text(_step_script())
     work = tmp_path / "work"
     work.mkdir()
+    if plant:
+        committed = work / _EXPORT
+        committed.parent.mkdir(parents=True)
+        committed.write_text(
+            json.dumps({"exported_at": "2026-12-23T00:00:00Z", "sha256": "committed"})
+        )
     (tmp_path / "temp").mkdir()
     env = {
         **os.environ,
@@ -202,3 +210,16 @@ def test_d6_a_run_with_the_artifact_yields_the_export_file(tmp_path: Path) -> No
     assert len(calls) == 3, calls
     assert json.loads(export.read_text())["exported_at"] == "2026-12-21T00:00:00Z"
     assert _warnings(proc) == []
+
+
+@pytest.mark.parametrize(
+    "scenario", ["runs_404", "no_runs", "artifacts_403", "no_artifact", "zip_500"]
+)
+def test_d7_a_file_committed_at_the_export_path_does_not_survive_a_failed_download(
+    tmp_path: Path, scenario: str
+) -> None:
+    proc, _, export = _run(tmp_path, scenario, plant=True)
+    assert proc.returncode == 0, proc.stderr
+    assert not export.exists(), (
+        f"{scenario}: a file committed at the export path is still there for the check to trust"
+    )
