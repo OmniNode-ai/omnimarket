@@ -13,6 +13,9 @@ to red transition, and for each transition not yet raised:
 A flap (a red run that the next run turned green inside one interval) is counted from the same history; the second flap of
 a check inside the flap window raises a flap alarm. Every id is derived from the check and the run, so a repeated scan,
 a replay or a restarted node raises nothing twice.
+
+A tick with no ledger route cannot scan. It returns every watched check as unread with the missing setting named, and hands
+one alarm that says the scan cannot run to the same delivery path; the next tick that reads the ledger ends that episode.
 """
 
 from __future__ import annotations
@@ -31,6 +34,9 @@ from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
     ModelLabAlarmDeliveryRequest,
+)
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.bus_publisher import (
+    BusRegressionPublisher,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ports import (
     open_ports,
@@ -72,6 +78,12 @@ ROUTE_REFUSAL_INTERVAL = timedelta(hours=1)
 
 #: When each distinct refusal was last recorded, by its message.
 REFUSED_AT: dict[str, datetime] = {}
+
+#: The refusals this process has already raised an alarm for; a tick with a route empties it.
+ALARMED_REFUSALS: set[str] = set()
+
+#: The one subject of the refused scan alarm, so the delivery keeps one episode whichever setting is missing.
+REFUSED_SCAN_SUBJECT = "delegation_check_scan"
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 
@@ -142,7 +154,10 @@ class RegressionScan:
         seen: ProtocolSeenStore,
         publisher: ProtocolRegressionPublisher,
         topics: dict[str, str] | None = None,
+        ends_refusal: bool = False,
     ) -> None:
+        #: True when this scan read the ledger route the runtime uses, so it ends a refused scan episode.
+        self._ends_refusal = ends_refusal
         self._settings = settings
         self._runs = runs
         self._changes = changes
@@ -250,6 +265,16 @@ class RegressionScan:
                     )
 
         alarms = self._alarm_requests(now, regression_alarms, flap_counts)
+        if self._ends_refusal:
+            alarms.append(
+                ModelLabAlarmDeliveryRequest(
+                    correlation_id=str(
+                        uuid5(NAMESPACE_URL, f"scan-refused-clear:{_stamp(now)}")
+                    ),
+                    condition=settings.scan_refused_condition,
+                    outcome=EnumDeliveryCondition.OK,
+                )
+            )
         if request.write:
             failures = self._write(events, alarms, fix_lanes)
             if not failures:
@@ -461,7 +486,9 @@ class HandlerDelegationCheckRegression:
                 bus="kafka",
                 replay=False,
             ) as ports:
+                ALARMED_REFUSALS.clear()
                 return RegressionScan(
+                    ends_refusal=True,
                     settings=settings,
                     runs=ports.runs,
                     changes=ports.changes,
@@ -472,11 +499,64 @@ class HandlerDelegationCheckRegression:
                 ).handle(request)
         except LedgerRouteError as exc:
             self._refuse_once_per_hour(str(exc), request.now)
-            return ModelRegressionScanResult(now=request.now)
+            return self._refused_scan(settings, request, str(exc))
+
+    def _refused_scan(
+        self,
+        settings: ModelRegressionSettings,
+        request: ModelRegressionScanRequest,
+        missing: str,
+    ) -> ModelRegressionScanResult:
+        """Every watched check unread, and one alarm per refusal; a publish that fails is tried on the next tick."""
+        unread = tuple(
+            ModelUnreadCheck(
+                check_id=c.check_id, reason=f"no ledger route: {missing}"[:240]
+            )
+            for c in settings.checks
+            if not request.check_ids or c.check_id in request.check_ids
+        )
+        result = ModelRegressionScanResult(now=request.now, unread=unread)
+        if not request.write or missing in ALARMED_REFUSALS:
+            return result
+        alarm = ModelLabAlarmDeliveryRequest(
+            correlation_id=str(
+                uuid5(NAMESPACE_URL, f"scan-refused:{_stamp(request.now)}:{missing}")
+            ),
+            condition=settings.scan_refused_condition,
+            outcome=EnumDeliveryCondition.ALARM,
+            alarms=(
+                ModelLabAlarm(
+                    condition=settings.scan_refused_condition,
+                    subject=REFUSED_SCAN_SUBJECT,
+                    detail=(
+                        f"the delegation check scan cannot run: {missing}; unread: "
+                        f"{', '.join(u.check_id for u in unread)}; "
+                        f"owner {settings.owner}, to {settings.alarm_lane}"
+                    ),
+                ),
+            ),
+            evidence=f"raised to {settings.alarm_lane}, owner {settings.owner}",
+        )
+        topics = self._topics if self._topics is not None else load_topics()
+        try:
+            with BusRegressionPublisher(
+                "kafka", settings.bus_lane, settings.registry_root
+            ) as publisher:
+                publisher.publish(
+                    topics["alarm_delivery_requested"], alarm.correlation_id, alarm
+                )
+        except OSError as exc:
+            _LOG.warning("delegation check scan refusal alarm not published: %s", exc)
+            failure = f"alarm {alarm.correlation_id}: {type(exc).__name__}"
+            return result.model_copy(
+                update={"alarms": (alarm,), "publish_failures": (failure,)}
+            )
+        ALARMED_REFUSALS.add(missing)
+        return result.model_copy(update={"alarms": (alarm,)})
 
     @staticmethod
     def _refuse_once_per_hour(reason: str, now: datetime) -> None:
-        """A tick with no ledger route is refused, not raised: it records one line an hour and the scan waits for a route."""
+        """A tick with no ledger route is refused, not raised: it records one log line an hour while it waits for a route."""
         last = REFUSED_AT.get(reason)
         if last is not None and now - last < ROUTE_REFUSAL_INTERVAL:
             return

@@ -26,6 +26,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.handlers.host_store_environment import host_store_environment
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     FileBranchPin,
+    FilePinAlarm,
     FileRollHold,
     ModelCommandResult,
     RollLockBusyError,
@@ -105,6 +106,7 @@ def run_once(
     state_dir: Path | None,
     command_timeout_s: int,
     probe: bool = False,
+    registry_root: Path | None = None,
 ) -> int:
     """Read the settings, run one tick, write the evidence file, return the exit code."""
     keys = load_lab_rollout_keys()
@@ -127,7 +129,10 @@ def run_once(
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
         pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
+        pin_alarm=FilePinAlarm(state_dir / "pin-alarm.json"),
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
+        registry_root=registry_root,
+        lag_alarm=FilePinAlarm(state_dir / "merged-lag-alarm.json"),
         follows=(
             FileProvenBuild(state_dir.parent / followed / PROVEN_BUILD_FILE)
             if followed
@@ -179,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick",
         description=__doc__,
     )
-    parser.add_argument("--omni-home", type=Path)
+    parser.add_argument("--omni-home", dest="registry_root", type=Path)
     parser.add_argument("--state-dir", type=Path)
     parser.add_argument("--command-timeout-seconds", type=int, default=2400)
     parser.add_argument("--probe", action="store_true")
@@ -190,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         state_dir=args.state_dir,
         command_timeout_s=args.command_timeout_seconds,
         probe=args.probe,
+        registry_root=args.registry_root,
     )
 
 

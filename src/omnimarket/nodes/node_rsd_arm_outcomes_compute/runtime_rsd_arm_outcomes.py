@@ -15,7 +15,8 @@ holds a ticket's first CLAIM only from 2026-12-17: a read that stops at the stor
 state file: its merged and open pull requests are joined to their tickets by title; it holds no check-run facts of a merged pull
 request, so ``required_green_at_merge`` and ``reds_after_handoff`` stay unread unless ``--pr-facts`` (a ModelPrSource JSON) names them.
 ``--receipts`` and ``--reopens`` are ModelReceiptSource and ModelReopenSource JSON. A source not named is unread and prints so.
-Exit 0 with the report on stdout; exit 2 for an input that cannot be read, never an empty report.
+Exit 0 with the report on stdout; exit 2 for an input that cannot be read, never an empty report. A read through the
+loader with a whole day below ``history_min_rows_per_day`` rows is missing history and exits 2 too.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.adapters.readers import (
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.handler_rsd_arm_outcomes import (
     HandlerRsdArmOutcomes,
     parse_rows,
+    short_history_days,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
     ModelPrFact,
@@ -265,6 +267,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "no ledger row could be read; an unread ledger is never an empty report\n"
             )
             return 2
+        config = load_rsd_arm_outcomes_config(CONTRACT_PATH)
+        if args.rows is None:
+            floor = config.history_min_rows_per_day
+            if short := short_history_days(rows, covers_from, now, floor):
+                sys.stderr.write(
+                    f"ledger history is missing: {len(short)} whole days from {short[0]} to {short[-1]} hold "
+                    f"fewer than {floor} rows each; no report over missing history\n"
+                )
+                return 2
         pull_requests = (
             ModelPrSource.model_validate_json(read_file(args.pr_facts))
             if args.pr_facts
@@ -272,7 +283,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.watcher_state
             else None
         )
-        config = load_rsd_arm_outcomes_config(CONTRACT_PATH)
         if args.installed_at:
             config = config.model_copy(update={"installed_at": args.installed_at})
         request = ModelRsdArmOutcomesRequest(

@@ -15,8 +15,11 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelCronJobPin,
     ModelDeploymentReadiness,
     ModelLabBranchPin,
+    ModelMergedChange,
+    ModelPinAlarm,
     ModelProvenBuild,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
@@ -36,9 +39,39 @@ class ProtocolWorkloadReader(Protocol):
 
 
 class ProtocolRolloutApplier(Protocol):
-    def apply(self, roll: ModelRoll) -> None: ...
+    def apply(self, roll: ModelRoll, factory_image: str | None = None) -> None: ...
 
     def roll_back(self, roll: ModelRoll) -> None: ...
+
+
+class ProtocolCronJobPinReader(Protocol):
+    def read_pins(self, namespace: str) -> tuple[ModelCronJobPin, ...]: ...
+
+
+class ProtocolImageCommit(Protocol):
+    """The omnimarket commit an image holds; raises when it cannot be read."""
+
+    def read_commit(self, image: str, tag: str) -> str: ...
+
+
+class ProtocolMergedHistory(Protocol):
+    """The oldest merged change to a node that a commit lacks; raises when the history cannot be read."""
+
+    def oldest_missing(self, commit: str, node: str) -> ModelMergedChange | None: ...
+
+
+class ProtocolFactoryImage(Protocol):
+    """The factory image of one build: its reference, or why there is none to pass to the apply."""
+
+    def resolve(self, tag: str) -> tuple[str | None, str]: ...
+
+
+class ProtocolPinAlarmHold(Protocol):
+    """The last old-pin alarm, kept between runs."""
+
+    def read(self) -> ModelPinAlarm | None: ...
+
+    def write(self, alarm: ModelPinAlarm | None) -> None: ...
 
 
 class ProtocolRolloutCheck(Protocol):
@@ -90,11 +123,22 @@ class LabRolloutPorts:
     pin: ProtocolBranchPin | None = None
     proven: ProtocolProvenBuild | None = None
     follows: ProtocolProvenBuild | None = None
+    pins: ProtocolCronJobPinReader | None = None
+    factory: ProtocolFactoryImage | None = None
+    pin_alarm: ProtocolPinAlarmHold | None = None
+    image_commits: ProtocolImageCommit | None = None
+    history: ProtocolMergedHistory | None = None
+    lag_alarm: ProtocolPinAlarmHold | None = None
 
 
 __all__: list[str] = [
     "LabRolloutPorts",
     "ProtocolBranchPin",
+    "ProtocolCronJobPinReader",
+    "ProtocolFactoryImage",
+    "ProtocolImageCommit",
+    "ProtocolMergedHistory",
+    "ProtocolPinAlarmHold",
     "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",
     "ProtocolRollHold",

@@ -87,6 +87,10 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: worker_spawn
+    node: node_pr_landing_worker_lease_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+    role: replaces the controller's dispatch_worker and companion_rebuild steps (spawn_worker, _spawn_lease, preflight_resume); refuses a deferred, claim-refused or head-moved start, writes the brief and the lease through the lease store and starts the worker detached on a pool host; the companion rebuild request and its acknowledgement as a typed operation
   - id: escalation_plan
     node: node_pr_landing_escalation_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1
@@ -100,6 +104,14 @@ steps:
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
+  - id: lab_prover
+    node: node_pr_landing_lab_prover_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
+    role: replaces the controller's lab step (OMN-27689); starts, probes and reaps the per-repository lab prover, the proof recorded through node_lab_proof_record_compute and judged by node_lab_proof_judge_compute; its state travels in the request and result, held in the store
+  - id: ledger_relay
+    node: node_pr_landing_ledger_relay_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-ledger-relay-requested.v1
+    role: replaces the controller's post-decision ledger writes (OMN-27687) - the escalation lane request and the gate report of escalation_actions, the park evidence of escalate_operator and the parent note of tell_parents; observed beside the script, no cutover
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
@@ -108,6 +120,22 @@ steps:
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
     role: a case code cannot resolve, as one typed row
+  - id: judge_touch
+    node: node_pr_landing_judge_touch_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-judge-touch-requested.v1
+    role: replaces the landing controller script's judge touch step (judge_touches_read, judge_touch_notes, OMN-27688); records a worker's change to what judges its pull request and writes the friction note, observation only
+  - id: hostile_verdict
+    node: node_landing_hostile_verdict_effect
+    command_topic: onex.cmd.omnimarket.landing-hostile-verdict-requested.v1
+    role: the verdict of one Hostile Reviewer job, read once per job (moved from the private nodes, OMN-27688)
+  - id: hostile_review
+    node: node_landing_hostile_review_compute
+    command_topic: onex.cmd.omnimarket.landing-hostile-review-requested.v1
+    role: what a spent Hostile Reviewer red gets (worker, fresh run, wait or escalate; moved from the private nodes, OMN-27688)
+  - id: hostile_report
+    node: node_landing_hostile_report_effect
+    command_topic: onex.cmd.omnimarket.landing-hostile-report-requested.v1
+    role: replaces the landing controller script's hostile report step; one ledger MSG per escalated head (OMN-27688)
   - id: ledger_mirror
     node: node_work_ledger_landing_mirror
     role: the decision's STATUS row on the bus ledger
@@ -128,8 +156,8 @@ steps:
     role: runs the chain for one tick and emits the compared or failed event
 to_build:
   - id: worker_lease
-    node: node_pr_landing_worker_lease_effect
-    what: spawn, probe and revoke detached fix workers under leases keyed repo#pr, calling node_pr_landing_worker_kill_effect for the kill
+    host_node: node_pr_landing_worker_lease_effect
+    what: probe and revoke detached fix workers under leases keyed repo#pr (the spawn half is the worker_spawn step, the kill is the worker_kill step)
   - id: heal
     node: node_pr_landing_heal_effect
     what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute
@@ -137,9 +165,6 @@ private_nodes_to_move:
   - node_landing_shared_base_effect
   - node_landing_contract_heal_effect
   - node_clean_green_merge_effect
-  - node_landing_hostile_review_compute
-  - node_landing_hostile_verdict_effect
-  - node_landing_hostile_report_effect
   - node_landing_watcher_read_compute
   - node_ledger_verb_error_compute
   - node_cause_result_read_effect

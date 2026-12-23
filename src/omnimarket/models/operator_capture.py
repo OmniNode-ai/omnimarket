@@ -162,6 +162,59 @@ class ModelCaptureRowsRequest(BaseModel):
     max_quote_chars: int = Field(default=1500, ge=80)
 
 
+class ModelRawRowsRequest(BaseModel):
+    """One operator prompt, to be written whole as raw ledger rows (OMN-27481, RC.3)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    utterance: ModelUtterance
+    prompt_id: str = Field(min_length=1)
+    stamp: datetime
+    lane: str = "operator-capture"
+    row_cap_chars: int = Field(
+        default=2000,
+        ge=400,
+        description="the largest serialized raw row; a longer prompt becomes numbered parts",
+    )
+
+
+class ModelRawRows(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    rows: tuple[str, ...] = ()
+
+
+class ModelCapturesReadRequest(BaseModel):
+    """Ledger rows and a time: every operator capture said at or after it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    rows: tuple[str, ...]
+    since: datetime
+
+
+class ModelCapture(BaseModel):
+    """One operator prompt joined from its raw rows, verbatim."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prompt_id: str
+    capture_id: str
+    session_id: str
+    source: str
+    said: datetime
+    text: str
+    parts_expected: int
+    parts_found: int
+    complete: bool = Field(description="False when a numbered part is missing")
+
+
+class ModelCapturesRead(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    captures: tuple[ModelCapture, ...] = ()
+
+
 class ModelCaptureRows(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -216,6 +269,16 @@ class ModelCaptureProcessRequest(BaseModel):
         description="the ledger host's own ledger file; None: the window is read through the ledger reader node",
     )
     max_captures: int = Field(default=20, ge=1)
+    dead_letter_after_attempts: int = Field(
+        default=3,
+        ge=1,
+        description="failed appends after which a prompt moves to the dead letter (contract default)",
+    )
+    row_cap_chars: int = Field(default=2000, ge=400)
+    friction_existing: str = Field(
+        default="OMN-27481",
+        description="the ticket a dead-lettered prompt's FRICTION row cites",
+    )
     delegate: bool = True
     promotion_lane: str | None = Field(
         default=None,

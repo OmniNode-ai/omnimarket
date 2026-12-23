@@ -60,11 +60,16 @@ class ModelRsdArmOutcomesConfig(BaseModel):
     max_control_contaminated_share: float = Field(ge=0, le=1)
     max_rsd_undelivered_share: float = Field(ge=0, le=1)
     history_margin_days: int = Field(ge=0)
+    history_min_rows_per_day: int = Field(ge=1)
     min_tickets_per_arm: int = Field(ge=1)
     standing_tickets: tuple[str, ...] = ()
     rollout_tickets: tuple[str, ...] = ()
     handoff_recipient: str = Field(min_length=1)
     blocked_listed: int = Field(ge=0)
+    version_min_ready_prs: int = Field(ge=1)
+    version_min_share_drop_points: float = Field(ge=0, le=100)
+    version_max_minutes_rise_share: float = Field(ge=0)
+    version_return_window_hours: float = Field(gt=0)
 
 
 class _ModelSource(BaseModel):
@@ -203,6 +208,34 @@ class ModelComparison(BaseModel):
     line: str
 
 
+class EnumRsdVersionVerdict(StrEnum):
+    NONE = "none"
+    KEEP_2 = "keep-2"
+    DROP_2 = "drop-2"
+
+
+class ModelRsdVersionReport(BaseModel):
+    """One RSD version's jobs (the rsd= cell). A figure None is unread or has nothing to divide by, never zero."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    version: str
+    n_tickets: int
+    n_jobs: int
+    open_jobs: int
+    ready_prs: int
+    came_back: int
+    #: came_back over the ready pull requests that came back or whose return window has closed
+    share: float | None
+    pending_window: int
+    #: ready pull requests whose red-after-hand-off fact no source read
+    reds_unread: int
+    merged_prs: int | None
+    job_minutes: float
+    minutes_per_merged_pr: float | None
+    line: str
+
+
 class ModelRsdArmOutcomesResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -219,4 +252,7 @@ class ModelRsdArmOutcomesResult(BaseModel):
     control_contaminated: int
     arms: tuple[ModelArmReport, ...]
     comparison: ModelComparison
+    version2_excluded: int
+    versions: tuple[ModelRsdVersionReport, ...]
+    version_verdict: EnumRsdVersionVerdict
     lines: tuple[str, ...]

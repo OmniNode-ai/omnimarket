@@ -31,6 +31,19 @@ class ModelDriftOwnerRequest(_Frozen):
     dry_run: bool
 
 
+class ModelLaneEnd(_Frozen):
+    """What the ledger shows of the lane the dispatch record names for a cause (OMN-24239)."""
+
+    lane: str
+    claimed: bool
+    #: The ``outcome=`` cell of its newest TERMINAL row; empty while it has none.
+    outcome: str = ""
+    #: That TERMINAL row's text.
+    terminal: str = ""
+    #: That TERMINAL row's ``blocker=`` cell; empty when it has none.
+    blocker: str = ""
+
+
 class ModelLiveLanes(_Frozen):
     """The lanes the ledger shows live for the cause keys asked about."""
 
@@ -40,6 +53,8 @@ class ModelLiveLanes(_Frozen):
     stopped_blockers: dict[str, str] = {}
     #: Cause keys whose lane read timed out or had no time (OMN-27916): neither covered nor free, held back this pass.
     unread_causes: tuple[str, ...] = ()
+    #: Cause key -> the state of the recorded lane asked about.
+    lane_ends: dict[str, ModelLaneEnd] = {}
 
 
 class ModelPlaceOutcome(_Frozen):
@@ -109,6 +124,7 @@ __all__ = [
     "ModelDriftOwnerResult",
     "ModelDriftParked",
     "ModelDriftState",
+    "ModelLaneEnd",
     "ModelLiveLanes",
     "ModelPlaceOutcome",
 ]

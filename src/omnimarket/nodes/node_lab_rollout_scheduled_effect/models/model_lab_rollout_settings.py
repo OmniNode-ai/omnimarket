@@ -12,12 +12,15 @@ from omnimarket.models.schedule_trigger.model_schedule_trigger import (
 
 
 class ModelLabRolloutSettings(ModelScheduleDeclaration):
-    """The cadence, the rollout namespace and the maximum image age. The registry address, hosts and credentials are not here: the ports read them from the settings store."""
+    """The cadence, the rollout namespace, the maximum image age and the namespaces whose CronJob pins are watched. The registry address, hosts and credentials are not here: the ports read them from the settings store."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     namespace: str = Field(min_length=1)
     max_age_hours: int = Field(default=24, ge=1)
+    pin_namespaces: tuple[str, ...] = ()
+    pin_alarm_repeat_seconds: int = Field(default=3600, ge=1)
+    merged_not_running_max_age_hours: int = Field(default=6, ge=1)
 
 
 __all__: list[str] = ["ModelLabRolloutSettings"]

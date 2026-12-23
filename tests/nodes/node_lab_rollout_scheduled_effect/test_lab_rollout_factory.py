@@ -36,6 +36,13 @@ EXE_KUBECTL = "kubectl"
 EXE_CHECK = "lab-check"
 EXE_APPLY = "apply-lab-lane"
 EXE_STATUS = "lab-status"
+OPTIONAL_KEYS = {
+    "retired_deployments",
+    "image_factory",
+    "pin_namespaces",
+    "max_age_hours",
+    "merged_max_age_hours",
+}
 
 _KUBECONFIG_B64 = base64.b64encode(b"kubeconfig-placeholder").decode()
 
@@ -169,7 +176,7 @@ def _full_store() -> dict[str, str]:
         **IMAGES,
     }
     # Optional: a store row for it is set by the test that needs it, so every other test reads an unset key.
-    assert set(values) | {"retired_deployments"} == set(keys)
+    assert set(values) | OPTIONAL_KEYS == set(keys)
     return {keys[name]: value for name, value in values.items()}
 
 

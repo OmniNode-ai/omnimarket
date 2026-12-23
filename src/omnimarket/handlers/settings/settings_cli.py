@@ -25,6 +25,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import sys
 from collections.abc import Coroutine, Iterator, Mapping
 from contextlib import contextmanager, redirect_stderr
@@ -61,6 +62,10 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_settable_sett
     ModelSettableSetting,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
+    EXIT_NO_ANSWER,
+    EXIT_NO_GRANT,
+    EXIT_REVISION_MOVED,
+    EXIT_STORE_UNREAD,
     _contract,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
@@ -74,6 +79,12 @@ _SET_NODE = "node_overlay_setting_set_effect"
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
 SEED_ACTOR = "onex-settings-seed"
+# The two refusals whose next step differs from the general one, by the class name the setter reports (OMN-27741): the
+# reported class picks its sentence even when the exit code does not name the cause.
+_REFUSAL_REASONS = {
+    "SettingReplyTimeoutError": EXIT_NO_ANSWER,
+    "SettingBaseRevisionStaleError": EXIT_REVISION_MOVED,
+}
 
 
 def _declared() -> tuple[ModelSettableSetting, ...]:
@@ -94,15 +105,49 @@ def _resolve(overlay: str, key: str) -> tuple[ModelSettableSetting, str]:
     raise click.ClickException(say("settings_unknown_key", key=key, overlay=overlay))
 
 
+_SETTER_LINE = re.compile(r"^(?:[a-z][a-z0-9_]*: )?(\w+): (.*)$")
+
+
+def _typed_refusal(class_name: str, message: str) -> str:
+    """``Class: first line of the message``: the names an operator needs, redacted like the log, never the rest."""
+    from omnimarket.nodes.node_onboarding_clean_vm_walk_effect.handlers.receipt_redaction import (
+        redact,
+    )
+
+    first = next((ln.strip() for ln in message.splitlines() if ln.strip()), "")
+    return redact(f"{class_name}: {first}" if first else class_name)
+
+
+def _setter_refusal(text: str) -> tuple[str, str]:
+    """The refusal class (``""`` when no line names one) and the typed line, from the setter's stderr.
+
+    The setter writes ``<node>: <Class>: <message>``. That line is taken over any line written before it.
+    """
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    first = next(
+        (ln for ln in lines if ln.startswith(f"{_SET_NODE}: ")),
+        lines[0] if lines else "",
+    )
+    found = _SETTER_LINE.match(first)
+    if found is None:
+        return "", _typed_refusal("", first).lstrip(": ")
+    return found.group(1), _typed_refusal(found.group(1), found.group(2))
+
+
 @contextmanager
-def _plain_failure(command: str, name: str) -> Iterator[None]:
-    """Turn any failure inside the block into the onex sentence ``name``; the raw text goes to the log."""
+def _plain_failure(
+    command: str, name: str, *, show_typed: bool = False
+) -> Iterator[None]:
+    """Turn any failure inside the block into the onex sentence ``name``; the raw text goes to the log.
+    ``show_typed`` also prints the failure's class and first message line to stderr after the sentence."""
     try:
         yield
     except (click.ClickException, click.Abort, click.exceptions.Exit, SystemExit):
         raise
     except Exception as exc:
-        fail(name, command=command, detail=f"{type(exc).__name__}: {exc}")
+        log_detail(command, f"{type(exc).__name__}: {exc}")
+        typed = _typed_refusal(type(exc).__name__, str(exc)) if show_typed else ""
+        raise click.ClickException(say(name) + (f"\n{typed}" if typed else "")) from exc
 
 
 def _env_secrets(names: tuple[str, ...]) -> Mapping[str, str]:
@@ -126,10 +171,11 @@ async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] 
 
 
 def _current_with_revision(
-    store: ProtocolOverlayStore, path: str, overlay: str
+    store: ProtocolOverlayStore, path: str, overlay: str, *, whole: bool = False
 ) -> tuple[JsonValue | None, int]:
     """The stored value at ``path`` (``None`` when the store holds no record or the path holds nothing) and the revision
-    of the record it was read from (0 when there is none)."""
+    of the record it was read from (0 when there is none). With ``whole`` the value is the document itself: the key of a
+    whole-document setting names no path in it, so a path lookup found nothing and ``get`` said it was unset (OMN-24028)."""
     record = _run_on_one_loop(_read(store, overlay))
     if record is None:
         return None, 0
@@ -137,13 +183,17 @@ def _current_with_revision(
     document = record.get("document")
     if not isinstance(document, dict):
         return None, revision
+    if whole:
+        return cast(JsonValue, document), revision
     found = get_at(document, path)
     return (None if found is MISSING else cast(JsonValue, found)), revision
 
 
-def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
+def _current(
+    store: ProtocolOverlayStore, path: str, overlay: str, *, whole: bool = False
+) -> JsonValue | None:
     """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
-    return _current_with_revision(store, path, overlay)[0]
+    return _current_with_revision(store, path, overlay, whole=whole)[0]
 
 
 bootstrap_option = click.option(
@@ -191,9 +241,13 @@ def get_command(
     ctx: click.Context, overlay: str, key: str, with_revision: bool
 ) -> None:
     """Print one declared setting's stored value as JSON."""
-    _setting, path = _resolve(overlay, key)
-    with _plain_failure("onex settings get", "settings_store_unreachable"):
-        value, revision = _current_with_revision(_live_table(ctx)[0], path, overlay)
+    setting, path = _resolve(overlay, key)
+    with _plain_failure(
+        "onex settings get", "settings_store_unreachable", show_typed=True
+    ):
+        value, revision = _current_with_revision(
+            _live_table(ctx)[0], path, overlay, whole=setting.whole_document
+        )
     if value is None:
         raise click.ClickException(say("settings_no_value", key=key, overlay=overlay))
     click.echo(
@@ -216,11 +270,32 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
                 continue
             value: JsonValue | None = None
             if "{" not in setting.path:  # a placeholder key has no one value to show
-                value = _current(table, setting.path, setting.overlay_id)
+                value = _current(
+                    table,
+                    setting.path,
+                    setting.overlay_id,
+                    whole=setting.whole_document,
+                )
             shown = UNSET if value is None else json.dumps(value)
             rows.append(f"{setting.overlay_id}\t{setting.key}\t{shown}")
     for row in rows:
         click.echo(row)
+
+
+def _why_not_set(code: int, overlay: str, key: str) -> str:
+    """The one sentence that says why the setter changed nothing and what to do next (OMN-24028)."""
+    if code == EXIT_NO_GRANT:
+        topic = _contract()["event_bus"]["publish_topics"][0]
+        return say("settings_set_no_grant", topic=topic)
+    if code == EXIT_NO_ANSWER:
+        config = _contract()["config"]
+        waited = round(float(config["reply_timeout_s"]) * int(config["max_attempts"]))
+        return say("settings_set_no_answer", seconds=waited, overlay=overlay, key=key)
+    if code == EXIT_REVISION_MOVED:
+        return say("settings_set_revision_moved", overlay=overlay, key=key)
+    if code == EXIT_STORE_UNREAD:
+        return say("settings_set_store_unread")
+    return say("settings_setter_failed")
 
 
 def _run_setter(
@@ -255,10 +330,15 @@ def _run_setter(
             )
     except Exception as exc:
         log_detail(command, f"{type(exc).__name__}: {exc}")
+        setter_stderr.write(f"{type(exc).__name__}: {exc}\n")
         code = 1
     if code != 0:
         log_detail(command, setter_stderr.getvalue().strip())
-        click.echo(say("settings_setter_failed"), err=True)
+        refusal, typed = _setter_refusal(setter_stderr.getvalue())
+        reason = _REFUSAL_REASONS.get(refusal, code)
+        click.echo(_why_not_set(reason, overlay, key), err=True)
+        if typed:
+            click.echo(typed, err=True)
         sys.exit(code)
     sys.stderr.write(setter_stderr.getvalue())
 

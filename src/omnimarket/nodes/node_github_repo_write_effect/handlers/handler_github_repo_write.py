@@ -164,6 +164,7 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
+    has_unbound_evidence,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -1340,9 +1341,10 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             notes = (note,)
     for ticket in tickets:
         text = await _read_contract(run, ticket, sha)
+        # A known gated repository costs the base read only for an unbound item.
         base_text = (
             await _read_contract(run, ticket, base)
-            if gated and text is not None
+            if text is not None and (gated or has_unbound_evidence(text))
             else None
         )
         failure = contract_prerequisite(
@@ -1351,6 +1353,7 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             base_text=base_text,
             parent_tickets=parents if gated else None,
             cited=tickets,
+            refuse_carried=gated,
         )
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
@@ -1775,6 +1778,17 @@ async def _repo_variable_get(run: _Run) -> ModelRepoWriteCompleted:
     )
 
 
+def _label_names(raw: object) -> tuple[str, ...]:
+    """The ``name`` of each label object GitHub lists for a runner."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        str(label["name"])
+        for label in raw
+        if isinstance(label, dict) and label.get("name")
+    )
+
+
 async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRunner]:
     """Every runner the organization has registered, page after page.
 
@@ -1800,6 +1814,7 @@ async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRun
                     name=name,
                     status=str(entry.get("status", "")),
                     busy=entry.get("busy") is True,
+                    labels=_label_names(entry.get("labels")),
                 )
             )
         if len(entries) < _RUNNERS_PAGE_SIZE:
