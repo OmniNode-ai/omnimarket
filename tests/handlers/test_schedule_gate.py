@@ -11,12 +11,17 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers import schedule_gate
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleDeclaration,
     ModelScheduleVerdictOverlay,
 )
+from omnimarket.nodes.node_c32_probe_scheduled_effect.handlers.handler_c32_probe_scheduled import (
+    HandlerC32ProbeScheduled,
+)
+from tests.nodes.node_work_state_projection_scheduled_effect.support import tick
 
 pytestmark = pytest.mark.unit
 T0 = datetime(2026, 11, 8, 23, 30, tzinfo=UTC)
@@ -108,3 +113,66 @@ def test_rejects_an_empty_job_overlay_ids() -> None:
             grace_seconds=0,
             job_overlay_ids=(),
         )
+
+
+def test_a_refused_declaration_is_not_read_again_on_the_next_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A node with no declaration is ticked every second; each tick must not read the settings again (OMN-28167)."""
+    reads: list[str] = []
+
+    def refuse(overlay_id: str, *_: object) -> ModelScheduleDeclaration:
+        reads.append(overlay_id)
+        raise NodeOverlayNotFoundError("no record", overlay_id=overlay_id)
+
+    monkeypatch.setattr(schedule_gate, "load_structured_overlay", refuse)
+    gate = ScheduleGate("node_a")
+    for _ in range(5):
+        with pytest.raises(NodeOverlayNotFoundError, match="no record"):
+            gate.declaration()
+    assert reads == ["node_a"]
+
+
+def test_a_refused_declaration_is_read_again_after_the_retry_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A declaration added while the process runs is picked up, without a restart."""
+    clock = [100.0]
+    stored: list[ModelScheduleDeclaration] = []
+    reads: list[float] = []
+
+    def load(overlay_id: str, *_: object) -> ModelScheduleDeclaration:
+        reads.append(clock[0])
+        if not stored:
+            raise NodeOverlayNotFoundError("no record", overlay_id=overlay_id)
+        return stored[0]
+
+    monkeypatch.setattr(schedule_gate, "load_structured_overlay", load)
+    gate = ScheduleGate("node_a", monotonic=lambda: clock[0])
+    with pytest.raises(NodeOverlayNotFoundError):
+        gate.declaration()
+    stored.append(_declaration())
+    clock[0] += schedule_gate.REFUSED_DECLARATION_RETRY_SECONDS - 1
+    with pytest.raises(NodeOverlayNotFoundError):
+        gate.declaration()
+    clock[0] += 1
+    assert gate.declaration() == _declaration()
+    assert gate.declaration() == _declaration()
+    assert reads == [100.0, 100.0 + schedule_gate.REFUSED_DECLARATION_RETRY_SECONDS]
+
+
+def test_an_undeclared_scheduled_handler_reads_once_across_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The integrated caller: a handler with no declaration still refuses every tick, and reads once (OMN-28167)."""
+    reads: list[str] = []
+
+    def refuse(overlay_id: str, *_: object) -> ModelScheduleDeclaration:
+        reads.append(overlay_id)
+        raise NodeOverlayNotFoundError("no record", overlay_id=overlay_id)
+
+    monkeypatch.setattr(schedule_gate, "load_structured_overlay", refuse)
+    handler = HandlerC32ProbeScheduled(environ={})
+    for second in range(5):
+        assert handler.handle(tick(T0 + timedelta(seconds=second))) is None
+    assert reads == ["node_c32_probe_scheduled_effect"]
