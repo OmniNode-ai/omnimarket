@@ -341,6 +341,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_ticket_write_admission_overlay:ModelTicketWriteAdmissionOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28193: the receipt-gate callers a public file must not name. The pin-advance effect adds them to the contract's
+  # public callers on every run and says so while the setting is absent. A declared setting holds no secret.
+  - overlay_id: node_receipt_gate_pin_advance_compute
+    loader_asserted: false
+    key: private_callers
+    path: private_callers
+    document_model: "omnimarket.models.overlay_documents.model_receipt_gate_private_callers_overlay:ModelReceiptGatePrivateCallersOverlay"
+    first_document: {}
   # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
   # runtime start; with no record the contract's values hold.
   - overlay_id: delegation_reaper
