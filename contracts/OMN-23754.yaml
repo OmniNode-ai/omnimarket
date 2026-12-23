@@ -35,7 +35,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/formal/test_lane_start_model.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23754-ac2
-  description: 'The verdict file carries its own Verdict line and conditions A to D and names every mutant and as-built config; the test reads each at the start of a line.'
+  description: 'The verdict file carries the Verdict line and names every mutant and as-built config.'
   source: manual
   binds_ac:
   - AC2
