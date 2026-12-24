@@ -31,6 +31,9 @@ T17 the model that is asked first otherwise, and was passed over, is named as th
     that failed, or marked as not working: no task goes there any more
 T18 a follow-up in OmniNode Cloud fails, and that its answers were left out is not said
 T19 a file is too long for OmniNode Cloud, nothing is sent, and the typed text is lost
+T20 a refused follow-up counts as running for good, and no other task is taken: on Python
+    3.12 and later Textual runs a task at once as far as it goes, so one that waits for
+    nothing has ended before onex notes it as running
 """
 
 from __future__ import annotations
@@ -303,6 +306,20 @@ async def test_ac201_a_follow_up_needs_words(models: _Models, typed: str) -> Non
         )
         assert the_app._active_task is None
     assert len(models.sent) == 1
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+async def test_ac201_after_a_refused_follow_up_the_next_task_is_taken(
+    models: _Models, cloud: bool
+) -> None:
+    """T20: tasks start as they do outside of tests, where Textual sets this itself."""
+    asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+    the_app = _app(models)
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await settle(pilot, 6)
+        the_app._cloud = cloud
+        await _not_sent(pilot, models, "+ make it shorter", NOTHING_YET)
+        await _answered(pilot, models, FIRST.task)
 
 
 async def test_ac201_here_and_the_cloud_hear_nothing_of_each_other(

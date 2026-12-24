@@ -1143,12 +1143,15 @@ class OnexTui(OnexApp):
         # The live line is the spinner in place; this adds the job chip (AC27).
         slow = _slow_job(self._main(), "job_working", lambda: None)
         self._task_begun = False
-        self._active_task = self.run_worker(
+        worker = self.run_worker(
             partial(self._guarded, work, slow),
             group="task",
             exclusive=True,
             exit_on_error=False,
         )
+        # Work that waits for nothing, such as a refused follow-up, has ended by now:
+        # Textual runs a task at once as far as it goes (Python 3.12 and later).
+        self._active_task = None if worker.is_finished else worker
         self._render_status()
 
     async def _guarded(
