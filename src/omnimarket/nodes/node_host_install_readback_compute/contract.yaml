@@ -51,6 +51,8 @@ terminal_event: onex.evt.omnimarket.host-install-readback-completed.v1
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-install-readback-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_host_install_orchestrator/handlers/handler_host_install_orchestrator.py
 
 event_bus:
   subscribe_topics:
