@@ -44,6 +44,28 @@ event_bus:
   subscribe_topics: []
   publish_topics:
     - onex.evt.omnimarket.delegate-skill-completed.v1
+    - onex.evt.omnimarket.delegate-skill-failed.v1
+
+# OMN-24005: the failed topic the seed now publishes needs a declared grant. The runtime login already publishes this topic
+# from the delegate-skill orchestrator.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegate-skill-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegate-skill-failed.v1, operation: DESCRIBE}
+
+# OMN-26490: nothing schedules the seed; a person or a lane runs it.
+runtime_dispatch:
+  on_demand:
+    command: onex seed
+    owner: OmniNode Platform Team
+
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or a lane runs `onex seed`; the node subscribes to no topic and no runtime attaches it."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the real seed command against a capturing bus, and every published record handed to the log persistence handler"
+    host_classes: [lab]
 
 metadata:
   transport_type: kafka
