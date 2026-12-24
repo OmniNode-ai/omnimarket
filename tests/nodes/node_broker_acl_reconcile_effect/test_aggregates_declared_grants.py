@@ -103,7 +103,7 @@ class FakeRemote:
         assert target == "broker"
         self.scripts.append(script)
         for line in script.splitlines():
-            if not line.startswith("docker exec "):
+            if not line.startswith(("docker exec ", "rpk ")):
                 continue
             argv = shlex.split(line)
             args = argv[argv.index("rpk") + 1 : argv.index("-X")]

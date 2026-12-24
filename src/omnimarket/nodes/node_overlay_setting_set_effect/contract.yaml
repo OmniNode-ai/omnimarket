@@ -405,6 +405,20 @@ settable_settings:
     path: private_callers
     document_model: "omnimarket.models.overlay_documents.model_receipt_gate_private_callers_overlay:ModelReceiptGatePrivateCallersOverlay"
     first_document: {}
+  # OMN-28211: the landing controller tick's GitHub reads on the reader App. ``enabled`` turns the routing on and off at the next
+  # tick; ``token_command`` prints a reader token on the landing host. With no record the contract's values hold (off).
+  - overlay_id: node_landing_temporal_workflow
+    loader_asserted: false
+    key: read_routing.enabled
+    path: read_routing/enabled
+    document_model: "omnimarket.models.overlay_documents.model_landing_temporal_overlay:ModelLandingTemporalOverlay"
+    first_document: {read_routing: {}}
+  - overlay_id: node_landing_temporal_workflow
+    loader_asserted: false
+    key: read_routing.token_command
+    path: read_routing/token_command
+    document_model: "omnimarket.models.overlay_documents.model_landing_temporal_overlay:ModelLandingTemporalOverlay"
+    first_document: {read_routing: {}}
   # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
   # runtime start; with no record the contract's values hold.
   - overlay_id: delegation_reaper
