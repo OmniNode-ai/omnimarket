@@ -27,7 +27,8 @@ dod_evidence:
   - id: "dod-omn28255-failed-prompt"
     description: >-
       Each refusal and failure path of the handler and the reaper is driven and its serialized terminal carries the
-      prompt; ten cases fail at the merge base.
+      prompt; ten cases fail at the merge base. Both failed publishes of the in-process port are driven too, and each
+      new case fails when its publish drops the prompt.
     source: "manual"
     binds_ac: ["AC3"]
     ac_bindings:

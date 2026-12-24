@@ -3,8 +3,9 @@
 """OMN-28255: every failed terminal of the delegate skill carries the whole prompt.
 
 Each refusal and failure path of the real handler and the real reaper is driven
-with a recording or raising dispatch port on in-memory storage; no provider or
-broker.
+with a recording or raising dispatch port on in-memory storage, and both failed
+publishes of the real in-process port are driven on a temporary sqlite store; no
+provider or broker.
 """
 
 from __future__ import annotations
@@ -18,9 +19,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.errors import ProtocolConfigurationError
 from omnibase_infra.runtime.dispatch_envelope_context import bind_dispatch_envelope
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -48,7 +52,21 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     DelegationClaimPort,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
+    LocalDelegationDispatchPort,
+    _local_terminal_topic,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
+    ModelLlmDelegationCallResult,
+)
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_local_dispatch_escalation_omn13849 import (
+    _install_ladder,
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_routing_refusal_publishes_a_terminal_omn19919 import (
+    _RecordingPublisher,
+    clean_install,  # noqa: F401  (fixture)
+)
 
 pytestmark = pytest.mark.unit
 
@@ -200,6 +218,82 @@ async def test_reaped_command_carries_prompt() -> None:
     )
     assert output is not None
     _assert_carries_prompt(output.events[0], request, error="delegation reaper")
+
+
+def _local_port(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[str],
+) -> tuple[LocalDelegationDispatchPort, _RecordingPublisher]:
+    """The real in-process port, with a failing provider and a recording publisher."""
+
+    def unavailable(
+        request: ModelLlmDelegationCallRequest,
+    ) -> ModelLlmDelegationCallResult:
+        calls.append(request.model_tier)
+        return ModelLlmDelegationCallResult(
+            request_id=request.request_id,
+            success=False,
+            failure_class=EnumDelegationFailureClass.MODEL_UNAVAILABLE,
+            error_message="connection refused",
+        )
+
+    port = LocalDelegationDispatchPort(
+        effect_handler=unavailable,
+        evidence_db_path=tmp_path / "evidence.sqlite",
+        effect_process_boundary=False,
+    )
+    publisher = _RecordingPublisher()
+    monkeypatch.setattr(port, "_terminal_publisher", publisher)
+    return port, publisher
+
+
+async def _dispatch_local(port: LocalDelegationDispatchPort) -> None:
+    await port.dispatch(
+        prompt=_PROMPT,
+        task_type="research",
+        correlation_id=uuid4(),
+        max_tokens=256,
+        source_file_path=None,
+        source_session_id=None,
+        wait=True,
+        execution_timeout_seconds=240,
+        terminal_delivery_margin_seconds=60,
+        quality_contract_mode="extend_task_class",
+        acceptance_criteria=(),
+        tenant_id=None,
+    )
+
+
+def _assert_published_failure_carries_prompt(publisher: _RecordingPublisher) -> None:
+    (published,) = publisher.published
+    assert published["topic"] == _local_terminal_topic(success=False)
+    assert published["payload"]["prompt_text"] == _PROMPT
+
+
+async def test_local_run_failure_publish_carries_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every rung fails: the port publishes the failed terminal of a run it made."""
+    _install_ladder(monkeypatch, max_escalations=2)
+    calls: list[str] = []
+    port, publisher = _local_port(tmp_path, monkeypatch, calls)
+    await _dispatch_local(port)
+    assert calls
+    _assert_published_failure_carries_prompt(publisher)
+
+
+@pytest.mark.usefixtures("clean_install")
+async def test_local_refusal_publish_carries_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No local model is declared: the port publishes a refusal before any rung."""
+    calls: list[str] = []
+    port, publisher = _local_port(tmp_path, monkeypatch, calls)
+    with pytest.raises(ProtocolConfigurationError, match="No local model is declared"):
+        await _dispatch_local(port)
+    assert calls == []
+    _assert_published_failure_carries_prompt(publisher)
 
 
 @pytest.mark.parametrize(
