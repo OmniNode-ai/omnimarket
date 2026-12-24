@@ -22,6 +22,14 @@ class ModelGreenRequeueLive(BaseModel):
     queued: bool = False
     queue_rejected: bool = False
     queue_ejected_at: str = ""
+    queue_failed_test: str = Field(
+        default="",
+        description="The first failed test id of the merge group that dropped this head; empty when unread.",
+    )
+    queue_group_ahead: tuple[str, ...] = Field(
+        default=(),
+        description="The pull requests ahead of this one in the merge group that dropped it, keyed like the live reads; empty when unread.",
+    )
     base_blocked: dict[str, Any] | None = None
     queue_transient: dict[str, Any] | None = None
 

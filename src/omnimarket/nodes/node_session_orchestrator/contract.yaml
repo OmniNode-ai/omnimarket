@@ -223,6 +223,9 @@ config:
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.session-orchestrator-start.v1
+  on_demand:
+    command: uv run onex node node_session_orchestrator --input <request.json>
+    owner: OmniNode Platform Team
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

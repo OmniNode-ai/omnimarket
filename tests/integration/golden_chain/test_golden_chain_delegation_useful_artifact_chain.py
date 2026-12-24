@@ -11,7 +11,7 @@ real request the handler constructs) with the canonical
 What runs LIVE on replay (everything except the model response bytes):
 
   * ``HandlerDelegationWorkflow.handle_delegation_request`` — routing intents,
-  * ``HandlerRoutingIntent`` — routing-contract resolution + backend selection,
+  * ``RoutingIntentDecider`` — routing-contract resolution + backend selection,
   * ``handle_routing_decision`` — inference-intent + endpoint/model resolution,
   * ``HandlerInferenceIntent._call_llm`` — REAL OpenAI-compatible request
     construction (system prompt + inference-protocol shaping + max_tokens +
@@ -140,8 +140,8 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     HandlerInferenceIntent,
@@ -203,7 +203,7 @@ def _run_chain_to_inference_intent(prompt: str) -> ModelInferenceIntent:
         emitted_at=datetime.now(UTC),
     )
     routing_intents = workflow.handle_delegation_request(request)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     assert decision.task_type == "test"
     assert "final_artifact_only" in decision.dod_deterministic
     inference_intents = workflow.handle_routing_decision(decision)
@@ -228,7 +228,7 @@ def test_delegation_chain_returns_useful_task_artifact() -> None:
         emitted_at=datetime.now(UTC),
     )
     routing_intents = workflow.handle_delegation_request(request)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     inference_intents = workflow.handle_routing_decision(decision)
     intent = inference_intents[0]
 
@@ -363,7 +363,7 @@ def test_live_final_artifacts_pass_routing_and_quality_gate_di(task_type: str) -
         emitted_at=datetime.now(UTC),
     )
     routing_intents = workflow.handle_delegation_request(request)
-    decision = HandlerRoutingIntent().handle(routing_intents[0])
+    decision = RoutingIntentDecider().decide(routing_intents[0])
     assert decision.task_type == task_type
     inference_intents = workflow.handle_routing_decision(decision)
     assert len(inference_intents) == 1

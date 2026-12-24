@@ -64,6 +64,9 @@ from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_result impor
     ModelOccCompanionVerification,
     ModelPrLifecycleFixResult,
 )
+from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_polish_dispatch import (
+    ModelPolishDispatchRefused,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +119,7 @@ class ProtocolAgentDispatchAdapter(Protocol):
 
     async def dispatch_review_fix(
         self, repo: str, pr_number: int, ticket_id: str | None
-    ) -> str:
+    ) -> str | ModelPolishDispatchRefused:
         """Dispatch an agent to address review comments. Returns action string."""
         ...
 
@@ -586,10 +589,13 @@ class HandlerPrLifecycleFix:
             # routed through the no-op adapters: it describes the action and
             # sends nothing, whatever adapters this handler was built with.
             router = HandlerPrLifecycleFix() if command.dry_run else self
-            fix_action, delegation_info = await HandlerPrLifecycleFix._route(
+            routed, delegation_info = await HandlerPrLifecycleFix._route(
                 router, command
             )
-            fix_applied = True
+            # A refused start dispatched nothing, so no fix was applied and the
+            # sweep counts the PR as skipped (OMN-27589).
+            fix_applied = not isinstance(routed, ModelPolishDispatchRefused)
+            fix_action = routed if isinstance(routed, str) else routed.describe()
             # OMN-14173 fail-closed accounting: the autobind arm's success is
             # measured by the EFFECT (a pushed OCC companion + Evidence-Source
             # patch), never by the call returning. Re-read GitHub to confirm.
@@ -667,7 +673,7 @@ class HandlerPrLifecycleFix:
 
     async def _route(
         self, command: ModelPrLifecycleFixCommand
-    ) -> tuple[str, _DelegationInfo]:
+    ) -> tuple[str | ModelPolishDispatchRefused, _DelegationInfo]:
         """Dispatch to the correct adapter based on block_reason."""
         reason = command.block_reason
         repo = command.repo
@@ -707,7 +713,7 @@ class HandlerPrLifecycleFix:
 
     async def _route_delegatable_fix(
         self, command: ModelPrLifecycleFixCommand
-    ) -> tuple[str, _DelegationInfo]:
+    ) -> tuple[str | ModelPolishDispatchRefused, _DelegationInfo]:
         """Route CODE_FAILURE / CHANGES_REQUESTED to delegation or the agent.
 
         Safety bar #7 (two-strike): a second delegation failure on the same
@@ -759,31 +765,27 @@ class HandlerPrLifecycleFix:
                 fallback = await self._agent.dispatch_review_fix(
                     repo, pr, command.ticket_id
                 )
+                if isinstance(fallback, ModelPolishDispatchRefused):
+                    return fallback, self._delegated(EnumDelegationOutcome.ESCALATED)
                 action = (
                     f"delegated fix failed permanently ({exc}); "
                     f"escalated to agent: {fallback}"
                 )
-                return action, _DelegationInfo(
-                    delegated=True,
-                    model=self._delegation_model_name,
-                    outcome=EnumDelegationOutcome.ESCALATED,
-                    cost_usd=0.0,
-                )
+                return action, self._delegated(EnumDelegationOutcome.ESCALATED)
             action = (
                 f"delegated fix failed ({exc}); strike {new_strikes}/"
                 f"{TWO_STRIKE_THRESHOLD}, no push — will retry or escalate next tick"
             )
-            return action, _DelegationInfo(
-                delegated=True,
-                model=self._delegation_model_name,
-                outcome=EnumDelegationOutcome.GATE_FAILED,
-                cost_usd=0.0,
-            )
+            return action, self._delegated(EnumDelegationOutcome.GATE_FAILED)
 
-        return action, _DelegationInfo(
+        return action, self._delegated(EnumDelegationOutcome.ACCEPTED)
+
+    def _delegated(self, outcome: EnumDelegationOutcome) -> _DelegationInfo:
+        """The record of one attempt on the delegation route."""
+        return _DelegationInfo(
             delegated=True,
             model=self._delegation_model_name,
-            outcome=EnumDelegationOutcome.ACCEPTED,
+            outcome=outcome,
             cost_usd=0.0,
         )
 

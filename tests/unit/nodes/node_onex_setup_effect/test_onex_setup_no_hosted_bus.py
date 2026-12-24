@@ -115,13 +115,17 @@ def _unreachable_publisher(_broker: ModelNodeBroker) -> ProtocolRuntimeBusPublis
     raise OSError(UNREACHABLE)
 
 
-def _declared_forwarder(tmp_path: Path) -> CoreRuntimeBusForwarder:
+def _declared_forwarder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> CoreRuntimeBusForwarder:
     root = tmp_path / "overlay_root"
     (root / NODE_NAME).mkdir(parents=True)
     document = yaml.safe_load(OVERLAY_EXAMPLE.read_text(encoding="utf-8"))
     (root / NODE_NAME / "overlay.yaml").write_text(yaml.safe_dump(document))
+    # the roots-backed settings store of tests/conftest.py serves this document as the store's record
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return CoreRuntimeBusForwarder(
-        environ={"ONEX_SKILL_OVERLAY_ROOTS": str(root)},
+        environ={},
         publisher_for_broker=_unreachable_publisher,
         local_record_dir=tmp_path / "home" / ".onex",
     )
@@ -198,7 +202,7 @@ def test_declared_hosted_bus_that_is_unreachable_is_named_and_not_called_kept_lo
         forwarder_module, "broker_for_lane", lambda lane, _environ: lane
     )
 
-    reading = _settle(_declared_forwarder(tmp_path), monkeypatch)
+    reading = _settle(_declared_forwarder(tmp_path, monkeypatch), monkeypatch)
 
     assert reading.degraded
     assert reading.events_failed == 2

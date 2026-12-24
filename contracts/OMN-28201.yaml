@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28201"
+title: "The lab alarm raises when CI runners of one label stand idle while jobs of another wait"
+summary: >-
+  node_lab_alarm gains the idle-runner-waiting-job condition: the write node's runner list, now carrying labels, and the
+  gateway's queued jobs, now carrying labels and creation time, are judged against the overlay's labels and wait bound.
+  An unread runner list or job read is INDETERMINATE. AC4 is the read of the scheduled run on the lab after the merge and
+  is not delivered here.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+- id: req-omn28201-ac1
+  statement: a job waiting past the bound beside an idle runner of another label is an alarm
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a lab alarm condition raises when a job has waited longer than the overlay''s bound (five minutes)
+      for one label while a runner of another label is idle, and it names both labels, the idle count, the number
+      of waiting jobs and the oldest wait -- falsifier: uv run pytest tests/unit/nodes/node_lab_alarm -q -k idle_runner_waiting_job,
+      built from the recorded reading of 2026-12-23T00:55Z, failing at the merge base'
+- id: req-omn28201-ac2
+  statement: clear or unread cases never alarm
+  acceptance:
+  - id: AC2
+    statement: 'AC2: it stays clear when every runner is busy, when the wait is under the bound, and it reads INDETERMINATE
+      when the runner list or the job read failed -- falsifier: uv run pytest tests/unit/nodes/node_lab_alarm -q
+      -k idle_runner_clear_or_unknown'
+- id: req-omn28201-ac3
+  statement: repositories, labels and bound come from the overlay
+  acceptance:
+  - id: AC3
+    statement: 'AC3: one reading covers the three private repositories the ticket names, with the repositories,
+      labels and bound in the overlay and none in code -- falsifier: uv run pytest tests/unit/nodes/node_lab_alarm
+      -q -k idle_runner_repositories_from_overlay'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28201-waiting-job
+  description: The recorded reading raises one alarm naming both labels, 15 idle, 2 waiting and the oldest wait;
+    the module does not exist at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_lab_alarm -q --no-cov -p no:randomly -k idle_runner_waiting_job
+    cwd: .
+- id: dod-omn28201-clear-or-unknown
+  description: Every runner busy or a wait under the bound is OK; a failed runner or job read is INDETERMINATE.
+  source: manual
+  binds_ac:
+  - AC2
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_lab_alarm -q --no-cov -p no:randomly -k idle_runner_clear_or_unknown
+    cwd: .
+- id: dod-omn28201-overlay
+  description: Each overlay repository is read once, a different bound changes the verdict and the handler names
+    no repository.
+  source: manual
+  binds_ac:
+  - AC3
+  execution_scope: hosted_and_local
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_lab_alarm -q --no-cov -p no:randomly -k idle_runner_repositories_from_overlay
+    cwd: .
+- id: dod-omn28201-integration-proof
+  description: On a lab host, at the pushed sha, the condition's tests run through the lab work unit. It binds no
+    acceptance criterion; AC4 is the read of the scheduled run after the merge.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28201 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/unit/nodes/node_lab_alarm -q --no-cov -p no:randomly
+    cwd: .

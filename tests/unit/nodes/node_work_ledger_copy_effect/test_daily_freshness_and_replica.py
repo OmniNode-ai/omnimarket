@@ -18,6 +18,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily impor
     StoreHost,
     build_dump_script,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.container.container_work_ledger_copy_effect import (
+    create_handler_work_ledger_daily_freshness,
+)
 from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily import (
     HandlerWorkLedgerDaily,
 )
@@ -35,6 +38,9 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelFreshnessRequest,
     ModelFreshnessResult,
     ModelTableFacts,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_store_snapshot import (
+    LAB_STORES,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
 
@@ -66,6 +72,13 @@ class FakeVerifiedStore:
         return self.newest
 
 
+class FakeStoreMarkers:
+    """Every store holds a copy verified one hour before ``NOW``."""
+
+    def newest_verified(self, store: str) -> str | None:
+        return "20261215T200000Z"
+
+
 class FakeFreshnessReporter:
     def __init__(self) -> None:
         self.reports: list[ModelFreshnessResult] = []
@@ -80,6 +93,7 @@ def _fresh(
     reporter = FakeFreshnessReporter()
     handler = HandlerWorkLedgerDailyFreshness(
         store=FakeVerifiedStore(newest, fail=fail),
+        stores=FakeStoreMarkers(),
         reporter=reporter,
         max_age=timedelta(hours=26),
     )
@@ -145,6 +159,106 @@ def test_the_store_host_names_its_newest_verified_copy_by_marker() -> None:
 
     assert StoreHost(_overlay(), run=run).newest_verified() == RUN
     assert "VERIFIED" in calls[0]
+
+
+# --- AC6: the settings store and both key stores are judged under the same bound ----------------------------------
+
+FRESH_RUN = "20261215T200000Z"
+OLD_RUN = "20261214T185959Z"
+
+
+class _AppendingHost:
+    """Stands in for every child process: ssh marker reads and the ledger append."""
+
+    def __init__(self, stores: dict[str, str | None], *, down: str = "") -> None:
+        self.stores, self.down = stores, down
+        self.rows: list[str] = []
+
+    def __call__(
+        self, argv: Sequence[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        command = argv[-1]
+        if argv[0] != "ssh":
+            self.rows.append(command)
+            return subprocess.CompletedProcess(list(argv), 0, "", "")
+        for store, run_id in self.stores.items():
+            if f"/srv/store-daily/{store}" in command:
+                if store == self.down:
+                    return subprocess.CompletedProcess(list(argv), 255, "", "down")
+                out = f"{run_id}\n" if run_id else ""
+                return subprocess.CompletedProcess(list(argv), 0, out, "")
+        return subprocess.CompletedProcess(list(argv), 0, f"{FRESH_RUN}\n", "")
+
+
+def _tick(
+    monkeypatch: pytest.MonkeyPatch,
+    host: _AppendingHost,
+    *,
+    with_stores: bool = True,
+) -> ModelFreshnessResult:
+    overlay = _overlay()
+    if not with_stores:
+        overlay = overlay.model_copy(update={"stores": None})
+    monkeypatch.setattr(subprocess, "run", host)
+    return create_handler_work_ledger_daily_freshness(overlay).handle(
+        ModelFreshnessRequest(now=NOW)
+    )
+
+
+@pytest.mark.parametrize("store", LAB_STORES)
+@pytest.mark.parametrize("newest", [None, OLD_RUN])
+def test_a_store_without_verified_copy_under_the_bound_raises_the_alert_by_name(
+    monkeypatch: pytest.MonkeyPatch, store: str, newest: str | None
+) -> None:
+    held: dict[str, str | None] = dict.fromkeys(LAB_STORES, FRESH_RUN)
+    held[store] = newest
+    host = _AppendingHost(held)
+    result = _tick(monkeypatch, host)
+    assert result.alert
+    (row,) = host.rows
+    assert "alert=raised" in row
+    assert "outcome=copy-fresh" not in row
+    state = "copy-none-verified" if newest is None else "copy-stale"
+    assert f"{store}:{state}:" in row
+    for other in set(LAB_STORES) - {store}:
+        assert f"{other}:copy-fresh:{FRESH_RUN}" in row
+
+
+def test_every_store_without_verified_copy_read_failing_leaves_the_others_judged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held: dict[str, str | None] = dict.fromkeys(LAB_STORES, FRESH_RUN)
+    held[LAB_STORES[-1]] = None
+    host = _AppendingHost(held, down=LAB_STORES[0])
+    result = _tick(monkeypatch, host)
+    assert result.alert
+    (row,) = host.rows
+    assert f"{LAB_STORES[0]}:copy-stale:none" in row
+    assert f"{LAB_STORES[1]}:copy-fresh:{FRESH_RUN}" in row
+    assert f"{LAB_STORES[2]}:copy-none-verified:none" in row
+
+
+def test_a_setting_with_no_stores_is_every_store_without_verified_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = _AppendingHost({})
+    result = _tick(monkeypatch, host, with_stores=False)
+    assert result.alert
+    (row,) = host.rows
+    assert "alert=raised" in row
+    for store in LAB_STORES:
+        assert f"{store}:store-not-declared:none" in row
+
+
+def test_no_store_without_verified_copy_raises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = _AppendingHost(dict.fromkeys(LAB_STORES, FRESH_RUN))
+    result = _tick(monkeypatch, host)
+    assert not result.alert
+    assert result.outcome is EnumFreshnessOutcome.FRESH
+    (row,) = host.rows
+    assert "alert=none" in row
 
 
 # --- the second copy ----------------------------------------------------------------------------------------------

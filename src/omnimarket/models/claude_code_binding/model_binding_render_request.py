@@ -18,6 +18,9 @@ from omnimarket.models.claude_code_binding.model_client_binding import (
 from omnimarket.models.claude_code_binding.model_compaction_client_binding import (
     ModelCompactionClientBinding,
 )
+from omnimarket.models.claude_code_binding.model_session_recovery_client_binding import (
+    ModelSessionRecoveryClientBinding,
+)
 
 
 class ModelBindingRenderRequest(BaseModel):
@@ -26,7 +29,10 @@ class ModelBindingRenderRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     bindings: tuple[
-        ModelAdditiveClientBinding | ModelCompactionClientBinding | ModelClientBinding,
+        ModelAdditiveClientBinding
+        | ModelSessionRecoveryClientBinding
+        | ModelCompactionClientBinding
+        | ModelClientBinding,
         ...,
     ]
     max_mode: EnumClientMaxMode

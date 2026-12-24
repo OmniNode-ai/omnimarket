@@ -26,10 +26,8 @@ from omnimarket.events.delegation_gate_eval.model_gate_replay_verdict import (
     ModelGateReplayVerdict,
 )
 from omnimarket.handlers import delegation_eval_read_binding as binding
-from omnimarket.handlers.node_overlay_reader import (
-    OVERLAY_ROOTS_ENV,
-    NodeOverlayError,
-)
+from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.nodes.node_delegation_eval_orchestrator.handlers.handler_delegation_eval_orchestrator import (
     HandlerDelegationEvalOrchestrator,
 )
@@ -64,6 +62,20 @@ def _item_row(key: str, manifest: str = "manifest-1") -> dict[str, object]:
         "gate_verdict": "accepted",
         "deciding_check": None,
     }
+
+
+class _SettingsStore:
+    """The process's declared settings store, holding the eval sources document (OMN-27465)."""
+
+    def __init__(self, documents: dict[str, Any]) -> None:
+        self.documents = documents
+
+    async def write_version(self, record: Any) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        document = self.documents.get(overlay_id)
+        return None if document is None else {"document": document}
 
 
 class _TenantStore:
@@ -118,12 +130,22 @@ class _TenantStore:
         return _Reader()
 
 
+settings = _SettingsStore({})
+
+
+@pytest.fixture(autouse=True)
+def _empty_settings() -> None:
+    settings.documents.clear()
+
+
 @pytest.fixture
-def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _TenantStore:
-    root = tmp_path / "overlays" / binding.OVERLAY_ID
-    root.mkdir(parents=True)
-    (root / "overlay.yaml").write_text(f"read_dsn_env: {_DSN_ENV}\n")
-    monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path / "overlays"))
+def store(monkeypatch: pytest.MonkeyPatch) -> _TenantStore:
+    settings.documents[binding.OVERLAY_ID] = {"read_dsn_env": _DSN_ENV}
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda _overlay_id, _environ: settings,
+    )
     monkeypatch.setenv(_DSN_ENV, "postgresql://reader@lab.invalid/db")
     fake = _TenantStore()
     monkeypatch.setattr(binding, "PostgresReadDatabaseAdapter", fake.adapter)
@@ -177,20 +199,13 @@ def test_another_tenants_command_reads_none_of_the_first_tenants_rows(
 
 
 def test_the_binding_builds_the_rls_seamed_adapter_for_the_calling_tenant(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(_DSN_ENV, "postgresql://reader@lab.invalid/db")
-    environ = {
-        _DSN_ENV: "postgresql://reader@lab.invalid/db",
-        "ONEX_DELEGATION_EVAL_SOURCES_OVERLAY": "unused",
-        OVERLAY_ROOTS_ENV: str(tmp_path),
-    }
-    (tmp_path / binding.OVERLAY_ID).mkdir()
-    (tmp_path / binding.OVERLAY_ID / "overlay.yaml").write_text(
-        f"read_dsn_env: {_DSN_ENV}\n"
-    )
+    environ = {_DSN_ENV: "postgresql://reader@lab.invalid/db"}
+    injected = _SettingsStore({binding.OVERLAY_ID: {"read_dsn_env": _DSN_ENV}})
 
-    reader = binding.build_tenant_row_query(TENANT_B, environ)
+    reader = binding.build_tenant_row_query(TENANT_B, environ, store=injected)
 
     assert isinstance(reader, PostgresReadDatabaseAdapter)
     assert reader._tenant_id == TENANT_B
@@ -199,7 +214,7 @@ def test_the_binding_builds_the_rls_seamed_adapter_for_the_calling_tenant(
 def test_run_without_overlay_ends_in_a_failed_terminal(
     store: _TenantStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(OVERLAY_ROOTS_ENV)
+    settings.documents.clear()
 
     payload = _accepting_runtime().handle(_run_request()).payload
 
@@ -307,7 +322,7 @@ def test_label_record_for_another_tenants_event_finds_nothing(
 def test_label_record_without_overlay_raises_the_overlay_error(
     store: _TenantStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(OVERLAY_ROOTS_ENV)
+    settings.documents.clear()
 
     with pytest.raises(NodeOverlayError):
         HandlerDelegationEvalOrchestrator().handle(_label_request("call-a"))

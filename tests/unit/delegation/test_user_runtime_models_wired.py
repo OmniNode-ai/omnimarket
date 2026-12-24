@@ -18,6 +18,9 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
 
+from omnimarket.handlers.tenant_runtime_models import (
+    TenantRuntimeModels,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -34,19 +37,21 @@ from omnimarket.nodes.node_delegation_orchestrator.wiring import (
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
-from omnimarket.nodes.node_gateway_batch_pull_effect.runtime_models import (
-    TenantRuntimeModels,
-)
 
 _ROUTING_TOPIC = "onex.evt.omnimarket.routing-decision.v1"
 
 
 class _Directory:
-    def __init__(self, held: set[tuple[str, str]]) -> None:
+    """A machine directory: the (tenant, machine) pairs held, each with the models its session event listed."""
+
+    def __init__(self, held: dict[tuple[str, str], frozenset[str]]) -> None:
         self._held = held
 
-    async def holds(self, tenant_id: str, runtime_id: str) -> bool:
-        return (tenant_id, runtime_id) in self._held
+    async def runtimes_for(self, tenant_id: str) -> frozenset[str]:
+        return frozenset(r for (t, r) in self._held if t == tenant_id)
+
+    async def models_for(self, tenant_id: str, runtime_id: str) -> frozenset[str]:
+        return self._held.get((tenant_id, runtime_id), frozenset())
 
 
 async def _run(model: str) -> EventBusInmemory:
@@ -54,13 +59,7 @@ async def _run(model: str) -> EventBusInmemory:
     await bus.start()
     engine = MessageDispatchEngine()
     models = TenantRuntimeModels(
-        _Directory({("tenant-a", "machine-2")}),
-        {
-            "tenant-a": {
-                "machine-1": frozenset({"gone-model"}),
-                "machine-2": frozenset({"my-local-model"}),
-            }
-        },
+        _Directory({("tenant-a", "machine-2"): frozenset({"my-local-model"})})
     )
     await wire_delegation_dispatchers(
         MagicMock(),

@@ -1,0 +1,65 @@
+schema_version: "1.0.0"
+ticket_id: OMN-28189
+title: "Two upkeep units on a lab host end clean: old ledger rows are read in pieces, and another user's temp files are kept"
+summary: The file retention reads the ledger rows that may cite its oldest files a week at a time, because one read over months is refused as stale. The temp retention counts a folder that holds another user's files as kept instead of reporting an error on every run.
+delivers: [AC1, AC2, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28189-pieces
+    statement: The age of the oldest file does not decide whether the file retention can run.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the file retention reads a long span of ledger rows in pieces, and a piece that is not answered still removes nothing -- falsifier: uv run pytest tests/unit/nodes/node_retention_cleanup -k ledger_rows_in_pieces fails when one read covers more than a week or an unanswered piece lets a file go"
+  - id: req-omn28189-foreign
+    statement: What a pass may not remove is no failure of the pass.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a temp folder that holds another user's files counts as kept, and any other failed removal stays an error -- falsifier: uv run pytest tests/nodes/node_temp_retention_effect -k another_users_files fails when the pass reports an error for it"
+  - id: req-omn28189-clean-end
+    statement: A sealed or foreign set-aside entry, a slow scan and a file lost under the pass do not fail a pass that is otherwise sound.
+    acceptance:
+      - id: AC4
+        statement: "AC4: the six-hourly cache retention pass ends with status 0 when a set-aside cache entry holds a file its runner user cannot remove, which it removes by the declared privileged path or names and leaves, when one cache scan needs longer than its budget, and when an archived lane run folder holds a file that vanishes or dangles -- falsifier: `uv run pytest tests/nodes/node_host_retention_effect/test_pass_ends_clean_omn28189.py -q` fails when any of the three cases makes the pass exit 3"
+evidence_requirements:
+  - kind: tests
+    description: The reads run against a store that refuses a span over a week, and the temp pass over temporary folders; no lab host is touched.
+    command: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_retention_cleanup tests/nodes/node_temp_retention_effect -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn28189-pieces
+    description: The span is covered without a gap by reads of a week, and one unread piece is an error with no names.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_retention_cleanup -k ledger_rows_in_pieces -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28189-foreign
+    description: A folder with another user's file is kept, and a control without one still reports the error.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_temp_retention_effect -k another_users_files -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28189-clean-end
+    description: The three cases end with exit 0 through the tick, with controls in which a real failure ends with exit 3.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect/test_pass_ends_clean_omn28189.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn28189-integration-proof
+    description: The last run of the unit named by UNIT on the host named by RETENTION_HOST ended with status 0. It reads that host's service manager, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: test "$(ssh "$RETENTION_HOST" systemctl --user show "$UNIT" -p ExecMainStatus --value)" = 0
+        cwd: ${OMNI_HOME}/omnimarket

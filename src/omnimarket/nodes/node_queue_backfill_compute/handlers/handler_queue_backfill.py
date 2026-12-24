@@ -12,6 +12,7 @@ unread source prints a typed unread line and never QUEUE-EMPTY.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 
 from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
     ModelQueueBackfillRequest,
@@ -31,12 +32,12 @@ TICKET_FEED_SOURCES = frozenset({"ticket-feed", "sprint-feed"})
 _LABELLED = re.compile(r"^(AC\d+):\s*(.*)$")
 
 
-def proves_line(criteria: list[str]) -> str:
-    """``proves: AC1, AC2`` naming every quoted label whose text is not integrated, else empty."""
+def proves_line(criteria: list[str], unprovable: Collection[str] = ()) -> str:
+    """``proves: AC1, AC2``: every quoted label not integrated and not in ``unprovable``, else empty."""
     labels: list[str] = []
     for c in criteria:
         m = _LABELLED.match(_clean(c))
-        if m and not m[2].lower().startswith("integrated"):
+        if m and m[1] not in unprovable and not m[2].lower().startswith("integrated"):
             labels.append(m[1])
     return f"proves: {', '.join(labels)}" if labels else ""
 
@@ -63,7 +64,8 @@ def _site_brief(
         f"fix-site: {_clean(fact.fix_site)}",
         f"ticket-criteria: {fact.id}",
         *(f"> {_clean(c)}" for c in fact.criteria if _clean(c)),
-        proves_line(fact.criteria),
+        proves_line(fact.criteria, fact.unprovable),
+        *([f"ticket-state-ack={fact.id}:merged"] if fact.merged_change else []),
     ]
 
 
@@ -166,9 +168,41 @@ class HandlerQueueBackfill:
                     printed_rows.add(row.row_id)
                     printed.append(f"NEEDS-CHILD-TICKET {row.row_id} {row.area}")
                 continue
-            if not proves_line(row.ticket.criteria):
+            # A claimed or queued ticket is reported as such, whatever its fact holds.
+            hold = "live-claim" if row.ticket.id in claimed else None
+            hold = hold or ("already-queued" if row.ticket.id in queued else None)
+            if hold is not None:
                 skipped.append(
-                    ModelSkipped(ticket=row.ticket.id, reason="needs-proves")
+                    ModelSkipped(ticket=row.ticket.id, reason=hold, row_id=row.row_id)
+                )
+                continue
+            if row.prs_terminal and row.reading_answer == "done":
+                if row.row_id not in printed_rows:
+                    printed_rows.add(row.row_id)
+                    printed.append(
+                        f"CLOSE-ROW {row.row_id} {row.ticket.id} read-answered"
+                    )
+                continue
+            if (
+                row.prs_terminal
+                and row.reading_answer == "blocked"
+                and not row.merged_since_answer
+            ):
+                skipped.append(
+                    ModelSkipped(
+                        ticket=row.ticket.id,
+                        reason="read-blocked",
+                        row_id=row.row_id,
+                    )
+                )
+                continue
+            if not proves_line(row.ticket.criteria, row.ticket.unprovable):
+                skipped.append(
+                    ModelSkipped(
+                        ticket=row.ticket.id,
+                        reason="needs-proves",
+                        row_id=row.row_id,
+                    )
                 )
                 continue
             if not row.prs_terminal and not row.ticket.fix_site.strip():
@@ -200,12 +234,19 @@ class HandlerQueueBackfill:
 
         for t in request.sprint_tickets:
             if admit(t):
+                text = _clean(f"open sprint ticket {t.id}: {t.title}")
+                # A ticket that declares its site and an unmet criterion gives a line the runner takes (OMN-28003).
+                declared = bool(
+                    t.fix_site.strip() and proves_line(t.criteria, t.unprovable)
+                )
                 lines.append(
                     ModelQueueLine(
                         lane=_lane("sprint", t.id),
                         source="sprint",
                         ticket=t.id,
-                        text=_clean(f"open sprint ticket {t.id}: {t.title}"),
+                        text=text,
+                        repo=(t.repo.strip() or "-") if declared else "-",
+                        brief=_site_brief(request, text, t) if declared else [],
                     )
                 )
 

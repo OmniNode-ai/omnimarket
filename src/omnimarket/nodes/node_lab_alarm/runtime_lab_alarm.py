@@ -93,6 +93,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     HttpManifest,
     KafkaEffectsGroups,
     KafkaLag,
+    LabRolloutHeartbeatSource,
     SshUserUnitStateSource,
     TcpApiVersionsProbe,
 )
@@ -195,6 +196,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolGroupLagReader,
+    ProtocolHeartbeatSource,
     ProtocolListenerProbe,
 )
 from omnimarket.nodes.node_lab_alarm.runtime_alarm_digest import (
@@ -581,6 +583,21 @@ def _inmemory_dev_tag_heartbeat_handler(
     )
 
 
+def _runtime_heartbeat_source(
+    settings: ModelDevTagHeartbeatSettings, clock: Callable[[], datetime]
+) -> ProtocolHeartbeatSource:
+    if settings.lab_record is not None:
+        return LabRolloutHeartbeatSource(
+            settings.lab_record,
+            behind_after_seconds=settings.max_age_seconds,
+            timeout_seconds=settings.timeout_seconds,
+            clock=clock,
+        )
+    return HttpHeartbeatSource(
+        f"{settings.agent_url}{settings.endpoint_path}", settings.timeout_seconds
+    )
+
+
 def _runtime_dev_tag_heartbeat_handler(
     overlay: ModelLabAlarmOverlay,
     settings: ModelDevTagHeartbeatSettings,
@@ -588,10 +605,7 @@ def _runtime_dev_tag_heartbeat_handler(
 ) -> HandlerDevTagHeartbeat:
     return HandlerDevTagHeartbeat(
         settings=settings,
-        source=HttpHeartbeatSource(
-            f"{settings.agent_url}{settings.endpoint_path}",
-            settings.timeout_seconds,
-        ),
+        source=_runtime_heartbeat_source(settings, clock),
         streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
         delivery=_delivery_for(overlay),
         clock=clock,

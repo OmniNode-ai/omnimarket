@@ -5,6 +5,7 @@ summary: Join J7 (piece 7, the process spine, to piece 8, the central test harne
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC1"]
 requirements:
 - id: req-omn23420-j7-join
   statement: The J7 join test and the J7 seam test run in the omnimarket suite and fail when the stop drill's row or the piece 8 side of the seam changes shape.
@@ -30,6 +31,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_lab_check_run_effect/test_j7_caller_run.py tests/integration/test_join_j7.py tests/nodes/node_join_refusal_effect/test_join_j7_seam.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23420-ac1-j7-golden-send-seam
+  description: The golden send side of the seam. The row the real stop drill writes for a WORKING probe is landed by the J7 run caller, and a planted rename of its src, verdict, drill or outcome cell turns that expectation red, in process and over the in-memory bus. The Redpanda legs skip unless JOIN_J7_PARITY_BOOTSTRAP names a broker.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_join_refusal_effect/test_join_j7_seam.py -k "the_working_row or piece_7_working_row or renamed_working_row" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23420-ac2-j7-refusal-answered
   description: The hosted part of AC2, the answer the served floor's join refusal run gives. The caller answers a real piece 7 golden stop drill row with piece 8's chain and the floor fold reads J7 golden_only, and with the join refusal's answer to a piece 7 failure passed (the caller test's golden tests). The test file is absent at the merge base, so the command fails there.

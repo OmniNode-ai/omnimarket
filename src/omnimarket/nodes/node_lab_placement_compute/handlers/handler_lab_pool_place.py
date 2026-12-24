@@ -19,6 +19,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     clone_writable_from_tools,
     cpu_temp_from_tools,
     disk_watermark_paged,
+    disk_watermark_reason,
     draining_until_from_tools,
     run_root_writable_from_tools,
 )
@@ -188,10 +189,7 @@ class HandlerLabPoolPlace:
                 elif disk_watermark_paged(ad.tools) and not (
                     request.read_only and only_host == ad.host_name
                 ):
-                    reason = (
-                        "disk watermark: a volume is past its page mark, so this "
-                        "host takes no new unit before the admission floor"
-                    )
+                    reason = disk_watermark_reason(ad.tools)
                 elif run_root_writable_from_tools(ad.tools) is False:
                     reason = (
                         "run root: this host's lab-run runs directory is read-only, "
@@ -238,6 +236,8 @@ class HandlerLabPoolPlace:
                             f"hot: CPU {temp:.1f} C is over this host's "
                             f"{table.max_cpu_c:.1f} C hold bar (host table max_cpu_c)"
                         )
+                    elif ad.capacity_refusal:
+                        reason = f"capacity: {ad.capacity_refusal}"
                     elif ad.load_per_core > request.max_load_per_core:
                         reason = (
                             f"over the {request.max_load_per_core:.2f} load/core bar"

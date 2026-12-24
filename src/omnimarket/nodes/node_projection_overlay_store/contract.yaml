@@ -34,6 +34,15 @@ handler_routing:
         name: OverlayStoreProjectionWriter
         module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
       handler_module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
+      topic: onex.evt.omnimarket.overlay-store-loaded.v1
+      message_category: event
+    - operation: overlay_store_projection_writer
+      handler:
+        name: OverlayStoreProjectionWriter
+        module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
+      handler_module: omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection
+      topic: onex.cmd.omnimarket.overlay-store-write-requested.v1
+      message_category: command
 
 # onex-topic-allow: a projection snapshot topic has the projection's own name form.
 terminal_event: onex.snapshot.projection.overlay-store.v1
@@ -47,6 +56,11 @@ descriptor:
 event_bus:
   subscribe_topics:
     - onex.evt.omnimarket.overlay-store-loaded.v1
+    # OMN-26635: the store answers a set, so node_overlay_setting_set_effect sends it as a command. The runtime attaches a
+    # contract that consumes a command topic at boot, on every lane and before it reports Ready. With event topics only,
+    # it was started by the first record after a roll, behind every other deferred start, and on the dev lane a set
+    # waited about 11 minutes while the command gave up after 150 s. Loads still arrive on the event topic.
+    - onex.cmd.omnimarket.overlay-store-write-requested.v1
   publish_topics:
     # onex-topic-allow: a projection snapshot topic has the projection's own name form.
     - onex.snapshot.projection.overlay-store.v1
@@ -70,6 +84,17 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-setting-set.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-store-write-reply.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-store-write-requested.v1, operation: DESCRIBE}
+
+# How the writer treats what stands in its topic (OMN-24028).
+writer:
+  # A load that repeats the record the store holds is dropped within this many seconds of it. A loader asserts an unchanged
+  # overlay once an hour and a reader calls a record stale after two hours or more, so one in each quarter hour renews it.
+  repeat_within_s: 900
+  # While a load is delivered the sets behind it are applied first; the writer looks for them at most this often. One record took
+  # 51 ms on a member of its own (measured 2026-12-22), and a look opens one broker connection.
+  look_ahead_every_s: 1.0
 
 # The two topics a set's write is answered on, by the name the runner reads them under.
 write_topics:

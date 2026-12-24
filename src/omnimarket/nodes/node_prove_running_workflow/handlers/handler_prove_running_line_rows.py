@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: MIT
 """The result row of a NOT RUNNING line that the batch answers itself. Pure: no clock, no I/O.
 
-A line normally ends in the one row its own workflow writes (``HandlerProveRunningRows``). Three cases have no such
-workflow in this batch, and each still yields exactly one row, never a silent skip:
+A line normally ends in the one row its own workflow writes (``HandlerProveRunningRows``). The batch itself writes a
+row only for a proof that failed; every other line it does not prove is counted in the pass's one summary row, so a pass
+of any size writes no more rows than it starts proofs, plus one. The line cases this handler can build a row for:
 
 * the change's workflow was started by an earlier batch (its id ``<repo>#<n>@<sha>`` is taken): the row says so and
   carries the earlier proof, owner or next step;
 * the merge sha of the line was unread, so no workflow could start: the row is blocked (its owner) or a next step;
-* the change's workflow ended in failure: the row is a next step naming it.
+* the change's workflow ended in failure: the row is a next step naming it;
+* the pass had already started as many workflows as the contract declares: the row is blocked (its owner) or a next step;
+* the pass spent its budget before the change's workflow ended (or before the lines were read): the row is a next step
+  naming the step it was in.
 """
 
 from __future__ import annotations
@@ -22,18 +26,15 @@ from omnimarket.nodes.node_prove_running_workflow.handlers.handler_prove_running
 )
 from omnimarket.nodes.node_prove_running_workflow.models.model_prove_running import (
     EnumProveRunningLineCase,
-    EnumProveRunningOutcome,
     EnumProveRunningResultKind,
     ModelProveRunningBatchStepInput,
     ModelProveRunningLinePayload,
     ModelProveRunningLineRowRequest,
     ModelProveRunningLinesPayload,
     ModelProveRunningLinesWritten,
+    ModelProveRunningPassSummary,
     ModelProveRunningRowResult,
 )
-
-STATUS_COMPLETED = "COMPLETED"
-STATUS_RUNNING = "RUNNING"
 
 
 def _default_next_step(request: ModelProveRunningLinePayload) -> str:
@@ -41,6 +42,10 @@ def _default_next_step(request: ModelProveRunningLinePayload) -> str:
         return f"read the merge commit of {request.key} and start its proof at the next hourly run"
     if request.case is EnumProveRunningLineCase.CHILD_FAILED:
         return f"read why the workflow {request.workflow_id} failed and start its proof again"
+    if request.case is EnumProveRunningLineCase.START_CAP:
+        return f"start the proof of {request.key} at a later hourly run"
+    if request.case is EnumProveRunningLineCase.PASS_BUDGET_SPENT:
+        return f"read why the hourly pass spent its budget and start {request.key} again at the next hourly run"
     return f"roll {request.target} to the merge of {request.key} and read it again at the next hourly run"
 
 
@@ -50,22 +55,11 @@ def line_result_kind(
     """proven when the earlier workflow read the change running; else blocked when the line names an owner; else a
     next step. A workflow that is still running is a next step: await it."""
     earlier = request.earlier
-    if (
-        request.case is EnumProveRunningLineCase.ALREADY_STARTED
-        and earlier is not None
-        and earlier.status == STATUS_COMPLETED
-        and earlier.result is not None
-        and earlier.result.outcome is EnumProveRunningOutcome.PROVED
-        and earlier.result.last_reading is not None
-        and earlier.result.last_reading.running
-    ):
-        return EnumProveRunningResultKind.PROVEN
-    if (
-        earlier is not None
-        and earlier.status == STATUS_RUNNING
-        and request.case is EnumProveRunningLineCase.ALREADY_STARTED
-    ):
-        return EnumProveRunningResultKind.NEXT_STEP
+    if request.case is EnumProveRunningLineCase.ALREADY_STARTED and earlier:
+        if earlier.read_running:
+            return EnumProveRunningResultKind.PROVEN
+        if earlier.still_running:
+            return EnumProveRunningResultKind.NEXT_STEP
     return (
         EnumProveRunningResultKind.BLOCKED
         if request.owner.strip()
@@ -119,6 +113,45 @@ class HandlerProveRunningLineRows:
         return ModelProveRunningRowResult(row=" | ".join([*cells, text + detail]))
 
 
+#: The ``case=`` of the one row that counts the lines of a pass that have no row of their own.
+SUMMARY_CASE = "pass-summary"
+
+
+def summary_row(
+    summary: ModelProveRunningPassSummary,
+    *,
+    step_key: str,
+    lane: str,
+    ticket: str,
+    written_at: str,
+    batch_id: str,
+) -> str:
+    """One STATUS row naming no pull request: the count of each case the pass wrote no line row for."""
+    cells = [
+        f"{written_at} | STATUS | lane={lane} | ticket={ticket} | actor={ACTOR} | model=none",
+        f"case={SUMMARY_CASE}",
+        f"lines_read={summary.lines_read}",
+        f"started={summary.started}",
+        f"already_proven={summary.already_proven}",
+        f"already_ended={summary.already_ended}",
+        f"still_running={summary.still_running}",
+        f"start_cap={summary.start_cap}",
+        f"unresolved={summary.unresolved}",
+        f"budget_spent={summary.budget_spent}",
+    ]
+    if summary.stopped_in:
+        cells.append(f"stopped_in={_token(summary.stopped_in)}")
+    cells.append(f"step={_token(f'{step_key}/{SUMMARY_CASE}')}")
+    cells.append(f"batch={_token(batch_id)}")
+    detail = f" ({_cell(summary.detail)})" if summary.detail else ""
+    return " | ".join(
+        [
+            *cells,
+            f"summary of one prove-running pass; a failed or proven proof has its own row{detail}",
+        ]
+    )
+
+
 #: What the bus append stamps on every row: ``" | req=<uuid>"``.
 ROW_STAMP_CHARS = len(" | req=") + 36
 
@@ -147,14 +180,15 @@ def write_line_rows(
     append: Callable[[str, str, str], tuple[int, str]],
     max_chars: int,
 ) -> tuple[int, str]:
-    """The ``write-line-row`` step: build the row of every line of the pass from the batch step's payload and append
-    them together through ``append(rows, step_key, lane)``, in the order the lines were given. The rows are the
+    """The ``write-line-row`` step: build the row of every line the batch step's payload carries, and the pass's summary
+    row when it carries the counts, and append them together through ``append(rows, step_key, lane)``, in the order the lines were given. The rows are the
     ones each line was given when it was written alone (its step key is ``<step key>/<case>/<key>``). One append
     carries them all unless they pass ``max_chars`` (the bus request's own size bound), and then one append carries
     each consecutive run that fits. ``written_at`` is the step input's own time when it carries one, else the
     caller's clock. Returns the exit code and the one line to print (the answer, or the first refusal's reason)."""
     step = ModelProveRunningBatchStepInput.model_validate_json(step_json)
-    lines = ModelProveRunningLinesPayload.model_validate_json(step.payload).lines
+    payload = ModelProveRunningLinesPayload.model_validate_json(step.payload)
+    lines = payload.lines
     stamp = step.written_at or written_at
     rows: list[str] = []
     kinds: list[EnumProveRunningResultKind] = []
@@ -169,6 +203,17 @@ def write_line_rows(
         )
         rows.append(HandlerProveRunningLineRows().handle(request).row)
         kinds.append(line_result_kind(request))
+    if payload.summary is not None:
+        rows.append(
+            summary_row(
+                payload.summary,
+                step_key=step.step_key,
+                lane=lane,
+                ticket=ticket,
+                written_at=stamp,
+                batch_id=step.batch_id,
+            )
+        )
     chunks = _chunks(rows, max_chars) if rows else []
     for index, chunk in enumerate(chunks):
         key = step.step_key if len(chunks) == 1 else f"{step.step_key}/chunk/{index}"

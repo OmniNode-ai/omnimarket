@@ -6,13 +6,15 @@ The router (HandlerAlarmSeverityRoute) holds each new episode of a DIGEST source
 day by the verb ``alarm-digest``, posts one summary message for every held day before today that has not been
 sent, marks the day sent and drops what it held; a day already sent is never sent again, and a post that fails
 keeps the day for the next run. It also appends one STATUS row per day listing the FIX-CAUSE sources with the
-cause the alarm review gave, under a request id derived from the day, so a rerun the same day appends nothing.
+cause the alarm review gave, under a request id derived from the day and the row's own bytes: a rerun the same day
+that renders the same bytes appends nothing, and one that renders other bytes is a row of its own.
 A probe (``write`` false) sends nothing and keeps nothing.
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -238,19 +240,28 @@ class HandlerAlarmDigest:
         except (OSError, ValueError) as exc:
             failures.append(f"digest-state: {str(exc)[:_FAILURE_LIMIT]}")
         queued = self._capture_depth.queued()
-        # The row's bytes carry this host's queue depth, so the id carries it too: a second writer on the same day
-        # with another depth writes its own row, and one with the same depth sends the same bytes (answered duplicate).
-        depth_key = "unread" if queued is None else str(queued)
+        # The ledger host holds one request id to one set of bytes. The row's bytes carry this host's queue depth, the
+        # lane, the actor and every fix-cause source with its cause, so the id is keyed on the bytes themselves
+        # (OMN-28134): the same bytes the same day answer duplicate, and any other bytes are a row under their own id.
+        # The day's start, not the run's clock, is the row's stamp, so a rerun the same day renders the same bytes.
+        stamp = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        body = render_fix_cause_status_row(
+            table=self._table,
+            lane=self._lane,
+            actor=self._actor,
+            stamp=stamp,
+            request_id="",
+            queued=queued,
+        )
+        body_key = hashlib.sha256(body.encode("utf-8")).hexdigest()
         request_id = str(
-            uuid5(self._namespace, f"alarm-fix-cause-status|{today}|{depth_key}")
+            uuid5(self._namespace, f"alarm-fix-cause-status|{today}|{body_key}")
         )
         row = render_fix_cause_status_row(
             table=self._table,
             lane=self._lane,
             actor=self._actor,
-            # The day's start, not the run's clock: the request id is keyed on the day, so a second run the same day
-            # must send the same bytes (the ledger answers a duplicate) and never different rows under one id.
-            stamp=now.replace(hour=0, minute=0, second=0, microsecond=0),
+            stamp=stamp,
             request_id=request_id,
             queued=queued,
         )

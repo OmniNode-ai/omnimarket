@@ -7,7 +7,7 @@ summary: >-
   The work ledger read node is what every reader asks once the file is gone, so it must answer a point query fast.
   A read process now parses the node contract once, skips the SPI protocol import and asks point pages for lines
   only. This change is part of AC1; the reader default flip and the end of the file write land in their own changes.
-delivers: ["AC1"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +19,19 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: every reader (inbox.sh, the inbox hook, the hold hook, open-claims, open-rulings, the handoff gate, the lane brief, ledger-ask) reads --source db by default -- falsifier: rename the file aside on a test host and run each reader; each answers from the database with no file open, uv run pytest tests -q -k source_db_default"
+  - id: "req-omn27896-loader-overlay-setting"
+    statement: >-
+      The rows loader overlay is a declared setting of the overlay setter, so a pod that holds no overlay file holds
+      it from the settings store.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the overlay setter accepts a set of the rows loader overlay as a whole-document setting -- falsifier: set the loader overlay with the setter at the merge base and it is refused as undeclared, uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q"
+  - id: "req-omn27896-store-wiring-names-store"
+    statement: >-
+      The settings store wiring names the store it reads in one log line.
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the settings store wiring logs one line naming the store it reads and no address or credential -- falsifier: uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -55,4 +68,79 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_point_query_since_limit_omn17427.py tests/unit/nodes/node_work_ledger_query_effect/test_inbox_line_cells_omn17427.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_inbox_as_rows_omn17427.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_inbox_window_limit_omn17427.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_open_claims_window.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-window-point-queries"
+    description: >-
+      catchup's window digest and pause_check's repo rows are point kinds of the query node (window-digest,
+      repo-rows) answered in one answer from the store's narrowed rows of a window of at most 72 hours, the reader
+      node asks them with --query window-digest and --query repo-rows --repo, and the bus-binding guard reads only
+      its lane's rows. The new tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py tests/unit/nodes/node_work_ledger_reader_effect/test_reader_window_point_reads_omn27896.py tests/handlers/bus_binding/test_bus_binding_outbox_refused_wired.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-request-kind-count"
+    description: >-
+      The ledger-query member logs one line per request that names the kind, the status and the request's shape
+      (which filter it carries, never the filter's value), so requests per interval by kind are countable from the
+      member's own log. The test file is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_request_kind_count_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-repo-rows-paged"
+    description: >-
+      repo-rows is answered in pages cut by the rows keyset with a next_cursor, a later page reads to the window end
+      its cursor names, a bad cursor answers a typed error, and window-digest still refuses a cursor. The paging tests
+      fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_window_point_queries_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-rows-loader-overlay-setting"
+    description: >-
+      The overlay setter declares the rows loader overlay (node_ledger_rows_loader_effect, whole document) as a
+      settable setting, so a pod holds it from the store. The test file is absent at the merge base, so the check
+      fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_rows_loader_overlay_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27896-store-wiring-log"
+    description: >-
+      The store wiring logs one line with the store's kind and name, and none of the address, port, login or secret.
+      The test file is absent at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: dod-omn27896-deploy-store-wiring-head-content
+    description: >-
+      Deploy-gate evidence: the store wiring gains one log line; no topic, migration or image is added. Reads the
+      pushed head's wiring module.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/overlay_store/store_wiring.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "settings store: kind=" > /dev/null'
+        cwd: "."
+  - id: "dod-omn27896-store-wiring-log-after-other-builds"
+    description: >-
+      The wiring log test passes when another test file has already built the in-memory store in the same process.
+      The same command fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_store_wiring.py tests/unit/handlers/test_overlay_store_wiring_log_omn27896.py -q --no-cov -p no:randomly"
         cwd: "."

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from types import SimpleNamespace
+from typing import NoReturn
 
 import pytest
 
@@ -110,6 +111,9 @@ class _Handler(HandlerCreateTicket):
 
     def _get_tracker(self) -> _Client:
         return _Client(self._ticket_state)
+
+    def _get_chain_reader(self) -> NoReturn:
+        raise RuntimeError("no live Linear read in a unit test")
 
 
 def _handler(tracker: _Tracker) -> HandlerCreateTicket:

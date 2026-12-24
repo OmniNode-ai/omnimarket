@@ -466,3 +466,151 @@ def test_point_query_postgres_inbox_and_claims_reads_use_their_indexes(
         claim_plan = "\n".join(row[0] for row in cursor.fetchall())
     assert "idx_work_ledger_state_open_inbox" in inbox_plan, inbox_plan
     assert "idx_work_ledger_state_open_lane" in claim_plan, claim_plan
+
+
+LIVE_COUNTS = {
+    ("claim", True): 2966,
+    ("claim", False): 116758,
+    ("msg", True): 37874,
+    ("msg", False): 9042,
+    ("hold", True): 153,
+}
+LIVE_LANES = 60
+
+
+def _seed_live_counts(conn: Any, schema: str) -> None:
+    """Seed the state table at the live store's counts, open and closed rows both.
+
+    Every state entity has its own log row, as the projection writer leaves them.
+    Message ``i`` was opened ``i`` minutes before NOW, so the newest are inside a
+    24 hour window; every message and hold is addressed to ``lane-t`` (``to=lane-t``
+    in the raw row). Claim ``i`` belongs to
+    ``lane-<i % 60>``; closed entities close after they open.
+    """
+    with conn.cursor() as cursor:
+        for prefix, row_type, kind, is_open, count, lane_expr, scope in (
+            (
+                "co",
+                "CLAIM",
+                "claim",
+                True,
+                2966,
+                "'lane-' || lpad((i % 60)::text, 2, '0')",
+                None,
+            ),
+            (
+                "cc",
+                "CLAIM",
+                "claim",
+                False,
+                116758,
+                "'lane-' || lpad((i % 60)::text, 2, '0')",
+                None,
+            ),
+            ("mo", "MSG", "msg", True, 37874, "'orch'", "lane-t"),
+            ("mc", "MSG", "msg", False, 9042, "'orch'", "lane-t"),
+            ("ho", "HOLD", "hold", True, 153, "'orch'", "lane-t"),
+        ):
+            closed = "NULL" if is_open else "opened + interval '5 minutes'"
+            scope_sql = f"'{scope}'" if scope else "NULL"
+            raw = (
+                f"to_char(opened AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') || ' | {row_type} | "
+                f"lane=' || ({lane_expr}) || ' | id={prefix}' || i"
+            )
+            if scope:
+                raw += f" || ' | to={scope}'"
+            cursor.execute(
+                f"""
+                INSERT INTO {schema}.work_ledger_rows
+                    (row_id, ledger_id, row_ts, row_type, row_lane, tickets, raw_row, source, projected_at)
+                SELECT '{prefix}' || i, 'rolling-work-ledger', opened, '{row_type}',
+                       {lane_expr}, '[]', {raw}, 'timed', now()
+                FROM (SELECT i, timestamptz '2026-11-02 03:00:00+00' - i * interval '1 minute' AS opened
+                      FROM generate_series(1, {count}) i) g;
+                INSERT INTO {schema}.work_ledger_state
+                    (entity_key, kind, lane, ticket, scope_to, opened_at, opened_row_id, closed_at, projected_at)
+                SELECT '{kind}:{prefix}' || i, '{kind}', {lane_expr}, 'OMN-' || i, {scope_sql},
+                       opened, '{prefix}' || i, {closed}, now()
+                FROM (SELECT i, timestamptz '2026-11-02 03:00:00+00' - i * interval '1 minute' AS opened
+                      FROM generate_series(1, {count}) i) g;
+                """
+            )
+        cursor.execute(f"ANALYZE {schema}.work_ledger_rows")
+        cursor.execute(f"ANALYZE {schema}.work_ledger_state")
+
+
+def _seeded_counts(conn: Any, schema: str) -> dict[tuple[str, bool], int]:
+    with conn.cursor() as cursor:
+        cursor.execute(
+            f"SELECT kind, is_open, count(*) FROM {schema}.work_ledger_state "
+            "GROUP BY kind, is_open"
+        )
+        return {(kind, is_open): count for kind, is_open, count in cursor.fetchall()}
+
+
+def _timed_calls(
+    schema: str, kind: EnumWorkLedgerQueryKind, **fields: Any
+) -> tuple[float, Any]:
+    """100 calls, a fresh reader per call; returns the p95 and the last result."""
+    import time
+
+    elapsed: list[float] = []
+    result = None
+    for _ in range(100):
+        started = time.perf_counter()
+        reader = reader_for(schema)
+        result = ask(
+            HandlerWorkLedgerQuery(reader=reader, now=lambda: NOW), kind, **fields
+        )
+        elapsed.append(time.perf_counter() - started)
+        assert result.status == "ok", result.error
+        reader.close()
+    return _percentile95(elapsed), result
+
+
+def test_point_query_postgres_timed_loop_live_counts(database: Any) -> None:
+    conn, schema = database
+    _seed_live_counts(conn, schema)
+    assert _seeded_counts(conn, schema) == LIVE_COUNTS
+
+
+def test_point_query_postgres_timed_loop_live_counts_inbox_window(
+    database: Any,
+) -> None:
+    conn, schema = database
+    _seed_live_counts(conn, schema)
+    assert _seeded_counts(conn, schema) == LIVE_COUNTS
+    p95, result = _timed_calls(
+        schema,
+        K.INBOX,
+        lane="lane-t",
+        since="2026-11-01T03:00:00Z",
+        limit=50,
+    )
+    assert result.page_size == 50
+    # Messages are opened i minutes before NOW, so the 24 hour window holds
+    # i <= 1440 and its 50 oldest open entries are i = 1391..1440; asserting
+    # them proves the timed read returned entries, not an empty answer.
+    assert result.matched == 50
+    assert {
+        line.split("id=")[1].split()[0] for line in result.lines if "MSG id=" in line
+    } == {f"mo{i}" for i in range(1391, 1441)}
+    assert p95 <= 1.0, f"inbox window p95 {p95:.3f}s over 1.0s"
+
+
+def test_point_query_postgres_timed_loop_live_counts_open_claims_lane(
+    database: Any,
+) -> None:
+    conn, schema = database
+    _seed_live_counts(conn, schema)
+    assert _seeded_counts(conn, schema) == LIVE_COUNTS
+    p95, result = _timed_calls(schema, K.OPEN_CLAIMS, lane="lane-00")
+    with conn.cursor() as cursor:
+        cursor.execute(
+            f"SELECT count(*) FROM {schema}.work_ledger_state "
+            "WHERE kind = 'claim' AND is_open AND lane = 'lane-00'"
+        )
+        expected = cursor.fetchone()[0]
+    assert expected > 0
+    assert result.matched == expected
+    assert p95 <= 1.0, f"open claims lane p95 {p95:.3f}s over 1.0s"

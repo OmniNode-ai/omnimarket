@@ -27,8 +27,8 @@ descriptor:
     - effects
   idempotent: false
 description: >
-  Serves POST /v1/gateway/batch-ingest on the runtime's HTTP port. Verifies the bearer token against the overlay's
-  JWKS (audience exactly gateway-attach), binds the tenant from the verified claim, validates every record of the batch
+  Serves POST /v1/gateway/batch-ingest on the runtime's HTTP port. Verifies the bearer token with the overlay's
+  verifier, or with its sign-in verifier when the token names that issuer (audience gateway-attach), binds the tenant from the verified claim, validates every record of the batch
   before publishing any, produces each record on tenant-<slug>.<canonical topic> with one delivery callback per record,
   and answers 202 only when every record is confirmed, 422 naming the first invalid record, or 503 naming the first
   record that was not confirmed and how many were not attempted.
@@ -36,6 +36,13 @@ input_model:
   name: "ModelBatchIngestRequest"
   module: "omnimarket.nodes.node_gateway_batch_ingest_effect.models"
   description: "One batch: the verified claims and the decoded JSON document."
+# OMN-28206: no topic feeds this door, so no runtime logs it as a consumer; this says how it runs and what proves it.
+lab_proof_surface:
+  runs_by: command
+  reason: "Served by the runtime's http_mount when a caller sends a POST; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: both doors' ASGI apps with real signed tokens"
+    host_classes: [lab]
 event_bus:
   version:
     major: 1
@@ -45,6 +52,17 @@ event_bus:
   publish_topics:
     - "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1"
     - "onex.evt.omniclaude.tool-executed.v1"
+    # OMN-27910: a local runtime's delegation terminals, so the runs a customer's own runtime completes reach the
+    # cloud delegation projection under that customer's tenant (node_delegation_cloud_forward_effect sends them,
+    # node_delegation_tenant_fold_effect folds them).
+    - "onex.evt.omnibase-infra.delegation-completed.v1"
+    - "onex.evt.omnibase-infra.delegation-failed.v1"
+    # OMN-28107: a tenant's own machine answers an addressed inference request through this door, on the success and
+    # failure topics node_llm_delegation_call_effect declares. The tenant comes from the verified token alone.
+    - "onex.evt.omnibase-infra.inference-response.v1"
+    - "onex.evt.omnibase-infra.inference-response-failed.v1"
+    # OMN-28206: the liveness event the same machine's forwarder sends first, on the topic its contract declares.
+    - "onex.evt.omnibase-infra.gateway-heartbeat.v1"
 externally_produced_topics: []
 # Served only by the runtime's http_mount below; the onex.nodes entry point in pyproject.toml is what the runtime's
 # discovery loads, so a customer's POST is the trigger and no bus topic starts it.
@@ -64,6 +82,21 @@ published_events:
   - topic: "onex.evt.omniclaude.tool-executed.v1"
     event_type: "ToolExecuted"
     description: "Produced on tenant-<slug>.onex.evt.omniclaude.tool-executed.v1 for the tenant whose token carried the batch."
+  - topic: "onex.evt.omnibase-infra.delegation-completed.v1"
+    event_type: "DelegationCompleted"
+    description: "Produced on tenant-<slug>.onex.evt.omnibase-infra.delegation-completed.v1 for the tenant whose token carried the batch."
+  - topic: "onex.evt.omnibase-infra.delegation-failed.v1"
+    event_type: "DelegationFailed"
+    description: "Produced on tenant-<slug>.onex.evt.omnibase-infra.delegation-failed.v1 for the tenant whose token carried the batch."
+  - topic: "onex.evt.omnibase-infra.inference-response.v1"
+    event_type: "InferenceResponse"
+    description: "Produced on tenant-<slug>.onex.evt.omnibase-infra.inference-response.v1 for the tenant whose token carried the batch."
+  - topic: "onex.evt.omnibase-infra.inference-response-failed.v1"
+    event_type: "InferenceResponseFailed"
+    description: "Produced on tenant-<slug>.onex.evt.omnibase-infra.inference-response-failed.v1 for the tenant whose token carried the batch."
+  - topic: "onex.evt.omnibase-infra.gateway-heartbeat.v1"
+    event_type: "GatewayHeartbeat"
+    description: "Produced on tenant-<slug>.onex.evt.omnibase-infra.gateway-heartbeat.v1 for the tenant whose token carried the batch."
 # No handler_routing and no subscribed topic on purpose: this door is served only through the http_mount below, never by a
 # bus command, so the first slice ships as an experimental node (the staged shape node_workflow_gateway_effect uses).
 # The handler is bound by name below (the node_projection_query_api_effect shape) so the canonical file shape check sees
@@ -82,7 +115,7 @@ config:
   wire_topic_template: "tenant-{tenant_slug}.{canonical_topic}"
   audience: "gateway-attach"
 dependencies: []
-# The broker grants the door's two canonical topics need (OMN-24005 coverage gate): the dev runtime login writes them.
+# The broker grants the door's canonical topics need (OMN-24005 coverage gate): the dev runtime login writes them.
 # The door produces on the tenant-prefixed wire topics, whose broker rows belong to the tenant topic provisioning in
 # omnibase_infra, not to this contract.
 broker_acl_grants:
@@ -92,6 +125,16 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pool-usage-verdict-evaluated.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniclaude.tool-executed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniclaude.tool-executed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.inference-response.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.inference-response.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.inference-response-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.inference-response-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.gateway-heartbeat.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.gateway-heartbeat.v1, operation: DESCRIBE}
 capabilities:
   - name: "gateway_batch_ingest_http"
     description: "Serve the authenticated batch ingest door on the runtime's port."

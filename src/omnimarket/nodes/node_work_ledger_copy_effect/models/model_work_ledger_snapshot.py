@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Annotated
@@ -13,6 +14,16 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 #: A sha256 digest as lower-case hex: the only text the manifest hashes, so it always encodes.
 _Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+def host_key(name: str) -> str:
+    """The name two spellings of one host share: case, a trailing dot and the domain suffix do not tell hosts apart."""
+    bare = name.strip().rstrip(".").lower()
+    try:
+        ipaddress.ip_address(bare)
+    except ValueError:
+        return bare.split(".", 1)[0]
+    return bare
 
 
 class EnumSnapshotOutcome(StrEnum):

@@ -49,12 +49,19 @@ pytestmark = pytest.mark.unit
 T0 = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 QUEUE = (
     "# a comment line is not a lane\n"
-    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\tsonnet\n"
-    "q-b\tOMN-1\tomnimarket\tlab\t-\tsame ticket, later\t\n"
-    "q-c\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue c after omnimarket#9\tsonnet\n"
+    "q-a\tOMN-1\tomnimarket\tlab\t-\tfix a\\nROUTE: x\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
+    "q-b\tOMN-1\tomnimarket\tlab\t-\tsame ticket, later\\nticket-criteria: OMN-1\\n> AC1: c -- falsifier: f\\nproves: AC1\t\n"
+    "q-c\tOMN-2\tomnibase_core\tlab\tomnibase_core#7\tcontinue c after omnimarket#9\\nticket-criteria: OMN-2\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
     "\n"
-    "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\tsonnet\n"
+    "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\\nticket-criteria: OMN-3\\n> AC1: c -- falsifier: f\\nproves: AC1\tsonnet\n"
 )
+
+
+def _fit(ticket: int) -> str:
+    """The lines a code brief carries to pass the criteria-fit rule: its ticket quote and the label it proves."""
+    return f"\\nticket-criteria: OMN-{ticket}\\n> AC1: c -- falsifier: f\\nproves: AC1"
+
+
 #: The queue as ``queue-load`` takes it: every brief states when its state was read.
 LOADABLE = "".join(
     "\t".join([*c[:5], c[5] + "\\nRead at: 2026-12-14T19:00:00Z", *c[6:]]) + "\n"
@@ -63,6 +70,8 @@ LOADABLE = "".join(
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
+    max_stop_answers_in_a_row=3,
+    pool_host="lab",
     shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,
@@ -218,7 +227,7 @@ def test_no_free_host_puts_every_line_back_without_spending_an_attempt() -> None
         plan, lab.queue, full, serial, start_by=lab.start_by, now=lambda: lab.now
     )
     assert result.placed == 0
-    assert calls == ["q-a"]
+    assert calls == ["q-a", "q-c", "q-d"]
     assert lab.queue.row("q-a") is not None
     assert (lab.queue.row("q-a") or {})["attempts"] == 0
     assert lab.plan("run-2").take == plan.take
@@ -276,7 +285,12 @@ def test_a_passing_refusal_waits_and_a_line_out_of_attempts_is_refused() -> None
 
 def test_the_brief_continues_its_own_pull_request_and_cites_the_others() -> None:
     line = lane_queue.parse_line(QUEUE.splitlines()[3])
-    assert lane_queue.task_text(line).splitlines()[1:] == [
+    cited = [
+        text
+        for text in lane_queue.task_text(line).splitlines()[1:]
+        if text.startswith(("continues-pr=", "cites-pr="))
+    ]
+    assert cited == [
         "continues-pr=omnibase_core#7",
         "cites-pr=omnimarket#9",
     ]
@@ -286,7 +300,9 @@ def test_a_load_names_a_bad_line_and_two_lines_of_one_name() -> None:
     with pytest.raises(lane_queue.LaneQueueError, match="columns"):
         lane_queue.read_lines("q-x\tOMN-1\tomnimarket")
     with pytest.raises(lane_queue.LaneQueueError, match="two different lines"):
-        lane_queue.read_lines(QUEUE + "q-a\tOMN-9\tomnimarket\tlab\t-\tother\t\n")
+        lane_queue.read_lines(
+            QUEUE + "q-a\tOMN-9\tomnimarket\tlab\t-\tother\\nkind: analysis\t\n"
+        )
 
 
 def test_a_stored_line_reads_back_as_the_line_that_was_loaded() -> None:
@@ -480,10 +496,10 @@ def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
     assert life <= timedelta(seconds=int(lookback))
 
 
-def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
+def test_a_placement_runs_in_its_own_scope_and_its_runner_lives_on_the_lanes_host(
     tmp_path: Path,
 ) -> None:
-    """A worker restart must not end the lanes' supervisors, and PLACED must mean a host took the lane."""
+    """What launches a lane ends before it: the supervisor runs on a lab host, or the start is refused (OMN-26673)."""
     cfg = fill.load_queue_config(str(tmp_path))
     record = tmp_path / "record.py"
     record.write_text(
@@ -503,7 +519,7 @@ def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
     answer = fill.runner_placer(here, settings, {})(line)
     assert answer is not None
     argv, host_runner = json.loads(answer[1])
-    assert (answer[0], host_runner) == (0, "0")
+    assert (answer[0], host_runner) == (0, "required")
     assert argv[:3] == ["place", "--lane", "q-c"]
     assert argv[-5:] == [
         "p",
@@ -537,7 +553,9 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     """uv was not on the runner's PATH: three good lines were refused for a fault no line could fix."""
     lab = _Lab()
     said = "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv"
-    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    serial = BOUNDS.model_copy(
+        update={"max_parallel": 1, "max_stop_answers_in_a_row": 2}
+    )
     plan = lab.plan("run-1")
     result = lane_queue.launch_tick(
         plan,
@@ -549,7 +567,7 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     )
     assert [p.outcome for p in result.placements] == ["release"] * 3
     assert result.placements[0].reason.startswith("PLACEMENT lane=q-a")
-    assert result.placements[1].reason == lane_queue.RUN_STOPPED
+    assert result.placements[2].reason == lane_queue.RUN_STOPPED
     assert lab.plan("run-2").take == plan.take
 
 
@@ -655,7 +673,7 @@ def _wide_lab(extra: int) -> _Lab:
     lab.queue.enqueue_documents(
         lane_queue.read_lines(
             "".join(
-                f"q-x{i}\tOMN-{100 + i}\tomnimarket\tlab\t-\tfix {i}\tsonnet\n"
+                f"q-x{i}\tOMN-{100 + i}\tomnimarket\tlab\t-\tfix {i}{_fit(100 + i)}\tsonnet\n"
                 for i in range(extra)
             )
         )
@@ -1324,7 +1342,8 @@ def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
         store=store, now=lambda: T0, lease_ttl_seconds=600
     )
     lines = "".join(
-        f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}\tsonnet\n" for n in range(40)
+        f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}{_fit(n)}\tsonnet\n"
+        for n in range(40)
     )
     queue.enqueue_documents(lane_queue.read_lines(lines))
     store.loads.clear()
@@ -1379,7 +1398,7 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
     queue.enqueue_documents(
         {
             "q-old": f"q-old\tOMN-1\tomnimarket\tlab\t-\t{ledger_brief}\tsonnet\n",
-            "q-ok": "q-ok\tOMN-2\tomnimarket\tlab\t-\tfix b\tsonnet\n",
+            "q-ok": "q-ok\tOMN-2\tomnimarket\tlab\t-\tfix b\\nkind: analysis\tsonnet\n",
         }
     )
     assert queue.lease("q-old", "run-0")
@@ -1468,6 +1487,32 @@ def test_site_and_ticket_continues() -> None:
     assert verdict.pr == "omnimarket#8"
 
 
+def test_draft_site_overlap_is_cited() -> None:
+    output = (
+        "REFUSED open draft pull request omnimarket#8611 (feat: collect (a (b)) records) "
+        "already changes this brief's declared site src/x.py "
+        "and the brief names it in no cell: add continues-pr=... or cites-pr=..."
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncites-pr=omnimarket#8611"
+    again = judge(verdict.brief, verdict.pr, 3, output, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+
+
+def test_draft_site_and_ticket_continues() -> None:
+    output = (
+        "REFUSED open draft pull request omnimarket#8 (wip) already changes this brief's "
+        "declared site src/x.py and the brief names it in no cell: add continues-pr=... "
+        "or cites-pr=... "
+        "REFUSED an open draft pull request omnimarket#8 (wip) already covers this change by ticket OMN-1"
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
+    assert verdict.pr == "omnimarket#8"
+
+
 _RESEND_OUTPUT = (
     "REFUSED-RESEND OMN-27900: newest TERMINAL of q-5wgatereads-0130c is blocked "
     "(not a repo bar) 87m ago: pr-handoff replays the hosted gate; answer that blocker "
@@ -1517,3 +1562,21 @@ def test_every_named_cell_is_supplied() -> None:
         assert cells, line
         brief, _pr = repaired("fix a", "-", line)
         assert any(f"\n{cell}=" in brief for cell in cells), line
+
+
+def test_lane_rows_names_the_tickets_of_claims_with_no_terminal_after_them(
+    tmp_path: Path,
+) -> None:
+    """OMN-28003 AC5: the floor step derives no line for a ticket a live CLAIM names."""
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    until = T0 + timedelta(hours=3)
+    at = until - timedelta(minutes=50)
+    rows = [
+        _ledger_row("CLAIM", "live", at, "ticket=OMN-1"),
+        _ledger_row("CLAIM", "two", at, "tickets=OMN-2,OMN-3"),
+        _ledger_row("CLAIM", "ended", at, "ticket=OMN-4"),
+        _ledger_row("TERMINAL", "ended", at + timedelta(minutes=5), "outcome=done"),
+    ]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.claimed_tickets == frozenset({"OMN-1", "OMN-2", "OMN-3"})

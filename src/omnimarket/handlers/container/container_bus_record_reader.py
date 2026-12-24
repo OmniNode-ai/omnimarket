@@ -38,6 +38,13 @@ class UnreadableBusRecordReader:
         raise BusReadUnavailableError(self._reason)
         yield  # makes this an async generator, which the context manager needs
 
+    @asynccontextmanager
+    async def open_since(
+        self, topics: tuple[str, ...], since: datetime
+    ) -> AsyncIterator[ProtocolBusReadSession]:
+        raise BusReadUnavailableError(self._reason)
+        yield  # makes this an async generator, which the context manager needs
+
     async def read_since(
         self, topic: str, since: datetime
     ) -> tuple[ModelBusRecord, ...]:
@@ -67,4 +74,37 @@ def bind_bus_record_reader(event_bus: object) -> ProtocolBusRecordReader:
     return UnreadableBusRecordReader(type(event_bus).__name__)
 
 
-__all__ = ["UnreadableBusRecordReader", "bind_bus_record_reader"]
+def log_reader_of(event_bus: object) -> tuple[ProtocolBusRecordReader, str] | None:
+    """The reader by position of a bus whose log outlives this process, and the name of its broker; None for any other bus."""
+    from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+
+    if not isinstance(event_bus, EventBusKafka):
+        return None
+    return bind_bus_record_reader(event_bus), str(event_bus.config.bootstrap_servers)
+
+
+def log_reader_from_environment() -> ProtocolBusRecordReader:
+    """A reader by position of the broker this process's own environment names, for a runtime process that was handed no
+    bus object. It joins no group and commits nothing."""
+    from omnibase_infra.event_bus.kafka_transport import create_offset_consumer
+    from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
+
+    from omnimarket.handlers.bus_record_reader_kafka import (
+        KafkaBusRecordReader,
+        ProtocolOffsetConsumer,
+    )
+
+    config = ModelKafkaEventBusConfig.default()
+
+    def consumer() -> ProtocolOffsetConsumer:
+        return cast("ProtocolOffsetConsumer", create_offset_consumer(config))
+
+    return KafkaBusRecordReader(consumer)
+
+
+__all__ = [
+    "UnreadableBusRecordReader",
+    "bind_bus_record_reader",
+    "log_reader_from_environment",
+    "log_reader_of",
+]
