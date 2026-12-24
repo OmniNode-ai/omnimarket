@@ -311,6 +311,8 @@ def test_the_contract_declares_the_host_unit_and_the_installer_schedules_it() ->
     declared = find(installer)
     assert declared is not None
     assert declared["schedule"]["start_interval"] > 0
+    # The alarm delivery the tick calls refuses to run with no declared state root.
+    assert declared["environment"]["ONEX_STATE_DIR"] == "{registry_root}/.onex_state"
     assert str(declared["module"]).startswith(
         "omnimarket.nodes.node_ci_job_record_collect_effect."
     )
