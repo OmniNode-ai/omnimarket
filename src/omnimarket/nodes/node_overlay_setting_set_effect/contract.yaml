@@ -76,6 +76,15 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
+  # holds the defaults; the document holds only what differs from them.
+  - overlay_id: node_concord_bridge_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources
