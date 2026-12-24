@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from omnimarket.models.model_environment_layout import ModelEnvironmentLayout
+
 _EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 #: A pseudo-tool: present only when ``claude auth status`` reports ``loggedIn: true``. A binary on
 #: the PATH is not a login (a Mac's keychain is locked over ssh and the same binary reports logged
@@ -66,6 +68,10 @@ RUN_ROOT_WRITABLE_TOOL_PREFIX = "run-root-writable:"
 #: on a host that read its root; a host that advertises no marker (unread) stays placeable. They ride ``tools`` for the same reason the lane guard does.
 CLONE_ROOT_READ_TOOL = "clone-root:read"
 CLONE_WRITABLE_TOOL_PREFIX = "clone-writable:"
+#: Pseudo-tools ``test-env:<repo>:current`` and ``test-env:<repo>:stale`` (OMN-28225): a clone under the registry root that carries
+#: the contract's test requirements file has an environment, current when its interpreter runs and its stamp holds that file's sha256,
+#: else stale. A repo with no such clone advertises neither (unread). They ride ``tools`` for the same reason the lane guard does.
+TEST_ENVIRONMENT_TOOL_PREFIX = "test-env:"
 #: A pseudo-tool ``draining-until:<UTC ISO-8601 with trailing Z, seconds precision>`` carrying the moment a host's drain mark expires (OMN-24489).
 #: Present only while a mark is in force; a host with no mark advertises none. It rides ``tools`` for the same reason the lane guard does: a caller on an older
 #: omnimarket still parses the advertisement instead of dropping the host.
@@ -131,6 +137,40 @@ def read_clone_tools(registry_root: Path | None) -> list[str]:
             tools.append(
                 f"{CLONE_WRITABLE_TOOL_PREFIX}{entry.name}:{str(writable).lower()}"
             )
+    return tools
+
+
+def environment_reading_from_tools(tools: Iterable[str], repo: str) -> bool | None:
+    """True when ``repo``'s test environment reads current on the host, False when stale, None when the host did not read it."""
+    names = set(tools)
+    if f"{TEST_ENVIRONMENT_TOOL_PREFIX}{repo}:stale" in names:
+        return False
+    return True if f"{TEST_ENVIRONMENT_TOOL_PREFIX}{repo}:current" in names else None
+
+
+def read_environment_tools(
+    registry_root: Path | None, layout: ModelEnvironmentLayout
+) -> list[str]:
+    """One pseudo-tool per clone under ``registry_root`` that carries the requirements file; a clone that cannot be read gives none."""
+    if registry_root is None or not registry_root.is_dir():
+        return []
+    tools: list[str] = []
+    for entry in sorted(registry_root.iterdir()):
+        try:
+            requirements = entry / layout.requirements
+            if not (entry / ".git").exists() or not requirements.is_file():
+                continue
+            stamp = entry / layout.stamp
+            current = (
+                os.access(entry / layout.interpreter, os.X_OK)
+                and stamp.is_file()
+                and stamp.read_text(encoding="utf-8").strip()
+                == hashlib.sha256(requirements.read_bytes()).hexdigest()
+            )
+        except (OSError, UnicodeError):
+            continue
+        state = "current" if current else "stale"
+        tools.append(f"{TEST_ENVIRONMENT_TOOL_PREFIX}{entry.name}:{state}")
     return tools
 
 
