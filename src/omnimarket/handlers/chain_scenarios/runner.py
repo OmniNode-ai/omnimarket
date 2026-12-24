@@ -136,7 +136,7 @@ def claiming_entry(contract_path: Path, topic: str) -> ModelHandlerRoutingEntry:
     routing = contract.handler_routing
     entries = routing.handlers if routing is not None else ()
     claimants = [entry for entry in entries if topic in _entry_topics(contract, entry)]
-    if len(claimants) == 1:
+    if len(claimants) >= 1:
         return claimants[0]
     named = ", ".join(
         f"{entry.handler.name} (topic={entry.topic}, operation={entry.operation})"
