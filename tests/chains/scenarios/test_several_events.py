@@ -15,6 +15,7 @@ from omnibase_core.models.contracts.subcontracts.model_chain_scenario_expected_e
 from omnimarket.handlers.chain_scenarios.errors import EnumChainAssertionCode
 from omnimarket.handlers.chain_scenarios.runner import ChainScenarioNode
 from tests.chains.scenarios.fixture_contracts import (
+    MODULE,
     OPENED,
     READ,
     STAMPED,
@@ -69,6 +70,18 @@ async def test_dropping_the_success_event_of_the_answer_is_red(
 ) -> None:
     subject = _fanout(tmp_path, event(READ), event(OPENED))
     assert await verdict(subject, _B.DROP_TERMINAL_PUBLISH) is _C.EVENT_ORDER
+
+
+async def test_a_model_declared_for_another_topic_is_not_applied(
+    tmp_path: Path,
+) -> None:
+    other_topic = {
+        **route("HandlerFanout"),
+        "topic": STAMPED,
+        "event_model": {"module": MODULE, "name": "ModelFixtureStamped"},
+    }
+    subject = node(tmp_path, [other_topic], (case(event(READ), event(OPENED)),))
+    assert await verdict(subject) is None
 
 
 async def test_a_golden_still_ends_on_the_success_event(tmp_path: Path) -> None:

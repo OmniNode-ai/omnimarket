@@ -114,12 +114,17 @@ class ChainScenarioNode:
             "type[Any]", getattr(importlib.import_module(spec["module"]), spec["class"])
         )
 
-    def _input_model(self) -> type[BaseModel] | None:
-        """The event model the run handler's routing entry declares, if it declares one."""
+    def _input_model(self, topic: str) -> type[BaseModel] | None:
+        """The run handler's declared event model, for the topic its entry claims.
+
+        An entry that names another topic says nothing about this input, so the
+        handler then gets the payload as it is.
+        """
         routing = self.contract.get("handler_routing") or {}
         entries = routing.get("handlers") or []
-        spec = entries[0].get("event_model") if entries else None
-        if not isinstance(spec, dict):
+        entry = entries[0] if entries else {}
+        spec = entry.get("event_model")
+        if not isinstance(spec, dict) or entry.get("topic", topic) != topic:
             return None
         return cast(
             "type[BaseModel]",
@@ -306,7 +311,7 @@ class ChainScenarioNode:
             adapter = LocalRuntimeBusAdapter(
                 handler=handler,
                 handler_name=type(handler).__name__,
-                input_model_cls=self._input_model(),
+                input_model_cls=self._input_model(case.input.topic),
                 output_topic=scenario.success_topic,
                 bus=bus,
                 on_error=on_error,
