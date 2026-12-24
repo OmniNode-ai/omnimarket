@@ -960,6 +960,41 @@ def _text_refusals(
     return out
 
 
+def public_lab_refusals(
+    brief: str, repo: str, public_repos: Collection[str], base_file: BaseFileReader
+) -> tuple[str, ...]:
+    """What a public repository's line may not carry at queue-load (OMN-27340): a lab host name outside the exempt
+    lines, or a lab node no public repository's base branch holds, anywhere but a quote line (a ``creates:`` line adds it)."""
+    if repo not in public_repos:
+        return ()
+
+    def on_base(node: str) -> bool:
+        return any(
+            base_file(name, base, f"src/{name}/nodes/{node}/contract.yaml") is not None
+            for name in public_repos
+            for base in (SITE_BASE, "main")
+        )
+
+    out: list[str] = []
+    for number, line in enumerate(brief.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(">"):
+            continue
+        for name in dict.fromkeys(found[0] for found in _LAB_NAME.finditer(text)):
+            if name.startswith("node_lab_"):
+                if not on_base(name):
+                    out.append(
+                        f"PUBLIC-LAB: line {number} adds a lab node ({name}) to a public repository; "
+                        "fix: put the node in a private repository or give it a name outside the lab pattern"
+                    )
+            elif not text.startswith(_PUBLIC_EXEMPT):
+                out.append(
+                    f"PUBLIC-LAB: line {number} names a lab host ({name}) in a public repository; "
+                    "fix: write `a lab host`, or say it in an Evidence or quote line"
+                )
+    return tuple(out)
+
+
 def _parked_within_window(parked: Mapping[str, str], key: str, now: str) -> bool:
     when = parked.get(key)
     if when is None:

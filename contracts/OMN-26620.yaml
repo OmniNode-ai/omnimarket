@@ -135,6 +135,16 @@ dod_evidence:
   - check_type: command
     check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
     cwd: .
+- id: dod-omn26620-onex-009-pin
+  description: 'AC187: the customer package omninode-onex is 0.0.9 and pins omnimarket 0.4.361 or later, the first release whose help page passes the release check. The test fails at the merge base, which pins 0.4.357, and passes at the head.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC187
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_009_code -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26620-ac2
   description: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch.'
   source: manual

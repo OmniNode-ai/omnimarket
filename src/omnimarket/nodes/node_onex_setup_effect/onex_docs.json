@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.8",
+  "onex_version": "0.0.9",
   "commands": [
     {
       "name": "/config",
@@ -407,6 +407,24 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.9",
+      "summary": "Your own model servers are found by themselves, and your files stay private.",
+      "changes": [
+        "onex finds Ollama, LM Studio, llama.cpp and vLLM on this computer and offers to add them. It asks no other computer and adds nothing without your yes.",
+        "Type a task in the onex TUI before you have set up a model, and onex keeps it, opens the Providers page, and runs the task once after you add one.",
+        "Commands are simpler: onex \"your task\" runs a task, onex models lists your models, and a mistyped command names the one you meant.",
+        "The help shows the everyday commands first, each with one plain sentence. Add --all for the rest.",
+        "onex doctor shows which checks need fixing and which pass, and puts the skipped ones on one line.",
+        "In the onex TUI a finished task shows the time you really waited.",
+        "onex does not let a model read known secret files, such as .env or id_rsa, and offers it no files when you start onex in your home folder.",
+        "The files that keep your tasks' events can be read only by you.",
+        "Closing the terminal window ends onex and every task it started within 10 seconds.",
+        "Models written in the settings file are listed, and used while no model added in onex works.",
+        "A model on this computer works behind a company proxy.",
+        "onex now installs omnimarket 0.4.361, with OmniDash 1.1.20 as the local dashboard."
+      ]
+    },
     {
       "version": "0.0.8",
       "summary": "Local routing reads true on a clean install.",

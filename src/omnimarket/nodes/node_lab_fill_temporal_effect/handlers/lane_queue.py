@@ -69,6 +69,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     delivers_line,
     intake_problems,
     is_read_only,
+    public_lab_refusals,
     read_at,
 )
 
@@ -290,6 +291,7 @@ def parse_line(
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
+    public_repos: Collection[str] = (),
 ) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -314,6 +316,10 @@ def parse_line(
         dev_read_prefix=dev_read_prefix,
         frozen_repos=frozen_repos,
         base_file=base_file,
+    ) + (
+        public_lab_refusals(line.brief, line.repo, public_repos, base_file)
+        if base_file is not None
+        else ()
     ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
@@ -345,6 +351,7 @@ def split_lines(
     dev_read_prefix: str = "",
     frozen_repos: Mapping[str, ModelFrozenRepo] | None = None,
     base_file: BaseFileReader | None = None,
+    public_repos: Collection[str] = (),
 ) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
     will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
@@ -356,7 +363,13 @@ def split_lines(
         lane, ticket = _cells_named(raw)
         try:
             line = parse_line(
-                raw, kept_out, open_changes, dev_read_prefix, frozen_repos, base_file
+                raw,
+                kept_out,
+                open_changes,
+                dev_read_prefix,
+                frozen_repos,
+                base_file,
+                public_repos,
             )
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
