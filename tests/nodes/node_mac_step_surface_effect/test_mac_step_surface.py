@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from omnibase_core.container import ModelONEXContainer
 
+from omnimarket.handlers.bus_binding.outbox import CLASH_MARK
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -197,3 +198,30 @@ async def test_closed_step_not_surfaced() -> None:
     result = handler.handle(_surface(lines))
     assert result.outcome == "none-open"
     assert appender.sent == []
+
+
+async def test_step_reason_resend_after_a_later_clock_is_duplicate() -> None:
+    """The ledger append node refuses one request id with other rows, and a resend carries a later timestamp."""
+
+    class _Refusing(_Appender):
+        async def append(
+            self, request: ModelWorkLedgerAppendRequest, *, timeout_s: float
+        ) -> ModelWorkLedgerAppendReceipt | None:
+            return ModelWorkLedgerAppendReceipt(
+                request_id=UUID(str(request.request_id)),
+                status=EnumWorkLedgerAppendStatus.REFUSED,
+                exit_code=65,
+                message=f"request id {request.request_id} {CLASH_MARK}: ledger digest a",
+                ledger_lines=[],
+                ledger_host="ledger",
+                duration_ms=1,
+            )
+
+    wired: ProtocolLabFillStatusAppender = _Refusing()
+    container = ModelONEXContainer()
+    registry = container.service_registry
+    clock: ProtocolLabFillClock = _Clock()
+    await registry.register_instance(ProtocolLabFillStatusAppender, wired)
+    await registry.register_instance(ProtocolLabFillClock, clock)
+    result = HandlerMacStepSurface(container).handle(_step())
+    assert result.outcome == "duplicate"
