@@ -258,6 +258,18 @@ class TestUnknownKey:
             "example-signing-key",
             id="to-signing_key_ref",
         ),
+        pytest.param(("binding",), "unheard_of", "example", id="binding"),
+        pytest.param(("direction", "receipt"), "unheard_of", "example", id="receipt"),
+        pytest.param(("direction", "acl"), "unheard_of", "example", id="acl"),
+        pytest.param(
+            ("direction", "stamp_headers"), "unheard_of", "example", id="stamp_headers"
+        ),
+        pytest.param(
+            ("direction", "header_allow_list", 0),
+            "unheard_of",
+            "example",
+            id="header-rule",
+        ),
     )
 
     @pytest.mark.parametrize(("parent", "key", "value"), CASES)
@@ -327,6 +339,11 @@ class TestWrongValue:
             ("direction", "key_pattern"),
             "[0-9a-f]{8}-[0-9a-f]{4}",
             id="key_pattern-unanchored",
+        ),
+        pytest.param(
+            ("direction", "header_allow_list", 0, "pattern"),
+            "^[0-9a-f-]+$",
+            id="header-rule-pattern-plus",
         ),
         pytest.param(
             ("direction", "header_allow_list"), [], id="header_allow_list-empty"
