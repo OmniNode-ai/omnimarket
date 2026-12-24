@@ -292,3 +292,21 @@ def test_the_command_line_exits_one_on_a_new_break(tmp_path: Path) -> None:
     _node(tmp_path, "node_a_compute", "compute", textwrap.dedent(_CLOCK))
 
     assert main(argv) == 1
+
+
+def test_the_declared_terminal_event_is_granted_and_consumed() -> None:
+    package = Path(__file__).parents[2] / "src/omnimarket/nodes"
+    contract = yaml.safe_load(
+        (package / "node_shape_ratchet_effect/contract.yaml").read_text("utf-8")
+    )
+    terminal = contract["terminal_event"]
+    written = {
+        grant["name"]
+        for principal in contract["broker_acl_grants"]
+        for grant in principal["grants"]
+        if grant["operation"] == "WRITE"
+    }
+
+    assert terminal == "onex.evt.omnimarket.shape-ratchet-completed.v1"
+    assert terminal in written
+    assert terminal in contract["externally_consumed_topics"]
