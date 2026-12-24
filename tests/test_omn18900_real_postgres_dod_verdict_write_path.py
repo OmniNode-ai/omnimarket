@@ -387,3 +387,45 @@ async def test_a_failure_notice_with_the_runtimes_injected_keys_writes_no_row() 
             f"SELECT count(*) FROM {schema}.dod_verify_runs"
         )
         assert count == 1
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_criterion_rows_land_once_in_real_postgres() -> None:
+    """OMN-28271: the jsonb insert binds, and a redelivery adds no row."""
+    migration = MIGRATION.with_name("0005_create_dod_verify_criterion_verdicts.sql")
+    async with _migrated_writer() as (writer, connection, schema):
+        # The grants name the real schema, so only the table half applies here.
+        ddl = migration.read_text().split("-- The writer inserts")[0]
+        await connection.execute(ddl.replace("omninode_internal.", f"{schema}."))
+        original = writer_module._INSERT_CRITERIA
+        writer_module._INSERT_CRITERIA = original.replace(
+            "omninode_internal.", f"{schema}."
+        )
+        try:
+            event = _event(
+                criterion_results=[
+                    {
+                        "criterion_label": "AC1",
+                        "verdict": "verified",
+                        "evidence_id": "dod-1",
+                    },
+                    {"criterion_label": "AC2", "verdict": "unproven"},
+                ]
+            )
+            await writer._project_verdict(event)
+            await writer._project_verdict(event)
+        finally:
+            writer_module._INSERT_CRITERIA = original
+        stored = await connection.fetch(
+            f"SELECT * FROM {schema}.dod_verify_criterion_verdicts "
+            "ORDER BY criterion_label"
+        )
+        assert [(r["criterion_label"], r["verdict"]) for r in stored] == [
+            ("AC1", "verified"),
+            ("AC2", "unproven"),
+        ]
+        assert stored[0]["correlation_id"] == CORRELATION
+        assert stored[0]["completed_at"] == COMPLETED
+        # The database stamps the projection time of each criterion row.
+        assert all(isinstance(r["projected_at"], datetime) for r in stored)
