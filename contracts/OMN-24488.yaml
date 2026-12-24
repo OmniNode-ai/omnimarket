@@ -2,6 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-24488"
 title: "Federation forwarder slice 1: the edge decision, the egress gate and the overlay model"
 summary: "Two pure compute nodes and one overlay model for edge E1 of the bus federation forwarder (one CLI run's in-memory bus to its tenant's topic on the dev lane, up only, once per run): node_federation_egress_gate_compute (what may be in a record, its key and its headers; duplicate member names refused on the raw bytes before model validation; the key bound to a field of the value; nothing transformed) and node_federation_edge_decision_compute (one decision per recording: single record, topic and class, authenticated identity against the binding, route, the ACL probe's age by the caller's time, the gate, the stamps), with the edge overlay model, its load refusals and a join test of the existing forwarder. The send path, the shared receipt reducer client and the running-runtime proof are slice steps S3 and S4 and are held on the shared lease-and-receipt reducer."
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
