@@ -216,9 +216,9 @@ def test_placement_capacity_ttl_boundary(age: float) -> None:
 
 
 def test_placement_breaks_equal_load_ties_by_more_free_memory() -> None:
-    ads = [_ad("h105", 1, 10, free_gb=8), _ad("h202", 3.2, 32, free_gb=32)]
+    ads = [_ad("worker-a", 1, 10, free_gb=12), _ad("worker-b", 3.2, 32, free_gb=32)]
     result = _place(ads, evaluated_at=NOW)
-    assert result.host_name == "h202"
+    assert result.host_name == "worker-b"
     assert all(verdict.eligible for verdict in result.verdicts)
     assert _place(ads[::-1], evaluated_at=NOW) == result
 
