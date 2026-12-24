@@ -5692,7 +5692,6 @@
   "tests/unit/nodes/test_host_role_baseline_event_bus.py": 1.5,
   "tests/unit/nodes/test_integ_event_bus_omn19998.py": 1.5,
   "tests/unit/nodes/test_merge_sweep_plan_runtime_tick.py": 5.4,
-  "tests/unit/nodes/test_node_ci_summary_registry_compute.py": 0.07,
   "tests/unit/nodes/test_node_contract_registry/test_contract_registry_handler.py": 0.17,
   "tests/unit/nodes/test_node_contract_registry/test_market_contract_adapter.py": 0.07,
   "tests/unit/nodes/test_node_host_bringup_orchestrator_rows.py": 0.17,
