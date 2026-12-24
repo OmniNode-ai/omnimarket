@@ -48,6 +48,9 @@ concurrency:
   group: release-check-${{ github.event.inputs.ref }}
   cancel-in-progress: false
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   release-check:
     name: Candidate answers a cloud request
@@ -62,6 +65,8 @@ jobs:
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Build and install the candidate in its own environment
         run: |
@@ -215,6 +220,8 @@ jobs:
           test -f omniclaude/scripts/install-delegation.sh
 
       - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Install the candidate's test environment
         working-directory: candidate
