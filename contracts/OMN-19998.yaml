@@ -5,7 +5,7 @@ summary: Ledger append requests omit optional fields whose value is None, so an 
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
-delivers: [AC201]
+delivers: [AC1]
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
@@ -231,8 +231,10 @@ requirements:
   - id: req-omn19998-mirror-seed-from-host
     statement: A mirror tick with no mirror of its own, given the mirror directory a timer on the same machine keeps, copies its window from there and reads nothing from the bus while that mirror is within the delivery bound.
     acceptance:
-      - id: AC201
-        statement: 'AC201: with ONEX_LEDGER_MIRROR_SEED_FROM naming a fresh mirror the tick writes exactly the window rows and runs no read command, and a stale, empty or absent mirror is read from the bus -- falsifier: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC1
+        statement: 'AC1: with ONEX_LEDGER_MIRROR_SEED_FROM naming a fresh mirror the tick writes exactly the window rows and runs no read command, and a stale, empty or absent mirror is read from the bus -- falsifier: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-fill-rows-limit-fence
+    statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2101,8 +2103,16 @@ dod_evidence:
   - id: dod-omn19998-mirror-seed-from-host
     description: The mirror tick runs against a kept mirror on disk and a recording read command; a fresh mirror is copied with no read, and a stale, empty or absent one is read from the bus. The test file does not exist at the merge base.
     source: manual
-    binds_ac: [AC201]
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-fill-rows-limit-fence
+    description: Refusal rows are one append after the placements; an absent, invalid or unanswered limit record is a named refusal that leases nothing; a second line of one ticket is not sent beside the first. Both test files do not exist at the merge base.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_rows_limit_fence_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
