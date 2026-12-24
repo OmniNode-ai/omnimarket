@@ -57,6 +57,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from omnimarket.handlers import tenant_mirror_catchup_limit as catchup_limit
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
@@ -410,8 +411,12 @@ class TestDefectBTenantIdentityIsKeyedByItsShape:
             f"a UUID identity must never be matched against tenant_slug: {lookups}"
         )
 
-    def test_an_unmirrored_uuid_still_refuses_and_invents_nothing(self) -> None:
+    def test_an_unmirrored_uuid_still_refuses_and_invents_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """No fallback. A UUID the mirror does not hold is not attributable."""
+        # OMN-22629: the catch-up limit is a stored setting; zero waits for nothing.
+        monkeypatch.setattr(catchup_limit, "stored_catchup_limit_seconds", lambda: 0.0)
         runner = DelegationProjectionRunner()
         db = _mock_db(mirror={MIRRORED_TENANT_SLUG: MIRRORED_TENANT_UUID})
         runner._db = db
