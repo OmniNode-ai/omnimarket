@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The settings record node_topic_retention_apply_effect, with synthetic values. The real record lives in the
+# settings store; its limits are written nowhere else. retention_bytes is the broker's per-partition limit.
+bus_lane: example-lane
+volume_metrics_url: http://broker.example.invalid:9644/public_metrics
+request_timeout_seconds: 30
+topics:
+  - topic: example.first-topic.v1
+    retention_bytes: 1000000
+    retention_ms: 3600000

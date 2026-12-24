@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Topic Retention Apply Effect (OMN-28249)
+#
+# Reads each listed topic's retention bytes and age from the settings store, compares them with the live topic
+# settings and reports the difference. A plan is the default and changes nothing. An apply changes only the
+# settings that differ. Either run is refused when the sum of the caps does not fit the data volume's free
+# space. No limit is held in this contract or in code.
+name: node_topic_retention_apply_effect
+contract_name: node_topic_retention_apply_effect
+node_name: node_topic_retention_apply_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Compares the retention bytes and age the settings store holds for each listed topic with the broker's live
+  topic settings and reports the difference. Changes a topic only on an apply run, and refuses when the listed
+  topics' caps, counted over partitions and replicas, do not fit the data volume's free space.
+
+handler:
+  module: omnimarket.nodes.node_topic_retention_apply_effect.handlers.handler_topic_retention_apply
+  class: HandlerTopicRetentionApply
+  input_model: omnimarket.nodes.node_topic_retention_apply_effect.models.model_topic_retention.ModelTopicRetentionCommand
+
+# HandlerTopicRetentionApply takes the overlay, the broker and the data volume as constructor parameters, so
+# the node runs through its own CLI, not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [broker-topic-config-alter]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelTopicRetentionCommand
+  module: omnimarket.nodes.node_topic_retention_apply_effect.models.model_topic_retention
+  description: A correlation id and plan (the default) or apply.
+output_model:
+  name: ModelTopicRetentionResult
+  module: omnimarket.nodes.node_topic_retention_apply_effect.models.model_topic_retention
+  description: The differences, the caps' sum, the volume reading, the topics changed and every refusal.
+
+terminal_event: onex.evt.omnimarket.topic-retention-run-completed.v1
+
+runtime_dispatch:
+  external_trigger: true
+
+topics:
+  topic_retention_requested: onex.cmd.omnimarket.topic-retention-requested.v1
+  topic_retention_planned: onex.evt.omnimarket.topic-retention-planned.v1
+  topic_retention_applied: onex.evt.omnimarket.topic-retention-applied.v1
+  topic_retention_refused: onex.evt.omnimarket.topic-retention-refused.v1
+  topic_retention_run_completed: onex.evt.omnimarket.topic-retention-run-completed.v1
+  topic_retention_run_failed: onex.evt.omnimarket.topic-retention-run-failed.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.topic-retention-planned.v1
+  - onex.evt.omnimarket.topic-retention-applied.v1
+  - onex.evt.omnimarket.topic-retention-refused.v1
+  - onex.evt.omnimarket.topic-retention-run-completed.v1
+  - onex.evt.omnimarket.topic-retention-run-failed.v1
+
+overlay:
+  node: node_topic_retention_apply_effect
+  roots_env: ONEX_SKILL_OVERLAY_ROOTS
+  model: omnimarket.nodes.node_topic_retention_apply_effect.overlay.ModelTopicRetentionOverlay
+
+metadata:
+  ticket: OMN-28249
+  transport_type: kafka

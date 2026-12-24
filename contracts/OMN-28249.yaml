@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-28249"
+title: "The two full-text capture topics get a size and age taken from settings, prepared and not yet applied"
+summary: >-
+  A new node reads each topic's retention bytes and age from the settings store, compares them with the live topic
+  settings and reports the difference. It changes a topic only on an apply run and refuses when the caps do not fit
+  the data volume's free space. Nothing is applied by this change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC1]
+requirements:
+  - id: "req-omn28249-retention-node"
+    statement: "Topic retention is compared with, and on request set from, the settings store."
+    acceptance:
+      - id: "AC1"
+        statement: 'AC1: a new node node_topic_retention_apply_effect reads each topic''s retention bytes and age from the settings store, compares them with the live topic settings and prints the difference, changes a topic only when asked to apply, and refuses when the sum of the caps does not fit the data volume''s free space -- falsifier: uv run pytest tests/unit/nodes/node_topic_retention_apply_effect -q fails at the merge base'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28249-retention-node"
+    description: >-
+      The store record is the only source of a limit, a plan changes nothing, an apply sets only what differs and a
+      sum over the free space is refused; at the merge base the test path does not exist.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_topic_retention_apply_effect -q -n 0 --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28249-deploy-read"
+    description: >-
+      Hosted deploy check with no lab route: gh api reads the handler at the checked-out commit and finds the refusal
+      of a sum over the free space; at the merge base the read finds no file.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_topic_retention_apply_effect/handlers/handler_topic_retention_apply.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "caps_exceed_free_space" > /dev/null'
+        cwd: "."

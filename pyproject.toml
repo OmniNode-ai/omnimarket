@@ -1749,6 +1749,7 @@ node_topic_provision_plan_compute = "omnimarket.nodes.node_topic_provision_plan_
 node_topic_reaper_compute = "omnimarket.nodes.node_topic_reaper_compute"
 node_topic_reaper_scheduled_effect = "omnimarket.nodes.node_topic_reaper_scheduled_effect"
 node_topic_required_absent_compute = "omnimarket.nodes.node_topic_required_absent_compute"
+node_topic_retention_apply_effect = "omnimarket.nodes.node_topic_retention_apply_effect"
 node_trajectory_evaluation_effect = "omnimarket.nodes.node_trajectory_evaluation_effect"
 node_transcript_manifest_effect = "omnimarket.nodes.node_transcript_manifest_effect"
 node_transcript_parse_compute = "omnimarket.nodes.node_transcript_parse_compute"
