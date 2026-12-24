@@ -34,6 +34,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_host_idle import (
     ModelHostIdlePlan,
     ModelHostIdleRequest,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfill import (
+    ModelOpenChangePlan,
+    ModelOpenChangePlanRequest,
+)
 
 #: Places one line and answers the runner's exit code and output; None when it gave no answer in its time.
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
@@ -91,6 +95,20 @@ class ProtocolFloorDecision(Protocol):
     """Decides what the floor step does from what was read."""
 
     def handle(self, request: ModelFloorPlanRequest) -> ModelFloorPlan: ...
+
+
+class ProtocolOpenChangeDecision(Protocol):
+    """Chooses the open pull requests that need a line, in the order of work."""
+
+    def handle(self, request: ModelOpenChangePlanRequest) -> ModelOpenChangePlan: ...
+
+
+class ProtocolOpenChangeStep(Protocol):
+    """Stores a line per open change with no worker; answers the lanes stored, the skips and the unread sources."""
+
+    def __call__(
+        self, claimed_tickets: tuple[str, ...], until: datetime, floor: int, /
+    ) -> tuple[tuple[str, ...], dict[str, int], tuple[str, ...]]: ...
 
 
 class ProtocolHostIdleDecision(Protocol):
