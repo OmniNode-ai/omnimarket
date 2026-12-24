@@ -24,12 +24,10 @@ from omnibase_infra.nodes.node_evidence_autoclose_sweep_effect.handlers import (
     handler_evidence_autoclose_sweep as retired,
 )
 
-from omnimarket.models.closer_guard_facts import ModelCloserPrState
 from omnimarket.models.dod_closeout_sweep import ModelDodCloseoutDecisionRequest
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketResult,
-    ModelTicketChild,
     ModelTicketStateTransition,
 )
 from omnimarket.models.ticket_write_io import (
@@ -39,9 +37,6 @@ from omnimarket.models.ticket_write_io import (
 from omnimarket.nodes.node_create_ticket import HandlerCreateTicket
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     ModelTicketGuardDecision,
-)
-from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_carried_rules import (
-    guard_facts_from_read,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
@@ -74,6 +69,8 @@ def description_of(ticket: dict[str, Any]) -> str:
 
 
 def read_of(ticket: dict[str, Any]) -> ModelCreateTicketResult:
+    from omnimarket.models.model_ticket_io import ModelTicketChild
+
     children = ticket["children"]
     return ModelCreateTicketResult(
         status="read",
@@ -104,28 +101,42 @@ def read_of(ticket: dict[str, Any]) -> ModelCreateTicketResult:
     )
 
 
-def kept(ticket: dict[str, Any], excluded: tuple[str, ...]) -> Any:
-    facts = guard_facts_from_read(
+def assemble(ticket: dict[str, Any], excluded: tuple[str, ...]) -> dict[str, Any]:
+    from omnimarket.models.closer_guard_facts import ModelCloserPrState
+    from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_carried_rules import (
+        guard_facts_from_read,
+    )
+
+    return guard_facts_from_read(
         read_of(ticket),
         excluded_ticket_ids=excluded,
         pull_requests=tuple(
             ModelCloserPrState(repo=r, number=n, state=s, merged_at=m)
             for r, n, s, m in ticket["pull_requests"]
         ),
-    )
+    ).model_dump(mode="json")
+
+
+def kept(ticket: dict[str, Any], excluded: tuple[str, ...]) -> Any:
+    try:
+        facts = assemble(ticket, excluded)
+    except (ImportError, ValueError):
+        facts = None  # before the rules nothing assembled the facts
+    payload: dict[str, Any] = {
+        "kind": "flip_decision",
+        "date": DATE,
+        "ticket_id": ticket["ticket_id"],
+        "all_prs_merged": True,
+        "criteria": ["AC1"],
+        "bound_criteria": ["AC1"],
+        **COUNTS,
+        "runtime_proof": dict(PROOF),
+        "guard_facts": facts,
+    }
+    known = ModelDodCloseoutDecisionRequest.model_fields
     return HandlerDodCloseoutSweep().handle(
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "flip_decision",
-                "date": DATE,
-                "ticket_id": ticket["ticket_id"],
-                "all_prs_merged": True,
-                "criteria": ["AC1"],
-                "bound_criteria": ["AC1"],
-                **COUNTS,
-                "runtime_proof": dict(PROOF),
-                "guard_facts": facts.model_dump(mode="json"),
-            }
+            {k: v for k, v in payload.items() if k in known}
         )
     )
 
@@ -204,7 +215,17 @@ class Recorder:
 
     def __init__(self, ticket: dict[str, Any], history_records: bool) -> None:
         self.state = str(ticket["state"])
-        self.history = list(read_of(ticket).state_history or [])
+        self.history = [
+            ModelTicketStateTransition(
+                from_state=from_state,
+                from_type=from_type,
+                to_state=to_state,
+                to_type=to_type,
+                at=datetime.fromisoformat(at),
+            )
+            for at, from_state, from_type, to_state, to_type, _ in ticket["history"]
+            or []
+        ]
         self.history_records = history_records
         self.writes: list[str] = []
 
@@ -262,6 +283,12 @@ def write_done(ticket: dict[str, Any], *, history_records: bool) -> tuple[str, A
             ticket_guard=Guard(),
         )
     )
+    # The field is newer than the merge base, where this replay must still run.
+    no_wait: dict[str, Any] = (
+        {"readback_delay_s": 0.0}
+        if "readback_delay_s" in ModelTicketWriteRequest.model_fields
+        else {}
+    )
     result = asyncio.run(
         effect.handle(
             ModelTicketWriteRequest(
@@ -271,7 +298,7 @@ def write_done(ticket: dict[str, Any], *, history_records: bool) -> tuple[str, A
                 correlation_id=uuid4(),
                 idempotency_key=str(uuid4()),
                 requested_by_lane="closer",
-                readback_delay_s=0.0,
+                **no_wait,
             )
         )
     )

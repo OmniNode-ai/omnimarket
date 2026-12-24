@@ -5,7 +5,7 @@ summary: >-
   The closeout decision takes the facts behind the carried refusals as typed fields and holds on any it did not get;
   the ticket read supplies children, attachments, history actors and the writer; a Done write is read back and
   restored once when it cannot be confirmed. The replay over real tickets is run on a lab host.
-delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"]
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,32 +14,37 @@ requirements:
     statement: "A parent with an open or unread child is never closed."
     acceptance:
       - id: "AC1"
-        statement: "AC1: a parent with an open child, or whose children were not read, is never closed, with the reason named -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k open_children -v"
+        statement: "AC1: a parent with an open child, or whose children were not read, is never closed, with the reason named -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k open_children -v in omnimarket"
   - id: "req-omn28270-cited-prs"
     statement: "A ticket citing an unmerged or unread product pull request is held."
     acceptance:
       - id: "AC2"
-        statement: "AC2: a ticket is held while a product pull request it cites is open, closed without a merge and without a merged successor, or unread -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k cited_pull_requests -v"
+        statement: "AC2: a ticket is held while a product pull request it cites is open, closed without a merge and without a merged successor, or unread -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k cited_pull_requests -v in omnimarket"
   - id: "req-omn28270-reopened"
     statement: "A reopened Done is not set again on the same verdict."
     acceptance:
       - id: "AC3"
-        statement: "AC3: a ticket that was set Done by the closer and reopened by a person is not set Done again until its verdict differs from the one that was reopened; an unread history holds it -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k reopened_ticket -v"
+        statement: "AC3: a ticket that was set Done by the closer and reopened by a person is not set Done again until its verdict differs from the one that was reopened; an unread history holds it -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k reopened_ticket -v in omnimarket"
   - id: "req-omn28270-exclusion"
     statement: "An excluded ticket is refused before evidence is judged."
     acceptance:
       - id: "AC4"
-        statement: "AC4: a ticket on the exclusion list, or an unread list, is refused before any evidence is judged -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k exclusion_list -v"
+        statement: "AC4: a ticket on the exclusion list, or an unread list, is refused before any evidence is judged -- falsifier: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -k exclusion_list -v in omnimarket"
   - id: "req-omn28270-done-readback"
     statement: "A Done write counts only when read back, else the prior state is restored."
     acceptance:
       - id: "AC5"
-        statement: "AC5: a Done write counts only when the ticket reads back in the requested state with a new history entry; otherwise the prior state is restored, the restore is read back and the result says which of the two happened -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -k done_readback -v"
+        statement: "AC5: a Done write counts only when the ticket reads back in the requested state with a new history entry; otherwise the prior state is restored, the restore is read back and the result says which of the two happened -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -k done_readback -v in omnimarket"
   - id: "req-omn28270-missing-fact"
     statement: "A missing fact is a hold."
     acceptance:
       - id: "AC6"
-        statement: "AC6: the facts these rules need reach the decision through the declared contracts, and a missing fact is a hold and never a default that allows -- falsifier: uv run pytest tests/chains -k closer_carried_rules -v"
+        statement: "AC6: the facts these rules need reach the decision through the declared contracts, and a missing fact is a hold and never a default that allows -- falsifier: uv run pytest tests/chains -k closer_carried_rules -v in omnimarket, with one case per missing fact"
+  - id: "req-omn28270-replay"
+    statement: "The replay over recorded real tickets proposes no Done the retired closer would hold."
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: integrated: at the pushed revision a lab host replays at least 30 real tickets through the kept path with every write recorded and not sent, including one case per rule above, and no ticket is proposed Done that the older closer's rules would hold -- falsifier: the replay result file of that lab run, read back, lists such a ticket"
 evidence_requirements:
   - kind: tests
     description: "The tests of this change."
@@ -102,6 +107,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/chains/closer_carried_rules -k closer_carried_rules -q --no-cov"
+        cwd: "."
+  - id: "dod-omn28270-replay"
+    description: "The replay over the recorded real tickets proposes no Done the retired closer's guards would hold."
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/chains/closer_carried_rules/test_closer_carried_rules_replay.py -q --no-cov"
         cwd: "."
   - id: "dod-omn28270-deploy-head-content"
     description: >-
