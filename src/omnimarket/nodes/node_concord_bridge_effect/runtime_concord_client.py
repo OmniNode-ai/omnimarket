@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """``concord`` and ``concord-mcp`` for a session whose Concord store runs in a cluster pod.
@@ -10,8 +9,9 @@ holds one remote MCP server behind it: when that dies (the pod was replaced) it 
 ``initialize``, so the tools never leave the session. A call to a tool named in ``replay_tools`` whose reply was lost is
 asked again: the vendor marks a message read while it builds that reply.
 
-Standard library only, so a hook starts it in milliseconds. Every setting comes from the JSON file the deployment
-renders beside this file; none has a value here, and the environment is read only for who the session is.
+This is the node's session-machine runtime, started by the ``concord`` launcher the node renders. It imports the standard
+library and one small adapter, so a hook starts it quickly. Every setting comes from the JSON file the node renders
+beside the launcher; none has a value here, and the adapter reads the process only for who the session is.
 """
 
 from __future__ import annotations
@@ -31,7 +31,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-CONFIG_NAME = "shim_config.json"
+from omnimarket.handlers.adapter_harness_session import (
+    session_value,
+    session_variables,
+)
+
 # Formats the vendor prints for a hook: the hook payload arrives on stdin.
 _HOOK_FORMATS = ("post-tool-use", "stop", "pre-tool-use")
 # Commands a session hook runs: a lost connection is said on stderr and never fails the hook.
@@ -39,8 +43,7 @@ _HOOK_COMMANDS = ("inbox register", "inbox observe", "inbox release")
 _REWAKE_EXIT = 2
 
 
-def load_config() -> dict[str, Any]:
-    path = Path(__file__).with_name(CONFIG_NAME)
+def load_config(path: Path) -> dict[str, Any]:
     config: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return config
 
@@ -48,17 +51,8 @@ def load_config() -> dict[str, Any]:
 def remote_command(config: dict[str, Any], command: list[str]) -> list[str]:
     """The command as this machine runs it: the transport, then the session's identity, then the pod's command."""
     pairs = [f"{key}={value}" for key, value in config["remote_env"].items()]
-    pairs += [
-        f"{key}={os.environ[key]}"
-        for key in config["forward_env"]
-        if os.environ.get(key)
-    ]
+    pairs += session_variables(config["forward_env"])
     return [*config["transport_argv"], "env", *pairs, *command]
-
-
-def _identity(config: dict[str, Any], which: str) -> str:
-    """One fact of who this session is, from the variable the settings name for it."""
-    return os.environ.get(config[which], "").strip()
 
 
 def _note(text: str) -> None:
@@ -100,7 +94,7 @@ def _unconfirmed(config: dict[str, Any]) -> Iterator[list[dict[str, Any]]]:
     """What this session was shown and the pod has not yet been told about, held under a file lock."""
     state = Path(config["state_dir"]).expanduser()
     state.mkdir(parents=True, exist_ok=True)
-    owner = _identity(config, "session_env") or _identity(config, "agent_env")
+    owner = session_value(config["session_env"]) or session_value(config["agent_env"])
     path = state / f"unconfirmed-{hashlib.sha256(owner.encode()).hexdigest()[:16]}.json"
     with open(path.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -203,7 +197,7 @@ def watch(config: dict[str, Any], arguments: list[str]) -> int:
 
 def rewake(config: dict[str, Any], arguments: list[str]) -> int:
     """Wait in an ``asyncRewake`` hook for the next message, then exit 2 with it on stderr."""
-    entrypoint = _identity(config, "entrypoint_env")
+    entrypoint = session_value(config["entrypoint_env"])
     if entrypoint == "sdk-cli":
         return 0
     sdk_host = entrypoint in ("sdk-ts", "sdk-py")
@@ -212,7 +206,7 @@ def rewake(config: dict[str, Any], arguments: list[str]) -> int:
         return 0
     state = Path(config["state_dir"]).expanduser()
     state.mkdir(parents=True, exist_ok=True)
-    session = _identity(config, "session_env")
+    session = session_value(config["session_env"])
     claim = state / f"waiter-{hashlib.sha256(session.encode()).hexdigest()[:16]}"
     newest = uuid.uuid4().hex
     claim.write_text(newest)
@@ -498,8 +492,9 @@ class McpBridge:
                 self.server.kill()
 
 
-def main(argv: list[str], program: str) -> int:
-    config = load_config()
+def entry(config_path: Path, argv: list[str], program: str) -> int:
+    """What the rendered launcher runs: ``concord`` or, under its second name, ``concord-mcp``."""
+    config = load_config(config_path)
     if program == "concord-mcp" or argv[:1] == ["--mcp"]:
         return McpBridge(config).run()
     deliveries = {"drain": drain, "watch": watch, "rewake": rewake}
@@ -513,7 +508,3 @@ def main(argv: list[str], program: str) -> int:
         _to_stdout("Concord workspace present.\n")
         return 0
     return passthrough(config, argv)
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:], Path(sys.argv[0]).name))

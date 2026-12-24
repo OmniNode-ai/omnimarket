@@ -9,9 +9,41 @@
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-const root = process.env.CONCORD_BRIDGE_PACKAGE_DIR;
+// Node runs this file as it is, stripping the types; the vendor package ships no types this file could import.
+interface Request {
+  agent?: string;
+  provider: string;
+  format?: string;
+  from_hook?: boolean;
+  payload?: string | null;
+  dormant_if_receiver?: boolean;
+  exclude?: string[];
+  agent_id?: string;
+  ids?: string[];
+  session?: string | null;
+  via?: string;
+  grant?: boolean;
+}
+
+interface Claim {
+  agent_id: string;
+  provider: string;
+  session: string | null;
+  via: string;
+  grant: boolean;
+}
+
+interface Offer {
+  claim?: Claim;
+  ids: string[];
+  pending?: string[];
+  stdout: string;
+  dormant?: boolean;
+}
+
+const root: string | undefined = process.env.CONCORD_BRIDGE_PACKAGE_DIR;
 if (!root) throw new Error('CONCORD_BRIDGE_PACKAGE_DIR is not set');
-const load = (name) => import(pathToFileURL(`${root}/dist/${name}.js`).href);
+const load = (name: string): Promise<any> => import(pathToFileURL(`${root}/dist/${name}.js`).href);
 
 const { openContext } = await load('cli/context');
 const { resolveInboxOwner } = await load('cli/agent-identity');
@@ -36,10 +68,10 @@ for (const [name, value] of Object.entries(needed)) {
 const beatMs = Number(process.env.CONCORD_BRIDGE_BEAT_INTERVAL_MS);
 if (!(beatMs > 0)) throw new Error('CONCORD_BRIDGE_BEAT_INTERVAL_MS is not set');
 
-function rendered(write) {
-  const chunks = [];
+function rendered(write: () => void): string {
+  const chunks: string[] = [];
   const original = process.stdout.write;
-  process.stdout.write = (chunk) => {
+  process.stdout.write = (chunk: string | Uint8Array): boolean => {
     chunks.push(String(chunk));
     return true;
   };
@@ -51,7 +83,7 @@ function rendered(write) {
   return chunks.join('');
 }
 
-async function peek(context, request) {
+async function peek(context: any, request: Request): Promise<Offer> {
   const { repos, repoRoot } = context;
   const provider = request.provider;
   const format = request.format;
@@ -116,7 +148,7 @@ async function peek(context, request) {
   return answer;
 }
 
-function claimNamed(context, request) {
+function claimNamed(context: any, request: Request): { claimed: string[] } {
   const { repos } = context;
   const claimed = repos.agentMessages.claimPendingIds(request.agent_id, request.provider, request.ids, {
     session: request.session,
@@ -136,9 +168,9 @@ function claimNamed(context, request) {
   return { claimed: claimed.map((message) => message.messageId) };
 }
 
-const chunks = [];
+const chunks: Buffer[] = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+const request: Request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 const context = openContext(process.cwd());
 const operation = process.argv[2];
 if (operation !== 'peek' && operation !== 'claim') throw new Error(`unknown operation: ${operation}`);

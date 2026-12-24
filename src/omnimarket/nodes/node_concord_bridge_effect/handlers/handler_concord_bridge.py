@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Write the Concord bridge's files from the settings in force.
 
-``render`` writes the session machine's side (``concord``, ``concord-mcp`` and the JSON they read) and the pod's
-manifest. ``account-request`` and ``account-kubeconfig`` make the limited account: a private key that never leaves the
+``render`` writes the session machine's side (the ``concord`` and ``concord-mcp`` launchers and the JSON they read) and
+the pod's manifest. It runs from a checkout of this repository, which holds the pod's files. ``account-request`` and ``account-kubeconfig`` make the limited account: a private key that never leaves the
 machine, a certificate the cluster signs, and a kubeconfig naming the two files. Nothing here talks to a cluster.
 """
 
@@ -12,8 +12,8 @@ from __future__ import annotations
 import base64
 import json
 import os
-import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -22,7 +22,6 @@ import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
-from omnimarket import concord_bridge
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.overlay_documents.model_concord_bridge_overlay import (
@@ -40,13 +39,25 @@ from omnimarket.nodes.node_concord_bridge_effect.models.model_concord_bridge_set
 
 OVERLAY_ID = "node_concord_bridge_effect"
 _NODE = Path(__file__).resolve().parents[1]
-_CLIENT = Path(concord_bridge.__file__).resolve().with_name("concord_shim.py")
-_POD_FILES = ("delivery.py", "vendor_adapter.mjs", "backup.mjs")
+_POD_FILES = ("delivery.py", "backup.py")
+#: The pod's Node module and the manifest that makes it an ES module, a workspace of this repository.
+_NODE_WORKSPACE = _NODE.parents[3] / "packages" / "concord-bridge-pod"
+_NODE_FILES = ("package.json", "src/handlers/vendor_adapter.ts")
 _CONTAINER = "concord"
 _WORK = "/work"
 _REPO = "/work/repo"
 _DATABASE = "/work/repo/.concord/concord.db"
 _DELIVERY_SETTINGS = "delivery.json"
+_BACKUP_SETTINGS = "backup.json"
+_LAUNCHER = """#!{python}
+# Written by node_concord_bridge_effect --operation render; the settings are in shim_config.json beside it.
+import sys
+from pathlib import Path
+
+from omnimarket.nodes.node_concord_bridge_effect.runtime_concord_client import entry
+
+sys.exit(entry(Path(__file__).resolve().with_name("shim_config.json"), sys.argv[1:], Path(sys.argv[0]).name))
+"""
 
 
 def contract_defaults() -> dict[str, Any]:
@@ -139,10 +150,39 @@ def shim_config(settings: ModelConcordBridgeSettings) -> dict[str, Any]:
     }
 
 
+def client_launcher(python: str) -> str:
+    """The ``concord`` command of the session machine, run by ``python``, which must have this package installed."""
+    return _LAUNCHER.format(python=python)
+
+
+def pod_files(settings: ModelConcordBridgeSettings) -> dict[str, str]:
+    """Every file of the pod's ConfigMap: its programs and the settings each reads from beside itself."""
+    files = {
+        name: (_NODE / "pod" / name).read_text(encoding="utf-8") for name in _POD_FILES
+    }
+    for name in _NODE_FILES:
+        source = _NODE_WORKSPACE / name
+        if not source.is_file():
+            raise NodeOverlayError(
+                f"{OVERLAY_ID}: {source} is missing; render runs from a checkout of omnimarket"
+            )
+        files[source.name] = source.read_text(encoding="utf-8")
+    files[_DELIVERY_SETTINGS] = json.dumps(delivery_settings(settings))
+    files[_BACKUP_SETTINGS] = json.dumps(
+        {
+            "database": _DATABASE,
+            "directory": "/backup",
+            "interval_seconds": settings.backup_interval_seconds,
+            "keep": settings.backup_keep,
+        }
+    )
+    return files
+
+
 def delivery_settings(settings: ModelConcordBridgeSettings) -> dict[str, Any]:
     """What the pod's delivery reads from the file beside it."""
     return {
-        "adapter": [f"{_app_dir(settings)}/bin/node", "/bridge/vendor_adapter.mjs"],
+        "adapter": [f"{_app_dir(settings)}/bin/node", "/bridge/vendor_adapter.ts"],
         "journal": f"{_WORK}/bridge/offers.db",
         "lock_wait_seconds": settings.lock_wait_seconds,
         "ack_timeout_seconds": settings.ack_timeout_seconds,
@@ -243,19 +283,8 @@ def manifest(settings: ModelConcordBridgeSettings) -> list[dict[str, Any]]:
             },
             {
                 "name": "backup",
-                "image": settings.node_image,
-                "command": ["node", "/bridge/backup.mjs"],
-                "env": _env(
-                    {
-                        "CONCORD_BRIDGE_PACKAGE_DIR": _package_dir(settings),
-                        "CONCORD_BRIDGE_DATABASE": _DATABASE,
-                        "CONCORD_BRIDGE_BACKUP_DIR": "/backup",
-                        "CONCORD_BRIDGE_BACKUP_INTERVAL_SECONDS": str(
-                            settings.backup_interval_seconds
-                        ),
-                        "CONCORD_BRIDGE_BACKUP_KEEP": str(settings.backup_keep),
-                    }
-                ),
+                "image": settings.runtime_image,
+                "command": ["python3", "/bridge/backup.py"],
                 "resources": settings.backup_resources.model_dump(),
                 "securityContext": locked,
                 "volumeMounts": [
@@ -296,13 +325,7 @@ def manifest(settings: ModelConcordBridgeSettings) -> list[dict[str, Any]]:
             "apiVersion": "v1",
             "kind": "ConfigMap",
             "metadata": {"name": f"{name}-bridge", **meta},
-            "data": {
-                **{
-                    file: (_NODE / "pod" / file).read_text(encoding="utf-8")
-                    for file in _POD_FILES
-                },
-                _DELIVERY_SETTINGS: json.dumps(delivery_settings(settings)),
-            },
+            "data": pod_files(settings),
         },
         volume_claim("state", settings.state_storage),
         volume_claim("backup", settings.backup_storage),
@@ -386,8 +409,9 @@ class HandlerConcordBridge:
             output / "shim_config.json", json.dumps(shim_config(settings), indent=2)
         )
         shim = output / "concord"
-        shutil.copyfile(_CLIENT, shim)
-        shim.chmod(0o700)
+        _write(
+            shim, client_launcher(settings.client_python or sys.executable), mode=0o700
+        )
         mcp = output / "concord-mcp"
         mcp.unlink(missing_ok=True)
         mcp.symlink_to(shim.name)

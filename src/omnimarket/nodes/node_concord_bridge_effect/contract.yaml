@@ -30,9 +30,9 @@ descriptor:
   side_effects: [filesystem-write]
   timeout_ms: 60000
 runtime_dispatch:
-  external_trigger: "python -m omnimarket.nodes.node_concord_bridge_effect --operation render --output-dir <dir>"
+  external_trigger: "python -m omnimarket.nodes.node_concord_bridge_effect.runtime_concord_bridge --operation render --output-dir <dir>"
   on_demand:
-    command: uv run python -m omnimarket.nodes.node_concord_bridge_effect --operation render --output-dir <dir>
+    command: uv run python -m omnimarket.nodes.node_concord_bridge_effect.runtime_concord_bridge --operation render --output-dir <dir>
     owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: []
@@ -78,6 +78,8 @@ settings_defaults:
   # Only a read belongs here; a write asked twice could be applied twice.
   replay_tools:
     - inspect_work
+  # The Python that runs the session machine's launcher; it needs this package installed. Empty is the one that renders.
+  client_python: ""
   kubectl: kubectl
   state_dir: "~/.local/state/onex/concord-bridge"
   # The variables the harness gives a session that say who it is. The client reads these and those it forwards.

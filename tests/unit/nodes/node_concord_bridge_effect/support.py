@@ -11,10 +11,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from omnimarket import concord_bridge
 from omnimarket.nodes import node_concord_bridge_effect
+from omnimarket.nodes.node_concord_bridge_effect.handlers.handler_concord_bridge import (
+    client_launcher,
+)
 
-SHIM = Path(concord_bridge.__file__).with_name("concord_shim.py")
 DELIVERY = Path(node_concord_bridge_effect.__file__).parent / "pod" / "delivery.py"
 
 _FAKE_ADAPTER = """
@@ -92,7 +93,7 @@ class LocalPod:
         transport.write_text(_CUT_TRANSPORT)
         # The client and the pod's delivery each read the settings file lying beside them, as when rendered.
         self.client = root / "concord"
-        shutil.copyfile(SHIM, self.client)
+        self.client.write_text(client_launcher(sys.executable))
         delivery = root / "delivery.py"
         shutil.copyfile(DELIVERY, delivery)
         self.delivery_settings = root / "delivery.json"

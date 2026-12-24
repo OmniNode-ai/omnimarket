@@ -44,6 +44,7 @@ class ModelConcordBridgeSettings(BaseModel):
     keepalive_seconds: float
     keepalive_timeout_seconds: float
     replay_tools: tuple[str, ...]
+    client_python: str
     kubectl: str
     kubeconfig: str | None = None
     state_dir: str

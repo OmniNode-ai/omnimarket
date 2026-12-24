@@ -63,6 +63,7 @@ class ModelConcordBridgeOverlay(BaseModel):
     keepalive_seconds: float | None = Field(default=None, gt=0)
     keepalive_timeout_seconds: float | None = Field(default=None, gt=0)
     replay_tools: tuple[str, ...] | None = None
+    client_python: str | None = None
     kubectl: str | None = Field(default=None, min_length=1)
     kubeconfig: str | None = Field(default=None, min_length=1)
     state_dir: str | None = Field(default=None, min_length=1)

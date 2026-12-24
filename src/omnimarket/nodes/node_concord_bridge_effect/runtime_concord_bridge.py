@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_concord_bridge_effect``: write the bridge's files."""
+"""``python -m omnimarket.nodes.node_concord_bridge_effect.runtime_concord_bridge``: write the bridge's files."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from omnimarket.nodes.node_concord_bridge_effect.models.model_concord_bridge_req
 def main(
     argv: list[str] | None = None, handler: HandlerConcordBridge | None = None
 ) -> int:
-    parser = argparse.ArgumentParser(prog="node_concord_bridge_effect")
+    parser = argparse.ArgumentParser(prog="runtime_concord_bridge")
     parser.add_argument(
         "--operation",
         required=True,

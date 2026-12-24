@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import subprocess
+import sys
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +25,7 @@ from omnimarket.nodes.node_concord_bridge_effect.handlers.handler_concord_bridge
     HandlerConcordBridge,
     load_settings,
     manifest,
+    pod_files,
     shim_config,
 )
 from omnimarket.nodes.node_concord_bridge_effect.models.model_concord_bridge_request import (
@@ -105,10 +109,12 @@ def test_the_pod_runs_the_pinned_package_and_backs_up_its_volume() -> None:
     assert claims == ["concord-state", "concord-backup"]
     [files] = _objects(documents, "ConfigMap")
     assert sorted(files["data"]) == [
-        "backup.mjs",
+        "backup.json",
+        "backup.py",
         "delivery.json",
         "delivery.py",
-        "vendor_adapter.mjs",
+        "package.json",
+        "vendor_adapter.ts",
     ]
     assert json.loads(files["data"]["delivery.json"])["max_redeliveries"] == 1
 
@@ -171,3 +177,36 @@ def test_the_account_request_names_its_curve_so_the_cluster_can_read_it(
     ).stdout
     assert "prime256v1" in text, "explicit curve parameters are refused by the signer"
     assert (tmp_path / "account.key").stat().st_mode & 0o077 == 0
+
+
+def test_the_backup_copies_a_store_being_written_and_keeps_only_the_newest(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "concord.db"
+    with closing(sqlite3.connect(database)) as store, store:
+        store.execute("PRAGMA journal_mode = WAL")
+        store.execute("CREATE TABLE agent_messages (id TEXT)")
+        store.execute("INSERT INTO agent_messages VALUES ('m1')")
+    program = tmp_path / "backup.py"
+    program.write_text(pod_files(load_settings({}, {}))["backup.py"])
+    (tmp_path / "backup.json").write_text(
+        json.dumps(
+            {
+                "database": str(database),
+                "directory": str(tmp_path / "copies"),
+                "interval_seconds": 3600,
+                "keep": 2,
+            }
+        )
+    )
+    for _ in range(3):
+        done = subprocess.run(
+            [sys.executable, str(program), "once"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+    assert "integrity=ok messages=1 kept=2" in done.stdout
+    assert len(list((tmp_path / "copies").glob("*.db"))) == 2
+    assert not list((tmp_path / "copies").glob("*.partial"))
