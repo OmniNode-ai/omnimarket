@@ -36,10 +36,10 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
       - id: settings-store-address-check
-        name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
+        name: Settings store surface holds no address, port, prefix or kind, and no source holds a lab limit (OMN-26638, OMN-28225)
         entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
         language: system
-        files: ^(src/omnimarket/handlers/(overlay_store/.*|floor_fill_scheduled_tick\.py)|src/omnimarket/nodes/(node_floor_fill_scheduled_effect|node_host_table_keys_ingest_effect)/.*)$
+        files: ^src/omnimarket/.*\.(py|yaml|yml)$
         pass_filenames: false
         stages: [pre-commit]
       - id: github-webhook-http

@@ -39,6 +39,7 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.errors import RuntimeHostError
 
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
+from omnimarket.handlers.admit_bars_overlay import AdmitLimitsUnreadError
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lane_toolchain import load_lane_toolchain_table
@@ -172,6 +173,13 @@ class HandlerHostCapacityAdvertiseEffect:
             )
         try:
             limits = self._limits()
+        except AdmitLimitsUnreadError as exc:  # no unit is placed on an unjudged host
+            logger.warning("shared admission limits unread: %s", exc)
+            return (
+                request.max_units,
+                f"fixed max_units={request.max_units}: shared admission limits unread",
+                str(exc),
+            )
         except (
             NodeOverlayError
         ) as exc:  # the advertisement says the cap was not computed

@@ -37,6 +37,8 @@ class EnumRefusalReason(StrEnum):
     #: reading of it (OMN-28225).
     TEST_ENVIRONMENT_STALE = "test_environment_stale"
     TEST_ENVIRONMENT_UNKNOWN = "test_environment_unknown"
+    #: A shared admission limit could not be read from the settings store; the detail names each key (OMN-28225).
+    ADMISSION_LIMITS_UNREAD = "admission_limits_unread"
 
 
 class ModelHostVerdict(BaseModel):

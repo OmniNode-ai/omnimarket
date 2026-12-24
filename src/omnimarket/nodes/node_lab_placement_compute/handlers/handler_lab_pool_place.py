@@ -170,7 +170,7 @@ class HandlerLabPoolPlace:
             except (OSError, ValueError, NodeOverlayError) as exc:
                 return ModelPlacement(
                     decision=EnumPlacementDecision.REFUSED,
-                    refusal=EnumRefusalReason.COULD_NOT_CHECK,
+                    refusal=EnumRefusalReason.ADMISSION_LIMITS_UNREAD,
                     verdicts=[],
                     detail=(
                         "the shared admission limits could not be read "

@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-28225 -- the direct placer judges a host by the shared admission limits, not a load number of its own.
+"""OMN-28225 -- the direct placer judges a host by the settings store's admission limits, and refuses without them.
 
-The host readings are recorded ones from the 2026-12-23 replay of real placement work; each test names its item.
+The host readings are recorded ones from the 2026-12-23 replay of real placement work; each test names its item. The
+limits a test judges by are its own, in ``tests/helpers/admit_limits.py``: no live code holds a value.
 """
 
 from __future__ import annotations
@@ -13,10 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.handlers.admit_bars_overlay import (
-    contract_admit_defaults,
-    load_admit_bars,
-)
+from omnimarket.handlers.admit_bars_overlay import ADMIT_KEYS, load_admit_bars
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
@@ -37,8 +35,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     LocalHostReader,
 )
+from tests.helpers.admit_limits import ADMIT_DOCUMENT, ADMIT_LIMITS, AdmitStore
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 23, 15, 31, 24, tzinfo=UTC)
 GIB = 1024**3
@@ -177,21 +176,8 @@ def test_shared_admission_limits_leave_a_callers_own_bars_as_before() -> None:
     assert results[1].placed
 
 
-class _Store:
-    """A settings store holding one document for the limits' overlay id."""
-
-    def __init__(self, document: object) -> None:
-        self.document = document
-
-    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
-        assert overlay_id == "node_host_capability_compute"
-        if isinstance(self.document, Exception):
-            raise self.document
-        return {"document": self.document}
-
-
 def _place_with_store(
-    store: _Store, ad: ModelHostCapacityAdvertisement
+    store: AdmitStore, ad: ModelHostCapacityAdvertisement
 ) -> ModelPlacement:
     placer = HandlerLabPoolPlace(
         environ={},
@@ -206,31 +192,87 @@ def _place_with_store(
     )
 
 
-def test_shared_admission_limits_take_the_stored_override() -> None:
-    """A key of the stored document replaces its contract default; a key it lacks keeps the default."""
-    store = _Store({"admit": {"max_load_per_core": 1.0, "max_cpu_c": 80.0}})
-    bars = load_admit_bars({}, store=store)
-    assert bars.max_load_per_core == 1.0
-    assert bars.max_cpu_psi == contract_admit_defaults()["max_cpu_psi"]
+def test_shared_admission_limits_judge_by_the_stored_values() -> None:
+    """The stored value is the bar; a key only another reader uses is carried and ignored."""
+    store = AdmitStore(
+        {"admit": {**ADMIT_LIMITS, "max_load_per_core": 1.0, "max_cpu_c": 80.0}}
+    )
     result = _place_with_store(
         store, _ad("worker-f", cores=32, load1=40.96, free_gb=25.0)
     )
     assert result.verdicts[0].reason == "over the 1.00 load/core bar"
 
 
+def _refused_naming(result: ModelPlacement, *keys: str) -> None:
+    assert result.refusal is EnumRefusalReason.ADMISSION_LIMITS_UNREAD
+    assert result.verdicts == []
+    assert f"unread setting(s): {', '.join(keys)}" in result.detail, result.detail
+
+
+IDLE = _ad("worker-f", cores=32, load1=1, free_gb=64)
+
+
+@pytest.mark.parametrize("name", sorted(ADMIT_LIMITS))
+def test_shared_admission_limits_refuse_a_missing_key_by_name(name: str) -> None:
+    held = {key: value for key, value in ADMIT_LIMITS.items() if key != name}
+    _refused_naming(
+        _place_with_store(AdmitStore({"admit": held}), IDLE), f"admit.{name}"
+    )
+
+
 @pytest.mark.parametrize(
     "document",
-    [{"admit": {"max_load_per_core": -1}}, ConnectionError("no answer")],
-    ids=["invalid", "unanswered"],
+    [None, {}, {"admit": "none"}, ConnectionError("no answer")],
+    ids=["no-record", "empty", "not-a-mapping", "unanswered"],
 )
-def test_shared_admission_limits_unreadable_is_could_not_check(
+def test_shared_admission_limits_refuse_an_unreadable_store_naming_every_key(
     document: object,
 ) -> None:
-    result = _place_with_store(
-        _Store(document), _ad("worker-f", cores=32, load1=1, free_gb=64)
+    _refused_naming(_place_with_store(AdmitStore(document), IDLE), *ADMIT_KEYS)
+
+
+def test_shared_admission_limits_refuse_an_invalid_value_by_name() -> None:
+    held = {**ADMIT_LIMITS, "max_io_psi": -1.0}
+    _refused_naming(
+        _place_with_store(AdmitStore({"admit": held}), IDLE), "admit.max_io_psi"
     )
-    assert result.refusal is EnumRefusalReason.COULD_NOT_CHECK
-    assert "the shared admission limits could not be read" in result.detail
+
+
+def _place_through_the_real_handler(environ: dict[str, str]) -> ModelPlacement:
+    """The handler as production builds it: no injected limits source."""
+    table = ModelLabHostsTable(
+        hosts=(ModelLabHostRow(name="worker-f", target="worker-f"),)
+    )
+    return HandlerLabPoolPlace(environ=environ, down_hosts=lambda: ()).handle(
+        ModelLabPoolPlaceRequest(advertisements=(IDLE,), evaluated_at=NOW, table=table)
+    )
+
+
+def test_shared_admission_limits_real_handler_refuses_an_undeclared_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No store declared and no snapshot to read: refused, never placed on a number held in code."""
+
+    def undeclared() -> object:
+        raise FileNotFoundError("no bus is declared")
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.admit_bars_overlay._snapshot_document", undeclared
+    )
+    _refused_naming(_place_through_the_real_handler({}), *ADMIT_KEYS)
+
+
+def test_shared_admission_limits_real_handler_reads_the_store_snapshot() -> None:
+    assert _place_through_the_real_handler({}).host_name == "worker-f"
+
+
+def test_shared_admission_limits_real_handler_refuses_an_empty_declared_store() -> None:
+    """A declared store that holds no record is the whole answer: the snapshot is not tried."""
+    result = _place_through_the_real_handler(
+        {"ONEX_SETTINGS_STORE_KIND": "store_in_memory"}
+    )
+    _refused_naming(result, *ADMIT_KEYS)
+    assert "holds no record" in result.detail
 
 
 def test_shared_admission_limits_judge_this_hosts_real_capacity_reading(
@@ -244,7 +286,7 @@ def test_shared_admission_limits_judge_this_hosts_real_capacity_reading(
         watermark=lambda _: (),
     ).handle(ModelHostCapacityProbeRequest(host_name="probe"))
     ad = ad.model_copy(update={"capacity_refusal": "", "tools": []})
-    bars = load_admit_bars({})
+    bars = load_admit_bars({}, store=AdmitStore(ADMIT_DOCUMENT))
     pressures = (ad.cpu_psi_avg60, ad.io_psi_avg60)
     over_pressure = any(
         have is not None and have > bar
@@ -328,7 +370,7 @@ def test_shared_admission_limits_replay_of_the_recorded_items() -> None:
     """283 recorded items with a capacity reading: no chosen host is over a shared limit, and none the old answer placed
     is lost or moved. One item got worse: refusal-09, refused before for load, now goes to the host whose test
     environment read out of date when the request does not state that need."""
-    limits = contract_admit_defaults()
+    limits = ADMIT_LIMITS
     placed, over, lost, worse = 0, [], [], []
     for index, item in enumerate(RECORDED):
         result, readings = _recorded_placement(item)

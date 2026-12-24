@@ -343,7 +343,10 @@ def run_command(
                         "lab-work: no pool host can take this unit; not running it anywhere",
                         err=True,
                     )
-                    if placement.refusal is EnumRefusalReason.COULD_NOT_CHECK:
+                    if placement.refusal in (
+                        EnumRefusalReason.COULD_NOT_CHECK,
+                        EnumRefusalReason.ADMISSION_LIMITS_UNREAD,
+                    ):
                         return EXIT_NO_ADVERTISEMENT
                     return EXIT_NO_HOST
                 if dry_run:

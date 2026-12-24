@@ -5,9 +5,10 @@ ticket_id: "OMN-28225"
 title: "The direct lab placer uses the shared admission limits and refuses a host with an out-of-date test environment"
 summary: >-
   The direct lab placer kept its own load bar and memory floor. It now takes them, with the CPU and I/O pressure bars and the
-  swap-out bar, from the node_host_capability_compute contract defaults, each overridden by the settings store. A request can
-  say it needs a current test environment for a repository; a host that reads stale or has no reading is refused. AC1 is not
-  delivered here: the lab's admission rule still reads its own copy of the defaults outside this repository.
+  swap-out bar, from the settings store's record of overlay id node_host_capability_compute and from nowhere else; a store
+  that cannot give a key refuses the placement, naming it. A request can say it needs a current test environment for a
+  repository; a host that reads stale or has no reading is refused. AC1 is not delivered here: the lab's admission rule
+  outside this repository still carries its own copy of the values.
 delivers: ["AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: true
@@ -54,8 +55,8 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28225-recorded-replay"
     description: >-
-      The recorded items with a capacity reading: no chosen host is over a shared limit, none the old answer placed is lost or
-      moved, and the item that got worse is named. Fails with the old load bar restored.
+      The recorded items with a capacity reading, judged at the test's own limit values: no chosen host is over a limit, none
+      the old answer placed is lost or moved, and the item that got worse is named.
     source: "manual"
     binds_ac: ["AC3"]
     execution_scope: "hosted_and_local"
