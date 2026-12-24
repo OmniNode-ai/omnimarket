@@ -45,6 +45,9 @@ from omnimarket.nodes.node_enola_graph_effect.handlers.graph_findings import (
     settle_against_users,
     untested_handlers,
 )
+from omnimarket.nodes.node_enola_graph_effect.handlers.part_ranges import (
+    part_reading,
+)
 from omnimarket.nodes.node_enola_graph_effect.handlers.signature_calls import (
     broken_callers,
 )
@@ -197,6 +200,16 @@ class HandlerEnolaGraph:
         unknowns, unknown_totals = _limited(
             (c for c in claims if c.unknown_reason is not None), limits.max_unknowns
         )
+        parts = None
+        if request.part_files:
+            parts = part_reading(
+                graph,
+                repo,
+                sha,
+                request.part_files,
+                {r.root_package for r in settings.repos},
+                read,
+            )
         quality = receipt.get("quality") or {}
         return ModelEnolaGraphResult(
             correlation_id=request.correlation_id,
@@ -224,4 +237,5 @@ class HandlerEnolaGraph:
             unknown_totals=unknown_totals,
             findings=findings,
             unknowns=unknowns,
+            part_reading=parts,
         )

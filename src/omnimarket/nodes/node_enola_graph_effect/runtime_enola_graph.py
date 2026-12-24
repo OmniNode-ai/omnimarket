@@ -37,6 +37,12 @@ def main(argv: list[str] | None = None) -> int:
     read.add_argument("--repo", required=True)
     read.add_argument("--ref", default="HEAD", help="a commit or ref of the clone")
     read.add_argument("--base", help="also check callers of signatures changed since")
+    read.add_argument(
+        "--part-file",
+        action="append",
+        default=[],
+        help="also say where the names this file imports are defined; repeatable",
+    )
     args = parser.parse_args(argv)
     settings = read_settings(args.settings)
     if args.command == "install":
@@ -54,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
             repo=args.repo,
             ref=args.ref,
             base=args.base,
+            part_files=tuple(args.part_file),
         )
     )
     sys.stdout.write(result.model_dump_json(indent=2) + "\n")

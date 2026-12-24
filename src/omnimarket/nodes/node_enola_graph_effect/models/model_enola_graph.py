@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.enola_graph import ModelEnolaPartReading
+
 EnolaFindingType = Literal[
     "CONTRACT_HANDLER_GONE",
     "HANDLER_WITHOUT_CONTRACT",
@@ -89,6 +91,10 @@ class ModelEnolaGraphRequest(_Frozen):
     repo: str = Field(min_length=1)
     ref: str = Field(min_length=1, pattern=r"^[^-].*$")
     base: str | None = Field(default=None, pattern=r"^[^-].*$")
+    part_files: tuple[str, ...] = Field(
+        default=(),
+        description="Also say where the first-party names these files import are defined.",
+    )
 
 
 class ModelEnolaPlace(_Frozen):
@@ -142,3 +148,6 @@ class ModelEnolaGraphResult(_Frozen):
     unknown_totals: dict[str, int] = Field(default_factory=dict)
     findings: tuple[ModelEnolaFinding, ...] = ()
     unknowns: tuple[ModelEnolaFinding, ...] = ()
+    part_reading: ModelEnolaPartReading | None = Field(
+        default=None, description="Set when the request named part_files."
+    )
