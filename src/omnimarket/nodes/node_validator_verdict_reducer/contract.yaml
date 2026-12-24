@@ -42,6 +42,8 @@ dependency_ownership:
   store: "Owned by node_validator_workflow_orchestrator, which builds the configured verdict store and injects it."
 runtime_dispatch:
   external_trigger: Called by node_validator_workflow_orchestrator with one pull request head's outcomes.
+  callers:
+    - path: src/omnimarket/nodes/node_validator_workflow_orchestrator/handlers/validator_workflow.py
 descriptor:
   node_archetype: reducer
   purity: pure
