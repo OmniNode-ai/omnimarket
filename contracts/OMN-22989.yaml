@@ -1,6 +1,6 @@
 schema_version: 1.0.0
 ticket_id: OMN-22989
-delivers: ["AC1", "AC3"]
+delivers: ["AC1"]
 title: The automation liveness overlay check node returns the findings of the private copy it replaces, cell by cell, on a recorded input
 summary: The node already reads and checks the overlay. This change records what the private copy printed on 19 planted registry trees, one per finding kind and source class, and runs the node over the same trees, comparing the exit code, each finding's kind, subject and detail and each summary count. A planted divergence in the recorded side and in the node side must be named. One case is a declared divergence, the node's wildcard rule, asserted as exactly one finding the node does not raise.
 is_seam_ticket: false
