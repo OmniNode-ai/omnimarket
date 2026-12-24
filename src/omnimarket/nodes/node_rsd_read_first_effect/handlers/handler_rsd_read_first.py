@@ -93,21 +93,9 @@ _SPELLING = re.compile(
 )
 # What no pytest command holds: a pipe, a redirection, a list of commands, a variable.
 _SHELL = re.compile(r"\$|;|\||&&|(?:^|\s)(?:\d?>|<\s|&(?:\s|$))")
-_OTHER_COMMANDS = frozenset(
-    [
-        "pytest",
-        "gh",
-        "git",
-        "onex",
-        "uv",
-        "python",
-        "python3",
-        "kubectl",
-        "curl",
-        "psql",
-        "docker",
-        "bash",
-    ]
+# Words that, outside the command, say the line holds a second one. They are matched in prose and never started.
+_OTHER_COMMAND = re.compile(
+    r"pytest|gh|git|onex|uv|python3?|kubectl|curl|psql|docker|bash"
 )
 _FURTHER_STEP = re.compile(r"\b(?:plus|then)\b|, or the\b")
 # A branch of the remote, as prose writes it: "fails at origin/dev".
@@ -168,7 +156,7 @@ def _left_out(rest: str) -> bool:
         return True
     words = [word.strip("\"'`.,;:()") for word in rest.split()]
     if any(
-        word in _OTHER_COMMANDS
+        _OTHER_COMMAND.fullmatch(word)
         or re.match(r"--?[A-Za-z]", word)
         or (_is_path(word) and word != "tests")
         for word in words
