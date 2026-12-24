@@ -2,6 +2,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28096"
 title: "The omnimarket runtime image names the exact omnimarket commit it installs, and a build without that commit fails"
 summary: "The omnimarket layer replaces omnimarket in the infra base but never updated /app/build-provenance.json, so an image on a release-mode base named no omnimarket commit (the cloud build) and one on a workspace base named the base's staged commit. Dockerfile.runtime now writes per_repo_vcs_provenance.siblings.omnimarket from the build's commit and stops the build without one. This contract covers the omnimarket side of the ticket."
+delivers: [AC6, AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
