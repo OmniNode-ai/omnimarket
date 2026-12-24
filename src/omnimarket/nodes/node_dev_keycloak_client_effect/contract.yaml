@@ -55,6 +55,9 @@ terminal_event: onex.evt.omnimarket.dev-keycloak-client-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_dev_keycloak_client_effect run --lane dev
+    owner: OmniNode Platform Team
 
 topics:
   command: onex.cmd.omnimarket.dev-keycloak-client-requested.v1
