@@ -92,6 +92,9 @@ from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store
     held_prompt_for_terminal,
     request_tenant,
 )
+from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
+    _redact_stored_text,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
     materialize_budget_state,
@@ -660,7 +663,7 @@ class HandlerProjectionDelegation:
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
-            _unpriced_cost_as_null(row),
+            _redact_stored_text(_unpriced_cost_as_null(row)),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
