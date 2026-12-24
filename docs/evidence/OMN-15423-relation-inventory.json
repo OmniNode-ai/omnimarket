@@ -9319,6 +9319,7 @@
         "node_ci_red_shadow_report_effect",
         "node_claude_code_hook_adapter_effect",
         "node_claude_token_pool_effect",
+        "node_code_finding_round_effect",
         "node_commitment_check_scheduled_effect",
         "node_concord_bridge_effect",
         "node_convergence_orchestrator",
