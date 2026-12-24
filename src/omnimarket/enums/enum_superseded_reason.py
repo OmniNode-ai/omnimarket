@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Why a run is superseded (OMN-17427)."""
+"""The two ways a CI run is left behind (OMN-17427)."""
 
 from __future__ import annotations
 
