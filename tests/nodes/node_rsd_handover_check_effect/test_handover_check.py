@@ -422,7 +422,7 @@ def test_bounded_minutes_a_slow_test_file_is_left_to_ci(tmp_path: Path) -> None:
         tmp_path,
         contract=_contract(),
         selected_test=FAILS,
-        change_files={"config/test_file_durations.json": seconds},
+        base_files={"config/test_file_durations.json": seconds},
     )
     result = _check(root, policy=_policy(heavy_test_seconds=60))
 
@@ -548,3 +548,102 @@ def test_bounded_minutes_a_red_command_shows_only_what_the_base_does_not_print(
 
     assert result.line == "RSD-HANDOVER NOT-READY item=scan", result
     assert result.tail == "new finding"
+
+
+# The must-fail control (AC6): evidence the change adds has to fail on the merge base.
+_SOURCE_AT_BASE = {"behaviour.py": "VALUE = 1\n"}
+_SOURCE_AT_HEAD = {"behaviour.py": "VALUE = 2\n"}
+_NEEDS_CHANGE = (
+    "from behaviour import VALUE\n\n\ndef test_needs_change():\n    assert VALUE == 2\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "cwd"),
+    [
+        ("tests/test_value.py -q", "."),
+        ("tests/test_value.py -k test_it -q --no-cov", "${OMNI_HOME}/omnimarket"),
+    ],
+)
+def test_evidence_that_passes_at_base_is_not_ready(
+    tmp_path: Path, command: str, cwd: str
+) -> None:
+    contract = (
+        _contract()
+        .replace("tests/test_value.py -q", command)
+        .replace('cwd: "."', f'cwd: "{cwd}"')
+    )
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert "passes on the merge base" in result.tail
+    assert "red: dod-fixture-value" in result.notes
+
+
+def test_evidence_that_passes_at_base_is_named_for_each_item(tmp_path: Path) -> None:
+    contract = _contract()
+    start = contract.index('  - id: "dod-fixture-value"')
+    second = contract[start:].replace("dod-fixture-value", "dod-second")
+    root = _repo(
+        tmp_path,
+        contract=contract + second,
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.verdict is EnumHandoverVerdict.NOT_READY, result
+    assert "red: dod-fixture-value" in result.notes
+    assert "red: dod-second" in result.notes
+
+
+def test_evidence_that_passes_at_base_is_not_one_that_fails_there(
+    tmp_path: Path,
+) -> None:
+    contract = _contract().replace("tests/test_value.py", "tests/test_needs_change.py")
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files=_SOURCE_AT_BASE,
+        change_files={
+            **_SOURCE_AT_HEAD,
+            "tests/test_needs_change.py": _NEEDS_CHANGE,
+        },
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER READY", result
+    listed = subprocess.run(
+        ["git", "-C", str(root), "worktree", "list"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    assert len(listed.stdout.splitlines()) == 1, "the scratch trees are removed"
+
+
+def test_evidence_that_passes_at_base_is_allowed_where_the_item_declares_it(
+    tmp_path: Path,
+) -> None:
+    contract = _contract().replace(
+        '    description: "the value test passes"\n',
+        "    description: |\n      the value test passes\n"
+        "      must-fail-control: impossible (pure-refactor): the behaviour is unchanged\n",
+    )
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files=_SOURCE_AT_BASE,
+        change_files=_SOURCE_AT_HEAD,
+    )
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER READY", result
+    assert any("pure-refactor" in note for note in result.notes)

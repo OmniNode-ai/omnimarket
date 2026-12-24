@@ -11,6 +11,8 @@ description: >
   contract's static checks, the hooks and commands only CI runs, the tests of the evidence items the
   change adds, the tests the CI selector runs for every change, the changed tests and the tests that
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
+  An added evidence item whose pytest run also passes on the merge base with the change's test files
+  is NOT-READY.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
 input_model:
   name: ModelRsdHandoverCheckRequest
