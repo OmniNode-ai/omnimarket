@@ -43,6 +43,7 @@ import importlib
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping
 from datetime import UTC, datetime
@@ -69,6 +70,10 @@ from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_p
     ADVISORY_LOCK,
     persist_folded_row,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.append_stage_times import (
+    count_connection,
+    stage,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
     LedgerExporter,
     PostgresExportRows,
@@ -78,6 +83,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export impo
     recorded_db_env_file,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreConnectionLostError,
     LedgerStoreUnavailableError,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
@@ -116,6 +122,10 @@ HELD_SESSION: tuple[tuple[str, str], ...] = (
 )
 # SQLSTATE classes of a database that is not there for us now: connection, resources, shutdown, a lost race.
 _UNAVAILABLE_SQLSTATE = ("08", "53", "57", "40")
+# The server ended the session: shut down or terminated, or left idle in a transaction.
+_SESSION_ENDED_SQLSTATE = ("57P01", "57P02", "57P05", "25P03")
+# How long the loop runs after an unclassed fault on the held connection, to see whether the peer has closed it.
+_DROP_SETTLE_S = 0.05
 
 _ROW_START = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+?)\s*(?:\||$)"
@@ -193,6 +203,19 @@ def _is_unavailable(exc: Exception) -> bool:
     )
 
 
+def _connection_lost(conn: Any, exc: BaseException | None) -> bool:
+    """True when the fault took the connection with it, not one statement on it."""
+    state = getattr(exc, "sqlstate", None)
+    if isinstance(state, str) and (
+        state.startswith("08") or state in _SESSION_ENDED_SQLSTATE
+    ):
+        return True
+    if isinstance(exc, ConnectionError):
+        return True
+    is_closed = getattr(conn, "is_closed", None)
+    return bool(is_closed is not None and is_closed())
+
+
 def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     """Run one database call; the serve calls the handler from a worker thread with no loop.
 
@@ -220,14 +243,33 @@ class _HeldStep:
         self.conn = conn
         self._tx = conn.transaction()
         self.open = False
+        # The connection takes one caller at a time: the thread that holds the ledger.
+        self.thread = threading.get_ident()
 
     def run[T](self, coro: Coroutine[Any, Any, T]) -> T:
         with _unavailable_as_retry():
-            return self._loop.run_until_complete(coro)
+            try:
+                return self._loop.run_until_complete(coro)
+            except Exception as exc:
+                # A session ended between two statements can surface as the client's own protocol error,
+                # which names no fault of the connection; the closed connection does.
+                if _is_unavailable(exc) or not self._closed():
+                    raise
+                raise LedgerStoreUnavailableError(type(exc).__name__) from exc
+
+    def _closed(self) -> bool:
+        is_closed = getattr(self.conn, "is_closed", None)
+        if is_closed is None:
+            return False
+        self._loop.run_until_complete(asyncio.sleep(_DROP_SETTLE_S))
+        return bool(is_closed())
 
     async def begin(self, lock_key: str) -> None:
         await self._tx.start()
         self.open = True
+        # The step's reads run in this transaction: each must see the rows committed before it, as a read on
+        # its own connection did, whatever the database's default isolation is.
+        await self.conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         for name, value in HELD_SESSION:
             await self.conn.execute(f"SET LOCAL {name} = {value}")
         await self.conn.execute(ADVISORY_LOCK, lock_key)
@@ -292,12 +334,17 @@ class PostgresLedgerStore:
         loop = asyncio.new_event_loop()
         conn: Any = None
         try:
-            with _unavailable_as_retry():
-                conn = loop.run_until_complete(self._connect(self._dsn))
+            with _unavailable_as_retry(), stage("connect"):
+                conn = loop.run_until_complete(self._open())
             held = _HeldStep(loop, conn)
-            held.run(held.begin(f"{SERVE_LOCK}:{self._ledger_id}"))
+            with stage("lock"):
+                held.run(held.begin(f"{SERVE_LOCK}:{self._ledger_id}"))
             self._held = held
             yield
+        except LedgerStoreUnavailableError as exc:
+            if conn is not None and _connection_lost(conn, exc.__cause__):
+                raise LedgerStoreConnectionLostError(str(exc)) from exc
+            raise
         finally:
             self._held = None
             if conn is not None:
@@ -306,25 +353,45 @@ class PostgresLedgerStore:
                     loop.run_until_complete(conn.close(timeout=CONNECT_TIMEOUT_S))
             loop.close()
 
-    async def _fetch(self, sql: str, *args: object) -> list[Any]:
-        conn = await self._connect(self._dsn)
+    async def _open(self) -> Any:
+        count_connection()
+        return await self._connect(self._dsn)
+
+    def _held_here(self) -> _HeldStep | None:
+        """The open held step, for the thread that holds it; no other caller may touch its connection."""
+        held = self._held
+        if held is None or not held.open or held.thread != threading.get_ident():
+            return None
+        return held
+
+    def _read(self, name: str, sql: str, *args: object) -> list[Any]:
+        """One read, timed as ``name``: on the held connection inside a step, else on its own."""
+        held = self._held_here()
+        if held is None:
+            return _run(self._fetch(name, sql, *args))
+        with stage(name):
+            return list(held.run(held.conn.fetch(sql, *args)))
+
+    async def _fetch(self, name: str, sql: str, *args: object) -> list[Any]:
+        with stage("connect"):
+            conn = await self._open()
         try:
-            return list(await conn.fetch(sql, *args))
+            with stage(name):
+                return list(await conn.fetch(sql, *args))
         finally:
             await conn.close()
 
     # --- the bus store port -------------------------------------------------------------------
 
     def lookup(self, request_id: UUID) -> ModelBusAppend | None:
-        records = _run(
-            self._fetch(
-                f"SELECT ledger_seq, raw_row FROM {self._rows} WHERE ledger_id = $1 "
-                f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
-                "WHERE ledger_id = $1) - $2 AND raw_row LIKE $3 ORDER BY ledger_seq",
-                self._ledger_id,
-                REQUEST_LOOKUP_ROWS,
-                f"%req={request_id}%",
-            )
+        records = self._read(
+            "lookup",
+            f"SELECT ledger_seq, raw_row FROM {self._rows} WHERE ledger_id = $1 "
+            f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
+            "WHERE ledger_id = $1) - $2 AND raw_row LIKE $3 ORDER BY ledger_seq",
+            self._ledger_id,
+            REQUEST_LOOKUP_ROWS,
+            f"%req={request_id}%",
         )
         held = [r for r in records if _has_request_cell(r["raw_row"], request_id)]
         if not held:
@@ -339,10 +406,12 @@ class PostgresLedgerStore:
         blocks = _blocks(rows)
         if len(blocks) != row_count or not blocks:
             raise ValueError(f"expected {row_count} rows, found {len(blocks)}")
-        held = self._held
-        if held is not None and held.open:
-            seqs = held.run(self._insert(held.conn, blocks))
-            held.run(held.commit())
+        held = self._held_here()
+        if held is not None:
+            with stage("insert"):
+                seqs = held.run(self._insert(held.conn, blocks))
+            with stage("commit"):
+                held.run(held.commit())
         else:
             seqs = _run(self._append(blocks))
         return ModelBusAppend(
@@ -352,10 +421,12 @@ class PostgresLedgerStore:
         )
 
     async def _append(self, blocks: list[str]) -> list[int]:
-        conn = await self._connect(self._dsn)
+        with stage("connect"):
+            conn = await self._open()
         try:
-            async with conn.transaction():
-                return await self._insert(conn, blocks)
+            with stage("insert"):
+                async with conn.transaction():
+                    return await self._insert(conn, blocks)
         finally:
             await conn.close()
 
@@ -394,15 +465,14 @@ class PostgresLedgerStore:
 
     def holds_cell(self, cell: str) -> bool:
         """True when one of the last ``REQUEST_LOOKUP_ROWS`` rows carries ``cell`` as a whole pipe cell."""
-        records = _run(
-            self._fetch(
-                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
-                f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
-                "WHERE ledger_id = $1) - $2 AND strpos(raw_row, $3) > 0",
-                self._ledger_id,
-                REQUEST_LOOKUP_ROWS,
-                f" | {cell}",
-            )
+        records = self._read(
+            "lookup",
+            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
+            f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
+            "WHERE ledger_id = $1) - $2 AND strpos(raw_row, $3) > 0",
+            self._ledger_id,
+            REQUEST_LOOKUP_ROWS,
+            f" | {cell}",
         )
         return any(
             f" | {cell} | " in f"{line} | "
@@ -412,73 +482,67 @@ class PostgresLedgerStore:
 
     def text(self) -> str:
         """The rows this serve accepted on the database, in sequence order."""
-        records = _run(
-            self._fetch(
-                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 AND source = $2 "
-                "AND ledger_seq IS NOT NULL ORDER BY ledger_seq",
-                self._ledger_id,
-                self._source,
-            )
+        records = self._read(
+            "other",
+            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 AND source = $2 "
+            "AND ledger_seq IS NOT NULL ORDER BY ledger_seq",
+            self._ledger_id,
+            self._source,
         )
         return "".join(r["raw_row"] + "\n" for r in records)
 
     # --- the judge's history -------------------------------------------------------------------
 
     def window_text(self) -> str:
-        records = _run(
-            self._fetch(
-                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
-                "AND row_ts > now() - make_interval(hours => $2) "
-                "ORDER BY ledger_seq NULLS FIRST, row_ts",
-                self._ledger_id,
-                self._window_hours,
-            )
+        records = self._read(
+            "window",
+            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
+            "AND row_ts > now() - make_interval(hours => $2) "
+            "ORDER BY ledger_seq NULLS FIRST, row_ts",
+            self._ledger_id,
+            self._window_hours,
         )
         return "".join(r["raw_row"] + "\n" for r in records)
 
     def has_friction_row(self, lane: str) -> bool:
-        records = _run(
-            self._fetch(
-                f"SELECT 1 FROM {self._rows} WHERE ledger_id = $1 AND row_type = 'FRICTION' "
-                "AND row_lane = $2 LIMIT 1",
-                self._ledger_id,
-                lane,
-            )
+        records = self._read(
+            "history",
+            f"SELECT 1 FROM {self._rows} WHERE ledger_id = $1 AND row_type = 'FRICTION' "
+            "AND row_lane = $2 LIMIT 1",
+            self._ledger_id,
+            lane,
         )
         return bool(records)
 
     def ruling_stamps(self) -> frozenset[str]:
-        records = _run(
-            self._fetch(
-                f"SELECT DISTINCT left(raw_row, 20) AS stamp FROM {self._rows} "
-                "WHERE ledger_id = $1 AND row_type = 'RULING'",
-                self._ledger_id,
-            )
+        records = self._read(
+            "history",
+            f"SELECT DISTINCT left(raw_row, 20) AS stamp FROM {self._rows} "
+            "WHERE ledger_id = $1 AND row_type = 'RULING'",
+            self._ledger_id,
         )
         return frozenset(str(r["stamp"]) for r in records)
 
     def question_rows(self) -> str:
         """The operator questions, their answers and the ACKs that name an open one, oldest first."""
-        records = _run(
-            self._fetch(
-                f"SELECT ledger_seq, row_ts, raw_row FROM {self._rows} WHERE ledger_id = $1 AND ("
-                "row_type IN ('RULING', 'OPERATOR-CONSENT') "
-                "OR (row_type = 'MSG' AND raw_row ILIKE '%operator%'))",
-                self._ledger_id,
-            )
+        records = self._read(
+            "history",
+            f"SELECT ledger_seq, row_ts, raw_row FROM {self._rows} WHERE ledger_id = $1 AND ("
+            "row_type IN ('RULING', 'OPERATOR-CONSENT') "
+            "OR (row_type = 'MSG' AND raw_row ILIKE '%operator%'))",
+            self._ledger_id,
         )
         fold = OpenQuestions()
         ordered = sorted(records, key=lambda r: (r["row_ts"], r["ledger_seq"] or 0))
         fold.fold_text("".join(r["raw_row"].splitlines()[0] + "\n" for r in ordered))
         ids = [entry.question_id for entry in fold.open.values()]
         if ids:
-            acks = _run(
-                self._fetch(
-                    f"SELECT ledger_seq, row_ts, raw_row FROM {self._rows} WHERE ledger_id = $1 "
-                    "AND row_type = 'ACK' AND raw_row LIKE ANY($2::text[])",
-                    self._ledger_id,
-                    [f"%re={question_id}%" for question_id in ids],
-                )
+            acks = self._read(
+                "history",
+                f"SELECT ledger_seq, row_ts, raw_row FROM {self._rows} WHERE ledger_id = $1 "
+                "AND row_type = 'ACK' AND raw_row LIKE ANY($2::text[])",
+                self._ledger_id,
+                [f"%re={question_id}%" for question_id in ids],
             )
             ordered = sorted(
                 [*records, *acks], key=lambda r: (r["row_ts"], r["ledger_seq"] or 0)
@@ -488,11 +552,10 @@ class PostgresLedgerStore:
     # --- the handover ----------------------------------------------------------------------------
 
     def head(self) -> int:
-        records = _run(
-            self._fetch(
-                f"SELECT coalesce(max(ledger_seq), 0) AS head FROM {self._rows} WHERE ledger_id = $1",
-                self._ledger_id,
-            )
+        records = self._read(
+            "other",
+            f"SELECT coalesce(max(ledger_seq), 0) AS head FROM {self._rows} WHERE ledger_id = $1",
+            self._ledger_id,
         )
         return int(records[0]["head"])
 
@@ -500,23 +563,21 @@ class PostgresLedgerStore:
         return self.head()
 
     def row_id_at(self, seq: int) -> str | None:
-        records = _run(
-            self._fetch(
-                f"SELECT row_id FROM {self._rows} WHERE ledger_id = $1 AND ledger_seq = $2",
-                self._ledger_id,
-                seq,
-            )
+        records = self._read(
+            "other",
+            f"SELECT row_id FROM {self._rows} WHERE ledger_id = $1 AND ledger_seq = $2",
+            self._ledger_id,
+            seq,
         )
         return str(records[0]["row_id"]) if records else None
 
     def sequences(self, row_ids: list[str]) -> dict[str, int | None]:
         """The judge's sequence of each held row; None for one the projection numbered, or that has none."""
-        records = _run(
-            self._fetch(
-                f"SELECT row_id, ledger_seq, ledger_seq_provisional FROM {self._rows} "
-                "WHERE row_id = ANY($1::text[])",
-                row_ids,
-            )
+        records = self._read(
+            "other",
+            f"SELECT row_id, ledger_seq, ledger_seq_provisional FROM {self._rows} "
+            "WHERE row_id = ANY($1::text[])",
+            row_ids,
         )
         return {
             str(r["row_id"]): None
@@ -560,11 +621,10 @@ class PostgresLedgerStore:
     def missing_row_ids(self, row_ids: list[str]) -> list[str]:
         if not row_ids:
             return []
-        records = _run(
-            self._fetch(
-                f"SELECT row_id FROM {self._rows} WHERE row_id = ANY($1::text[])",
-                row_ids,
-            )
+        records = self._read(
+            "other",
+            f"SELECT row_id FROM {self._rows} WHERE row_id = ANY($1::text[])",
+            row_ids,
         )
         held = {str(r["row_id"]) for r in records}
         return [row_id for row_id in row_ids if row_id not in held]

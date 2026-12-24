@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lane_fill_tick_effect
+version: "0.1.0"
+description: "Lane fill tick effect: one pass that counts running lanes, leases queued lines up to the room under the floor and ceiling and places them, derives lines when nothing is queued under the floor and alarms when the count stays under it (the lab fill-tick CronJob)"
+omnibase_core_compat: ">=0.47.31,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_lane_fill_tick_effect: "omnimarket.nodes.node_lane_fill_tick_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+- pydantic>=2.0
+- pyyaml>=6.0
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "lab-fill", "lane-queue", "cronjob"]
+pack: "operator_tooling"
+display_name: "Lane Fill Tick Effect"
+node_role: "effect"

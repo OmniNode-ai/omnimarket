@@ -92,3 +92,22 @@ def test_resolve_registries_step_reads_from_base_checkout() -> None:
         "The 'Resolve the registries' step must still reference "
         "scripts/ci/ci_summary_sweep_exclusions.json from the base checkout"
     )
+
+
+def test_registry_resolver_is_the_base_node_when_the_base_has_one() -> None:
+    """OMN-27674: the files and the node that reads them come from the same sha.
+
+    The head's node refuses a top-level key it does not know, so a head older
+    than the base's overlay format would read red.
+    """
+    steps = _load_ci_summary_steps()
+    (resolve,) = [
+        s
+        for s in steps
+        if str(s.get("name", "")).startswith("Resolve the registries through")
+    ]
+    lines = [line.strip() for line in str(resolve["run"]).splitlines()]
+    assert (
+        "if [ ! -d src/omnimarket/nodes/node_ci_summary_registry_compute ]; "
+        "then src=.ci-summary-head/src; fi"
+    ) in lines

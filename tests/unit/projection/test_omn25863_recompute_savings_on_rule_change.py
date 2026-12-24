@@ -186,8 +186,17 @@ _EARLIER_STEP = "omn24615_delegation_events_run_savings_recompute"
 
 def _priced_by(path: Path, name_field: str) -> Any:
     """The run's saving when priced by one of its two names: model_name (the model that ran) or delegated_to (alias)."""
-    columns = ["correlation_id", *handler_run_savings.RUN_SAVINGS_INPUT_COLUMNS]
     with sqlite3.connect(path) as conn:
+        # As the recompute reads it: only the input columns the store has (OMN-27474
+        # AC36 added cost_measurement_source, which a store gains on its first write).
+        have = {
+            str(info[1])
+            for info in conn.execute("PRAGMA table_info(delegation_events)")
+        }
+        columns = [
+            "correlation_id",
+            *(c for c in handler_run_savings.RUN_SAVINGS_INPUT_COLUMNS if c in have),
+        ]
         values = conn.execute(
             f"SELECT {', '.join(columns)} FROM delegation_events WHERE correlation_id = 'aliased'"
         ).fetchone()

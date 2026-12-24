@@ -25,6 +25,12 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.floor_projection.model_publish_size import (
+    DEFAULT_SIZE_WARNING_SHARE,
+    SizeWarningShare,
+)
+from omnimarket.models.model_bus_record import ModelBusPosition
+
 OverlayId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 
 
@@ -173,6 +179,14 @@ class ModelOverlaySnapshotStamp(_Frozen):
     written_at: datetime
 
 
+class ModelOverlayTopicCursor(_Frozen):
+    """Where a host's read of the snapshot topic ended, and the newest record of each overlay up to there."""
+
+    source: str
+    positions: tuple[ModelBusPosition, ...] = ()
+    records: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
+
+
 class EnumOverlayReadSource(StrEnum):
     """Where a read's document came from."""
 
@@ -257,6 +271,15 @@ class ModelOverlayReadPolicy(_Frozen):
     # The stability ring host of a lab-wide overlay (OMN-27316): it takes a new version first, and every other host
     # keeps its snapshot until the ring receipt source says that digest passed there. Unset, every host takes it.
     ring_host: str | None = Field(default=None, min_length=1)
+    # True: no loader asserts this overlay (the settings contract declares ``loader_asserted: false``), so its record is as old as
+    # the last set and a reading is never stale for age. Set from that declaration, never written beside it (OMN-28011).
+    age_exempt: bool = False
+
+
+class ModelOverlayStoreKeepList(_Frozen):
+    """The keep-list the store holds beside the reader's overlay file: each overlay a host keeps a snapshot of, by policy (OMN-20804)."""
+
+    kept: dict[OverlayId, ModelOverlayReadPolicy] = Field(default_factory=dict)
 
 
 class ModelOverlayStoreReadOverlay(_Frozen):
@@ -276,6 +299,8 @@ class ModelOverlayStoreReadOverlay(_Frozen):
     fleet_record_relpath: str | None = None
     # The id this host's view of the fleet is published under as a floor projection (OMN-23391); unset publishes none.
     fleet_projection_id: OverlayId | None = None
+    # The share of the producer's request limit above which a publication warns (OMN-26167).
+    size_warning_share: SizeWarningShare = DEFAULT_SIZE_WARNING_SHARE
     # The declared bus lane the projection's snapshot topic is read from, when the projection runs in that
     # lane's runtime; the readings, the fleet and the fleet projection stay on the broker above.
     snapshot_bus_lane: str | None = Field(default=None, min_length=1)

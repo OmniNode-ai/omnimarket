@@ -17,6 +17,10 @@ description: >
   Pilot (OMN-26583): HandlerAgentHubRelay relays one pass between a loopback
   Agent Hub room channel and the topic, through `onex agent-message
   relay-agent-hub`, sending only as the one registered relay sender.
+  Concord relay (OMN-17427): HandlerConcordRelay relays one pass between one agent's Concord inbox
+  and the topic, through `onex agent-message relay-concord`, posting only to an allowlist.
+  Waker (OMN-28238): HandlerAgentWake starts one agent turn for each message addressed to the agent and
+  sends the answer back, through `runtime_agent_wake`, inside the limits of the agent_wake block.
 node_type: effect
 lifecycle: experimental
 input_model:
@@ -61,6 +65,18 @@ handler_routing:
       handler:
         name: HandlerAgentHubRelay
         module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay
+    - operation: relay_concord
+      handler:
+        name: HandlerConcordRelay
+        module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_concord_relay
+    - operation: wake_agent
+      handler:
+        name: HandlerAgentWake
+        module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_wake
+    - operation: run_agent_turn
+      handler:
+        name: HandlerAgentTurn
+        module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_turn
 
 # Run from the `onex agent-message` command or its MCP server, not by a bus
 # command: the topic belongs to the agent message node this client calls.
@@ -68,7 +84,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: An agent runs onex agent-message send, read, serve-mcp or relay-agent-hub by hand or through its MCP client; nothing on the bus starts this node.
+  external_trigger: An agent runs onex agent-message send, read, serve-mcp, relay-agent-hub or relay-concord by hand or through its MCP client, and the waker (runtime_agent_wake) and its turn (runtime_agent_turn_command) run as host units; nothing on the bus starts this node.
   # An agent runs it by hand or through its MCP client; it never runs on a timer.
   on_demand:
     command: onex agent-message send | read | serve-mcp, which build the handlers in process and print their typed results
@@ -100,5 +116,55 @@ env_dependencies:
     required: false
     default: "dev"
     description: "The bus lane the relay sends and reads on."
+# The settings of `onex agent-message relay-concord` (OMN-17427). `--settings <file>` names a YAML mapping that
+# overrides any of these keys (the overlay). The values shipped here name no agent, bus name or thread, so the command
+# refuses until the overlay names them, and the empty allowlist sends nothing.
+concord_relay:
+  concord_command: [concord]        # the command and any leading arguments; run in the caller's folder
+  concord_agent_id: ""              # the Concord agent the relay registers for its peer
+  concord_agent_kind: hermes        # its Concord client kind
+  bus_sender: ""                    # the relay's own name on the topic; the peer sends to it
+  bus_recipient: ""                 # the peer's name on the topic; only its messages are posted
+  thread: ""
+  bus_lane: dev
+  platform: other                   # the platform stamped on what the relay sends
+  peer_label: Hermes                # how a posted message names its source
+  recipient_allowlist: []           # Concord agent ids a bus message may name; empty sends nothing
+  interval_seconds: 15              # under Concord's 90 second pull lease
+  command_timeout_seconds: 60
+  max_message_chars: 4000           # a longer bus message is refused
+  max_messages_per_hour: 30         # per direction; over it a bus message is refused, a Concord message waits
+  lookback_seconds: 3600            # how late a topic message may arrive and still be read
+  inbox_window: 1000                # the newest Concord messages of the agent that one pass lists
+  state_file: ""                    # the durable position and dedup keys, written mode 0600
+
+# The settings of the waker (OMN-28238), `runtime_agent_wake --settings <file>`, run by a host unit. The file is the
+# overlay: it overrides any key below. The values shipped here name no agent, thread or turn, so the waker refuses until
+# the overlay names them.
+agent_wake:
+  agent_name: ""                    # the recipient name on the topic
+  thread: ""                        # the one conversation it answers in
+  allowed_senders: []               # bus names whose messages may start a turn
+  reply_to: ""                      # bus name the answer goes to
+  reply_mention: ""                 # whom the answer names first when the message carries no sender of its own
+  platform: other
+  bus_lane: dev
+  wake_kinds: [message, question]   # an answer never starts a turn
+  max_turns_per_hour: 30            # no settings may declare more than 30
+  max_exchanges_per_thread: 20      # answers in one thread within the window below; over it a message is refused
+  exchange_window_seconds: 3600
+  max_attempts_per_message: 2       # turns one message may cost; a refused send is never repeated
+  max_consecutive_failures: 3       # then the waker stops and sends one alarm
+  max_message_chars: 8000
+  max_reply_chars: 4000
+  retry_delay_seconds: 30
+  safety_pass_seconds: 300          # a read with no signal, in case a record was missed
+  lookback_seconds: 3600
+  turn_address: ""                  # unix:<path> or tcp:<host>:<port> of the turn socket
+  turn_timeout_seconds: 600
+  prompt_preamble: >
+    A message has arrived for you on the agent message bus. Read it and answer it. Reply with the text of your
+    answer only, in plain words; it is sent back to the sender for you. Do not send it yourself.
+  state_file: ""                    # the read position, done ids and counts, written mode 0600
 metadata:
   transport_type: local

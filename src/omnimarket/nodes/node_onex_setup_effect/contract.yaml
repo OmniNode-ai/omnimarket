@@ -190,6 +190,12 @@ runtime_dispatch:
     command: uv run onex setup
     owner: OmniNode Platform Team
 
+# The onex setup command (cli.py) sends this request itself and reads the topic name from this file,
+# so no other file names it. The ticket and criterion below are the ones that added that sender.
+caller_owed:
+  ticket: OMN-24455
+  criterion: AC4
+
 externally_consumed_topics:
   - onex.evt.omnimarket.onex-setup-completed.v1
 

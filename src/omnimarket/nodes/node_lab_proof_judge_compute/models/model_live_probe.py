@@ -6,6 +6,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    ModelDeclaredSurface,
+)
+
 PROBE_TERM_DELIMITER = "[.]"
 
 
@@ -24,4 +28,5 @@ class ModelLiveProbeResult(BaseModel):
 
     base: bool | None
     contract_local_nodes: tuple[str, ...] = ()
+    declared: tuple[ModelDeclaredSurface, ...] = ()
     notes: tuple[str, ...] = ()

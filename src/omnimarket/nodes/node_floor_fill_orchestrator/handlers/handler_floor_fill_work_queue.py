@@ -13,12 +13,16 @@ is completed by the next one. Every row change is a conditional write by the row
 before it is sent, and the mark outlives a lapsed lease, so a placer that takes the line over knows a send was attempted
 and can look for its lane first. ``release`` puts a line back (after a delay, with its reason), ``refuse`` ends it with
 its reason, and a held line is stored but not placeable until ``activate``.
+
+A work item whose document carries ``priority: P0`` on a line of its own is pending before every item that does not;
+load order holds within each of the two.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -26,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ProtocolFloorStateBulkReader,
     ProtocolFloorStateStore,
 )
 
@@ -40,8 +45,13 @@ STATE_REFUSED = "refused"
 STATE_DONE = "done"
 _CLOSED = frozenset({STATE_DONE, STATE_REFUSED, STATE_HELD})
 # What a line's history keeps across leases: how often it was tried and reopened, and whether a send was attempted.
-_CARRIED = ("attempts", "restarts", "started_at")
+_CARRIED = ("attempts", "restarts", "started_at", "host_state_ends")
 _MAX_ATTEMPTS = 50
+# The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
+END_MARK = "Previous end of this lane"
+_ENDED_PREFIX = "ended-"
+# The declared P0 mark: a whole line of the work's document.
+_P0_MARK = re.compile(r"^[ \t]*priority:[ \t]*P0[ \t]*$", re.MULTILINE | re.IGNORECASE)
 
 
 class NotBeforeError(ValueError):
@@ -109,7 +119,16 @@ class HandlerFloorFillWorkQueue:
     def rows(self) -> dict[str, dict[str, Any]]:
         """Every queued key with its row, in queue order (an empty row for a key nothing happened to yet)."""
         held, _ = self._index()
-        return {item: self.row(item) or {} for item in held}
+        if not isinstance(self._store, ProtocolFloorStateBulkReader):
+            return {item: self.row(item) or {} for item in held}
+        read = self._store.load_many([LEASE_PREFIX + item for item in held])
+        found = {key: found.payload for key, found in read.items() if found.payload}
+        return {
+            item: json.loads(found[LEASE_PREFIX + item])
+            if LEASE_PREFIX + item in found
+            else {}
+            for item in held
+        }
 
     def counts(self) -> dict[str, int]:
         """How many keys are in each state."""
@@ -119,15 +138,24 @@ class HandlerFloorFillWorkQueue:
     def pending(
         self, rows: Mapping[str, Mapping[str, Any]] | None = None
     ) -> tuple[str, ...]:
-        """The queued keys that are neither placed, refused nor held, in queue order.
+        """The queued keys that are neither placed, refused nor held: the P0 ones first, each group in queue order.
 
         ``rows`` is a reading the caller already took with ``rows()``: the live store answers one key at a time, so a
         caller that asks several questions of one moment reads once.
         """
         read = self.rows() if rows is None else rows
-        return tuple(
+        waiting = [
             item for item, row in read.items() if row.get("state") not in _CLOSED
-        )
+        ]
+        return tuple(sorted(waiting, key=lambda item: not self.is_p0(item)))
+
+    def is_p0(self, item: str) -> bool:
+        """Whether the item's document declares the P0 mark.
+
+        A lane line writes its line breaks as a literal ``\\n`` between tab cells. The paragraph the queue appends when a
+        lane ends quotes that lane's own words, so it never marks a line."""
+        base = (self.document(item) or "").replace("\\n", "\n").replace("\t", "\n")
+        return bool(_P0_MARK.search(base.partition("\n\n" + END_MARK)[0]))
 
     def document(self, item: str) -> str | None:
         """The item's work, or None when it carries none."""
@@ -192,7 +220,8 @@ class HandlerFloorFillWorkQueue:
     def activate(self, items: Iterable[str] | None = None) -> int:
         """Make held keys placeable, all of them when ``items`` is None; a key named here is also taken back from refused.
 
-        A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh. Answers how many changed."""
+        A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh.
+        A key refused as ``ended-*`` with its base text unchanged stays refused. Answers how many changed."""
         wanted = None if items is None else set(items)
         closed = {STATE_HELD} if wanted is None else {STATE_HELD, STATE_REFUSED}
         changed = 0
@@ -201,6 +230,12 @@ class HandlerFloorFillWorkQueue:
             row = row or {}
             if row.get("state") in closed:
                 same = row.get("document") == self._digest(item)
+                if (
+                    same
+                    and row.get("state") == STATE_REFUSED
+                    and str(row.get("reason", "")).startswith(_ENDED_PREFIX)
+                ):
+                    continue
                 kept = _carried(row) if same and "document" in row else {}
                 changed += self._write(item, version, {**kept, "state": STATE_RELEASED})
         return changed
@@ -249,6 +284,13 @@ class HandlerFloorFillWorkQueue:
         return self._write(
             item, version, {**row, "started_at": now, "expires_at": self._lapses_at()}
         )
+
+    def renew(self, item: str, placer: str) -> bool:
+        """Start the holder's lease again from now; False when another placer took it over or the line is closed."""
+        row, version = self._mine(item, placer)
+        if row is None:
+            return False
+        return self._write(item, version, {**row, "expires_at": self._lapses_at()})
 
     def clear_started(self, item: str, placer: str) -> bool:
         """Drop the started mark: the holder read that the attempted send left no lane behind."""
@@ -304,8 +346,9 @@ class HandlerFloorFillWorkQueue:
             item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
         )
 
-    def reopen(self, item: str, reason: str) -> bool:
-        """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts."""
+    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+        """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
+        ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
         row, version = self._lease_row(item)
         if row is None or row.get("state") != STATE_DONE:
             return False
@@ -314,7 +357,9 @@ class HandlerFloorFillWorkQueue:
             version,
             {
                 "attempts": int(row.get("attempts", 0)),
-                "restarts": int(row.get("restarts", 0)) + 1,
+                "restarts": int(row.get("restarts", 0)) + (1 if counted else 0),
+                "host_state_ends": int(row.get("host_state_ends", 0))
+                + (0 if counted else 1),
                 "state": STATE_RELEASED,
                 "reason": reason,
             },
@@ -338,7 +383,8 @@ class HandlerFloorFillWorkQueue:
         )
 
     def _digest(self, item: str) -> str:
-        return hashlib.sha256((self.document(item) or "").encode()).hexdigest()
+        base = (self.document(item) or "").partition("\n\n" + END_MARK)[0]
+        return hashlib.sha256(base.encode()).hexdigest()
 
     def _mine(self, item: str, placer: str) -> tuple[dict[str, Any] | None, int]:
         """The row and its version while ``placer`` holds it, else None."""
@@ -364,7 +410,7 @@ def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
 def lease_next(
     queue: HandlerFloorFillWorkQueue, placer: str, wanted: int
 ) -> Sequence[str]:
-    """Lease up to ``wanted`` pending keys for ``placer``, in queue order; the keys it won."""
+    """Lease up to ``wanted`` pending keys for ``placer``, in ``pending`` order; the keys it won."""
     won: list[str] = []
     for item in queue.pending():
         if len(won) >= wanted:

@@ -11,6 +11,7 @@
   "last_tick": 16763,
   "last_ts": "2026-12-15T19:01:17Z",
   "performed": {
+    "parent_msg:written_or_failed_per_decision_log_omn27687": 196,
     "cancelled_rerun:deferred": 1,
     "close_superseded:closed": 3,
     "contract_heal:error": 2,

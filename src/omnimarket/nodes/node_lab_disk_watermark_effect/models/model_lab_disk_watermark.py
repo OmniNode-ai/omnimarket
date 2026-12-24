@@ -82,6 +82,16 @@ class ModelVolumeGrowth(_Frozen):
     span_minutes: float
 
 
+class ModelDayVerdictSettings(_Frozen):
+    """The host that judges every host's disk day (OMN-28174): whose days it reads, and the command that prints one."""
+
+    hosts: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    #: Run without a shell; ``{host}`` and ``{file}`` are filled in. The judging host reads its own file directly.
+    read_command: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    timeout_seconds: float = Field(gt=0)
+    ticket: NonEmptyStr
+
+
 class ModelWatermarkHost(_Frozen):
     name: NonEmptyStr
     scheduler: Literal["systemd-user"]
@@ -95,6 +105,8 @@ class ModelWatermarkHost(_Frozen):
     class_roots: tuple[ModelClassRoot, ...] = ()
     docker: ModelDockerReader | None = None
     growth: ModelWatermarkGrowth | None = None
+    #: Set on the one host that writes the lab's daily disk verdict.
+    day_verdict: ModelDayVerdictSettings | None = None
 
 
 class ModelLabDiskWatermarkOverlay(_Frozen):
@@ -182,6 +194,37 @@ class ModelInodeAlarmDeclaration(_Frozen):
     ledger_append_timeout_seconds: int = Field(gt=0)
 
 
+class ModelDiskAlarmDeclaration(_Frozen):
+    """The disk alarm the contract declares (OMN-28171): its horizon, its owner and the ledger route it uses."""
+
+    #: The growth of a volume is read against a reading at least this old, so one busy hour is not a trend.
+    min_span_minutes: int = Field(gt=0)
+    #: A volume that reaches its page mark within these hours at that growth alarms before it is full.
+    horizon_hours: float = Field(gt=0)
+    #: A fault that clears and returns within these hours writes no second row.
+    quiet_hours: float = Field(gt=0)
+    owner: NonEmptyStr
+    lane: NonEmptyStr
+    ticket: NonEmptyStr
+    ledger_append_command_env: NonEmptyStr
+    ledger_append_timeout_seconds: int = Field(gt=0)
+    #: The alert channel people read: how long one post may take, and how soon after its end a fault is posted again.
+    post_timeout_seconds: float = Field(gt=0)
+    post_quiet_minutes: float = Field(gt=0)
+
+
+class ModelDiskAlarm(_Frozen):
+    """One disk fault of this run and whether its ledger row was appended (OMN-28171)."""
+
+    key: NonEmptyStr
+    text: NonEmptyStr
+    row: NonEmptyStr
+    written: bool
+    note: str = ""
+    #: The alert channel took the message in this run (OMN-28174); a refused post is tried again on the next run.
+    posted: bool = False
+
+
 class ModelInodeReading(_Frozen):
     """The inode use of one declared volume; ``free_percent`` is the free inodes over all inodes."""
 
@@ -240,6 +283,8 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     #: Every cleanup unit that is dead (OMN-26097) and the status line that names them. Result only, like the growth.
     dead_cleanup_units: tuple[ModelDeadCleanupUnit, ...] = ()
     cleanup_units_status: str = ""
+    #: Every disk fault of the run and whether its ledger row was written (OMN-28171). Result only, like the growth.
+    disk_alarms: tuple[ModelDiskAlarm, ...] = ()
 
 
 class ModelLabDiskWatermarkScheduleResult(_Frozen):

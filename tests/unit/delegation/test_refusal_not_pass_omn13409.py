@@ -35,6 +35,8 @@ from omnibase_core.models.delegation.wire import (
     ModelRoutingIntent,
 )
 
+import omnimarket
+from omnimarket.nodes.contract_topics import contract_topic
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_DELEGATION_COMPLETED,
     TOPIC_ID_DELEGATION_FAILED,
@@ -60,12 +62,21 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_input import (
     ModelQualityGateInput,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
-    TOPIC_ROUTING_DECISION,
-    HandlerRoutingIntent,
+from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
+    RoutingIntentDecider,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_inference_intent import (
     TOPIC_INFERENCE_RESPONSE,
+)
+
+_ROUTING_CONTRACT = (
+    Path(omnimarket.__file__).parent
+    / "nodes"
+    / "node_delegation_routing_reducer"
+    / "contract.yaml"
+)
+TOPIC_ROUTING_DECISION = contract_topic(
+    _ROUTING_CONTRACT, "publish_topics", "routing-decision.v1"
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -325,7 +336,7 @@ class TestRefusalRealDispatchPath:
         a controlled internal DTO (the model/HTTP boundary is not faked).
         """
         publisher = _CapturingPublisher()
-        routing_handler = HandlerRoutingIntent()
+        routing_handler = RoutingIntentDecider()
         gate_handler = HandlerQualityGateIntent()
 
         # Hop 1: orchestrator emits routing intent
@@ -334,7 +345,7 @@ class TestRefusalRealDispatchPath:
         assert isinstance(routing_intents[0], ModelRoutingIntent)
 
         # Hop 2: routing reducer → ModelRoutingDecision
-        decision = routing_handler.handle(routing_intents[0])
+        decision = routing_handler.decide(routing_intents[0])
         publisher.publish(TOPIC_ROUTING_DECISION, decision)
 
         # Hop 3: orchestrator emits inference intent

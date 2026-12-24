@@ -14,8 +14,8 @@ lifecycle: experimental
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
-  Publishes the C15 chain canary check command once per host timer tick, from the inputs the unit's environment
-  file names. A tick missing an input publishes nothing and exits 3, so a silent unit reads as a fault, never a pass.
+  Publishes the C15 chain canary check command once per host timer tick, from the probe_url and tenant settings of the
+  store and the optional inputs the unit's environment file names. A tick missing an input publishes nothing and exits 3, so a silent unit reads as a fault, never a pass.
 
 handler:
   module: omnimarket.nodes.node_c15_check_trigger_effect.handlers.handler_c15_check_trigger
@@ -33,7 +33,7 @@ in_process_handlers:
 input_model:
   name: ModelC15CheckTriggerRequest
   module: omnimarket.nodes.node_c15_check_trigger_effect.models.model_c15_check_trigger
-  description: The gateway URL, tenant, broker, DSN variable names and budgets the unit's environment file names.
+  description: The gateway URL and tenant of the store's settings, and the broker, DSN variable names and budgets the unit's environment file names.
 output_model:
   name: ModelC15CheckTriggerResult
   module: omnimarket.nodes.node_c15_check_trigger_effect.models.model_c15_check_trigger
@@ -61,7 +61,7 @@ descriptor:
   purity: impure
   idempotent: false
   side_effects: [bus-publish, file-write]
-  timeout_ms: 60000
+  timeout_ms: 150000
   runtime_profiles: [effects]
 
 runtime_dispatch:

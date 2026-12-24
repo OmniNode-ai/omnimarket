@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import click
 
+from omnimarket.handlers.cli_failure import say
 from omnimarket.handlers.handler_model_keys import model_handler
 from omnimarket.handlers.model_provider_labels import MODEL_LABELS, ModelProviderChoice
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
@@ -30,21 +31,28 @@ def models_text(row: ModelModelStatus) -> str:
 
     OMN-23413: a local model two servers run is shown once per server, as
     ``MODEL@URL``, the way ``models first``, ``remove`` and ``reorder`` name it.
+    OMN-26620 AC189: the models written in the settings file are named on a line
+    of their own, with when they are used; beside one added in onex, only there.
     """
     names = [m.model for m in row.local_models]
-    shown = (
-        [
-            _named(m.model, m.base_url, names.count(m.model) > 1)
-            for m in row.local_models
-        ]
-        if row.local_models
-        else list(row.models)
-    )
-    listed = f" [models: {', '.join(shown)}]" if shown else ""
-    if not row.first_model:
-        return listed
-    first = _named(row.first_model, row.first_url, names.count(row.first_model) > 1)
-    return listed + f" (tried first: {first})"
+    local = [
+        (_named(m.model, m.base_url, names.count(m.model) > 1), m)
+        for m in row.local_models
+    ]
+    added = [name for name, m in local if not m.kept_in]
+    shown = added or [name for name, _ in local] or list(row.models)
+    text = f" [models: {', '.join(shown)}]" if shown else ""
+    if row.first_model:
+        first = _named(row.first_model, row.first_url, names.count(row.first_model) > 1)
+        text += f" (tried first: {first})"
+    kept = [(name, m) for name, m in local if m.kept_in]
+    if kept:
+        words = "local_kept_one" if len(kept) == 1 else "local_kept_more"
+        if all(m.not_used for _, m in kept):
+            words = "local_kept_unused"
+        models = ", ".join(name for name, _ in kept)
+        text += "\n    " + say(words, file=kept[0][1].kept_in, models=models)
+    return text
 
 
 @click.command("first")

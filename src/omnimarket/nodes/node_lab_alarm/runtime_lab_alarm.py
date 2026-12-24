@@ -60,6 +60,7 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_lab_alarm.adapters.bus_adapters import (
     BusProjectionNewest,
     GatewayCanaryRunSource,
+    ledger_newest_reader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryCanaryRunSource,
@@ -85,7 +86,6 @@ from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     CommandLaneDispatcher,
     FileGrowthStreaks,
     FileHeldState,
-    FileLedgerNewest,
     FileManifestCache,
     FileRunRecords,
     FileSamples,
@@ -93,6 +93,7 @@ from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
     HttpManifest,
     KafkaEffectsGroups,
     KafkaLag,
+    LabRolloutHeartbeatSource,
     SshUserUnitStateSource,
     TcpApiVersionsProbe,
 )
@@ -195,6 +196,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolGroupLagReader,
+    ProtocolHeartbeatSource,
     ProtocolListenerProbe,
 )
 from omnimarket.nodes.node_lab_alarm.runtime_alarm_digest import (
@@ -581,6 +583,21 @@ def _inmemory_dev_tag_heartbeat_handler(
     )
 
 
+def _runtime_heartbeat_source(
+    settings: ModelDevTagHeartbeatSettings, clock: Callable[[], datetime]
+) -> ProtocolHeartbeatSource:
+    if settings.lab_record is not None:
+        return LabRolloutHeartbeatSource(
+            settings.lab_record,
+            behind_after_seconds=settings.max_age_seconds,
+            timeout_seconds=settings.timeout_seconds,
+            clock=clock,
+        )
+    return HttpHeartbeatSource(
+        f"{settings.agent_url}{settings.endpoint_path}", settings.timeout_seconds
+    )
+
+
 def _runtime_dev_tag_heartbeat_handler(
     overlay: ModelLabAlarmOverlay,
     settings: ModelDevTagHeartbeatSettings,
@@ -588,10 +605,7 @@ def _runtime_dev_tag_heartbeat_handler(
 ) -> HandlerDevTagHeartbeat:
     return HandlerDevTagHeartbeat(
         settings=settings,
-        source=HttpHeartbeatSource(
-            f"{settings.agent_url}{settings.endpoint_path}",
-            settings.timeout_seconds,
-        ),
+        source=_runtime_heartbeat_source(settings, clock),
         streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
         delivery=_delivery_for(overlay),
         clock=clock,
@@ -808,9 +822,7 @@ def _runtime_projection_handler(
 ) -> HandlerWorkLedgerProjectionStale:
     return HandlerWorkLedgerProjectionStale(
         settings=settings,
-        ledger=FileLedgerNewest(
-            Path(settings.ledger_path), settings.tail_bytes, settings.row_types
-        ),
+        ledger=ledger_newest_reader(overlay.bus.lane, settings, clock),
         projection=BusProjectionNewest(overlay.bus.lane, settings.timeout_seconds),
         streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
         delivery=_delivery_for(overlay),

@@ -16,11 +16,6 @@ files:
   omnibase_infra:
     config/deploy_lane_routing.yaml: 1
     config/skip_count_baseline.yaml: 1
-    deploy/disk-gc/install-worktree-prune.sh: 1
-    deploy/disk-gc/onex-disk-gc.service: 1
-    deploy/disk-gc/onex-worktree-prune.service: 2
-    scripts/deploy-agent/deploy/deploy-agent-launch.sh: 1
-    scripts/runtime_build/prepr_runtime_pool.py: 2
     tests/ci/test_dev_lane_pack_builder_settings_omn21099.py: 1
     tests/conftest.py: 1
     tests/incident_replays/registry.yaml: 1
@@ -31,7 +26,6 @@ files:
     tests/scripts/test_runner_job_started_tmp_reaper_omn17427.py: 1
     tests/scripts/test_worktree_prune_timer.py: 2
     tests/unit/scripts/test_ledger_watermark_omn17023.py: 1
-    tests/unit/scripts/test_prepr_pool_local_transport_omn20085.py: 1
   omnibase_spi: {}
   omniclaude:
     .github/workflows/branch-claim-check-reusable.yml: 1
@@ -165,7 +159,7 @@ files:
 ratchet:
   knowledge_base: 0
   omnibase_core: 7
-  omnibase_infra: 18
+  omnibase_infra: 12
   omnibase_spi: 0
   omniclaude: 45
   omnidash: 0

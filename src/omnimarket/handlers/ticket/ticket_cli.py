@@ -27,6 +27,10 @@ from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.scm_cli import _open_bus
 from omnimarket.lab_work.cli import _with_bus_options
+from omnimarket.models.model_ticket_io import (
+    DEFAULT_SEARCH_LIMIT,
+    MAX_SEARCH_LIMIT,
+)
 from omnimarket.models.scm import ModelScmTerminal, ModelScmTopics
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteRequest,
@@ -77,16 +81,20 @@ def _bus_unavailable_answer(
 _DEFAULT_WAIT_S = {
     "create": 60.0,
     "read": 60.0,
+    "read_batch": 120.0,
     "comment": 60.0,
     "transition": 570.0,
     "append_criteria": 60.0,
+    "replace_criterion": 60.0,
+    "remove_criterion": 60.0,
+    "search": 60.0,
 }
 
 
 @click.group("ticket")
 @click.pass_context
 def ticket_group(ctx: click.Context) -> None:
-    """Create, read, comment on or transition Linear tickets over the event bus."""
+    """Create, read, search, comment on or transition Linear tickets over the event bus."""
     ctx.ensure_object(dict)
 
 
@@ -111,6 +119,24 @@ def _command(operation: str) -> click.Command:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
                 fields[name] = Path(str(path)).read_bytes().decode("utf-8")
+        replacement_file = fields.pop("replacement_line_file", None)
+        if replacement_file is not None:
+            if fields.get("replacement_line"):
+                raise click.UsageError(
+                    "give --replacement-line or --replacement-line-file, not both"
+                )
+            fields["replacement_line"] = (
+                Path(str(replacement_file)).read_bytes().decode("utf-8")
+            )
+        if operation in ("replace_criterion", "remove_criterion"):
+            # A one-line file ends in one newline (LF or CRLF); the line is without it.
+            for name in ("line", "replacement_line"):
+                value = fields.get(name)
+                if value is not None:
+                    fields[name] = str(value).removesuffix("\n").removesuffix("\r")
+        raw_ticket_ids = fields.get("ticket_ids")
+        if isinstance(raw_ticket_ids, tuple):
+            fields["ticket_ids"] = [str(item) for item in raw_ticket_ids]
         if "line" in fields:
             fields["criterion_line"] = fields.pop("line")
         if "label" in fields:
@@ -220,6 +246,34 @@ def _command(operation: str) -> click.Command:
             click.option("--pillar", default=None),
         ):
             decorated = option(decorated)
+    elif operation == "read_batch":
+        decorated = click.argument("ticket_ids", nargs=-1, required=True)(decorated)
+    elif operation == "search":
+        decorated = click.argument("query")(decorated)
+        decorated = click.option(
+            "--state", default=None, help="Only tickets in this workflow state."
+        )(decorated)
+        decorated = click.option(
+            "--parent",
+            default=None,
+            help="Only children of this ticket, e.g. OMN-1234.",
+        )(decorated)
+        decorated = click.option(
+            "--assignee", default=None, help="Only tickets assigned to this name."
+        )(decorated)
+        decorated = click.option(
+            "--team",
+            default="Omninode",
+            show_default=True,
+            help="Linear team to search.",
+        )(decorated)
+        decorated = click.option(
+            "--limit",
+            default=DEFAULT_SEARCH_LIMIT,
+            show_default=True,
+            type=click.IntRange(1, MAX_SEARCH_LIMIT),
+            help="Most tickets to return.",
+        )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
     if operation == "comment":
@@ -240,18 +294,47 @@ def _command(operation: str) -> click.Command:
             "--line-file", type=click.Path(exists=True, dir_okay=False)
         )(decorated)
         decorated = click.option("--requesting-principal", default=None)(decorated)
+    if operation in ("replace_criterion", "remove_criterion"):
+        decorated = click.option(
+            "--line", default=None, help="The exact current criterion line."
+        )(decorated)
+        decorated = click.option(
+            "--line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
+        decorated = click.option("--requesting-principal", default=None)(decorated)
+    if operation == "replace_criterion":
+        decorated = click.option(
+            "--replacement-line", default=None, help="The line that takes its place."
+        )(decorated)
+        decorated = click.option(
+            "--replacement-line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
     return click.command(operation.replace("_", "-"), help=_HELP[operation])(decorated)
 
 
 _HELP: dict[str, str] = {
     "create": "Create a ticket.",
     "read": "Read one ticket.",
+    "read_batch": "Read several tickets in one request; an unreadable ticket is marked unread.",
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
     "append_criteria": "Append one acceptance criterion line to a ticket.",
+    "replace_criterion": "Replace one criterion line, named by its exact current text.",
+    "remove_criterion": "Remove one criterion line, named by its exact current text.",
+    "search": "Search tickets by text, with optional state, parent and assignee filters; the duplicate check before a create.",
 }
 
-for _operation in ("create", "read", "comment", "transition", "append_criteria"):
+for _operation in (
+    "create",
+    "read",
+    "read_batch",
+    "comment",
+    "transition",
+    "append_criteria",
+    "replace_criterion",
+    "remove_criterion",
+    "search",
+):
     ticket_group.add_command(_command(_operation))
 
 

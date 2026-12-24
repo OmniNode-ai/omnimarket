@@ -19,14 +19,14 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from omnimarket.models.model_hook_cloud_forward import (
+    ModelSourceRead,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     EnumHookCloudRoute,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.adapters.adapter_forward_spool import (
     ForwardSpool,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
-    ModelSourceRead,
 )
 
 

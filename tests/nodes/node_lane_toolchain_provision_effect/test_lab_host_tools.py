@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -149,3 +150,17 @@ def test_effect_installs_missing_build_tool_and_reprobes(tool: str) -> None:
     port.ran.clear()
     assert [s.state for s in handler.handle(request).steps] == ["unchanged"]
     assert port.ran == [table.tools[tool].probe]
+
+
+def test_every_declared_lab_host_requires_unzip() -> None:
+    for host, tools in load_table().hosts.items():
+        assert "unzip" in tools, host
+
+
+def test_no_ci_step_runs_a_repository_script_with_a_bare_python() -> None:
+    # A lab replay of a CI step has no `python` on PATH (exit 127); the project's interpreter is `uv run python`.
+    ci = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ci.yml"
+    bare = re.findall(
+        r"^\s*(?:run:\s+)?python3? +scripts/lint_\S+", ci.read_text(), re.M
+    )
+    assert bare == []

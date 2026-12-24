@@ -41,6 +41,8 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
     shortfall_percent=25,
     max_parallel=2,
     max_attempts=4,
+    max_stop_answers_in_a_row=3,
+    pool_host="lab",
     settle_seconds=900,
     claim_grace_seconds=900,
     claim_lookback_seconds=10800,
@@ -60,7 +62,9 @@ RECORDED_OUTPUT = (
 
 
 def _line(lane: str, ticket: str, repo: str, pr: str, brief: str) -> str:
-    return "\t".join((lane, ticket, repo, "lab", pr, brief, "sonnet"))
+    return "\t".join(
+        (lane, ticket, repo, "lab", pr, brief + "\\nkind: analysis", "sonnet")
+    )
 
 
 def _watcher_state(path: Path, states: dict[str, str]) -> Path:

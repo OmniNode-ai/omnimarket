@@ -67,15 +67,23 @@ def test_contract_mount_is_the_only_serving_path() -> None:
     assert contract["event_bus"]["subscribe_topics"] == []
 
 
-def test_contract_mount_publishes_exactly_the_two_canonical_topics() -> None:
-    assert _contract()["event_bus"]["publish_topics"] == [
-        "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1",
-        "onex.evt.omniclaude.tool-executed.v1",
-    ]
-    assert [e["topic"] for e in _contract()["published_events"]] == [
-        "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1",
-        "onex.evt.omniclaude.tool-executed.v1",
-    ]
+_CANONICAL_TOPICS = [
+    "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1",
+    "onex.evt.omniclaude.tool-executed.v1",
+    # OMN-27910: a local runtime's delegation terminals.
+    "onex.evt.omnibase-infra.delegation-completed.v1",
+    "onex.evt.omnibase-infra.delegation-failed.v1",
+    # OMN-28107: a tenant machine's answer to an addressed inference request.
+    "onex.evt.omnibase-infra.inference-response.v1",
+    "onex.evt.omnibase-infra.inference-response-failed.v1",
+    # OMN-28206: the liveness event the same machine sends first.
+    "onex.evt.omnibase-infra.gateway-heartbeat.v1",
+]
+
+
+def test_contract_mount_publishes_exactly_the_canonical_topics() -> None:
+    assert _contract()["event_bus"]["publish_topics"] == _CANONICAL_TOPICS
+    assert [e["topic"] for e in _contract()["published_events"]] == _CANONICAL_TOPICS
 
 
 def test_contract_mount_binds_the_handler_by_name_and_module() -> None:

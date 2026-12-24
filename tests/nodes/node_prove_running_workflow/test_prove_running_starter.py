@@ -214,3 +214,36 @@ def test_parse_merge_sha_reads_a_bare_sha_and_refuses_the_rest() -> None:
     )
     assert parse_merge_sha('{"result":{"merge_commit_sha":"abc"}}') is None
     assert parse_merge_sha("") is None
+
+
+def test_not_running_lines_read_budget_spent_leaves_the_rest_unread() -> None:
+    """A read that cannot finish inside its budget stops asking, and every line it did not ask is an unread line.
+
+    The 2026-12-20T03:00Z hourly pass spent its whole run reading about 1500 merge shas at about 11 s each; the lines it
+    could not reach must end in a result row of their own instead of taking the run past its execution timeout.
+    """
+    clock = [0.0]
+
+    class _SlowResolver(_Resolver):
+        def merge_sha(self, repository: str, number: int) -> str | None:
+            clock[0] += 10.0
+            return super().merge_sha(repository, number)
+
+    resolver = _SlowResolver()
+    out = HandlerProveRunningStarter(
+        resolver, workers=1, budget_seconds=15.0, clock=lambda: clock[0]
+    ).handle(ModelProveRunningStartRequest(batch=BATCH))
+
+    assert resolver.asked == ["omnibase_infra#5990", "omnimarket#6003"]
+    assert [c.key for c in out.changes] == ["omnibase_infra#5990", "omnimarket#6003"]
+    assert [u.key for u in out.unresolved] == ["omnimarket#6002", "omnimarket#6004"]
+    assert {u.reason for u in out.unresolved} == {"merge sha unread: read budget spent"}
+    assert out.skipped == (
+        "omnimarket#6002: merge sha unread: read budget spent",
+        "omnimarket#6004: merge sha unread: read budget spent",
+    )
+    assert out.lines_read == len(out.changes) + len(out.unresolved) == 4
+    assert {u.key: (u.target, u.next_step) for u in out.unresolved} == {
+        "omnimarket#6002": ("dev-runtime", "roll dev"),
+        "omnimarket#6004": ("dev-runtime", "roll dev"),
+    }

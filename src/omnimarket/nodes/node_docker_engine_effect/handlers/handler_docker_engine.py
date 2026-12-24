@@ -58,16 +58,39 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     return done.returncode, done.stderr.strip(), done.stdout.strip()
 
 
+def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
+    """The argv of one request; build_image and push_image carry their operands on the request."""
+    if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
+        if not (request.reference and request.dockerfile and request.context):
+            raise ValueError("build_image needs reference, dockerfile and context")
+        args = [part for arg in request.build_args for part in ("--build-arg", arg)]
+        return (
+            "docker",
+            "build",
+            "--file",
+            request.dockerfile,
+            *args,
+            "--tag",
+            request.reference,
+            request.context,
+        )
+    if request.operation is EnumDockerEngineOperation.PUSH_IMAGE:
+        if not request.reference:
+            raise ValueError("push_image needs reference")
+        return ("docker", "push", request.reference)
+    return _COMMANDS[request.operation]
+
+
 class HandlerDockerEngine:
     """Make one Docker engine call and return what it said."""
 
     def handle(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
         code, detail, output = _run(
-            list(_COMMANDS[request.operation]), timeout=request.timeout_s
+            list(command_for(request)), timeout=request.timeout_s
         )
         return ModelDockerEngineResult(
             operation=request.operation, code=code, detail=detail, output=output
         )
 
 
-__all__ = ["HandlerDockerEngine"]
+__all__ = ["HandlerDockerEngine", "command_for"]

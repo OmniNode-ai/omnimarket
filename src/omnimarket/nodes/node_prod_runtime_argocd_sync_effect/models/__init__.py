@@ -13,6 +13,7 @@ from omnimarket.nodes.node_prod_runtime_argocd_sync_effect.models.model_prod_run
     ModelProdRuntimeSyncResult,
     ModelStagingGreenReport,
     ModelSyncTarget,
+    ModelSyncWait,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "ModelProdRuntimeSyncResult",
     "ModelStagingGreenReport",
     "ModelSyncTarget",
+    "ModelSyncWait",
 ]

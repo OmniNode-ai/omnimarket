@@ -14,6 +14,12 @@ from a watermark, re-reads ``overlap_seconds`` behind it, and drops a row it alr
 The mirror's byte length is recorded in the state after each append, so a tick that died between the
 append and the state write truncates back to what the state recorded and never leaves a duplicate.
 A failed read keeps the pages already recorded and appends nothing more.
+
+A tick that found no watermark has no earlier mirror and may be the only one: the lab fill pod runs it once on an empty
+directory and ends its whole pass on a failure (OMN-27381). Such a tick asks a timed-out read again, ``timeout_rereads``
+times in all; the ledger reader's replacement leaves it without a ready pod for longer than one read's bound. A tick
+that resumes a mirror asks a timed-out read at most once more, and only while ``resume_reread_budget_seconds`` leaves room
+for it: leaving it to the next tick put a row 120 s later and past the 300 s bound.
 """
 
 from __future__ import annotations
@@ -24,6 +30,9 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.nodes.node_work_ledger_host_mirror_effect.handlers.adapter_bus_read import (
+    row_digest,
+)
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_pinned_rulings_mirror import (
     EnumPinnedRulingsStatus,
     ModelPinnedRulingsRequest,
@@ -36,9 +45,13 @@ from omnimarket.nodes.node_work_ledger_host_mirror_effect.models.model_work_ledg
 )
 from omnimarket.nodes.node_work_ledger_host_mirror_effect.protocols import (
     LedgerReadError,
+    LedgerReadTimeoutError,
     ModelLedgerRow,
     ProtocolLedgerRowsReader,
 )
+
+# A re-ask with less than this left would only be cut off: an answered read takes a few seconds.
+_MIN_REREAD_SECONDS = 10.0
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -77,24 +90,63 @@ class HandlerWorkLedgerHostMirror:
         detail = ""
         failed = False
         slowest = 0.0
+        resumed = watermark is not None
+        rereads = 0 if resumed else request.timeout_rereads
+        tick_started = time.monotonic()
+        # Set for the one re-ask of a resumed tick: what is left of its budget.
+        bound: float | None = None
+        reread = 0
+        page_reads = 0
         while True:
             if pages == request.max_pages:
                 partial = True
                 break
             started = time.monotonic()
+            page_reads += 1
             try:
-                page = self._reader.read_rows(
-                    since=since, cursor=cursor, page_size=request.page_size
-                )
+                if bound is None:
+                    page = self._reader.read_rows(
+                        since=since, cursor=cursor, page_size=request.page_size
+                    )
+                else:
+                    left, bound = bound, None
+                    page = self._reader.read_rows(
+                        since=since,
+                        cursor=cursor,
+                        page_size=request.page_size,
+                        timeout_seconds=left,
+                    )
             except LedgerReadError as exc:
                 slowest = max(slowest, time.monotonic() - started)
+                timed_out = isinstance(exc, LedgerReadTimeoutError)
+                if timed_out and reread < rereads:
+                    reread += 1
+                    continue
+                if timed_out and resumed and reread == 0:
+                    left = request.resume_reread_budget_seconds - (
+                        time.monotonic() - tick_started
+                    )
+                    if left >= _MIN_REREAD_SECONDS:
+                        reread, bound = 1, left
+                        continue
                 failed, detail = True, str(exc)
+                if timed_out:
+                    detail = (
+                        f"rows page {pages + 1} since {since:%Y-%m-%dT%H:%M:%SZ} "
+                        f"unanswered after {page_reads} reads: {detail}"
+                    )
                 break
             slowest = max(slowest, time.monotonic() - started)
             pages += 1
+            page_reads = 0
             record_newest = page.record_newest_row_ts or record_newest
             fresh = sorted(
-                (row for row in page.rows if row.row_id not in seen),
+                (
+                    row
+                    for row in page.rows
+                    # A row the snapshot read took as a line alone is held by its digest.
+                    if row.row_id not in seen and row_digest(row.raw_row) not in seen
+                ),
                 key=lambda row: row.row_ts,
             )
             # Each page is appended and recorded before the next is read, so a tick the run limit ends
@@ -126,6 +178,10 @@ class HandlerWorkLedgerHostMirror:
             status = EnumHostMirrorStatus.MIRRORED
         if pages or failed:
             read_note = f"slowest read {slowest:.1f} s"
+            if reread:
+                read_note = (
+                    f"a timed-out read was asked again {reread} time(s); {read_note}"
+                )
             detail = f"{detail}; {read_note}" if detail else read_note
         return ModelHostMirrorResult(
             status=status,

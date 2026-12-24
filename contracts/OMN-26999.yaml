@@ -106,3 +106,11 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_daily_report_check_compute tests/ci/test_daily_report_check_wired_omn26999.py -q --no-cov -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC9"]
+  - id: "dod-omn26999-workflow-check-hand-run"
+    description: "A workflow check whose declared event lists no run reads the branch's newest completed run without the event filter: a failed hand run inside max_age_hours reads fails with its event and time named, a passed one reads not_built (never works), none reads not_built. The tests fail at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_standup_milestone_effect -q --no-cov -p no:randomly -k workflow_check_hand_run"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]

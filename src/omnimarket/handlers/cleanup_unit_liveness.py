@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Name every cleanup unit that is dead, in each of four ways (OMN-26097).
+"""Name every cleanup unit that is dead, in each of five ways (OMN-26097).
 
 On a lab host a hand-placed drop-in (``90-hold-31d9.conf``, ``ConditionPathExists`` on a path
 that never exists) kept onex-worktree-triage from running for 21 days. Four other cleaners failed
@@ -12,12 +12,13 @@ A cleanup unit is dead when
 
 * it has a drop-in with a ``Condition*`` line and the drop-in file is older than 48 hours,
 * an ExecStart ``path=`` or ``--project`` value does not exist,
-* its last three runs (one entry per distinct InvocationID) did not succeed, or
-* it has been activating longer than its start timeout (an infinite timeout counts as 6 hours).
+* its last three runs (one entry per distinct InvocationID) did not succeed,
+* it has been activating longer than its start timeout (an infinite timeout counts as 6 hours), or
+* its timer is enabled and stopped, so it never runs again (OMN-28174).
 
 The check reads ``systemctl list-unit-files``, ``show`` and ``cat`` output and the drop-in file's
 mtime. It changes no unit. The only write is the run history, in the caller's own state file.
-Times are read as UTC, which every lab host runs.
+A timestamp is read in the zone ``systemctl`` printed it in: ``UTC`` when it says so, else the host's local time (OMN-28162).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ STALE_CONDITION_DROPIN = "stale-condition-dropin"
 EXECSTART_PATH_MISSING = "execstart-path-missing"
 FAILED_LAST_3 = "failed-last-3"
 ACTIVATING_TOO_LONG = "activating-past-timeout"
+TIMER_STOPPED = "timer-stopped"
 
 DROPIN_MAX_AGE_S = 48 * 3600
 INFINITE_TIMEOUT_CAP_S = 6 * 3600
@@ -63,8 +65,9 @@ _UNIT_S = {
     "w": 604800.0,
 }
 _PATH = re.compile(r"\bpath=([^\s;]+)")
-_PROJECT = re.compile(r"--project[ =](\S+)")
-_STAMP = re.compile(r"^\s*(?:\w{3}\s+)?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+# The value may be quoted inside a ``bash -c`` command line; the quotes are not part of the path (OMN-28162).
+_PROJECT = re.compile(r"""--project[ =]["']?([^\s;"']+)""")
+_STAMP = re.compile(r"^\s*(?:\w{3}\s+)?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:\s+(\S+))?")
 
 
 def _seconds(text: str) -> float | None:
@@ -79,7 +82,13 @@ def _stamp(text: str) -> datetime | None:
     found = _STAMP.match(text)
     if not found:
         return None
-    return datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    printed = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S")
+    # A naive time's astimezone() reads it as this process's local time, the zone systemctl printed it in.
+    return (
+        printed.replace(tzinfo=UTC)
+        if found.group(2) == "UTC"
+        else printed.astimezone(UTC)
+    )
 
 
 def _dropins(cat: str) -> list[tuple[str, str]]:
@@ -102,6 +111,7 @@ def classify_unit(
     exists: Callable[[str], bool],
     mtime: Callable[[str], float | None],
     recent_results: Sequence[str],
+    timer: dict[str, str] | None = None,
 ) -> tuple[str, ...]:
     """The reasons a unit is dead, in a fixed order; () for a healthy unit."""
     reasons: list[str] = []
@@ -127,6 +137,13 @@ def classify_unit(
         limit = INFINITE_TIMEOUT_CAP_S if limit is None else limit
         if since is not None and (now - since).total_seconds() > limit:
             reasons.append(ACTIVATING_TOO_LONG)
+    # A disabled timer was switched off on purpose; an enabled one that is not active was stopped and nobody said so.
+    if (
+        timer
+        and timer.get("UnitFileState") == "enabled"
+        and timer.get("ActiveState") in {"inactive", "failed"}
+    ):
+        reasons.append(TIMER_STOPPED)
     return tuple(reasons)
 
 
@@ -162,6 +179,22 @@ def _load(history_path: Path | None) -> dict[str, list[list[str]]]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _shown(runner: Runner, scope: Sequence[str], unit: str) -> dict[str, str]:
+    """The properties ``systemctl show`` prints of a unit; empty when it cannot be read."""
+    shown = runner(["systemctl", "show", *scope, "--no-pager", unit])
+    if shown.returncode != 0:
+        return {}
+    return dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+
+
+def last_runs(history_path: Path) -> dict[str, tuple[str, str]]:
+    """The last recorded run of each scheduled cleanup unit, as (InvocationID, Result); both blank before its first run."""
+    return {
+        name: (runs[-1][0], runs[-1][1]) if runs else ("", "")
+        for name, runs in _load(history_path).items()
+    }
 
 
 def check_cleanup_units(
@@ -207,12 +240,9 @@ def check_cleanup_units(
     history = _load(history_path)
     dead: list[tuple[str, tuple[str, ...]]] = []
     for name in names:
-        shown = runner(["systemctl", "show", *scope, "--no-pager", name])
-        if shown.returncode != 0:
+        show = _shown(runner, scope, name)
+        if not show:
             continue
-        show = dict(
-            line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line
-        )
         cat = runner(["systemctl", "cat", *scope, "--no-pager", name]).stdout
         runs = history.get(name, [])
         invocation = show.get("InvocationID", "")
@@ -223,6 +253,10 @@ def check_cleanup_units(
         ):
             runs = [*runs, [invocation, show.get("Result", "")]][-HISTORY_KEEP:]
         history[name] = runs
+        timer = _shown(runner, scope, f"{name.removesuffix('.service')}.timer")
+        if timer.get("UnitFileState") == "disabled":
+            # Switched off on purpose: no run of this unit is due.
+            history.pop(name)
         reasons = classify_unit(
             name,
             show,
@@ -231,6 +265,7 @@ def check_cleanup_units(
             exists=present,
             mtime=mtime or _mtime,
             recent_results=[result for _, result in runs],
+            timer=timer,
         )
         if reasons:
             dead.append((name, reasons))

@@ -60,14 +60,16 @@ def _plugin_config(runtime_profile: str = "main") -> ModelDomainPluginConfig:
 
 @pytest.mark.unit
 def test_delegation_contract_has_no_legacy_compatibility_publish_topic() -> None:
-    # OMN-13629: the compatibility_publish_topics block and the task-delegated.v1
-    # publish topic were removed; the terminal collapsed to the canonical pair.
+    # OMN-13629: the task-delegated.v1 publish topic and its compatibility entry
+    # were removed; the terminal collapsed to the canonical pair. OMN-26044 put
+    # the block back for llm-call-completed.v1 alone (see
+    # test_delegation_orchestrator_discovery_on_dev_packages.py).
     contract = yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))
 
-    assert "compatibility_publish_topics" not in contract
     legacy_topic = (
         "onex.evt.omniclaude.task-delegated.v1"  # onex-topic-allow: negative proof
     )
+    assert legacy_topic not in contract.get("compatibility_publish_topics", [])
     assert legacy_topic not in contract["event_bus"]["publish_topics"]
 
 

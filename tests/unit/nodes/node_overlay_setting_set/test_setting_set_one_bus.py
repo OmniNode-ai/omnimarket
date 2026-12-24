@@ -49,6 +49,8 @@ class _Probe:
         self.opened = 0
         self.published: list[str] = []
         self.listeners: dict[str, Callable[[Any], Any]] = {}
+        # The first replies are conflicts: another set committed on the revision this one was built on.
+        self.conflicts = 0
 
 
 class _Bus:
@@ -107,11 +109,15 @@ class _Bus:
 
         write = json.loads(value)
         reply = _Reply()
+        conflict = self._probe.conflicts > 0
+        self._probe.conflicts -= int(conflict)
         reply.value = (
             ModelOverlayWriteReply(
                 write_id=write["write_id"],
                 overlay_id=write["overlay_id"],
-                outcome=EnumOverlayWriteOutcome.COMMITTED,
+                outcome=EnumOverlayWriteOutcome.CONFLICT
+                if conflict
+                else EnumOverlayWriteOutcome.COMMITTED,
                 revision=1,
             )
             .model_dump_json()
@@ -155,3 +161,18 @@ def test_the_command_still_reads_then_writes_the_record_and_waits_for_its_reply_
     assert len(probe.published) == 1
     assert probe.opened == 2
     assert probe.max_open == 1
+
+
+def test_a_set_that_lost_its_revision_reads_again_on_the_bus_it_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A process binds one lane transport: a second one is refused, so every conflict ended the set (OMN-24028).
+
+    Measured 2026-12-22 on the lab: of ten sets of one key from four hosts at once, the four that met a conflict were told
+    "a lane transport is already bound" in place of being built again on what the store then held."""
+    probe = _Probe(_fresh_live())
+    probe.conflicts = 2
+    _run(monkeypatch, probe)
+    assert len(probe.published) == 3
+    assert probe.max_open == 1
+    assert probe.opened == 2

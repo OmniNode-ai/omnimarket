@@ -30,13 +30,41 @@ def _pairs_hook_factory(duplicates: list[str]) -> Callable[..., dict[str, object
     return hook
 
 
-def parse_json_refusing_duplicate_keys(content: str) -> object:
-    """``json.loads`` that refuses a duplicate key at any depth."""
+def _has_nested_alternative(
+    value: object, conforms_to: Callable[[object], bool]
+) -> bool:
+    """Only real JSON descendants can be alternatives, never text in a string."""
+    pending = [value]
+    while pending:
+        parent = pending.pop()
+        if not isinstance(parent, (dict, list)):
+            continue
+        children = parent.values() if isinstance(parent, dict) else parent
+        for child in children:
+            if isinstance(child, (dict, list)):
+                if conforms_to(child):
+                    return True
+                pending.append(child)
+    return False
+
+
+def parse_json_refusing_duplicate_keys(
+    content: str, conforms_to: Callable[[object], bool] | None = None
+) -> object:
+    """Check the extracted parent for duplicates and nested alternatives."""
     duplicates: list[str] = []
     value = json.loads(content, object_pairs_hook=_pairs_hook_factory(duplicates))
     if duplicates:
         raise ResponseAmbiguityError(
             EnumResponseAmbiguityKind.DUPLICATE_KEY, content, value
+        )
+    if (
+        conforms_to is not None
+        and _has_nested_alternative(value, conforms_to)
+        and conforms_to(value)
+    ):
+        raise ResponseAmbiguityError(
+            EnumResponseAmbiguityKind.NESTED_ALTERNATIVE, content, value
         )
     return value
 
@@ -55,10 +83,8 @@ def locate_graded_span(
     duplicates: list[str] = []
     decoder = json.JSONDecoder(object_pairs_hook=_pairs_hook_factory(duplicates))
     claimed_until = -1
-    claimed: object = None
-    nested_ambiguous: set[int] = set()
     for index, character in enumerate(content):
-        if character not in "{[":
+        if index < claimed_until or character not in "{[":
             continue
         duplicates.clear()
         try:
@@ -66,22 +92,19 @@ def locate_graded_span(
         except json.JSONDecodeError:
             continue
         conforms = conforms_to(candidate)
-        if index < claimed_until:
-            if conforms and candidate != claimed:
-                nested_ambiguous.add(len(conforming) - 1)
-            continue
         kind = EnumResponseAmbiguityKind.DUPLICATE_KEY if duplicates else None
         entry = (candidate, content[index:end], kind)
         parsed.append(entry)
         if conforms:
             conforming.append(entry)
             claimed_until = end
-            claimed = candidate
     if not parsed:
         return None
     value, span, kind = conforming[-1] if conforming else parsed[-1]
-    if conforming and kind is None and len(conforming) - 1 in nested_ambiguous:
-        kind = EnumResponseAmbiguityKind.NESTED_ALTERNATIVE
     if kind is not None:
         raise ResponseAmbiguityError(kind, span, value)
+    if conforming and _has_nested_alternative(value, conforms_to):
+        raise ResponseAmbiguityError(
+            EnumResponseAmbiguityKind.NESTED_ALTERNATIVE, span, value
+        )
     return value, True

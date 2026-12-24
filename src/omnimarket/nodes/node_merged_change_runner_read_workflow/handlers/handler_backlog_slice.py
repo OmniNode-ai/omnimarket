@@ -21,6 +21,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from omnimarket.handlers.floor_projection import fold_publications
 from omnimarket.models.floor_projection import (
     ModelFloorProjectionEnvelope,
     ModelFloorProjectionReadOverlay,
@@ -96,13 +97,14 @@ async def _latest_snapshot(
 ) -> bytes | None:
     spec = cfg["backlog"]
     source = build_source(overlay, environ, str(spec["group_prefix"]))
-    latest: ModelFloorProjectionEnvelope | None = None
-    for payload in await source.publications(str(spec["topic"])):
-        item = ModelFloorProjectionEnvelope.model_validate_json(payload)
-        if item.projection_id == spec["projection_id"] and (
-            latest is None or item.as_of >= latest.as_of
-        ):
-            latest = item
+    folded = fold_publications(
+        await source.publications(str(spec["topic"])), str(spec["projection_id"])
+    )
+    if folded.unparsable:
+        raise ValueError(f"{folded.unparsable} publications are not envelopes")
+    if folded.incomplete:
+        raise ValueError(folded.incomplete)
+    latest = folded.envelope
     return None if latest is None else latest.model_dump_json().encode()
 
 
@@ -119,7 +121,7 @@ def projection_rows(
         envelope = ModelFloorProjectionEnvelope.model_validate_json(raw)
         projection = ModelIntegrationProjection.model_validate(envelope.payload)
     except Exception as exc:
-        logger.warning("Integration projection unread: %s", type(exc).__name__)
+        logger.warning("Integration projection unread: %s: %s", type(exc).__name__, exc)
         return None
     return {
         key: (str(row.state), row.merged_at, row.title, row.read_at)

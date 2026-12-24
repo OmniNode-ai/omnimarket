@@ -35,15 +35,33 @@ def _is_ask(entry: ModelOperatorLedgerRow) -> bool:
     return entry.type == "MSG" and entry.to == OPERATOR and bool(entry.question)
 
 
+def _names_row(entry: ModelOperatorLedgerRow, row: ModelOperatorAskRow) -> bool:
+    return row.row_id in entry.answers_rows
+
+
+def _ask_matches(
+    entry: ModelOperatorLedgerRow,
+    row: ModelOperatorAskRow,
+    rows: list[ModelOperatorAskRow],
+) -> bool:
+    if row.last_ask_id:
+        return entry.id == row.last_ask_id
+    if entry.row_id:
+        return entry.row_id == row.row_id
+    # the ask writer builds a ticket cell only: it names the one row holding that ticket
+    return (
+        bool(entry.ticket)
+        and entry.ticket == row.ticket
+        and sum(1 for r in rows if r.ticket == row.ticket) == 1
+    )
+
+
 def _latest_ask(
-    row: ModelOperatorAskRow, ledger: list[ModelOperatorLedgerRow]
+    row: ModelOperatorAskRow,
+    ledger: list[ModelOperatorLedgerRow],
+    rows: list[ModelOperatorAskRow],
 ) -> ModelOperatorLedgerRow | None:
-    asks = [
-        e
-        for e in ledger
-        if _is_ask(e)
-        and (e.id == row.last_ask_id if row.last_ask_id else e.row_id == row.row_id)
-    ]
+    asks = [e for e in ledger if _is_ask(e) and _ask_matches(e, row, rows)]
     return max(asks, key=lambda e: e.ts) if asks else None
 
 
@@ -82,8 +100,7 @@ def _standing(
         e
         for e in ledger
         if e.type in ANSWER_TYPES
-        and row.ticket
-        and e.ticket == row.ticket
+        and (_names_row(e, row) or (row.ticket and e.ticket == row.ticket))
         and _at(e.ts) <= before
     ]
     return max(found, key=lambda e: e.ts) if found else None
@@ -145,7 +162,7 @@ class HandlerOperatorAskRegister:
                 detail="no person needed: place a line",
             )
         ledger = request.ledger
-        ask = _latest_ask(row, ledger)
+        ask = _latest_ask(row, ledger, request.rows)
         if ask is None:
             ruling = _standing(row, ledger, now)
             if ruling is not None:
@@ -155,8 +172,10 @@ class HandlerOperatorAskRegister:
         for entry in ledger:
             answered = (entry.type == "ACK" and entry.re == ask.id) or (
                 entry.type in ANSWER_TYPES
-                and row.ticket
-                and entry.ticket == row.ticket
+                and (
+                    _names_row(entry, row)
+                    or (row.ticket and entry.ticket == row.ticket)
+                )
                 and _at(entry.ts) > asked_at
             )
             if answered:

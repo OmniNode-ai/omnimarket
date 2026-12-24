@@ -1,0 +1,116 @@
+{
+  "snapshot_id": "sha256:f4d54e2657dbf44f30f1e8acf7c34a20be73ec64d5bb1649f7463160662bcb1f",
+  "format_version": 1,
+  "enola_version": "0.5.10",
+  "extractor_version": "v966",
+  "generated_at": "2026-12-24T01:14:54Z",
+  "duration": "709.074272ms",
+  "repo_path": "/src/shop/head/shop",
+  "extractors": [
+    "manifests",
+    "python"
+  ],
+  "explainers": [
+    "cycles",
+    "layers",
+    "crossrepo",
+    "coverage",
+    "unused-routes",
+    "domain",
+    "query-loops",
+    "dead-methods",
+    "entry-points",
+    "messaging-coverage",
+    "god-class",
+    "hotspots",
+    "dependency-depth",
+    "exported-surface",
+    "complexity-outliers",
+    "intent",
+    "constraints",
+    "vendored-candidates",
+    "import-closure",
+    "package-metrics",
+    "dead-code",
+    "performance",
+    "packwerk",
+    "final-inheritance"
+  ],
+  "binders": [
+    "client-seam",
+    "grpc-client-fqn",
+    "stored-funcs",
+    "storage-clients",
+    "release-addresses",
+    "deployed-code",
+    "workflow-steps",
+    "vendored-specs",
+    "openapi-impl",
+    "generated-clients",
+    "generated-reach",
+    "ember-resolver",
+    "grpc-impl",
+    "http-handler",
+    "mixin-owner",
+    "inherited-calls",
+    "kmp-swift",
+    "jvm-foreign",
+    "uniffi",
+    "swift-c",
+    "swift-metal",
+    "framework-roots",
+    "module-edges",
+    "workload-source",
+    "stimulus-resolver",
+    "messaging-contract",
+    "warehouse-lineage",
+    "unmatched-routes",
+    "test-exercises",
+    "import-aliases"
+  ],
+  "renderers": [
+    "llm_context",
+    "flows",
+    "docs"
+  ],
+  "config_hash": "sha256:4c470947023b5150058c6933c42b7d8ba17462707a18d44bc910d2543a3eaa77",
+  "ignore_glob_hash": "sha256:32cdcadd254f4413289819fe1afcd8f82b3a54f8b89e021920532ae4a6778dc1",
+  "output_hashes": {
+    "docs.jsonl": "sha256:def233135a92e968466b68f9ff9b1c468cc8b6f6e6dd87586eec4d4f1cc39272",
+    "facts.jsonl": "sha256:44baa670c61d8588d5ab22de25682b0d278d9e703f2121f762ae14ee07a9e525",
+    "flows.json": "sha256:480b0b1f82c405615b83d3757c64e22ac9719f7c3e78d89747c8e68c4d039906",
+    "insights.json": "sha256:ddac8090cd1aa1a089858d9f13be9ea9ee67d99553d1ddd356c7506597a7bcb7",
+    "llm_context.md": "sha256:ebfb4179564793c87e03d6ffde7d046681929bd333e8a969684ef487cd379599",
+    "unparsed.jsonl": "sha256:8c8b641d26e982ba9a8cd9d866e57b11e90903c67792bcf208c1478be258a394"
+  },
+  "fact_count": 51,
+  "insight_count": 7,
+  "quality": {
+    "files_seen": 27,
+    "files_parsed": 16,
+    "files_skipped": 1,
+    "dirs_skipped": 0,
+    "skipped_sample": [
+      "tests/test_shop.py (glob: **/test_*.py)"
+    ],
+    "parse_errors": 0,
+    "heuristic_insights": 7,
+    "census": {
+      "files_walked": 28,
+      "parsed": 16,
+      "excluded_by_ignore": 1,
+      "excluded_by_kind": 0,
+      "skipped_with_cause": 11,
+      "top_skip_causes": [
+        {
+          "cause": "claimed by python, no facts emitted",
+          "count": 10
+        },
+        {
+          "cause": "claimed by manifests, no facts emitted",
+          "count": 1
+        }
+      ]
+    }
+  }
+}

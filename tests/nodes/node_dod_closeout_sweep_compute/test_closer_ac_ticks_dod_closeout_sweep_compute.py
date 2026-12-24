@@ -25,6 +25,9 @@ from omnimarket.models.dod_closeout_sweep import (
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from tests.nodes.node_dod_closeout_sweep_compute.clear_guard_facts import (
+    with_clear_facts,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -75,16 +78,18 @@ def decide(
 ) -> ModelDodCloseoutDecisionResult:
     return HandlerDodCloseoutSweep().handle(
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "decide_ticket",
-                "date": "2026-10-19",
-                "ticket_id": "OMN-17427",
-                "run_key": "run-1",
-                "acs": [_ac(label) for label in statuses],
-                "dod_verify_receipt": _receipt(statuses),
-                "description": description,
-                "verified_head": HEAD,
-            }
+            with_clear_facts(
+                {
+                    "kind": "decide_ticket",
+                    "date": "2026-10-19",
+                    "ticket_id": "OMN-17427",
+                    "run_key": "run-1",
+                    "acs": [_ac(label) for label in statuses],
+                    "dod_verify_receipt": _receipt(statuses),
+                    "description": description,
+                    "verified_head": HEAD,
+                }
+            )
         )
     )
 
@@ -153,13 +158,15 @@ def test_a_box_whose_criterion_has_no_verified_check_holds_the_ticket() -> None:
 def test_without_a_description_the_decision_is_unchanged_and_nothing_ticks() -> None:
     result = HandlerDodCloseoutSweep().handle(
         ModelDodCloseoutDecisionRequest.model_validate(
-            {
-                "kind": "decide_ticket",
-                "date": "2026-10-19",
-                "ticket_id": "OMN-17427",
-                "acs": [_ac("AC1")],
-                "dod_verify_receipt": _receipt({"AC1": "verified"}),
-            }
+            with_clear_facts(
+                {
+                    "kind": "decide_ticket",
+                    "date": "2026-10-19",
+                    "ticket_id": "OMN-17427",
+                    "acs": [_ac("AC1")],
+                    "dod_verify_receipt": _receipt({"AC1": "verified"}),
+                }
+            )
         )
     )
 

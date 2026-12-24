@@ -32,7 +32,7 @@ def _handler(tmp_path: Path) -> tuple[HandlerSilentFailureAlarm, Path]:
     sent = tmp_path / "sent.txt"
     lib = tmp_path / "alert.sh"
     lib.write_text(
-        f'alert_channel_send() {{ echo "$2" >> {sent}; echo 1234567890.123; }}\n'
+        f'alert_channel_alarm() {{ echo "$2" >> {sent}; echo 1234567890.123; }}\n'
     )
     options = ModelSilentFailureAlarmOptions(
         registry_root=tmp_path,

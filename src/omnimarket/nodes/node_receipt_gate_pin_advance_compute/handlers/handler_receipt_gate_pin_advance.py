@@ -80,6 +80,21 @@ def _sites(caller: ModelPinCaller) -> tuple[ModelPinSite, ...]:
     return (*caller.pin_sites, *caller.test_constants)
 
 
+def _move_verifier(text: str, site: ModelPinSite, *, newest: str) -> str:
+    """Move every verifier ref of ``site`` forward to ``newest``, never back."""
+    spans = [
+        match.span("ref")
+        for match in _matches(text, site)
+        if not (
+            (held := _DEV_TAG.match(match.group("ref")))
+            and held.group("stamp") >= newest.split("-")[1]
+        )
+    ]
+    for start, end in reversed(spans):
+        text = text[:start] + newest + text[end:]
+    return text
+
+
 class HandlerReceiptGatePinAdvance:
     """COMPUTE handler: one pin-advance plan per declared caller."""
 
@@ -107,6 +122,7 @@ class HandlerReceiptGatePinAdvance:
                 newest,
                 by_tag,
                 by_sha,
+                request.newest_verifier_tag,
             )
             for caller in policy.callers
         )
@@ -125,6 +141,7 @@ class HandlerReceiptGatePinAdvance:
         newest: ModelCoreDevTag,
         by_tag: dict[str, ModelCoreDevTag],
         by_sha: dict[str, ModelCoreDevTag],
+        newest_verifier_tag: str | None,
     ) -> ModelCallerPlan:
         def refuse(verdict: EnumCallerVerdict, detail: str) -> ModelCallerPlan:
             return ModelCallerPlan(
@@ -141,7 +158,7 @@ class HandlerReceiptGatePinAdvance:
                 EnumCallerVerdict.SNAPSHOT_MISSING,
                 f"no files were read for {caller.repository}",
             )
-        for site in _sites(caller):
+        for site in (*_sites(caller), *caller.verifier_pin_sites):
             text = snapshot.files.get(site.path)
             if text is None:
                 return refuse(
@@ -164,7 +181,7 @@ class HandlerReceiptGatePinAdvance:
             current_ref, reference.ref_form, newest, by_tag, by_sha
         )
         target = pinned if pinned is not None and judged is None else newest
-        edits = self._edits(caller, snapshot, target)
+        edits = self._edits(caller, snapshot, target, newest_verifier_tag)
         if judged is not None:
             verdict, detail = judged, judged_detail
         elif edits:
@@ -196,6 +213,7 @@ class HandlerReceiptGatePinAdvance:
             pinned,
             target,
             edits,
+            newest_verifier_tag if caller.verifier_pin_sites else None,
         )
 
     @staticmethod
@@ -240,16 +258,28 @@ class HandlerReceiptGatePinAdvance:
 
     @staticmethod
     def _edits(
-        caller: ModelPinCaller, snapshot: ModelCallerSnapshot, target: ModelCoreDevTag
+        caller: ModelPinCaller,
+        snapshot: ModelCallerSnapshot,
+        target: ModelCoreDevTag,
+        newest_verifier_tag: str | None,
     ) -> tuple[ModelFileEdit, ...]:
         rewritten = dict(snapshot.files)
         for site in _sites(caller):
             rewritten[site.path] = _rewrite(
                 rewritten[site.path], site, tag=target.tag, sha=target.commit_sha
             )
+        # The verifier-tag moves only beside a gate pin that moves: a verifier
+        # behind a current gate opens no pull request.
+        gate_moves = rewritten != snapshot.files
+        if gate_moves and newest_verifier_tag is not None:
+            for site in caller.verifier_pin_sites:
+                rewritten[site.path] = _move_verifier(
+                    rewritten[site.path], site, newest=newest_verifier_tag
+                )
+        sites = (*_sites(caller), *caller.verifier_pin_sites)
         return tuple(
             ModelFileEdit(path=path, new_text=rewritten[path])
-            for path in dict.fromkeys(site.path for site in _sites(caller))
+            for path in dict.fromkeys(site.path for site in sites)
             if rewritten[path] != snapshot.files[path]
         )
 
@@ -264,6 +294,7 @@ class HandlerReceiptGatePinAdvance:
         pinned: ModelCoreDevTag | None,
         target: ModelCoreDevTag,
         edits: tuple[ModelFileEdit, ...],
+        newest_verifier_tag: str | None,
     ) -> ModelCallerPlan:
         ticket = policy.ticket
         from_text = pinned.tag if pinned is not None else current_ref
@@ -280,8 +311,17 @@ class HandlerReceiptGatePinAdvance:
             f"Verdict: {verdict.value}. {detail}.\n\n"
             "Edited, together in one commit: "
             + ", ".join(f"`{edit.path}`" for edit in edits)
-            + ".\n\nOpened by node_receipt_gate_pin_advance_effect from the callers "
-            "declared in node_receipt_gate_pin_advance_compute's contract."
+            + ".\n\n"
+            + (
+                "The verifier-tag moves beside the pin, to the newest dev-merge tag "
+                f"`{newest_verifier_tag}` of {policy.verifier_repository} unless the "
+                "caller already holds a newer one.\n\n"
+                if newest_verifier_tag is not None
+                else ""
+            )
+            + "Opened by node_receipt_gate_pin_advance_effect from the callers "
+            "declared in node_receipt_gate_pin_advance_compute's contract or its "
+            "private_callers setting."
         )
         return ModelCallerPlan(
             repository=caller.repository,
