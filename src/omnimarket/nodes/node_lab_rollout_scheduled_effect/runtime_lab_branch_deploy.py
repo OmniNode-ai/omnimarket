@@ -7,7 +7,8 @@ the lab rollout unit runs on, started through the host store reader with the rol
 (the registry, the four images, the namespace, the apply, check and status commands, both kubeconfigs), so it reads no
 value from a file and names no host. One deploy:
 
-1. takes the state directory's roll lock, so the scheduled rollout never applies while it does;
+1. refuses a ``--state-dir`` the scheduled rollout has not marked (``release`` too), then takes that directory's roll
+   lock, so the scheduled rollout never applies while it does;
 2. refuses when another head's pin is in force (``release`` ends it first);
 3. builds the runtime image the way a composed runtime is built: the head merged with the registry's dev tip at deploy
    time (a temporary merge in the build context, never pushed; a conflict is a refusal naming the files), its own
@@ -99,6 +100,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build i
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick import (
     BRANCH_PIN_FILE,
     ROLL_LOCK_FILE,
+    SCHEDULED_MARK_FILE,
     StoreSettingsReader,
     SubprocessCommandPort,
 )
@@ -474,6 +476,11 @@ def run(
         return EXIT_REFUSED, f"--hold-hours must be 1 to {settings['max_hold_hours']}"
     if verb == "deploy" and (sha is None or len(sha) != 40):
         return EXIT_REFUSED, "deploy needs --sha, the head's 40-character commit"
+    if not (state_dir / SCHEDULED_MARK_FILE).is_file():
+        return EXIT_REFUSED, (
+            f"{state_dir} has no {SCHEDULED_MARK_FILE}: the scheduled rollout has not marked it, so the scheduled "
+            f"rollout would not see this {verb}'s roll lock or branch pin. Pass the --state-dir of the scheduled unit."
+        )
     try:
         with roll_lock(
             state_dir / ROLL_LOCK_FILE, float(settings["lock_wait_seconds"])
