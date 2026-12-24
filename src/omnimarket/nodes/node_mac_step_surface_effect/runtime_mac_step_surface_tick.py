@@ -165,6 +165,9 @@ def run_tick(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="onex-mac-step-surface-tick")
+    parser.add_argument(
+        "--omni-home", help="Registry root the installed unit passes; not read here"
+    )
     parser.add_argument("--state-dir", help="Where last-run.json is written")
     parser.add_argument("--now", help="UTC timestamp used instead of the clock")
     parser.add_argument(
