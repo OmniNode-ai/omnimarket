@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Run each criterion's falsifier on the default branch head, and read it as met only when a test ran and passed.
 
+A run that executed a test's own handler in place of a node handler is not met either (``rsd_stand_in_watch``).
 Every doubt answers PROCEED: the job then does its work as it would have. A command is never given to a shell; it is
 split into an argv that must start with an allowed pytest runner and carry only the arguments listed here.
 A command written without backticks is cut from the prose after it, and one that cannot be cut without doubt is not run.
@@ -65,6 +66,9 @@ _VALUED = frozenset(
 )
 _ATTACHED = ("-k", "-m", "-n", "-r", "-p")
 _DROPPED_ENV = ("VIRTUAL_ENV", "PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+# The plugin each run loads to read which stand-ins ran (OMN-28221), and the file it writes beside the report.
+_WATCH_PLUGIN = "rsd_stand_in_watch"
+_WATCH_SUFFIX = ".standins"
 _TAIL_LINES = 20
 _TAIL_CHARS = 2000
 # A word of a plain command: quoted parts stay whole; a comma, an opening parenthesis or a lone quote ends it.
@@ -291,12 +295,26 @@ def _run(
     env = scrub_git_location_env()
     for name in _DROPPED_ENV:
         env.pop(name, None)
-    env |= {"UV_FROZEN": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    env |= {
+        "UV_FROZEN": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        # The scratch directory holds the plugin and nothing else to import.
+        "PYTHONPATH": str(report.parent),
+    }
     log = report.with_suffix(".log")
     with log.open("wb") as out:
         try:
             process = subprocess.Popen(
-                [*argv, f"--junitxml={report}", "-p", "no:cacheprovider"],
+                [
+                    *argv,
+                    f"--junitxml={report}",
+                    "-p",
+                    "no:cacheprovider",
+                    "-p",
+                    _WATCH_PLUGIN,
+                    f"--rsd-stand-in-root={worktree}",
+                    f"--rsd-stand-in-file={report.with_suffix(_WATCH_SUFFIX)}",
+                ],
                 cwd=worktree,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -351,8 +369,29 @@ def _judge(reading: ModelReadFirstReading, report: Path) -> None:
         raise _ProceedError(f"{label}: the test report holds a failure")
 
 
+def _judge_stand_ins(label: str, report: Path) -> None:
+    """Raise unless the watch was on and no test's own handler ran in place of a real one."""
+    try:
+        lines = (
+            report.with_suffix(_WATCH_SUFFIX).read_text(encoding="utf-8").splitlines()
+        )
+    except (OSError, UnicodeError):
+        lines = []
+    if "armed" not in lines:
+        raise _ProceedError(
+            f"{label}: the stand-in watch did not load, so what the test ran is unread"
+        )
+    found = sorted(set(lines) - {"armed"})
+    if found:
+        raise _ProceedError(
+            f"{label}: the test ran its own {', '.join(found[:3])} in place of a node handler; "
+            "run the criterion through the real handler, and when it fails add that "
+            "failing test and do the work"
+        )
+
+
 class HandlerRsdReadFirst:
-    """NOTHING-CHANGED only when every named criterion's falsifier ran tests and all passed."""
+    """NOTHING-CHANGED only when every named criterion's falsifier ran tests, all passed and none ran a stand-in."""
 
     def handle(self, request: ModelReadFirstRequest) -> ModelReadFirstResult:
         readings: list[ModelReadFirstReading] = []
@@ -380,6 +419,8 @@ class HandlerRsdReadFirst:
                 for command in commands
             ]
             with tempfile.TemporaryDirectory(prefix="rsd-read-first-") as scratch:
+                plugin = resources.files(_PACKAGE).joinpath(f"{_WATCH_PLUGIN}.py")
+                Path(scratch, f"{_WATCH_PLUGIN}.py").write_bytes(plugin.read_bytes())
                 for index, (label, command, argv) in enumerate(runs):
                     report = Path(scratch) / f"report-{index}.xml"
                     reading = _run(
@@ -387,6 +428,7 @@ class HandlerRsdReadFirst:
                     )
                     readings.append(reading)
                     _judge(reading, report)
+                    _judge_stand_ins(label, report)
             if _default_branch_head(worktree, deadline) != head:
                 raise _ProceedError("the default branch head moved during the run")
         except _ProceedError as proceed:

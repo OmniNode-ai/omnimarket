@@ -43,6 +43,16 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
       class: HandlerFailedRollAlarm
+  # Manual operation only (lab_rollout.build_only, run by runtime_lab_branch_deploy build-only): no tick, subscription,
+  # pin or new writer. Its container binds the build ports, which the auto-wiring cannot supply.
+  build_only:
+    operation: lab_rollout.build_only
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_branch_build
+      class: HandlerLabBranchBuild
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildReceipt
+    description: Build and verify a pinned private artifact under the roll lock without applying it.
 
 input_model:
   name: ModelRuntimeTick
@@ -138,6 +148,15 @@ config:
     base_image_build_arg: INFRA_RUNTIME_IMAGE
     revision_build_arg: OMNIMARKET_VCS_REF
     tag_infix: mkt
+    image_timeout_seconds: 3600
+    # Manual build-only shares the roll lock and never schedules, pins or applies.
+    build_only:
+      request_model: ModelLabBuildRequest
+      receipt_model: ModelLabBuildReceipt
+      tag_prefix: branch-artifact
+      receipt_directory: branch-artifacts
+      registry_timeout_seconds: 15
+      timeout_seconds: 900
     # The registry clone's ref of the dev tip the head is merged with in the build context (never pushed).
     dev_ref: refs/remotes/origin/dev
     hold_hours: 4

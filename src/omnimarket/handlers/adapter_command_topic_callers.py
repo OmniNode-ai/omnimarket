@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.handlers.adapter_registered_command_callers import registered_commands
+
 _NODE_PATH = re.compile(r"^src/omnimarket/nodes/(?P<node>[^/]+)/")
 _CALLER_ROOTS = ("src", "scripts", ".github")
 _CALLER_SUFFIXES = frozenset(
@@ -124,4 +126,15 @@ def named_topics(
         for node, own in wanted.items():
             if node != owner:
                 found[node].update(named.intersection(own))
+    missing = {node: set(own) - found[node] for node, own in wanted.items()}
+    unresolved = {node: values for node, values in missing.items() if values}
+    if unresolved:
+
+        def read(name: str) -> str:
+            if git is None:
+                return Path(name).read_text(encoding="utf-8")
+            return git("show", f"{'' if staged else 'HEAD'}:{name}")
+
+        for node, topic in registered_commands(unresolved, read).items():
+            found[node].add(topic)
     return {node: frozenset(names) for node, names in found.items()}
