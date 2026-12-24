@@ -94,6 +94,7 @@ def create_handler(
     pin_alarm: ProtocolPinAlarmHold | None = None,
     registry_root: Path | None = None,
     lag_alarm: ProtocolPinAlarmHold | None = None,
+    runtime_lag_alarm: ProtocolPinAlarmHold | None = None,
     alarm_state: ProtocolFailedRollAlarmState | None = None,
     alarm_send: Callable[[str], str] | None = None,
     alarm_gate_file: Path | None = None,
@@ -154,6 +155,7 @@ def create_handler(
         image_commits=None if history is None else ImageCommitReader(ctx),
         history=history,
         lag_alarm=lag_alarm,
+        runtime_lag_alarm=runtime_lag_alarm,
         alarm=alarm,
     )
     namespace = reader.read(keys["namespace"])
@@ -173,6 +175,9 @@ def create_handler(
     merged_max_age = ctx.optional("merged_max_age_hours")
     if merged_max_age:
         defaults["merged_not_running_max_age_hours"] = int(merged_max_age)
+    runtime_max_age = ctx.optional("runtime_merged_max_age_hours")
+    if runtime_max_age:
+        defaults["runtime_merged_not_running_max_age_hours"] = int(runtime_max_age)
     settings = (
         ModelLabRolloutSettings(namespace=namespace.strip(), **defaults)
         if namespace and namespace.strip()

@@ -134,8 +134,8 @@ class ModelLandingPrRecord(BaseModel):
     blocked_head: str | None = Field(
         default=None,
         description=(
-            "The head a worker ended blocked on: no new worker at this head while "
-            "its red set equals blocked_red_checks."
+            "The head the newest worker result was blocked on. A second blocked result in "
+            "a row at this head and red set parks the head; any other result clears it."
         ),
     )
     blocked_red_checks: tuple[str, ...] = Field(

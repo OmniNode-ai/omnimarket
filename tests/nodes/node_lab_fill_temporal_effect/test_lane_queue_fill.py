@@ -71,6 +71,7 @@ BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
     max_stop_answers_in_a_row=3,
+    pool_host="lab",
     shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,
@@ -1483,6 +1484,32 @@ def test_site_and_ticket_continues() -> None:
     assert verdict.action == "release"
     assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
     assert "cites-pr=omnimarket#8" not in verdict.brief
+    assert verdict.pr == "omnimarket#8"
+
+
+def test_draft_site_overlap_is_cited() -> None:
+    output = (
+        "REFUSED open draft pull request omnimarket#8611 (feat: collect (a (b)) records) "
+        "already changes this brief's declared site src/x.py "
+        "and the brief names it in no cell: add continues-pr=... or cites-pr=..."
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncites-pr=omnimarket#8611"
+    again = judge(verdict.brief, verdict.pr, 3, output, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+
+
+def test_draft_site_and_ticket_continues() -> None:
+    output = (
+        "REFUSED open draft pull request omnimarket#8 (wip) already changes this brief's "
+        "declared site src/x.py and the brief names it in no cell: add continues-pr=... "
+        "or cites-pr=... "
+        "REFUSED an open draft pull request omnimarket#8 (wip) already covers this change by ticket OMN-1"
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
     assert verdict.pr == "omnimarket#8"
 
 

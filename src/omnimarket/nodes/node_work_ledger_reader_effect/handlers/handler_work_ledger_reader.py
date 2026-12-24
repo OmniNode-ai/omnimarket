@@ -62,6 +62,27 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
     return dict(contract["topics"])
 
 
+def _join_slices(slices: list[ModelPointAnswer]) -> ModelPointAnswer:
+    """Slices of one window, oldest first, as one answer: a row on a shared edge is kept once; the
+    first slice that was not read is the answer."""
+    for part in slices:
+        if part.error is not None:
+            return part
+    seen: set[str] = set()
+    lines: list[str] = []
+    for part in slices:
+        lines.extend(line for line in part.lines if line not in seen)
+        seen.update(part.lines)
+    marks = [part.watermark for part in slices if part.watermark is not None]
+    return ModelPointAnswer(
+        lines=tuple(lines),
+        matched=len(lines),
+        # Each slice reports the newest projection inside it, so the newest of them is the window's: the older
+        # part of a long range carries projections of weeks ago and read as a stale store (OMN-28005).
+        watermark=max(marks) if len(marks) == len(slices) else None,
+    )
+
+
 # The query node's answer-bound refusal ("... against the bound of N bytes") and the bus session's
 # own words for it ("answer over the bound").
 _OVER_BOUND = re.compile(r"against the bound of|over[ -]the[ -]bound", re.I)
@@ -224,7 +245,35 @@ class HandlerWorkLedgerReader:
         MIN_SLICE, or the MAX_SLICE_READS-th read, ends as a typed refusal naming the window.
         """
         since, until = self._range(request, now)
+        if (
+            request.in_parts
+            and since is not None
+            and now - since > timedelta(hours=self._overlay.rows_part_hours)
+        ):
+            return self._read_parts(request, now, since)
         return self._read_slice(request, now, since, until, [0])
+
+    def _read_parts(
+        self, request: ModelReaderRequest, now: datetime, since: datetime
+    ) -> ModelPointAnswer:
+        """A rows window of the last window_hours as consecutive parts, so no one read carries the whole
+        window against the route's bound (OMN-24239). A part not read is asked again; one still not read
+        is the answer, so a window is never answered short."""
+        part = timedelta(hours=self._overlay.rows_part_hours)
+        attempts = self._overlay.rows_part_attempts
+        count = -((since - now) // part)
+        edges: list[datetime | None] = [since + part * i for i in range(count)]
+        answers: list[ModelPointAnswer] = []
+        for lower, upper in zip(edges, [*edges[1:], None], strict=True):
+            answer = self._read_slice(request, now, lower, upper, [0])
+            for _ in range(attempts - 1):
+                if answer.error is None:
+                    break
+                answer = self._read_slice(request, now, lower, upper, [0])
+            if answer.error is not None:
+                return answer
+            answers.append(answer)
+        return _join_slices(answers)
 
     def _read_slice(
         self,
@@ -249,26 +298,11 @@ class HandlerWorkLedgerReader:
         if end - start < 2 * MIN_SLICE or reads[0] >= MAX_SLICE_READS:
             return ModelPointAnswer(error=f"read-window-over-row-bound:{window}")
         mid = (start + (end - start) / 2).replace(microsecond=0)
-        halves = [
-            self._read_slice(request, now, start, mid, reads),
-            self._read_slice(request, now, mid, until, reads),
-        ]
-        for half in halves:
-            if half.error is not None:
-                return half
-        seen: set[str] = set()
-        lines: list[str] = []
-        for half in halves:
-            fresh = [line for line in half.lines if line not in seen]
-            seen.update(half.lines)
-            lines.extend(fresh)
-        marks = [h.watermark for h in halves if h.watermark is not None]
-        return ModelPointAnswer(
-            lines=tuple(lines),
-            matched=len(lines),
-            # Each half reports the newest projection inside it, so the newest of the two is the window's: the older
-            # half of a long range carries projections of weeks ago and read as a stale store (OMN-28005).
-            watermark=max(marks) if len(marks) == len(halves) else None,
+        return _join_slices(
+            [
+                self._read_slice(request, now, start, mid, reads),
+                self._read_slice(request, now, mid, until, reads),
+            ]
         )
 
     def _read_pages(
