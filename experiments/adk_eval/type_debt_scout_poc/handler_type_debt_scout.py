@@ -26,6 +26,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import yaml
 from omnibase_infra.adapters.llm.adapter_llm_provider_openai import (
     AdapterLlmProviderOpenai,
 )
@@ -54,8 +55,11 @@ _SYSTEM_PROMPT_PATH = _PROMPTS_DIR / "system.md"
 _USER_TEMPLATE_PATH = _PROMPTS_DIR / "user_template.md"
 
 _PROVIDER_NAME = "local_openai_compatible"
-_DEFAULT_MAX_TOKENS = 4096
-_DEFAULT_TEMPERATURE = 0.1
+_SCOUT_DEFAULTS = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "contract.yaml").read_text(encoding="utf-8")
+)["type_debt_scout"]
+_DEFAULT_MAX_TOKENS: int = _SCOUT_DEFAULTS["max_tokens"]
+_DEFAULT_TEMPERATURE: float = _SCOUT_DEFAULTS["temperature"]
 
 
 class ModelTrackBConfig(BaseModel):
