@@ -47,6 +47,7 @@ name: Wheel Content Parity
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 
 concurrency:
@@ -58,6 +59,7 @@ permissions:
 
 jobs:
   wheel-content-parity:
+    if: ${{ !github.event.pull_request.draft }}
     name: wheel-content-parity
     # HOSTED, UNCONDITIONALLY, and that is a deliberate narrowing rather than
     # a missing seam. This job started on the OMNI_RUNNER_SELECTOR_V1 seam,

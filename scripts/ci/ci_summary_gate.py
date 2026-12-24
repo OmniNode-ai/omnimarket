@@ -1255,6 +1255,31 @@ def drop_superseded_skips(
     ]
 
 
+def drop_draft_era_rows(
+    check_runs: list[dict[str, object]], ready_since: str
+) -> list[dict[str, object]]:
+    """Drop verdicts other than success concluded before the PR was marked ready.
+
+    OMN-26815. A draft run skips the jobs that may be skipped and fails the
+    required ones at their first step, so the rows it leaves on the head say
+    nothing about that head. Without this, a context whose ready run has no row
+    yet reads as the draft's skip or failure and fails closed. A dropped row
+    leaves its context unobserved, which is PENDING and never a pass.
+    ``ready_since`` is empty on every event but ``ready_for_review``.
+    """
+
+    since = _parse_timestamp(ready_since)
+    if since is None:
+        return check_runs
+    kept = []
+    for raw in check_runs:
+        done = _parse_timestamp(str(raw.get("completed_at") or ""))
+        if raw.get("conclusion") != "success" and done is not None and done < since:
+            continue
+        kept.append(raw)
+    return kept
+
+
 def _resolution_key(state: CheckRunState) -> tuple[str, int, int]:
     """The ordering a same-name check-run row is resolved by: latest wins.
 
@@ -2126,6 +2151,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--head-is-fork", action="store_true")
     parser.add_argument(
+        "--ready-since",
+        default="",
+        help="When the pull request was marked ready (OMN-26815); empty on every "
+        "other event.",
+    )
+    parser.add_argument(
         "--pr-number",
         type=int,
         default=0,
@@ -2157,6 +2188,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check_runs_file is not None:
         check_runs = _load_check_runs(args.check_runs_file)
+        if check_runs is not None:
+            check_runs = drop_draft_era_rows(check_runs, args.ready_since)
         # The observation time the OMN-17864 / OMN-18355 windows are measured
         # against. It is the process's own wall clock and has NO CLI surface --
         # deliberately, because a caller-assertable time would let a long-dead
