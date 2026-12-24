@@ -11,7 +11,7 @@ import re
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from itertools import chain
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, cast
 
 from pydantic import SecretStr
 from rich.cells import cell_len
@@ -740,21 +740,29 @@ _SIGNED_OUT_LINE = re.compile(
 _UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
 
 
-class _GateMark(Static):
-    """The logo of the first screen. In a low window it gives way to what is said there,
-    and it is never cut through (OMN-26620 AC228)."""
+class _GateLook(NamedTuple):
+    """What the first screen shows beside the choices and what is said there."""
 
-    _mark: str | Text = ""
+    logo: bool = True
+    under_logo: bool = True  # the two lines under it
+    about: bool = True
+    keys: bool = True
+    roomy: bool = False  # more free rows, and the line with the version
 
-    def show(self, mark: Text) -> None:
-        self._mark = mark
-        self.styles.max_height = len(mark.plain.splitlines())
-        self.on_resize()
 
-    def on_resize(self) -> None:
-        letters = len(next(iter(tui_design().welcome.letters.values())))
-        cut = 0 < self.size.height < letters  # no height at all: not laid out yet
-        self.update("" if cut else self._mark, layout=False)
+#: The first one that fits the window is taken: what is missed least goes first.
+_GATE_LOOKS = (
+    _GateLook(roomy=True),
+    _GateLook(),
+    _GateLook(about=False),
+    _GateLook(under_logo=False),
+    _GateLook(under_logo=False, about=False),
+    _GateLook(under_logo=False, about=False, keys=False),
+    _GateLook(logo=False),
+    _GateLook(logo=False, about=False),
+    _GateLook(logo=False, about=False, keys=False),
+)
+_GATE_PARTS = "#gate-mark, #gate-about, #gate-title, #gate-choices, #gate-typed, #gate-said, #gate-keys"
 
 
 class SignInScreen(Screen[None]):
@@ -767,19 +775,14 @@ class SignInScreen(Screen[None]):
     CSS = """
     SignInScreen { background: $background; align: center middle; }
     #gate-mark, #gate-about, #gate-title, #gate-said, #gate-keys { width: 100%; height: auto; padding: 0 2; text-align: center; }
-    #gate-mark { height: 1fr; }
-    #gate-about, #gate-title, #gate-row, #gate-said, #gate-keys { margin-top: 1; }
+    #gate-row, #gate-keys { margin-top: 1; }
     #gate-about, #gate-said.-quiet, #gate-keys { color: $text-muted; }
     #gate-title { text-style: bold; }
     #gate-row { width: 100%; height: auto; align-horizontal: center; }
     #gate-choices, #gate-typed { width: 84; max-width: 100%; height: auto; }
-    #gate-choices { border: round $primary; padding: 0 1; background: $background; }
+    #gate-choices { border: round $primary; background: $background; overflow-y: hidden; }
     #gate-choices > .option-list--option { padding: 0; }
     #gate-typed { padding: 0 4; }
-    SignInScreen.-short #gate-about, SignInScreen.-noted #gate-about { display: none; }
-    SignInScreen.-noted #gate-keys { height: 0; margin: 0; }
-    SignInScreen.-roomy #gate-about, SignInScreen.-roomy #gate-title, SignInScreen.-roomy #gate-said { margin-top: 2; }
-    SignInScreen.-roomy #gate-choices { padding: 1 2; }
     """
     # No ? here: the sign-in gate wins, no window opens behind it (A23 f12,
     # test_g1_no_key_gets_past). The other dialogs keep ? (A23 f4, item 1).
@@ -810,7 +813,7 @@ class SignInScreen(Screen[None]):
         self._ended = ""
 
     def compose(self) -> ComposeResult:
-        yield _GateMark(id="gate-mark")
+        yield Static(id="gate-mark")
         yield Static(_say("gate_about"), id="gate-about")
         yield Static(id="gate-title")
         with Vertical(id="gate-row"):
@@ -839,7 +842,6 @@ class SignInScreen(Screen[None]):
         }
 
     def on_mount(self) -> None:
-        self._fit()
         if self.again:
             # /login's box was the question; this is the answer.
             self._choices(False)
@@ -851,38 +853,60 @@ class SignInScreen(Screen[None]):
             self._choices(True)
 
     def on_resize(self) -> None:
-        self._fit()
-
-    def _fit(self) -> None:
-        welcome = tui_design().welcome
-        width, height = self.app.size
-        roomy = height >= _TabbedScreen.SHORT_HEIGHT
-        self.set_class(roomy, "-roomy")
-        least_width, least_height = _TabbedScreen.MIN_SIZE
-        if width < least_width:  # the line about onex takes two there
-            least_height += 2
-        self.set_class(height < least_height, "-short")
-        mark = self.query_one("#gate-mark", _GateMark)
-        mark.display = (
-            width >= welcome.logo_min_width and height >= welcome.logo_min_height
-        )
-        mark.show(welcome_renderable(diagram=False, brand_line=roomy))
         choices = self.query_one("#gate-choices", SelectList)
         marked = choices.highlighted
         choices.set_labels(self._ways())
         choices.highlighted = marked
+        self._fit()
+
+    def _fit(self) -> None:
+        """Show all that the window has room for (OMN-26620 AC216, AC228)."""
+        welcome = tui_design().welcome
+        width, height = self.app.size
+        small = width < welcome.logo_min_width or height < welcome.logo_min_height
+        for look in _GATE_LOOKS:
+            if small and look.logo:
+                continue
+            self._show(look)
+            if self._rows() <= height:
+                break
+
+    def _show(self, look: _GateLook) -> None:
+        free = 2 if look.roomy else 1
+        for part in ("#gate-about", "#gate-title", "#gate-said"):
+            self.query_one(part).styles.margin = (free, 0, 0, 0)
+        choices = self.query_one("#gate-choices")
+        narrow = self.app.size.width < _TabbedScreen.MIN_SIZE[0]
+        choices.styles.padding = (free - 1, 1 if narrow else free)
+        mark = self.query_one("#gate-mark", Static)
+        mark.display = look.logo
+        mark.update(
+            welcome_renderable(
+                diagram=False, brand_line=look.roomy, lines=look.under_logo
+            )
+        )
+        self.query_one("#gate-about").display = look.about
+        self.query_one("#gate-keys").display = look.keys and choices.display
+
+    def _rows(self) -> int:
+        """How many rows all parts take as they are now, with the free ones between them."""
+        size = self.app.size
+        rows = self.query_one("#gate-row").styles.margin.top
+        for part in self.query(_GATE_PARTS):
+            if part.display:
+                edge = part.styles.gutter
+                rows += part.styles.margin.top + edge.height
+                rows += part.get_content_height(size, size, size.width - edge.width)
+        return rows
 
     def update_says(self, said: str | Text, *below: str | Text) -> None:
         """/update runs behind this screen. A sign-in that waits keeps its link, and why
-        one failed stays. In a low window what is told below takes the place of two lines
-        that can be missed."""
+        one failed stays."""
         if not self._signing:
             rest = [("\n", part) for part in (self._ended, *below) if part]
             self.say(Text.assemble(said, *chain.from_iterable(rest)))
-            self.set_class(bool(below) and not self.has_class("-roomy"), "-noted")
 
     def say(self, text: str | Text, *, quiet: bool = False) -> None:
-        self.remove_class("-noted")
         self.query_one("#gate-said", Static).set_class(quiet, "-quiet")
         shown = Text(text) if isinstance(text, str) else text.copy()
         shown.highlight_regex(r"https?://\S+", _style("accent") + " underline")
@@ -890,15 +914,16 @@ class SignInScreen(Screen[None]):
             r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b(?! *\S*/)", _style("accent")
         )
         self.query_one("#gate-said", Static).update(shown)
+        self._fit()
 
     def _choices(self, shown: bool) -> None:
         """The choices are for when no sign-in is waiting."""
         box = self.query_one("#gate-choices", OptionList)
         box.display = shown
-        self.query_one("#gate-keys", Static).display = shown
         self.query_one("#gate-title", Static).update(
             _say("gate_title" if shown and not self.again else "gate_signing")
         )
+        self._fit()
         if shown:
             box.focus()
 
@@ -922,6 +947,7 @@ class SignInScreen(Screen[None]):
         self.query_one("#gate-typed", Static).update(
             Text(f"{tui_design().glyphs.prompt} {self._typed}") if self._typed else ""
         )
+        self._fit()
 
     def on_key(self, event: events.Key) -> None:
         if self._can_type() and event.is_printable and event.character:

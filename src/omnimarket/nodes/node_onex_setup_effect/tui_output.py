@@ -666,10 +666,10 @@ def _draw_diagram(design: Any, tick: int = 0) -> Text:
 
 
 def welcome_renderable(
-    tick: int = 0, *, diagram: bool = True, brand_line: bool = True
+    tick: int = 0, *, diagram: bool = True, brand_line: bool = True, lines: bool = True
 ) -> Text:
     """The pixel wordmark, the brand line with the version, the headline and the
-    subline, then the routing diagram; all centred."""
+    subline, then the routing diagram; all centred. Without lines, the wordmark alone."""
     design = tui_design()
     welcome = design.welcome
     letter_rows = len(next(iter(welcome.letters.values())))
@@ -684,6 +684,9 @@ def welcome_renderable(
             if position < len(welcome.order) - 1:
                 text.append(" " * welcome.letter_gap)
         text.append("\n")
+    if not lines:
+        text.right_crop()
+        return text
     text.append("\n")
     public = _version().split("+")[0]  # the build label is internal
     # With no onex version known, the brand ends at its name (2026-12-06).

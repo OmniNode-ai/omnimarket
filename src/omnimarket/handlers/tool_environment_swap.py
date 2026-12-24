@@ -138,7 +138,8 @@ def put_in_place(new: Path, live: Path, launchers: Path) -> None:
 def only_installation(tools: Path, seconds: float = 0) -> Iterator[None]:
     """Hold the lock that uv itself takes on the folder of its tools.
 
-    Raises BlockingIOError when another program still has it after so many seconds.
+    Raises BlockingIOError when another program still has it after so many seconds, in which it
+    is tried fifty times.
     """
     tools.mkdir(parents=True, exist_ok=True)
     until = time.monotonic() + seconds
@@ -149,7 +150,7 @@ def only_installation(tools: Path, seconds: float = 0) -> Iterator[None]:
             except BlockingIOError:
                 if time.monotonic() >= until:
                     raise
-                time.sleep(0.2)
+                time.sleep(seconds / 50)
                 continue
             except OSError:  # a file system that knows no locks
                 pass

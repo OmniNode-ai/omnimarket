@@ -42,6 +42,9 @@ from packaging.version import InvalidVersion, Version
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.handlers.adapter_terminal_environment import terminal_environment
 from omnimarket.handlers.cli_failure import say
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.tool_environment_swap import (
     only_installation,
     put_in_place,
@@ -73,10 +76,15 @@ LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 #: The folder a new version is prepared in, with the number of the process that made it.
 _ASIDE = "onex-update-"
+_BOUNDS = packaged_contract_value(
+    "omnimarket.nodes.node_onex_update_effect", "update_bounds"
+)
 #: What a stopped program gets to end by itself before it is ended by force.
-_END_SECONDS = 5
+_END_SECONDS: float = _BOUNDS["end_seconds"]
 #: After this many seconds an update says why it takes so long, once.
-_LONG_SECONDS = 60
+_LONG_SECONDS: float = _BOUNDS["explain_after_seconds"]
+#: How long a running program is waited for before a stop is looked at again.
+_LOOK_SECONDS: float = _BOUNDS["look_every_seconds"]
 #: A file of more than a megabyte, as uv names it when its download starts and ends. A
 #: Python has "(download)" in its name.
 _LARGE_FILE = re.compile(
@@ -534,7 +542,7 @@ class HandlerOnexUpdate:
                     )
                 meanwhile()
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    running.wait(timeout=0.2)
+                    running.wait(timeout=_LOOK_SECONDS)
         finally:
             if running.poll() is None:
                 running.terminate()

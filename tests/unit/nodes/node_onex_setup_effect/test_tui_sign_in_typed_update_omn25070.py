@@ -13,12 +13,15 @@ Added 2026-12-25: that a download takes long is said only on the screen behind t
 here with its end below the window; a second /update looks as if it did nothing, or its
 answer and that note take each other's place; the next step wipes away why a sign-in failed;
 that the package list is read is not said here; the keys of this screen stay away after that
-note; in a low window the logo keeps its lines and pushes the last words out, or is cut.
+note; in a low window the logo keeps its lines and pushes the last words out, or is cut; a
+line is left out in a window that has room for it, or one of the two under the logo alone; a
+choice is broken over two rows, or the choices get a scroll bar.
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -315,6 +318,86 @@ async def test_ac228_all_that_the_first_screen_says_fits_the_window(
         shown = screen_text(app)
         assert tui_design().welcome.pixel in shown, "the logo stays away"
         assert cli_tui._say("gate_keys") in shown, "the keys stay away"
+
+
+def _nothing_left_out(app: OnexTui) -> None:
+    """What is not in the window has no room there, and free rows go before any words."""
+    _all_seen(app)
+    window = screen_text(app)
+    words = " ".join(window.split())
+    welcome = tui_design().welcome
+    under = {line in words for line in (welcome.headline, welcome.subline)}
+    assert len(under) == 1, f"one of the two lines stands alone\n{window}"
+    choices = app.screen.query_one("#gate-choices")
+    if choices.display:
+        ways = [cli_tui._say(f"gate_{way}") for way in ("local", "sign_in", "exit")]
+        rows = window.splitlines()
+        at = [next(n for n, row in enumerate(rows) if way in row) for way in ways]
+        assert at == [at[0], at[0] + 1, at[0] + 2], f"a choice is broken\n{window}"
+        assert not choices.show_vertical_scrollbar
+    about = cli_tui._say("gate_about")
+    missing = {}
+    if welcome.pixel not in window:
+        missing["the logo"] = 5
+    elif under == {False}:
+        missing["the lines under the logo"] = 3
+    if about not in words:
+        missing["what onex does"] = 1 + math.ceil(len(about) / (app.size.width - 4))
+    if choices.display and cli_tui._say("gate_keys") not in words:
+        missing["the keys"] = 2
+    seen = [at for at, row in enumerate(window.splitlines()) if row.strip()]
+    free = app.size.height - (seen[-1] - seen[0] + 1)
+    assert all(free < need for need in missing.values()), (
+        f"{free} rows are free, and there is not {missing}\n{window}"
+    )
+    brand = welcome.brand.partition(" · ")[0]
+    assert not missing or brand not in words, f"there is not {missing}\n{window}"
+
+
+@pytest.mark.parametrize("width", [60, 70, 80, 100])
+async def test_ac228_the_first_screen_leaves_out_only_what_has_no_room(
+    disk: _Disk, updater: _Updater, width: int
+) -> None:
+    onex = _Onex(disk, code=1)
+    app = _app(onex)
+    async with app.run_test(size=(width, 34)) as pilot:
+
+        async def in_every_height() -> None:
+            for height in range(22, 35):
+                await pilot.resize_terminal(width, height)
+                deadline = time.monotonic() + 5
+                while True:  # a busy computer draws the new window a moment later
+                    await pilot.pause(0.05)
+                    try:
+                        assert app.screen.size == (width, height)
+                        _nothing_left_out(app)
+                        break
+                    except AssertionError:
+                        if time.monotonic() > deadline:
+                            raise
+
+        await pilot.pause(0.3)
+        await in_every_height()
+        await _update_here(pilot, app, updater)
+        await in_every_height()
+        await asyncio.to_thread(updater.progress, _step(35, 192, _why_so_long()))
+        await _settle(pilot, lambda: "35%" in _said(app))
+        await in_every_height()
+        await choose(pilot, app, "sign-in")
+        failed = cli_tui._say("gate_failed", choice=cli_tui._say("gate_sign_in"))
+        await _settle(pilot, lambda: failed in _said(app))
+        await asyncio.to_thread(updater.progress, _step(37, 193))
+        await _settle(pilot, lambda: "37%" in _said(app))
+        await in_every_height()
+        await pilot.press("escape")
+        await _settle(pilot, lambda: "was stopped" in _said(app))
+        assert _said(app).endswith(failed)
+        await in_every_height()
+        onex.hang = True
+        await choose(pilot, app, "sign-in")
+        await _settle(pilot, lambda: LINK in _said(app))
+        assert LINK in _said(app)
+        await in_every_height()
 
 
 async def test_ac228_why_a_sign_in_failed_stays_while_an_update_runs(
