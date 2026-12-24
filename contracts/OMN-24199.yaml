@@ -89,7 +89,7 @@ dod_evidence:
       grep -F 'assert Path(store.root) == home / ".cache" / "pre-commit"' tests/nodes/node_host_retention_effect/test_host_retention_seams.py && grep -F 'assert [Path(cache.path) for cache in mac.uv_caches] == [home / ".cache" / "uv"]' tests/nodes/node_host_retention_effect/test_host_retention_seams.py
     cwd: .
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_seams.py -q -k h101 -p no:randomly --no-cov
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_seams.py -q -k mac_row_declares_the_store -p no:randomly --no-cov
     cwd: .
 - id: dod-omn24199-integration-proof
   description: the host retention tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
