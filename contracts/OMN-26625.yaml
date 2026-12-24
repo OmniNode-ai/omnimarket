@@ -34,17 +34,37 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
-  - AC2
   ac_bindings:
   - label: AC1
     criterion_hash: 5796e01f6b0d95ea24e79a1b0409d1dea73e0ad8162e9fa5935d9187b3b36039
     proposed_by: lane=q-sprint-omn-26625
-  - label: AC2
-    criterion_hash: 5f43a16a6d0c80661483d2ad380cd1f1759df7c44fe318c647e30e051f87eb3f
-    proposed_by: lane=q-sprint-omn-26625
+    accepted_by: lane=q-pr-omnimarket-8788-b2cf913b
+    accepted_at: '2026-12-24T19:36:52Z'
   checks:
   - check_type: command
     check_value: ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file | grep -q 'CENSUS omnimarket counted state=ok files=76 ' && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26625-ratchet-only-lowers
+  description: Against the ratchet at this pull request's merge base, no count row and no per-file row is raised or added, the omnimarket count row is lower, and the census passes on this tree. A census run alone compares the tree only with its own ratchet, so it passes with a raised row.
+  source: manual
+  binds_ac:
+  - AC2
+  ac_bindings:
+  - label: AC2
+    criterion_hash: 5f43a16a6d0c80661483d2ad380cd1f1759df7c44fe318c647e30e051f87eb3f
+    proposed_by: lane=q-pr-omnimarket-8788-b2cf913b
+  checks:
+  - check_type: command
+    check_value: >-
+      uv run python -c 'import subprocess, yaml;
+      p = "src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml";
+      b = yaml.safe_load(subprocess.check_output(["git", "show", "3231b9d600651e0705aacb1028a853b8fb63d3dc:" + p]));
+      h = yaml.safe_load(open(p));
+      bad = [("count", r, n) for r, n in h["ratchet"].items() if r not in b["ratchet"] or n > b["ratchet"][r]];
+      bad += [("file", r, f, n) for r, m in h["files"].items() for f, n in (m or {}).items() if f not in (b["files"].get(r) or {}) or n > b["files"][r][f]];
+      assert not bad, bad;
+      assert h["ratchet"]["omnimarket"] < b["ratchet"]["omnimarket"]'
+      && ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file
     cwd: .
 - id: dod-omn26625-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the census node module is packaged and the ratchet file is present. This binds no criterion by itself.'
