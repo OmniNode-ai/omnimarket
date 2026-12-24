@@ -8,6 +8,7 @@ A live declared branch install holds the venv on a commit the clone head does no
 from __future__ import annotations
 
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -89,3 +90,22 @@ def test_the_declared_branch_install_is_the_venv_target(
 
     assert (verdict == "DID_NOT_MOVE") is failed, verdict
     assert (exit_code != 0) is failed
+
+
+def test_an_omnibase_infra_without_the_reader_leaves_the_clone_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    declared = _branch_commit(root)
+    _declare(root, declared, lasts_s=3600)
+    _delegate_installs(root, declared)
+    monkeypatch.setitem(
+        sys.modules,
+        "omnibase_infra.handlers.venv_atomic_install.dispatch_branch_install",
+        None,
+    )
+
+    verdict, exit_code = _omnimarket_verdict(root)
+
+    assert verdict == "DID_NOT_MOVE"
+    assert exit_code != 0
