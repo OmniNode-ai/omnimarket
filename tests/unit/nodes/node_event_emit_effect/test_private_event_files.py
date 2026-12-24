@@ -157,8 +157,8 @@ def test_rights_hold_from_a_files_first_moment(
     made: dict[int, int] = {}
     real_open = os.open
 
-    def opened(path: str | Path, flags: int, mode: int = 0o777) -> int:
-        descriptor = real_open(path, flags, mode)
+    def opened(path: str | Path, flags: int, *mode: int, **named: int) -> int:
+        descriptor = real_open(path, flags, *mode, **named)
         if flags & os.O_CREAT:
             found = os.fstat(descriptor)
             made[found.st_ino] = stat.S_IMODE(found.st_mode)
