@@ -44,6 +44,11 @@ runtime_dispatch:
     command: python -m omnimarket.nodes.node_lab_stack_reaper_effect, run by the scheduled local timer or by an operator
     owner: OmniNode Platform Team
 
+# The window of the positive control read (OMN-28228): long enough to hold a CLAIM row, far smaller than the claim
+# window. The code holds no default of its own.
+claim_read_bounds:
+  control_hours: 24
+
 env_dependencies:
   ONEX_LAB_STACK_LEASE_DIR:
     required: false

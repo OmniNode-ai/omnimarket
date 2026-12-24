@@ -1,0 +1,18 @@
+# One planted hard-coded parameter per form the wider rules refuse (OMN-28228). The guard does not
+# scan this suffix: the file exists to hold the choices the guard must refuse.
+limit:
+  path: src/planted/fetch.py
+  text: "def fetch(row_limit: int = 250) -> None:\n    return None\n"
+  family: O
+port:
+  path: src/planted/broker.py
+  text: "def connect(broker_port: int = 9092) -> None:\n    return None\n"
+  family: O
+fraction:
+  path: src/planted/score.py
+  text: "def accept(confidence_threshold: float = 0.85) -> None:\n    return None\n"
+  family: O
+generic_host:
+  path: src/planted/client.py
+  text: "BASE_URL = \"http://localhost:8000\"\n"
+  family: A

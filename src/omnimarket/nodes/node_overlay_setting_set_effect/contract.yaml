@@ -213,12 +213,54 @@ settable_settings:
     document_model: "omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check:ModelRsdHandoverCheckOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28283: the settings of the three RSD steps. The reading a job takes before it is sent (its host and time limit),
+  # the commands and time limit of the check a job runs before it writes, and the largest answer asked of each model.
+  - overlay_id: lane_queue_read_first
+    loader_asserted: false
+    key: host
+    path: host
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met:ModelAlreadyMetSettings"
+    first_document: {}
+  - overlay_id: lane_queue_read_first
+    loader_asserted: false
+    key: time_limit_seconds
+    path: time_limit_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met:ModelAlreadyMetSettings"
+    first_document: {}
+  - overlay_id: node_rsd_read_first_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_rsd_read_first_effect.models.model_read_first:ModelReadFirstSettings"
+    first_document: {}
+    whole_document: true
+  # The set value replaces first_document whole, so the empty one is never validated against the model, which needs limits.
+  - overlay_id: code_answer_size_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_code_job:ModelCodeAnswerLimits"
+    first_document: {}
+    whole_document: true
   # OMN-19998: the lane queue fill's operating limits. The store holds the only value; the fill refuses with no record.
   - overlay_id: lane_queue_limits
     loader_asserted: false
     key: max_parallel
     path: max_parallel
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
+  # OMN-28209: when the lane queue fill sends no third job after empty endings. Off until the record holds both keys.
+  - overlay_id: lane_queue_empty_endings
+    loader_asserted: false
+    key: endings_in_a_row
+    path: endings_in_a_row
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
+    first_document: {}
+  - overlay_id: lane_queue_empty_endings
+    loader_asserted: false
+    key: lookback_seconds
+    path: lookback_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
     first_document: {}
   # OMN-23477: how many on-demand job-log fills a lane may spend per window. The gateway reads the record on every
   # request; with no record its contract default holds.
