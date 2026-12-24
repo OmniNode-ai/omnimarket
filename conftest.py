@@ -38,7 +38,9 @@ from tests.helpers.node_test_known_failures import (
 )
 
 # OMN-14880: node tests sit outside tests/, so only this root conftest reaches them.
-_KNOWN_FAILURES = Path(__file__).parent / "tests" / "node_tests_known_failures.yaml"
+_LISTED_FAILURES = load_known_failures(
+    Path(__file__).parent / "tests" / "node_tests_known_failures.yaml"
+)
 
 # Single source of truth for "what the heavy run is" here: matches
 # FULL_SUITE_TARGET in scripts/hooks/prepush_smart_tests.sh exactly.
@@ -49,5 +51,5 @@ def pytest_configure(config: object) -> None:
     enforce(config, _FULL_SUITE_TARGET)
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    mark_known_failures(items, load_known_failures(_KNOWN_FAILURES))
+def pytest_itemcollected(item: pytest.Item) -> None:
+    mark_known_failures([item], _LISTED_FAILURES)
