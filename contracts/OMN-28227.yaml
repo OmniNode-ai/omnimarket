@@ -6,8 +6,9 @@ title: "Tests generated from a node's declared scenarios work for effect, reduce
 summary: >-
   The chain-scenario runner passes the handler's event model and the contract's published events to the runtime adapter,
   unwraps a fan-out envelope and judges each event, and lets an expected field name a nested value by path. The
-  correlation id on the envelope and in the payload is still checked.
-delivers: [AC1, AC2, AC4]
+  correlation id on the envelope and in the payload is still checked. The merge checks run every node's scenario
+  tests except the emit node's, which a list that can only shrink names. AC3, AC4 and AC5 stay open.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,17 +48,6 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k nested_fields
-        cwd: .
-  - id: dod-omn28227-declared-breaks
-    description: >-
-      In each of the three contracts that declare scenarios, every declared break turns every case that passes on
-      correct code red.
-    source: manual
-    execution_scope: hosted_and_local
-    binds_ac: [AC4]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/chains/scenarios -q --no-cov -n 0 -p no:randomly -k declared_breaks
         cwd: .
   - id: dod-omn28227-deploy-head-content
     description: >-

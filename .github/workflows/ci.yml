@@ -4518,7 +4518,7 @@ jobs:
           echo "In-memory bus only: no broker, no database."
           echo "A chain that dies into the quarantine sink FAILS here."
           echo "================================================================"
-          uv run pytest tests/chains/ -v --tb=short
+          uv run pytest tests/chains/ src/omnimarket/nodes/*/tests/test_chain_scenarios.py --deselect=src/omnimarket/nodes/node_work_ledger_emit_effect/tests/test_chain_scenarios.py -v --tb=short
 
   # ============================================================================
   # CUSTOMER PATH BOUNDARY (OMN-18012)
