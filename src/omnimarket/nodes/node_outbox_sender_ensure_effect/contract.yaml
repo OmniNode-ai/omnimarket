@@ -48,6 +48,11 @@ terminal_event: onex.evt.omnimarket.outbox-sender-ensure-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  # The session start and prompt hooks of the onex plugin run this command. They live in another repository, so
+  # they cannot be named under callers.
+  on_demand:
+    command: python -m omnimarket.nodes.node_outbox_sender_ensure_effect
+    owner: OmniNode Platform Team
 
 lab_proof_surface:
   runs_by: command
