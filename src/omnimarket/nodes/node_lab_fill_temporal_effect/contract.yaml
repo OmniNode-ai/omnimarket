@@ -101,6 +101,8 @@ lab_fill_temporal:
 # store, never in this file.
 lane_queue:
   schedule_id: lane-queue-fill-every-10m
+  # The repositories whose pull requests and files name no lab host or new lab node: queue-load refuses such a line (OMN-27340).
+  public_repos: [omnimarket, omnibase_core, omnibase_spi, omnibase_compat, omniclaude, omnibase_infra]
   interval_seconds: 600
   activity_timeout_seconds: 510
   # A plan step whose ledger read was refused waits this long before it reads again.
