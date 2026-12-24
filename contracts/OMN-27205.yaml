@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-27205
 title: 'Scenario R5 as the omnimarket node: the model registry and the delegation skill handler answer through a backend override'
-summary: 'The node node_delegation_scenario_r5_effect is already on dev. This change adds two golden chain cases: a probe that returns no terminal is a red run with a readable result, and a result row that cannot be read back fails the chain.'
+summary: 'The node node_delegation_scenario_r5_effect is already on dev. This change adds two golden chain cases: a probe that returns no terminal is a red run with a readable result, and a result row that cannot be read back fails the chain. The first ticket criterion already passed before this change, so this contract neither lists nor delivers it.'
 is_seam_ticket: false
 delivers: ["AC2"]
 interface_change: false
@@ -10,8 +10,6 @@ requirements:
 - id: req-omn27205-r5-scenario-node
   statement: Scenario R5 answers through the backend override, and its golden chain fails on an unanswered probe or an unreadable result.
   acceptance:
-  - id: AC1
-    statement: 'AC1: the committed R5 inputs and the scenario tick pass their own tests, so that the model registry and the delegation skill handler answer through the backend override -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r5_effect -q` in omnimarket'
   - id: AC2
     statement: 'AC2: the golden chain test for node_delegation_scenario_r5_effect fails when the scenario result is unreadable or the probe does not answer, and passes on the real input -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r5_effect/test_golden_chain_scenario_r5_effect.py -q` in omnimarket'
 evidence_requirements:
