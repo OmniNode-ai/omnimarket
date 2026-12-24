@@ -183,8 +183,18 @@ def _as_run(command: str, runners: tuple[tuple[str, ...], ...]) -> str:
     return " ".join(allowed[0]) + command[spelled.end() :]
 
 
+def _names_an_entry(rest: str, worktree: Path) -> bool:
+    """Whether the word after a cut is a file or directory of the worktree, written without any sign of a path."""
+    words = (word.strip("\"'`.,;:()") for word in rest.split())
+    word = next((word for word in words if word not in ("", "--", "and")), "")
+    return bool(word) and (worktree / word).exists()
+
+
 def _plain_command(
-    label: str, falsifier: str, runners: tuple[tuple[str, ...], ...]
+    label: str,
+    falsifier: str,
+    runners: tuple[tuple[str, ...], ...],
+    worktree: Path,
 ) -> str | None:
     """The command a falsifier without backticks starts with, or ``None`` when it starts with no pytest runner."""
     start = _runner_end(falsifier, runners)
@@ -236,6 +246,7 @@ def _plain_command(
         or (filtered and following and following[0] in ("or", "and", "not"))
         or _SHELL.search(falsifier[:end])
         or _left_out(rest)
+        or _names_an_entry(rest, worktree)
     ):
         raise doubt
     if not paths:
@@ -244,10 +255,13 @@ def _plain_command(
 
 
 def _commands(
-    label: str, falsifier: str, runners: tuple[tuple[str, ...], ...]
+    label: str,
+    falsifier: str,
+    runners: tuple[tuple[str, ...], ...],
+    worktree: Path,
 ) -> tuple[str, ...]:
     """The commands of one falsifier as written: the one it starts with, else its backtick spans."""
-    plain = _plain_command(label, falsifier, runners)
+    plain = _plain_command(label, falsifier, runners, worktree)
     if plain:
         return (plain,)
     spans = tuple(re.findall(r"`([^`]+)`", falsifier))
@@ -290,7 +304,12 @@ def _quoted_criteria(
         if len(matching) != 1:
             count = "no" if not matching else "more than one"
             raise _ProceedError(f"{label}: {count} quoted criterion line")
-        spans = _commands(label, matching[0].falsifier or "", runners)
+        spans = _commands(
+            label,
+            matching[0].falsifier or "",
+            runners,
+            Path(request.worktree),
+        )
         found.append((label, spans))
     return found
 

@@ -701,3 +701,15 @@ def test_spelling_command_ends_at_the_first_word_pytest_cannot_hold(
     tmp_path: Path, falsifier: str, command: str
 ) -> None:
     assert _read(tmp_path, falsifier) == [command]
+
+
+def test_spelling_bare_directory_after_the_command_is_not_dropped(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "e2e").mkdir()
+
+    assert _read(tmp_path, "uv run pytest tests/a.py e2e") is None
+    assert _read(tmp_path, "uv run pytest tests/a.py and e2e") is None
+    assert _read(tmp_path, "uv run pytest tests/a.py today") == [
+        "uv run pytest tests/a.py"
+    ]
