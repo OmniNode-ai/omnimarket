@@ -647,3 +647,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_split_omn26620_a30.py -k ac203 -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+
+- id: dod-omn26620-ac198-after-alembic-test
+  description: 'AC198: its project-file cases also hold in a process that first ran the Alembic revision test, as in a full-suite split.'
+  source: manual
+  binds_ac:
+  - AC198
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_dependency_security_pins_omn17427.py tests/unit/handlers/test_model_process_omn26620_a30.py -k 'alembic or a_project_file_is_not_run' -q -n 0 --no-cov -p no:randomly -p no:cacheprovider
+    cwd: .

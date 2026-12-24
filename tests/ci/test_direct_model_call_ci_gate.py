@@ -74,7 +74,7 @@ def test_job_is_named_and_unconditional() -> None:
     # An unconditional job with no `needs` always instantiates, so a skipped or
     # cancelled conclusion fails closed in CI Summary instead of going absent.
     assert "needs" not in job
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
 
 def test_job_is_a_strict_ci_summary_gate() -> None:

@@ -19,6 +19,12 @@ A follower is re-admitted: a merge group holds the changes of the pull requests 
 caller's read), so when one of those already failed the same test, the drop is not refused and only the first pull
 request of the chain that failed the test is held.
 
+A head whose drop's first failed test already dropped it at this head (another removal time) is red on its own, not a
+flaky group: it is not re-admitted, no budget is spent, one row (outcome ``repeat_failure``) names the test and both
+removals, and the result lists it for a fix worker with the test in its brief, so the caller never gates it
+``GREEN_EJECTED_GATE``. It holds for that head whatever its merge state, since a head red only on a check the base does
+not require can still be enqueued. A follower's inherited failure is not counted.
+
 The transient re-admission is decided here as well: a drop whose every failed merge-group job is a GitHub response
 failure, a runner timeout or an unreachable host is re-admitted at once, ``MAX_TRANSIENT_REQUEUES`` a head.
 Pure: it reads nothing and writes nothing; the marks are the caller's.
@@ -30,6 +36,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from omnimarket.nodes.node_landing_green_requeue_compute.models.model_landing_green_requeue import (
+    ModelGreenRequeueFixWorker,
     ModelLandingGreenRequeueRequest,
     ModelLandingGreenRequeueResult,
 )
@@ -169,21 +176,80 @@ def _shared_row(
     return row
 
 
+def _repeat_of(mark: dict[str, Any], test: str, ejected: str) -> dict[str, Any] | None:
+    """Record this removal under ``test``; the repeat it makes when ``test`` already dropped this head, else None."""
+    drops = dict(mark.get("own_drops") or {})
+    first = drops.setdefault(test, ejected)
+    mark["own_drops"] = drops
+    if first == ejected:
+        return None
+    return {"failed_test": test, "removals": [first, ejected]}
+
+
+def _repeat_row(
+    short: str, head: str, repeat: Mapping[str, Any], n: int
+) -> dict[str, Any]:
+    test = repeat["failed_test"]
+    first, ejected = repeat["removals"]
+    row = _row(short, head, "repeat_failure", n, ejected)
+    row.update(
+        failed_test=test,
+        first_ejected_at=first,
+        detail=(
+            f"removed from the merge queue at {first} and again at {ejected} (failed_checks), both times on the "
+            f"first failed test {test} at this head: not re-enqueued, to a fix worker"
+        ),
+    )
+    return row
+
+
+def _fix_worker(mark: Mapping[str, Any]) -> ModelGreenRequeueFixWorker:
+    test = mark["repeat"]["failed_test"]
+    first, again = mark["repeat"]["removals"]
+    return ModelGreenRequeueFixWorker(
+        head=mark["head"],
+        failed_test=test,
+        removals=(first, again),
+        brief=(
+            f"The merge queue removed this head at {first} and again at {again}, both times on the first failed "
+            f"test {test}. Fix that failure; do not re-enqueue this head."
+        ),
+    )
+
+
 def green_requeue_next(
     prev: Mapping[str, Mapping[str, Any]],
     live: Mapping[str, Any],
     *,
     now: str,
-) -> tuple[dict[str, dict[str, Any]], set[str], list[dict[str, Any]]]:
-    """The next ``green_requeue`` marks, the PRs re-admitted this tick, and the decision rows of this tick's grants,
-    spends and shared-failure refusals. A mark is kept while its PR is open at the same head, so a tick that reads the head otherwise (pending,
+) -> tuple[
+    dict[str, dict[str, Any]],
+    set[str],
+    list[dict[str, Any]],
+    dict[str, ModelGreenRequeueFixWorker],
+]:
+    """The next ``green_requeue`` marks, the PRs re-admitted this tick, the decision rows of this tick's grants,
+    spends, shared-failure and repeat-failure refusals, and the heads owed a fix worker. A mark is kept while its PR is open at the same head, so a tick that reads the head otherwise (pending,
     unread) does not reset its count."""
     out: dict[str, dict[str, Any]] = {}
     readmit: set[str] = set()
     rows: list[dict[str, Any]] = []
+    fix_worker: dict[str, ModelGreenRequeueFixWorker] = {}
     marks = _marks_at_live_head(prev, live)
     for short, mark in sorted(marks.items()):
         lv = live[short]
+        test = _group_failed_test(lv)
+        if test and not _follows(lv, test, marks):
+            repeat = _repeat_of(mark, test, str(lv.queue_ejected_at))
+            if repeat and not mark.get("repeat"):
+                mark["repeat"] = repeat
+                rows.append(
+                    _repeat_row(short, mark["head"], repeat, int(mark.get("n") or 0))
+                )
+        if mark.get("repeat"):
+            fix_worker[short] = _fix_worker(mark)
+            out[short] = mark
+            continue
         if not green_ejected(lv):
             if short in prev or mark.get("failed_test"):
                 out[short] = mark
@@ -191,7 +257,6 @@ def green_requeue_next(
         head = str(lv.head)
         ejected = str(lv.queue_ejected_at)
         n = int(mark.get("n") or 0)
-        test = _group_failed_test(lv)
         other = (
             _shared_with(short, test, marks)
             if test and not _follows(lv, test, marks)
@@ -212,7 +277,7 @@ def green_requeue_next(
             if mark.get("ejected_at") == ejected:
                 readmit.add(short)
         out[short] = mark
-    return out, readmit, rows
+    return out, readmit, rows, fix_worker
 
 
 def queue_transient_of_live(live: Any) -> dict[str, Any]:
@@ -264,7 +329,7 @@ class HandlerLandingGreenRequeue:
     def handle(
         self, request: ModelLandingGreenRequeueRequest
     ) -> ModelLandingGreenRequeueResult:
-        green, green_readmit, rows = green_requeue_next(
+        green, green_readmit, rows, fix_worker = green_requeue_next(
             request.green, request.live, now=request.now
         )
         transient, transient_readmit = transient_requeue_next(
@@ -274,6 +339,7 @@ class HandlerLandingGreenRequeue:
             green=green,
             green_readmit=frozenset(green_readmit),
             transient=transient,
-            transient_readmit=frozenset(transient_readmit),
+            transient_readmit=frozenset(transient_readmit - fix_worker.keys()),
             rows=tuple(rows),
+            fix_worker=fix_worker,
         )
