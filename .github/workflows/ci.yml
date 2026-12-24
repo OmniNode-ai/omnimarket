@@ -264,7 +264,7 @@ jobs:
   zone-filter:
     needs: repo-evidence-preflight
     if: always()
-    uses: OmniNode-ai/omnibase_core/.github/workflows/zone-filter.yml@dev-20261018024445-b6ee996befa1
+    uses: OmniNode-ai/omnibase_core/.github/workflows/zone-filter.yml@dev-20261119015828-f3468bcd7fd1
     with:
       python-version: "3.12"
 
