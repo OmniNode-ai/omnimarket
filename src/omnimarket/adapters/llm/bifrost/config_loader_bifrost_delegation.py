@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.routing.coding_plan_parking import with_overlay_backends
 from omnimarket.inference.provider_surfaces import load_provider_surfaces
 from omnimarket.models.delegation.model_bifrost_overlay_provenance import (
@@ -775,8 +776,7 @@ def _reject_backends_off_a_declared_provider_surface(
 
 
 def _read_yaml_mapping(path: Path) -> dict[str, Any]:
-    raw = path.read_text(encoding="utf-8")
-    data = yaml.safe_load(raw)
+    data = load_yaml_text(path.read_text(encoding="utf-8"))
 
     if not isinstance(data, dict):
         msg = f"Expected YAML mapping at root for {path}, got {type(data).__name__}"
@@ -789,7 +789,7 @@ def _read_yaml_mapping_bytes(payload: bytes, *, source: str) -> dict[str, Any]:
     """Parse an explicit in-memory YAML mapping for offline contract checks."""
     try:
         raw = payload.decode("utf-8")
-        data = yaml.safe_load(raw)
+        data = load_yaml_text(raw)
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         msg = f"Expected UTF-8 YAML mapping from {source}"
         raise ValueError(msg) from exc

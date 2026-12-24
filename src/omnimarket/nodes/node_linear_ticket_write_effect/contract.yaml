@@ -120,3 +120,9 @@ metadata:
   transport_type: kafka
   description: Guarded Linear ticket operations for workers over the event bus.
   tags: [effect, linear, ticket]
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run creates the ticket or comment again. The node's idempotency record ends with its process."

@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 
 if TYPE_CHECKING:
@@ -250,7 +251,7 @@ def render_catalog_providers(providers: Iterable[ModelByokCatalogProvider]) -> s
 def _read_yaml(path: Path, schema: str) -> dict[str, Any]:
     if not path.is_file():
         raise ByokCatalogListError(f"{path.name} not found at {path}")
-    raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw: Any = load_yaml_text(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema_version") != schema:
         raise ByokCatalogListError(f"{path} does not declare schema_version {schema!r}")
     return raw

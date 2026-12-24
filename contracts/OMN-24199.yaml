@@ -2,6 +2,10 @@ schema_version: 1.0.0
 ticket_id: OMN-24199
 title: Clear old tool caches on a lab host whose disk is nearly full
 summary: 'node_host_retention_effect gains a pre_commit_store age class: an aged hook repository folder of the pre-commit cache is removed whole after its row is deleted from the store''s sqlite index under the store''s lock, so pre-commit never finds a row whose folder is gone; the process-hold check reads ps command lines where /proc is absent (macOS); the uv cache folder may be named uv. The overlays repository declares host h101 (a Mac with no docker): the pre-commit store at seven days and the uv cache pruned from ten GiB. On h101 the uv cache measured about 240 GiB on 2026-11-13.'
+delivers:
+- AC1
+- AC2
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -61,6 +65,31 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_precommit.py tests/nodes/node_host_retention_effect/test_host_retention.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24199-ac2-selector
+  description: 'AC2: the criterion falsifier selector picks up the test for a saved copy that a live process names, and the selected tests pass.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_precommit.py --collect-only -q -k 'held or locked or refused' -p no:randomly --no-cov | grep -F test_a_folder_held_by_a_live_process_is_kept
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_precommit.py -q -k 'held or locked or refused' -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24199-ac3-full-paths
+  description: 'AC3: the seam test compares the full pre-commit root, index file and uv cache paths with the default cache folders under HOME, and passes.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: command
+    check_value: |-
+      grep -F 'assert Path(store.root) == home / ".cache" / "pre-commit"' tests/nodes/node_host_retention_effect/test_host_retention_seams.py && grep -F 'assert [Path(cache.path) for cache in mac.uv_caches] == [home / ".cache" / "uv"]' tests/nodes/node_host_retention_effect/test_host_retention_seams.py
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_seams.py -q -k mac_row_declares_the_store -p no:randomly --no-cov
     cwd: .
 - id: dod-omn24199-integration-proof
   description: the host retention tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
