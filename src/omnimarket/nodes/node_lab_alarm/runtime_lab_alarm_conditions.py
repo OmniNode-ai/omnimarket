@@ -30,6 +30,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     InMemoryLabPassReceiptSource,
     InMemoryRunRecordReader,
 )
+from omnimarket.nodes.node_lab_alarm.adapters.delegation_receipt_adapters import (
+    FileDelegationReceiptSource,
+    InMemoryDelegationReceiptSource,
+)
 from omnimarket.nodes.node_lab_alarm.adapters.handoff_adapters import (
     BusHandoffRows,
     GatewayOpenPrs,
@@ -95,6 +99,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import 
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import (
     load_topics as container_restarts_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
+    HandlerDelegationQueueWait,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
+    events_for as delegation_queue_wait_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait import (
+    load_topics as delegation_queue_wait_load_topics,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_failed_jobs import (
     HandlerFailedJobs,
@@ -197,6 +210,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
+    EnumDelegationQueueWaitOutcome,
+    ModelDelegationQueueWaitCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_failed_jobs import (
     EnumFailedJobsOutcome,
     ModelFailedJobsCommand,
@@ -248,6 +265,7 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate 
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
+    ModelDelegationQueueWaitSettings,
     ModelFailedJobsSettings,
     ModelHandoffRefusalUnansweredSettings,
     ModelHouseRouteDriftSettings,
@@ -262,6 +280,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolContainerRestartReader,
+    ProtocolDelegationReceiptSource,
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
     ProtocolHouseRouteRowReader,
@@ -294,6 +313,7 @@ __all__ = [
     "journal_exit",
     "run_condition_verb",
     "run_container_restarts",
+    "run_delegation_queue_wait",
     "run_failed_jobs",
     "run_handoff_refusal_unanswered",
     "run_house_route_drift",
@@ -1550,6 +1570,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "dev-image-stale-probe",
     "hygiene-last-run-stale",
     "hygiene-last-run-stale-probe",
+    "delegation-queue-wait",
+    "delegation-queue-wait-probe",
 )
 
 _FAULT_ENUMS: dict[
@@ -1620,6 +1642,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("delegation-queue-wait", "delegation-queue-wait-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     # The loaded-code-sha read only reads: no probe form and no --fault to inject
     sub.add_parser(
         "loaded-code-sha", help="Read the sha the lane's deploy agent has loaded"
@@ -1649,6 +1675,8 @@ def run_condition_verb(
         return run_onex_dev_image_stale(verb, overlay=overlay)
     if base == "hygiene-last-run-stale":
         return run_hygiene_last_run_stale(verb, overlay=overlay)
+    if base == "delegation-queue-wait":
+        return run_delegation_queue_wait(verb, overlay=overlay)
     if base == "failed-jobs":
         return run_failed_jobs(verb, overlay=overlay)
     if base == "k3s-datastore":
@@ -1667,6 +1695,86 @@ def run_condition_verb(
         )
     sys.stderr.write(f"LAB-ALARM-REFUSED {verb}: unknown condition verb\n")
     return 1
+
+
+# ---------------------------------------------------------------------------
+# Delegation queue wait
+# ---------------------------------------------------------------------------
+
+
+def _runtime_delegation_receipts(
+    settings: ModelDelegationQueueWaitSettings,
+) -> ProtocolDelegationReceiptSource:
+    return FileDelegationReceiptSource(settings.runs_dir)
+
+
+def _inmemory_delegation_receipts(
+    settings: ModelDelegationQueueWaitSettings,
+) -> ProtocolDelegationReceiptSource:
+    return InMemoryDelegationReceiptSource(unreadable="no fixture receipts")
+
+
+_DELEGATION_RECEIPT_SOURCES: dict[
+    str,
+    Callable[[ModelDelegationQueueWaitSettings], ProtocolDelegationReceiptSource],
+] = {
+    "inmemory": _inmemory_delegation_receipts,
+    "runtime": _runtime_delegation_receipts,
+}
+
+_DELEGATION_QUEUE_WAIT_EXIT: dict[EnumDelegationQueueWaitOutcome, int] = {
+    EnumDelegationQueueWaitOutcome.OK: 0,
+    EnumDelegationQueueWaitOutcome.NO_EVIDENCE: 0,
+    EnumDelegationQueueWaitOutcome.ALARM: 2,
+    EnumDelegationQueueWaitOutcome.INDETERMINATE: 3,
+}
+
+
+def run_delegation_queue_wait(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerDelegationQueueWait | None = None,
+    out: Callable[[str], object] | None = None,
+) -> int:
+    """One delegation-queue-wait tick; the probe form records nothing. Nothing is posted by either form."""
+    write_out = out or sys.stdout.write
+    settings = overlay.delegation_queue_wait
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED delegation_queue_wait: the overlay has no delegation_queue_wait block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        handler = HandlerDelegationQueueWait(
+            settings=settings,
+            source=_DELEGATION_RECEIPT_SOURCES[overlay.bus.backend](settings),
+            records=_records_for(overlay),
+            clock=lambda: datetime.now(UTC),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelDelegationQueueWaitCommand(
+            correlation_id=f"lab-alarm-delegation-queue-wait-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in delegation_queue_wait_events_for(
+        result, delegation_queue_wait_load_topics()
+    ):
+        write_out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    write_out(
+        f"DELEGATION-QUEUE-WAIT outcome={result.outcome.value} "
+        f"evaluated={result.evaluated} unmeasured={result.unmeasured} "
+        f"unreadable={result.unreadable} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    for alarm in result.alarms:
+        write_out(f"ALARM {alarm}\n")
+    if "record-unwritable" in result.failure:
+        return 4
+    return _DELEGATION_QUEUE_WAIT_EXIT[result.outcome]
 
 
 # ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -15,6 +15,9 @@ from omnimarket.models.lab_alarm_delivery import (
 from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_queue_wait import (
+    ModelDelegationReceiptReading,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
@@ -95,6 +98,15 @@ class ProtocolGrowthStreakStore(Protocol):
 class ProtocolRunRecordStore(Protocol):
     def append(self, record: Mapping[str, Any]) -> None:
         """Add one finished run to the record the floor reads, or raise RunRecordUnwritableError."""
+
+
+class DelegationReceiptsUnreadableError(Exception):
+    """The delegation runs directory could not be listed; the message names it and the cause's type."""
+
+
+class ProtocolDelegationReceiptSource(Protocol):
+    def recent(self, since: float) -> Sequence[ModelDelegationReceiptReading]:
+        """The receipts modified at or after ``since`` (epoch seconds), or raise DelegationReceiptsUnreadableError."""
 
 
 class EffectsGroupReadError(Exception):

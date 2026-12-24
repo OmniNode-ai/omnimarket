@@ -106,6 +106,17 @@ hygiene_last_run_stale:
     persist_runs: 1
     streak_path: .onex_state/lab-alarm/hygiene-last-run-stale-streaks.json
 
+# The delegation queue-wait condition. Needed by the delegation-queue-wait verbs only. A delegation receipt
+# modified inside the window alarms when it waited longer than queue_wait_above_ms for a handler and then ran for
+# less than execution_below_ms. Nothing is posted. The two bounds sit far from the measured controls: a breach at
+# 244799 ms wait against 9728 ms run, and healthy waits of 51 to 552 ms. In 5380 receipts of one host that carried
+# both figures, the median wait was 501 ms and the 90th percentile 4608 ms; 28 were past both bounds.
+delegation_queue_wait:
+  runs_dir: $OMNI_HOME/.onex_state/runs
+  recent_window_seconds: 900
+  queue_wait_above_ms: 30000
+  execution_below_ms: 10000
+
 # The dev-tag heartbeat condition (OMN-24400). Needed by the dev-tag-heartbeat verbs only; the other verbs run without it.
 # The deploy agent re-reads every followed repository each minute and publishes a beat every 15 minutes, so the alarm script's
 # 30 minute bound (two publish periods) is held here as data. A repository alarms only after persist_runs consecutive

@@ -198,6 +198,7 @@ SCHEDULABLE_VERBS = (
     "stale-indeterminate",
     "alarm-digest",
     "hygiene-last-run-stale",
+    "delegation-queue-wait",
 )
 
 
@@ -532,6 +533,21 @@ class ModelHygieneLastRunStaleSettings(BaseModel):
     persistence: ModelConditionPersistence
 
 
+class ModelDelegationQueueWaitSettings(BaseModel):
+    """The delegation queue-wait condition (OMN-19132): which receipts are read and what a breach is."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The runs directory holding ``<run_id>/receipt.json``; may name environment variables.
+    runs_dir: str = Field(min_length=1)
+    #: A receipt modified longer ago than this is not judged.
+    recent_window_seconds: float = Field(gt=0)
+    #: A breach has a queue wait above this.
+    queue_wait_above_ms: int = Field(gt=0)
+    #: A breach has an execution time below this; a longer one is a slow inference, not this defect.
+    execution_below_ms: int = Field(gt=0)
+
+
 class ModelDelegationChainCanarySettings(BaseModel):
     """The delegation chain canary condition (OMN-24400): which workflow's newest completed run decides, and how old it may be."""
 
@@ -676,6 +692,8 @@ class ModelLabAlarmOverlay(BaseModel):
     onex_dev_image_stale: ModelOnexDevImageStaleSettings | None = None
     #: Read by the hygiene-last-run-stale verbs alone; absent, the overlay still loads and the other verbs run.
     hygiene_last_run_stale: ModelHygieneLastRunStaleSettings | None = None
+    #: Read by the delegation-queue-wait verbs alone; absent, the other verbs run and these refuse it themselves.
+    delegation_queue_wait: ModelDelegationQueueWaitSettings | None = None
     #: Read by the delegation-chain-canary verbs alone; absent, the overlay still loads and the other verbs run.
     delegation_chain_canary: ModelDelegationChainCanarySettings | None = None
     #: Read by the work-ledger-projection-stale verbs alone; absent, the overlay still loads and the other verbs run.
@@ -742,6 +760,7 @@ __all__ = [
     "ModelContainerRestartsSettings",
     "ModelDeclaredNode",
     "ModelDelegationChainCanarySettings",
+    "ModelDelegationQueueWaitSettings",
     "ModelDeployAgentUnitSettings",
     "ModelDevTagHeartbeatSettings",
     "ModelEffectsHeldSettings",
