@@ -483,6 +483,7 @@ class HandlerCodeFindingRound:
             evidence = verified_evidence(root, verdict.get("evidence"))
             if len(evidence) < 2:
                 state.refused[key] = place_hash(claim)
+                state.refused_total += 1
                 refused += 1
                 continue
             if any(
@@ -524,6 +525,7 @@ class HandlerCodeFindingRound:
                 continue
             if answer["stands"] is not True:
                 state.refused[key] = place_hash(claim)
+                state.refused_total += 1
                 refused += 1
                 continue
             severity = str(verdict.get("severity"))
@@ -556,7 +558,6 @@ class HandlerCodeFindingRound:
             events.append((topics["recorded"], finding.model_dump(mode="json")))
             added += 1
 
-        state.refused_total += refused
         reason = ""
         if settings.sweeps and not ran:
             reason = "every sweep failed"

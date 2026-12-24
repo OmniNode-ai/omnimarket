@@ -112,6 +112,7 @@ class Lab:
         self.events: list[tuple[str, dict[str, object]]] = []
         self.now = datetime(2026, 12, 23, 2, 0, tzinfo=UTC)
         self.model_down = False
+        self.cut_after = 0
 
     def raise_claim(self, raised: bool) -> None:
         claim = {
@@ -181,6 +182,8 @@ class Lab:
     ) -> tuple[int, dict[str, Any]]:
         if self.model_down:
             raise RuntimeError("down")
+        if self.cut_after and len(self.prompts) >= self.cut_after:
+            raise KeyboardInterrupt
         self.prompts.append(payload["messages"][-1]["content"])
         reply = self.verdict if payload["model"] == "judge" else self.answer
         content = "thinking {not json} " + json.dumps(reply)
@@ -328,3 +331,22 @@ def test_an_entry_a_hand_check_refutes_is_counted_and_never_read_again(
     assert (result.judged, result.open_total, result.refused_total) == (0, 0, 1)
     main(["page", str(path)])
     assert "0 open, 0 closed, 1 refused" in capsys.readouterr().out
+
+
+def test_a_round_cut_off_keeps_the_count_of_what_it_refused(lab: Lab) -> None:
+    claims = [
+        {
+            "handler_path": _HANDLER,
+            "node_name": "node_x",
+            "violation_type": kind,
+            "message": kind,
+            "line": line,
+        }
+        for kind, line in (("HARDCODED_TOPIC", 3), ("UNDECLARED_TRANSPORT", 1))
+    ]
+    lab.sweep_output.write_text(json.dumps({"violations": claims}))
+    lab.answer = {"stands": False, "reason": "an alias covers it"}
+    lab.cut_after = 2  # the first claim's two readings, then the process dies
+    with pytest.raises(KeyboardInterrupt):
+        lab.round()
+    assert load_state(lab.tmp / "state").refused_total == 1
