@@ -230,7 +230,7 @@ def select_rows(
     return matched
 
 
-def _expired(until: str | None, now: datetime) -> bool:
+def hold_expired(until: str | None, now: datetime) -> bool:
     """A hold whose until= is unparseable stays in force."""
     if not until:
         return False
@@ -314,13 +314,14 @@ def holds_in_force(
     repo: str | None = None,
     surface: str | None = None,
     to: str | None = None,
+    types: frozenset[str] = _HOLD_TYPES,
 ) -> tuple[list[ModelWorkLedgerHoldInForce], ModelWorkLedgerHoldCounts]:
     """The ``holds`` verb: HOLD rows with an id, not released (fully), not expired.
 
     A scoped RELEASE frees only the PRs it names (``freed``); the hold stands for the rest.
     The caller splits the stale ones off (``partition_stale_holds``).
     """
-    held = [row for row in rows if row.row_type in _HOLD_TYPES]
+    held = [row for row in rows if row.row_type in types]
     releases: dict[str | None, list[LedgerRow]] = {}
     for row in rows:
         if row.row_type == "RELEASE":
@@ -335,7 +336,7 @@ def holds_in_force(
         fully, freed = _hold_release_state(row, releases.get(identifier, ()))
         if fully:
             released += 1
-        elif row.token("surface") and _expired(row.token("until"), now):
+        elif row.token("surface") and hold_expired(row.token("until"), now):
             expired += 1
         else:
             active.append((row, freed))
@@ -648,6 +649,7 @@ __all__ = [
     "FIELD_RE",
     "RULING_TYPES",
     "LedgerRow",
+    "hold_expired",
     "holds_in_force",
     "inbox",
     "kinds_complete",

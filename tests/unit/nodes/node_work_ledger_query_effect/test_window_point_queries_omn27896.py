@@ -418,3 +418,110 @@ def test_window_digest_is_still_one_answer_without_a_cursor() -> None:
                 "cursor": "abc",
             }
         )
+
+
+DAY = 24 * 60
+
+
+def _held(days: int, kind: str, cells: str) -> ModelWorkLedgerRowRecord:
+    """A row stamped ``days`` days before the window starts."""
+    return _row(-days * DAY, kind, cells)
+
+
+def _repo_lines(records: tuple[ModelWorkLedgerRowRecord, ...]) -> list[str]:
+    return _ask(
+        StoreReader(ROWS + records),
+        query=EnumWorkLedgerQueryKind.REPO_ROWS,
+        repo="omnimarket",
+    )
+
+
+def test_repo_rows_hold_older_than_the_window_with_no_release_is_returned() -> None:
+    hold = _held(3, "HOLD", "id=2026-12-15T14:00:00Z-a | pr=other#1 | until=open")
+    review = _held(
+        4, "REVIEW_HOLD", "id=2026-12-14T14:00:00Z-b | pr=omnimarket#9 | wait"
+    )
+    timed = _held(
+        5,
+        "HOLD",
+        "id=2026-12-13T14:00:00Z-c | repo=other | until=2026-12-21T00:00:00Z",
+    )
+    lines = _repo_lines((hold, review, timed))
+    assert lines[:3] == [timed.text, review.text, hold.text]
+    # the window's own rows are answered as before
+    assert lines[3:] == _repo_lines(())
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param(
+            (
+                _held(3, "HOLD", "id=2026-12-15T14:00:00Z-r | repo=omnimarket"),
+                _held(2, "RELEASE", "re=2026-12-15T14:00:00Z-r | done"),
+            ),
+            id="released",
+        ),
+        pytest.param(
+            (
+                _held(
+                    3,
+                    "HOLD",
+                    "id=2026-12-15T14:00:00Z-e | repo=omnimarket | "
+                    "until=2026-12-18T00:00:00Z",
+                ),
+            ),
+            id="expired",
+        ),
+        pytest.param(
+            (
+                _held(
+                    3,
+                    "HOLD",
+                    "id=2026-12-15T14:00:00Z-s | surface=slot | "
+                    "until=2026-12-18T00:00:00Z",
+                ),
+            ),
+            id="expired-surface-lease",
+        ),
+        pytest.param(
+            (_held(20, "HOLD", "id=2026-11-28T14:00:00Z-o | repo=omnimarket"),),
+            id="stale-open-ended",
+        ),
+        pytest.param(
+            (_held(3, "HOLD", "no id on this old hold"),),
+            id="legacy-without-id",
+        ),
+    ],
+)
+def test_repo_rows_hold_older_than_the_window_and_not_in_force_stays_out(
+    rows: tuple[ModelWorkLedgerRowRecord, ...],
+) -> None:
+    assert _repo_lines(rows) == _repo_lines(())
+
+
+def test_repo_rows_partly_released_hold_older_than_the_window_keeps_its_release() -> (
+    None
+):
+    hold = _held(3, "HOLD", "id=2026-12-15T14:00:00Z-p | pr=omnimarket#1,omnimarket#2")
+    release = _held(
+        2, "RELEASE", "re=2026-12-15T14:00:00Z-p | pr=omnimarket#1 | freed one"
+    )
+    lines = _repo_lines((hold, release))
+    assert lines[:2] == [hold.text, release.text]
+
+
+def test_repo_rows_hold_older_than_the_window_is_paged_once_under_the_cursor() -> None:
+    hold = _held(3, "HOLD", "id=2026-12-15T14:00:00Z-a | repo=omnimarket")
+    reader = StoreReader((*ROWS, hold))
+    first = _page(reader, page_size=3)
+    assert first.status == "ok", first.error
+    assert first.lines[0] == hold.text
+    seen = list(first.lines)
+    cursor = first.next_cursor
+    while cursor is not None:
+        page = _page(reader, page_size=3, cursor=cursor, now=NOW + timedelta(days=30))
+        assert page.status == "ok", page.error
+        seen.extend(page.lines)
+        cursor = page.next_cursor
+    assert seen == _repo_lines((hold,))

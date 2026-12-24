@@ -77,6 +77,11 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 
+# What this reader sends to: the query node's two request topics, a point read on the point lane (OMN-28118).
+request_topics:
+  - onex.cmd.omnimarket.work-ledger-query-requested.v1
+  - onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+
 externally_consumed_topics:
   - onex.evt.omnimarket.work-ledger-reader-answered.v1
   - onex.evt.omnimarket.work-ledger-reader-refused.v1

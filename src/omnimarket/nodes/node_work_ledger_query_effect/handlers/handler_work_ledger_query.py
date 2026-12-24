@@ -112,9 +112,11 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_a
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_window_point import (
     DEFAULT_DIGEST_CAP,
     DIGEST_KINDS,
+    HOLD_HISTORY_KINDS,
     PAUSE_KINDS,
     digest_lines,
     repo_rows,
+    standing_holds,
 )
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
@@ -1049,7 +1051,9 @@ class HandlerWorkLedgerQuery:
         """window-digest and repo-rows (OMN-27896): the store's narrowed rows of a window of at most
         WINDOW_POINT_MAX_HOURS, never the whole window loaded and paged. A window-digest is one answer;
         repo-rows is one keyset page of (row_ts, row_id), whose cursor pins the window's end, so a window
-        too large for one answer is read in pages that each pass the answer bound."""
+        too large for one answer is read in pages that each pass the answer bound.
+        repo-rows adds the holds still in force from before the window (OMN-20548), read over the whole
+        ledger by row type."""
         reader = self._reader
         if not isinstance(reader, ProtocolWorkLedgerFilteredRowReader):
             return self._fail(
@@ -1074,8 +1078,15 @@ class HandlerWorkLedgerQuery:
                 named = reader.read_rows_matching(
                     since=since, until=until, kinds=(), contains=None, term=request.repo
                 )
-                read = len(held) + len(named)
-                ordered = repo_rows(held, named, request.repo)
+                history = reader.read_rows_matching(
+                    since=None, until=until, kinds=HOLD_HISTORY_KINDS, contains=None
+                )
+                read = len(held) + len(named) + len(history)
+                # ``until`` is the instant holds are judged at: a page cursor pins it.
+                standing = standing_holds(
+                    history, now=until, stale_after=self._hold_stale_after
+                )
+                ordered = repo_rows((*standing, *held), named, request.repo)
                 _, page, more = page_of(ordered, page_size=page_size, after=after)
                 lines = tuple(r.text for r in page)
                 if more and page:
