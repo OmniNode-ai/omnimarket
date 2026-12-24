@@ -55,7 +55,6 @@ from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion im
     _as_int_local,
     _coerce_gate_labels,
     _gate_count,
-    _redact_stored_text,
     _safe_int_or_none,
     _safe_numeric_str,
 )
@@ -107,7 +106,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _stamp_terminal_timing_and_requested_model,
     _stamp_terminal_trace_and_routing,
     _stamp_unmeasured_latency,
-    _unpriced_cost_as_null,
+    _stored_row,
     compute_generation_proof_fields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings import (
@@ -598,7 +597,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         written = await self._dynamic_upsert(
             table=self._table_delegation,
             conflict_key=_DELEGATION_ROW_KEY,
-            row=_redact_stored_text(_unpriced_cost_as_null(row)),
+            row=_stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(

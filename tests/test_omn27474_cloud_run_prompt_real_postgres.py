@@ -173,3 +173,4 @@ class TestCloudRunPromptRealPostgres:
             assert row is not None
             assert row["prompt_text"] == expected
             assert row["response_text"] == expected
+            assert password not in row["prompt_text"] + row["response_text"]

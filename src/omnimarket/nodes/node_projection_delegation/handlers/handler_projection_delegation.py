@@ -663,7 +663,7 @@ class HandlerProjectionDelegation:
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
-            _redact_stored_text(_unpriced_cost_as_null(row)),
+            _stored_row(row),
             insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
@@ -2928,6 +2928,11 @@ def _keep_stored_attempt_history(
 
 def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _stored_row(row: dict[str, object]) -> dict[str, object]:
+    """The row as both writers store it: unpriced cost as NULL, secrets redacted."""
+    return _redact_stored_text(_unpriced_cost_as_null(row))
 
 
 def _unpriced_cost_as_null(row: dict[str, object]) -> dict[str, object]:
