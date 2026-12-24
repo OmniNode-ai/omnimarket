@@ -219,6 +219,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: an inline json_compact or text entry is rendered, written and read back in sync with no source file, refuses a refuse marker, and the setting set contract declares repo_variables of node_github_repo_write_effect -- falsifier: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the inline entry and the declaration do not exist'
+  - id: req-omn19998-integration-rows-read-by-position
+    statement: The lab fill and the sprint closer read the compacted integration rows topic to its end with no consumer group, and a tombstone on it deletes its key instead of holding the read.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a tombstone on the topic deletes its key, the read joins no consumer group and ends within read_window_s -- falsifier: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py -q --no-cov -n 0 -p no:randomly, which fails at the merge base where the read subscribes under a group'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2067,4 +2072,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_repo_variable_inline_value.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-integration-rows-read-by-position
+    description: The integration rows read applies a tombstone as a delete, joins no group and keeps its declared time bound. This does not assert that a lab host's fill has read the live topic.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py -q --no-cov -n 0 -p no:randomly
         cwd: .
