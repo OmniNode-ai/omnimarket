@@ -102,6 +102,19 @@ class ModelTicketStateTransition(BaseModel):
     to_state: str
     to_type: str = Field(description="As from_type.")
     at: AwareDatetime
+    actor_id: str = Field(
+        default="",
+        description="Who made the move; empty when an integration did (OMN-28270).",
+    )
+
+
+class ModelTicketChild(BaseModel):
+    """One child of a ticket and the type of its state (OMN-28270)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    state_type: str = Field(description="Linear's state type, as on a transition.")
 
 
 class ModelTicketSearchEntry(BaseModel):
@@ -150,6 +163,18 @@ class ModelCreateTicketRequest(BaseModel):
     ticket_ids: list[str] = Field(
         default_factory=list,
         description="Ticket identifiers to read in one request (read_batch).",
+    )
+    readback_attempts: int = Field(
+        default=5,
+        ge=1,
+        le=10,
+        description="transition to a completed state: reads of the new state and history before the write is unconfirmed (OMN-28270).",
+    )
+    readback_delay_s: float = Field(
+        default=2.0,
+        ge=0,
+        le=10,
+        description="transition to a completed state: seconds between those reads; Linear's history lags its state.",
     )
     read_timeout_s: float = Field(
         default=30.0,
@@ -400,6 +425,20 @@ class ModelCreateTicketResult(BaseModel):
     )
     project_id: str = Field(default="", description="read: empty when in no project.")
     project_name: str = Field(default="", description="read: empty when in no project.")
+    relations_read: bool = Field(
+        default=False,
+        description="read: True when every child and attachment was read (OMN-28270).",
+    )
+    children: list[ModelTicketChild] | None = Field(
+        default=None, description="read: None when not read, never empty for unread."
+    )
+    attachment_urls: list[str] | None = Field(
+        default=None, description="read: as children."
+    )
+    writer_id: str = Field(
+        default="",
+        description="read: the actor this node's own writes carry; empty when unread.",
+    )
     state_history_read: bool = Field(
         default=False,
         description="read: True when the ticket's whole state history was read (OMN-28010).",

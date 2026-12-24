@@ -368,6 +368,7 @@ class HandlerTicketCloserScheduled:
                     outcome_changed_since_reversal=candidate.outcome_changed_since_reversal,
                     all_prs_merged=candidate.all_prs_merged,
                     runtime_proof=proof,
+                    guard_facts=candidate.guard_facts,
                 )
             )
             if decision.action is EnumCloseoutAction.FLIPPED_DONE:
