@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_enola_graph_effect
+version: 0.1.0
+description: >-
+  Read-only adapter for the pinned Enola code graph: one commit in, typed claims
+  and unknowns out, with no network.
+pack: audit
+node_role: effect
+display_name: Enola Graph Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_enola_graph_effect: omnimarket.nodes.node_enola_graph_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: external
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- code-graph

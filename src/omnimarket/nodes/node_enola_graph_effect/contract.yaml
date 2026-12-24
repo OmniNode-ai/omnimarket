@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Enola Graph Effect (OMN-27611)
+#
+# WHO HOSTS THIS NODE. A lab host with bubblewrap and a systemd user session, on demand.
+# The tool is a host binary and the node reads the host's own clones, so a shared runtime
+# must never attach it: the contract declares runtime_dispatch and neither an event_bus
+# block nor handler_routing.
+#
+# BOUNDS. The tool is one pinned binary, checked by digest before every run. It runs on a
+# copy of committed files, with no network and an empty home of its own. It writes no hook
+# and no config. The result is evidence: it is never a gate, and a claim the graph could
+# not settle is returned as unknown with the reason.
+name: "node_enola_graph_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: >
+  Index one repository at one commit with the pinned Enola release and return typed
+  claims: contracts whose handler is gone, handlers no contract names, handlers no test
+  reaches, code nothing or only tests use, dispatch entries with no known target, and
+  calls that no longer fit a changed signature.
+input_model:
+  name: "ModelEnolaGraphRequest"
+  module: "omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph"
+  description: "The repository, its commit and an optional base commit."
+output_model:
+  name: "ModelEnolaGraphResult"
+  module: "omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph"
+  description: "Findings, unknowns, what the graph covered and which build made it."
+handler:
+  module: "omnimarket.nodes.node_enola_graph_effect.handlers.handler_enola_graph"
+  class: "HandlerEnolaGraph"
+  input_model: "omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph.ModelEnolaGraphRequest"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 3600000
+# The pin. A host names where to fetch the wheel; the wheel digest is the value the package index publishes for this file.
+release:
+  version: "0.5.10"
+  extractor_version: "v966"
+  wheel_sha256: "6e3f5a90e2fee56a960754fedcfbaf11c0f9bff20be7255cd375b82af1e0901e"
+  output_dir: ".enola"
+  wheel_member: "enola_cli-0.5.10.data/scripts/enola"
+  binary_sha256: "135566d4c329a37da12299d0b036c6082d41961e4579b6a6308cbeae0069b1bf"
+lab_proof_surface:
+  runs_by: command
+  reason: "A person, a lane or a declared sweep runs one reading on a lab host; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, on facts the pinned release wrote"
+    host_classes: [lab]
+runtime_dispatch:
+  external_trigger: "A lab host runs one reading on demand; the code finding round may run it as one of its declared sweeps."
+  on_demand:
+    command: python -m omnimarket.nodes.node_enola_graph_effect.runtime_enola_graph --help
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: inmemory
+  description: "Run on a lab host on demand, never by a shared runtime"
+  author: "OmniNode Team"
+  created: "2026-12-24"
+  tags: ["effect", "code-graph", "OMN-27611"]
+  related_tickets: ["OMN-27611"]
