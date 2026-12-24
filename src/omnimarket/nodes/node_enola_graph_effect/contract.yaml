@@ -56,7 +56,7 @@ lab_proof_surface:
 runtime_dispatch:
   external_trigger: "A lab host runs one reading on demand; the code finding round may run it as one of its declared sweeps."
   on_demand:
-    command: python -m omnimarket.nodes.node_enola_graph_effect read --help
+    command: python -m omnimarket.nodes.node_enola_graph_effect.runtime_enola_graph --help
     owner: OmniNode Platform Team
 metadata:
   transport_type: inmemory

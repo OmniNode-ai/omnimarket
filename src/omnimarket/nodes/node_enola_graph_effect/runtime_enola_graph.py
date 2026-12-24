@@ -29,7 +29,7 @@ def _fetch(url: str, timeout: int) -> bytes:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="node_enola_graph_effect")
+    parser = argparse.ArgumentParser(prog="runtime_enola_graph")
     parser.add_argument("--settings", required=True, type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("install", help="fetch the pinned wheel and check its digests")

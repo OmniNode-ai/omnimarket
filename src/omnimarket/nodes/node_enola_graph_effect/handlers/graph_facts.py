@@ -28,7 +28,7 @@ class GraphSymbol(NamedTuple):
         return self.name.rsplit(".", 1)[-1]
 
 
-class HandlerRef(NamedTuple):
+class ContractBinding(NamedTuple):
     contract: str
     line: int
     module: str
@@ -52,7 +52,7 @@ class CodeGraph(NamedTuple):
     members: Mapping[str, tuple[str, ...]]
     users: Mapping[str, tuple[tuple[str, str, bool], ...]]
     uses: Mapping[str, tuple[str, ...]]
-    handler_refs: tuple[HandlerRef, ...]
+    handler_refs: tuple[ContractBinding, ...]
     dispatch_tables: int
     dispatch_unknown: tuple[DispatchTarget, ...]
     fact_count: int
@@ -86,7 +86,7 @@ def read_graph(lines: Iterable[str]) -> CodeGraph:
     symbols: dict[str, GraphSymbol] = {}
     users: dict[str, set[tuple[str, str, bool]]] = defaultdict(set)
     uses: dict[str, set[str]] = defaultdict(set)
-    refs: list[HandlerRef] = []
+    refs: list[ContractBinding] = []
     unknown: list[DispatchTarget] = []
     tables = count = 0
     for line in lines:
@@ -129,7 +129,7 @@ def read_graph(lines: Iterable[str]) -> CodeGraph:
                 if not target.get("target")
             )
         refs.extend(
-            HandlerRef(
+            ContractBinding(
                 contract=path,
                 line=int(ref.get("line") or 1),
                 module=str(ref.get("module") or ""),
