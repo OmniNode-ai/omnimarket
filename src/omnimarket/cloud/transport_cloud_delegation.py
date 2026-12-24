@@ -28,9 +28,11 @@ WHAT THIS DOES CLASSIFY -- and why, unlike ``gateway_transport_httpx``, it does
       because "not a real type" and "real type, deliberately not servable
       right now" call for different customer actions.
     * ``429`` -> back-pressure, raised as :class:`CloudDelegationThrottledError`.
-      On ``submit`` it is a refusal, surfaced immediately, never retried: a
-      retried quota denial becomes a timeout. On a STATUS POLL or a ``receipt``
-      read after a terminal status it is not a verdict -- see below (OMN-27740).
+      On ``submit`` it is waited out only when the body names the per-minute
+      window with a limit above zero: the submission was never accepted and
+      that window rolls (OMN-27346). Any other refused submit is surfaced at
+      once, because a retried quota denial becomes a timeout. On a STATUS POLL
+      or a ``receipt`` read it is not a verdict -- see below (OMN-27740).
     * a connection failure -> distinguished from any refusal, because "your
       gateway refused you" and "your gateway is not there" have nothing in
       common operationally.
@@ -84,6 +86,7 @@ from omnimarket.cloud.model_cloud_delegation import (
 from omnimarket.models.gateway_refusal import (
     gateway_detail,
     is_fenced,
+    is_rate_window_refusal,
     retry_after_seconds,
 )
 from omnimarket.models.throttle_backoff import (
@@ -93,6 +96,7 @@ from omnimarket.models.throttle_backoff import (
     poll_throttle_note,
     receipt_budget,
     receipt_refusal,
+    submit_refusal,
 )
 
 __all__ = [
@@ -195,6 +199,7 @@ class TransportCloudDelegation:
         )
         self._owns_client = http_client is None
         self._poll_ends_at: float | None = None
+        self._submit_waited_seconds: float = 0.0
         # OMN-18294. The gateway's declared ``prompt`` ceiling, learned over
         # the wire. Two fields rather than one because ``None`` is a real
         # answer ("this gateway does not advertise it") that must be cached
@@ -218,13 +223,26 @@ class TransportCloudDelegation:
     # -- calls -------------------------------------------------------------
 
     def submit(
-        self, *, prompt: str, task_type: str, max_tokens: int | None
+        self,
+        *,
+        prompt: str,
+        task_type: str,
+        max_tokens: int | None,
+        budget_seconds: float | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        jitter_fn: Callable[[], float] = random.random,
     ) -> ModelCloudDelegationAck:
         """Submit one delegation and return the gateway's acknowledgement.
 
         ``max_tokens`` is omitted from the payload entirely when ``None`` so
         the runtime resolves the response budget from its own routing contract
         rather than from a client-side default.
+
+        A refusal by the per-minute request window is waited out and the same
+        body sent again, within ``budget_seconds`` (unset: the client's timeout,
+        which ``onex cloud delegate`` sets to the delegation's whole budget).
+        What was waited comes out of the next ``poll_until_terminal`` deadline.
         """
         self._refuse_oversize_prompt(prompt)
 
@@ -233,11 +251,41 @@ class TransportCloudDelegation:
             payload["max_tokens"] = max_tokens
         body = {"workflow_type": CLOUD_DELEGATION_WORKFLOW_TYPE, "payload": payload}
 
-        response = self._request(
-            "POST", "/v1/workflows", json_body=body, operation="submit the delegation"
-        )
-        self._raise_for_status(response, operation="submit the delegation")
-        return ModelCloudDelegationAck.model_validate(self._json(response))
+        budget = self._timeout if budget_seconds is None else budget_seconds
+        self._submit_waited_seconds = 0.0
+        started_at = monotonic_fn()
+        base: float | None = None
+        while True:
+            response = self._request(
+                "POST",
+                "/v1/workflows",
+                json_body=body,
+                operation="submit the delegation",
+            )
+            try:
+                self._raise_for_status(response, operation="submit the delegation")
+            except CloudDelegationThrottledError as throttled:
+                if not is_rate_window_refusal(response):
+                    raise
+                waited = monotonic_fn() - started_at
+                if waited >= budget:
+                    raise CloudDelegationThrottledError(
+                        submit_refusal(throttled.message, waited),
+                        retry_after_seconds=throttled.retry_after_seconds,
+                    ) from throttled
+                base, wait = next_throttle_pause(
+                    previous=base,
+                    retry_after_seconds=throttled.retry_after_seconds,
+                    floor=DEFAULT_POLL_INTERVAL_SECONDS,
+                    minimum=DEFAULT_POLL_INTERVAL_SECONDS,
+                    jitter_fn=jitter_fn,
+                )
+                sleep_fn(min(wait, budget - waited))
+                continue
+            self._submit_waited_seconds = (
+                monotonic_fn() - started_at if base is not None else 0.0
+            )
+            return ModelCloudDelegationAck.model_validate(self._json(response))
 
     # -- contract-resolved input limits (OMN-18294) -------------------------
 
@@ -373,7 +421,8 @@ class TransportCloudDelegation:
         Args:
             workflow_id: The submitted workflow.
             deadline_seconds: Total wall-clock budget for reaching a terminal
-                state, measured from the first poll.
+                state, measured from the first poll, less whatever ``submit``
+                waited out before the gateway accepted the workflow.
             deadline_source: Where the budget came from, named verbatim in the
                 timeout error. A caller that took it from the platform's own
                 declared completion bound says so, so the customer can tell
@@ -398,7 +447,7 @@ class TransportCloudDelegation:
                 failure; the code is the failure's own, or
                 ``TIMEOUT_EXCEEDED`` if the bound was spent by then.
         """
-        started_at = monotonic_fn()
+        started_at = monotonic_fn() - self._submit_waited_seconds
         self._poll_ends_at = started_at + deadline_seconds
         last: ModelCloudDelegationStatus | None = None
         interval = interval_seconds

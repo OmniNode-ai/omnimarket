@@ -97,6 +97,15 @@ def receipt_refusal(message: str, refused: int, budget_seconds: float) -> str:
     )
 
 
+def submit_refusal(message: str, waited_seconds: float) -> str:
+    """The throttled message once a submit's wait budget is spent (OMN-27346)."""
+    return (
+        f"{message} This was the gateway's per-minute request limit: the client "
+        f"waited {waited_seconds:g}s and the delegation was never accepted. Send "
+        f"it again once the minute has passed."
+    )
+
+
 def poll_budget_note(
     deadline_seconds: float,
     deadline_source: str | None,
