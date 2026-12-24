@@ -27,6 +27,31 @@ CREATE TABLE IF NOT EXISTS omninode_internal.dod_verify_criterion_verdicts (
     PRIMARY KEY (ticket_id, correlation_id, completed_at, criterion_label)
 );
 
+-- CREATE TABLE IF NOT EXISTS no-ops against an existing table of another shape,
+-- so each declared column is also added on its own (the OMN-15376 class). NOT
+-- NULL is left to the CREATE: PostgreSQL refuses a NOT NULL column with no
+-- default on a table that already has rows.
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS ticket_id            TEXT;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS correlation_id       UUID;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS completed_at         TIMESTAMPTZ;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS criterion_label      TEXT;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS verdict              TEXT;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS evidence_id          TEXT;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS contract_revision    UUID;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS contract_commit_sha  TEXT;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS criteria_revision    TEXT;
+ALTER TABLE omninode_internal.dod_verify_criterion_verdicts
+    ADD COLUMN IF NOT EXISTS projected_at         TIMESTAMPTZ;
+
 -- "The newest stored run of this ticket" is the read the table exists for.
 CREATE INDEX IF NOT EXISTS idx_dod_verify_criterion_verdicts_ticket_time
     ON omninode_internal.dod_verify_criterion_verdicts
