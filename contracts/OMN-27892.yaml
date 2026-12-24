@@ -35,12 +35,14 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn27892-deploy-head-content"
     description: >-
-      Deploy-gate evidence: the routing reducer's refusal text changes and no topic, migration or image is added. Reads the
-      checked-out head's handler.
+      Deploy-gate evidence: the routing reducer's refusal text changes and no topic, migration or image is added. Runs the
+      reducer's pin refusal over the checked-out head's shipped routing configs.
     source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
     checks:
-      - check_type: "command"
-        check_value: "grep -F 'def _pinned_backend_refusal(' src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py"
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_pinned_backend_refusal_reaches_caller_omn27892.py::test_refused_pin_reaches_the_caller_with_code_name_and_reason -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27892-integration-proof"
     description: "On a lab host, at the pushed sha, the pin refusal cases pass over the shipped routing configs."
