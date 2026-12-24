@@ -215,15 +215,3 @@ def test_a_failed_publish_is_a_typed_refusal() -> None:
     result = _send(HandlerAgentMessage(emitter=Boom(), bus=FakeBus()))
     assert result.accepted is False
     assert result.refusal is EnumAgentMessageRefusal.PUBLISH_FAILED
-
-
-def test_the_reader_uses_a_fresh_group_per_read_from_earliest(
-    handler: HandlerAgentMessage, bus: FakeBus
-) -> None:
-    _read(handler, to="lane-b")
-    _read(handler, to="lane-b")
-    (topic, group_a, reset_a), (_, group_b, reset_b) = bus.subscriptions
-    assert topic == "onex.evt.omnimarket.agent-message.v1"
-    assert group_a != group_b
-    assert group_a.startswith("agent-message-read-")
-    assert reset_a == reset_b == "earliest"

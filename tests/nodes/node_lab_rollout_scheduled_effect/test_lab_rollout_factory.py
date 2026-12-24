@@ -42,6 +42,7 @@ OPTIONAL_KEYS = {
     "pin_namespaces",
     "max_age_hours",
     "merged_max_age_hours",
+    "runtime_merged_max_age_hours",
 }
 
 _KUBECONFIG_B64 = base64.b64encode(b"kubeconfig-placeholder").decode()

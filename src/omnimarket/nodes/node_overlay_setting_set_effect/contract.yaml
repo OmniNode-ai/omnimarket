@@ -269,6 +269,33 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28222: the Concord inbox check a session start creates: on or off, schedule, the skip while Concord pushes messages and
+  # who a run passes an ask to. The reader holds the defaults; a set here overrides one key and --remove gives the default back.
+  # The first record holds the empty mapping each key sits in, so a removal never leaves an empty document.
+  - overlay_id: session_start_ticks
+    loader_asserted: false
+    key: concord_inbox_tick.enabled
+    path: concord_inbox_tick/enabled
+    document_model: "omnimarket.models.overlay_documents.model_session_start_ticks_overlay:ModelSessionStartTicksOverlay"
+    first_document: {schema_version: 1, concord_inbox_tick: {}}
+  - overlay_id: session_start_ticks
+    loader_asserted: false
+    key: concord_inbox_tick.cron
+    path: concord_inbox_tick/cron
+    document_model: "omnimarket.models.overlay_documents.model_session_start_ticks_overlay:ModelSessionStartTicksOverlay"
+    first_document: {schema_version: 1, concord_inbox_tick: {}}
+  - overlay_id: session_start_ticks
+    loader_asserted: false
+    key: concord_inbox_tick.skip_when_promptable
+    path: concord_inbox_tick/skip_when_promptable
+    document_model: "omnimarket.models.overlay_documents.model_session_start_ticks_overlay:ModelSessionStartTicksOverlay"
+    first_document: {schema_version: 1, concord_inbox_tick: {}}
+  - overlay_id: session_start_ticks
+    loader_asserted: false
+    key: concord_inbox_tick.routes
+    path: concord_inbox_tick/routes
+    document_model: "omnimarket.models.overlay_documents.model_session_start_ticks_overlay:ModelSessionStartTicksOverlay"
+    first_document: {schema_version: 1, concord_inbox_tick: {}}
   # OMN-27788 (RULING 2026-12-17T15:49:29Z): what the people decided is P0 and what they said is a fast follow, not a blocker. Every
   # daily report (the standup skill, the owner summary, the deep-dive runbook) leads with p0_items, shows each item's live state and names
   # no other blocker. The readers take the list from the store first; the overlay file only bootstraps while the store holds no record. The
@@ -378,6 +405,20 @@ settable_settings:
     path: private_callers
     document_model: "omnimarket.models.overlay_documents.model_receipt_gate_private_callers_overlay:ModelReceiptGatePrivateCallersOverlay"
     first_document: {}
+  # OMN-28211: the landing controller tick's GitHub reads on the reader App. ``enabled`` turns the routing on and off at the next
+  # tick; ``token_command`` prints a reader token on the landing host. With no record the contract's values hold (off).
+  - overlay_id: node_landing_temporal_workflow
+    loader_asserted: false
+    key: read_routing.enabled
+    path: read_routing/enabled
+    document_model: "omnimarket.models.overlay_documents.model_landing_temporal_overlay:ModelLandingTemporalOverlay"
+    first_document: {read_routing: {}}
+  - overlay_id: node_landing_temporal_workflow
+    loader_asserted: false
+    key: read_routing.token_command
+    path: read_routing/token_command
+    document_model: "omnimarket.models.overlay_documents.model_landing_temporal_overlay:ModelLandingTemporalOverlay"
+    first_document: {read_routing: {}}
   # OMN-18296: the delegation reaper's bound. A record is the whole block and replaces the node contract's default at the next
   # runtime start; with no record the contract's values hold.
   - overlay_id: delegation_reaper
@@ -1144,17 +1185,6 @@ settable_settings:
     key: overlay
     path: overlay
     document_model: "omnimarket.nodes.node_dev_deploy_reading_effect.overlay:ModelDevDeployReadingOverlay"
-    first_document: {}
-    whole_document: true
-  # OMN-27128: the dev command door's claims and tenant registry (node_gateway_command_door_effect), the whole document in the store in
-  # place of an overlay file (RULING 2026-12-11T22:33:08Z). The queue bounds default in the door's own contract and a stored ``limits``
-  # overrides one key at a time. The document holds the lab JWKS PUBLIC key, ids and slugs, never a private key or a token. The record
-  # does not exist yet, so the first set creates it from the whole document, validated by the door's overlay model.
-  - overlay_id: node_gateway_command_door_effect
-    loader_asserted: false
-    key: door
-    path: door
-    document_model: "omnimarket.nodes.node_gateway_command_door_effect.overlay:ModelCommandDoorOverlay"
     first_document: {}
     whole_document: true
   # OMN-27508: the gateway workflow terminal writer (node_gateway_workflow_terminal_effect) reads its overlay from the store only

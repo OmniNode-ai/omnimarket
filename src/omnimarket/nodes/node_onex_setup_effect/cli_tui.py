@@ -81,6 +81,7 @@ from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 from textual.driver import Driver
+from textual.message import Message
 from textual.notifications import Notification, SeverityLevel
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
@@ -6963,6 +6964,22 @@ def _tests_stamp() -> tuple[int, int, int] | None:
     return found.st_mtime_ns, found.st_size, found.st_ino
 
 
+class _FoldedText(Static):
+    """Text whose values are folded to its width. A width read before the
+    layout settles is narrower than the one drawn, so a change of width is
+    told to the screen, which folds the values again."""
+
+    class Widened(Message):
+        """The width changed, either way."""
+
+    _width = 0
+
+    def on_resize(self, event: events.Resize) -> None:
+        if event.size.width != self._width:
+            self._width = event.size.width
+            self.post_message(self.Widened())
+
+
 class ModelPickScreen(_TabbedScreen[None]):
     """/model (OMN-26620 AC73-AC75): your models in the order delegation tries
     them, the failing ones skipped, and the Details of the one under the cursor.
@@ -7067,7 +7084,11 @@ class ModelPickScreen(_TabbedScreen[None]):
                 Panel("", id="model-details"),
                 VerticalScroll(id="model-scroll", can_focus=False),
             ):
-                yield Static("", id="model-text")
+                yield _FoldedText("", id="model-text")
+
+    @on(_FoldedText.Widened)
+    def _fold_again(self) -> None:
+        self._show_details()
 
     def _pick(self) -> ModelCatalogEntry | None:
         """The entry chosen to be tried first; a choice kept without its
