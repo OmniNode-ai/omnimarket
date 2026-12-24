@@ -819,6 +819,11 @@ def test_red_replay_deploy_gate_red_now_fails() -> None:
 # self-declared staged/deferred promotion, or an explicitly time-boxed
 # deferral with a stated follow-up condition.
 EXEMPT_CONTEXTS: dict[tuple[str, str], str] = {
+    ("hook-push-rehearsal.yml", "hook-push-rehearsal"): (
+        "OMN-17427 hook push rehearsal, a call to an omnibase_core reusable "
+        "workflow and not a required context of dev. This scan did not read it "
+        "until OMN-26815 gave its pull_request trigger a types list."
+    ),
     ("delegation-health-check.yml", "delegation-health-check"): (
         "OMN-25514: a dev signal that reads lab and stability verdicts, in no "
         "required list; it runs on schedule and push to dev, and a dated "
@@ -2687,10 +2692,11 @@ def test_prompt_cost_estimate_contract_workflow_reports_on_every_shape() -> None
     )
     triggers = _yaml_on_block(doc)
     assert set(triggers) == {"pull_request", "merge_group"}
-    assert not triggers["pull_request"]
+    # OMN-26815: activity types only; no branch or path filter.
+    assert set(triggers["pull_request"]) <= {"types"}
     job = doc["jobs"][PROMPT_COST_CONTEXT]
     assert job["name"] == PROMPT_COST_CONTEXT
-    assert "if" not in job
+    assert job.get("if") in (None, "${{ !github.event.pull_request.draft }}")
 
 
 # OMN-23505: the gate reads the registries the node resolved and holds no loader of them.
