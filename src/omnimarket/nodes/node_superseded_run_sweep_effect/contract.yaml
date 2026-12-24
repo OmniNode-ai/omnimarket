@@ -68,9 +68,8 @@ descriptor:
 runtime_profiles:
   - effects
 
-# The sweep step reads GitHub only through node_superseded_run_cancel_effect, which
-# it runs in-process; that node's reads go out as the reader App and only the cancels
-# use the person's login (OMN-28211). This block says the same for this contract.
+# OMN-28211: this step makes no GitHub call of its own. The cancel node it starts reads as the reader App and sends
+# only its cancels on the person's login; the block repeats that node's so this contract says the same.
 github_identity:
   personal_secret: GITHUB_TOKEN
   refresh_margin_seconds: 600
@@ -92,7 +91,7 @@ github_identity:
 
 secrets:
   GITHUB_TOKEN:
-    description: "GitHub token the cancel node reads (REST + GraphQL); the step records an error row when it is unresolved."
+    description: "GitHub token the cancel node sends its cancels on, and its reads when the reader App's refs are absent; the step records an error row when it is unresolved."
     required: true
   ONEX_PR_READER_APP_ID:
     description: "Reader GitHub App (onexbot-pr-reader) id."
