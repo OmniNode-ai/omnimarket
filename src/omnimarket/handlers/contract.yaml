@@ -12,3 +12,10 @@ projection_connection_pool:
   held_limit_seconds: 20.0
   rollback_limit_seconds: 2.0
   queue_limit_seconds: 30.0
+# The process a model call is copied from (OMN-26620): how long a call waits for it to load, how long its first copy
+# may take, how often a waiting call looks again, and the name that copy looks up.
+model_process:
+  load_seconds: 60.0
+  copy_seconds: 10.0
+  settle_poll_seconds: 0.02
+  lookup_host: localhost

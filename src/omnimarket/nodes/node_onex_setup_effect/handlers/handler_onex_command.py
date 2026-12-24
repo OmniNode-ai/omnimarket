@@ -26,14 +26,26 @@ import subprocess
 import sys
 import threading
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextvars import ContextVar
 from typing import Any, TextIO, cast
 
 import click
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_contract_value,
+)
 from omnimarket.handlers.onex_launcher import onex_argv
+from omnimarket.handlers.run_progress import LISTENER, RunProgress, from_line
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+
+_DRAIN_SECONDS = float(
+    packaged_contract_value(
+        "omnimarket.nodes.node_onex_setup_effect",
+        "tui_bounds",
+        "progress_drain_seconds",
+    )
+)
 
 # OMN-26611 (2026-12-13, option A): the reads the TUI starts while it starts
 # up stay separate onex runs, so a quit during start-up ends them (OMN-26620);
@@ -265,6 +277,42 @@ def _load_first(root: click.Group, name: str) -> None:
         root.get_command(ctx, name)
 
 
+#: The longest line a run may tell: a long answer, and then some.
+_LONGEST_LINE = 16 * 1024 * 1024
+
+
+@contextlib.asynccontextmanager
+async def _listening(
+    hear: Callable[[RunProgress], None] | None,
+) -> AsyncIterator[io.FileIO | None]:
+    """The end of a pipe for a run to tell its steps to; ``hear`` gets each (AC197)."""
+    if hear is None:
+        yield None
+        return
+    told = asyncio.StreamReader(limit=_LONGEST_LINE)
+
+    async def listen() -> None:
+        with contextlib.suppress(ValueError):  # a line longer than the longest
+            async for line in told:
+                now = from_line(line)
+                if now is not None:
+                    hear(now)
+
+    ends = os.pipe()
+    with io.FileIO(ends[0]) as ours, io.FileIO(ends[1], "w") as its:
+        transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(told), ours
+        )
+        ear = asyncio.create_task(listen())
+        try:
+            yield its
+            # Its last lines; a program it left behind can hold the pipe open.
+            await asyncio.wait({ear}, timeout=_DRAIN_SECONDS)
+        finally:
+            ear.cancel()
+            transport.close()
+
+
 class HandlerOnexCommand:
     """Runs the installed `onex` beside this interpreter, as a user would."""
 
@@ -320,10 +368,15 @@ class HandlerOnexCommand:
             _surface_off()
 
     async def _launch(
-        self, argv: tuple[str, ...], stdin: str | None, stderr: int
+        self,
+        argv: tuple[str, ...],
+        stdin: str | None,
+        stderr: int,
+        tells: io.FileIO | None = None,
     ) -> asyncio.subprocess.Process:
         """Start one onex run in its own session; it is in ``_RUNNING`` from the
-        moment it is handed back, and its task is in ``_LAUNCHING`` until then."""
+        moment it is handed back, and its task is in ``_LAUNCHING`` until then.
+        ``tells`` is the pipe it gets for its steps; it is closed here."""
         task = asyncio.current_task()
         if task is not None:
             _LAUNCHING.add(task)
@@ -337,9 +390,12 @@ class HandlerOnexCommand:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=stderr,
                 start_new_session=True,
-                env=_env(),
+                env=_env() | ({} if tells is None else {LISTENER: str(tells.fileno())}),
+                pass_fds=() if tells is None else (tells.fileno(),),
             )
         finally:
+            if tells is not None:
+                tells.close()
             if task is not None:
                 _LAUNCHING.discard(task)
         _RUNNING.add(process)
@@ -403,9 +459,21 @@ class HandlerOnexCommand:
         argv: tuple[str, ...],
         emit: Callable[[str], None],
         stdin: str | None = None,
+        hear: Callable[[RunProgress], None] | None = None,
     ) -> tuple[int, str, str]:
-        """Like ``capture``, but each stderr line is heard as the command writes it."""
-        process = await self._launch(argv, stdin, asyncio.subprocess.PIPE)
+        """Like ``capture``, but each stderr line is heard as the command writes it,
+        and each step of a task as it takes it."""
+        async with _listening(hear) as tells:
+            return await self._capture_live(argv, emit, stdin, tells)
+
+    async def _capture_live(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None,
+        tells: io.FileIO | None,
+    ) -> tuple[int, str, str]:
+        process = await self._launch(argv, stdin, asyncio.subprocess.PIPE, tells)
         assert process.stdout is not None
         assert process.stderr is not None
         err_lines: list[str] = []
