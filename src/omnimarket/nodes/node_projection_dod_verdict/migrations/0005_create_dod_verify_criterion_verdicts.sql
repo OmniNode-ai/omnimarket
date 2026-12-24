@@ -32,9 +32,11 @@ CREATE INDEX IF NOT EXISTS idx_dod_verify_criterion_verdicts_ticket_time
     ON omninode_internal.dod_verify_criterion_verdicts
     (ticket_id, completed_at DESC);
 
--- The writer inserts and reads back; rows are never updated or deleted.
+-- The writer inserts and reads back; it issues no UPDATE and no DELETE.
+-- UPDATE is still granted: the runtime refuses to wire an `access: write`
+-- table unless its principal holds SELECT, INSERT and UPDATE.
 GRANT USAGE ON SCHEMA omninode_internal TO omninode_runtime;
-GRANT SELECT, INSERT ON omninode_internal.dod_verify_criterion_verdicts TO omninode_runtime;
+GRANT SELECT, INSERT, UPDATE ON omninode_internal.dod_verify_criterion_verdicts TO omninode_runtime;
 
 SELECT 1 / count(*) AS dod_verify_criterion_verdicts_insert_grant_assertion
 FROM information_schema.role_table_grants
@@ -49,3 +51,10 @@ WHERE table_schema = 'omninode_internal'
   AND table_name = 'dod_verify_criterion_verdicts'
   AND grantee = 'omninode_runtime'
   AND privilege_type = 'SELECT';
+
+SELECT 1 / count(*) AS dod_verify_criterion_verdicts_update_grant_assertion
+FROM information_schema.role_table_grants
+WHERE table_schema = 'omninode_internal'
+  AND table_name = 'dod_verify_criterion_verdicts'
+  AND grantee = 'omninode_runtime'
+  AND privilege_type = 'UPDATE';
