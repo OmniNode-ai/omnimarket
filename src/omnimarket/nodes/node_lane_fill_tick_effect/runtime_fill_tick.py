@@ -97,6 +97,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick imp
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPassBudget,
+    ModelPreviousPass,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
     Placer,
@@ -132,6 +133,8 @@ from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfil
 )
 
 LAST_RUN_FILE = "last-run.json"
+#: The queue-store document of the last pass that could place; it starts with ``@``, which no lane name does.
+PREVIOUS_PASS_KEY = "@fill-tick/previous-pass"
 EXIT_LINE_REFUSED = 65
 EXIT_INPUT_UNAVAILABLE = 69
 EXIT_BAD_CONFIGURATION = 78
@@ -313,6 +316,28 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     ) as exc:  # the pass is already refusing; its own refusal must still be printed
         sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
         return ()
+
+
+def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
+    """The stored mark; one that cannot be read is named on stderr and the pass fills to the floor alone."""
+    try:
+        text = queue.document(PREVIOUS_PASS_KEY)
+        return None if text is None else ModelPreviousPass.model_validate_json(text)
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(
+            f"fill-tick PREVIOUS-PASS-UNREAD {type(exc).__name__}: {exc}\n"
+        )
+        return None
+
+
+def keep_pass(queue: HandlerFloorFillWorkQueue, mark: ModelPreviousPass) -> None:
+    """Store the mark; a store that refuses is named on stderr, since the lines are already placed."""
+    try:
+        queue.put_document(PREVIOUS_PASS_KEY, mark.model_dump_json())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(
+            f"fill-tick PREVIOUS-PASS-UNKEPT {type(exc).__name__}: {exc}\n"
+        )
 
 
 def lane_hosts(env: Mapping[str, str]) -> ModelLaneHosts:
@@ -554,6 +579,8 @@ def main(
             placement_seconds=budget.placement_s,
             lease_factor=budget.lease_factor,
             read_p0=lambda: p0_waiting(queue),
+            read_previous=lambda: previous_pass(queue),
+            keep_previous=lambda mark: keep_pass(queue, mark),
         )
         result = handler.handle(request)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
