@@ -151,16 +151,19 @@ class _Silent(InMemoryOverlayStore):
         raise ConnectionError("no answer")
 
 
-def _stored(document: dict[str, object]) -> InMemoryOverlayStore:
-    store = InMemoryOverlayStore()
+class _Holds(InMemoryOverlayStore):
+    def __init__(self, document: dict[str, object]) -> None:
+        super().__init__()
+        self._document = document
 
-    async def read_current(overlay_id: str) -> Mapping[str, object] | None:
+    async def read_current(self, overlay_id: str) -> Mapping[str, object] | None:
         if overlay_id != CODE_ANSWER_LIMITS_OVERLAY_ID:
             return None
-        return {"document": document}
+        return {"document": self._document}
 
-    store.read_current = read_current  # type: ignore[method-assign]
-    return store
+
+def _stored(document: dict[str, object]) -> InMemoryOverlayStore:
+    return _Holds(document)
 
 
 def test_limit_from_store_reads_the_entry_of_the_served_model() -> None:

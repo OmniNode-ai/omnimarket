@@ -60,8 +60,6 @@ class ModelDelegationSplitRequest(BaseModel):
         if self.code_interface is None:
             if self.name_sizes or self.part_size_limit is not None:
                 raise ValueError("name sizes and a part limit need a code interface")
-        elif self.task_class != "code_generation":
-            raise ValueError("a code interface is only valid for code_generation")
         elif sorted(size.name for size in self.name_sizes) != sorted(
             item.name for item in self.code_interface.names
         ):
@@ -160,8 +158,6 @@ class ModelDelegationRecombineRequest(BaseModel):
     @model_validator(mode="after")
     def validate_unique_units(self) -> ModelDelegationRecombineRequest:
         if self.declared_names:
-            if self.task_class != "code_generation":
-                raise ValueError("declared names are only valid for code_generation")
             paths = {source.path for source in self.base_sources}
             if any(answer.path not in paths for answer in self.answers):
                 raise ValueError("every code answer names a module with a base source")

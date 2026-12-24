@@ -63,7 +63,7 @@ def hold_limit(
         entry = {"model": "served-model", "expected_answer_tokens": limit}
         return {"document": {"limits": [entry]}}
 
-    store.read_current = read_current  # type: ignore[method-assign]
+    patch.setattr(store, "read_current", read_current)
     patch.setattr(STORE_SEAM, lambda *_: store)
 
 

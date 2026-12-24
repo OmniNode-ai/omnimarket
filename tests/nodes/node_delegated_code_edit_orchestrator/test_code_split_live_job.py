@@ -174,6 +174,8 @@ def _request(tree: Path, correlation: str) -> dict[str, object]:
 
 
 @pytest.mark.live_model
+# Its turns go over the dev lane's broker, which the hosted test matrix does not provision (-m "not kafka").
+@pytest.mark.kafka
 @pytest.mark.timeout(1800)
 @pytest.mark.skipif(
     os.environ.get("OMN_ALLOW_LIVE_LADDER") != "1",
@@ -192,7 +194,7 @@ def test_live_over_limit_job_is_split_before_its_first_model_call(
         limit = {"model": LIMIT_MODEL, "expected_answer_tokens": 1000}
         return {"document": {"limits": [limit]}}
 
-    store.read_current = read_current  # type: ignore[method-assign]
+    monkeypatch.setattr(store, "read_current", read_current)
     declared = customer_path_settings.declared_store_from_inputs
     monkeypatch.setattr(
         customer_path_settings,
