@@ -4,7 +4,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26815
 title: "A draft omnimarket pull request runs no test and fails quickly"
-summary: "A draft pull request took runners for the full set of checks. Jobs that produce no required context are now skipped on a draft, and jobs that produce one stop at their first step with a plain message."
+summary: "A draft pull request took runners for the full set of checks. Jobs that produce no required context are now skipped on a draft, and jobs that produce one stop before any other step runs with a plain message."
 delivers: [AC13]
 is_seam_ticket: false
 interface_change: false
@@ -14,7 +14,7 @@ requirements:
     statement: "A draft pull request runs no test, and marking it ready runs the full set once."
     acceptance:
       - id: AC13
-        statement: "AC13: in this repository a draft pull request skips every job that produces no required context, every inline job that produces one fails at its first step, and only the listed calls to reusable workflows of other repositories still run -- falsifier: uv run pytest tests/ci/test_draft_runs_nothing_omn26815.py -q fails at the merge base and passes on the change"
+        statement: "AC13: in this repository a draft pull request skips every job that produces no required context, every inline job that produces one fails before any other step runs, and only the listed calls to reusable workflows of other repositories still run -- falsifier: uv run pytest tests/ci/test_draft_runs_nothing_omn26815.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The draft rule passes at the pushed head.
@@ -25,7 +25,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26815-draft-runs-no-test
-    description: "Every pull request job is skipped on a draft or stops at its first step, and a new workflow or job without the rule is refused. Red at the merge base."
+    description: "Every pull request job is skipped on a draft or stops before any other step runs, and a new workflow or job without the rule is refused. Red at the merge base."
     source: manual
     binds_ac: [AC13]
     checks:

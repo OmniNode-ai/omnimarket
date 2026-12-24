@@ -124,21 +124,14 @@ jobs:
     if: always()
 
     steps:
-      # OMN-26815: a required context may not be skipped, so this job runs on a
-      # draft and stops here (tests/ci/test_draft_runs_nothing_omn26815.py).
-      - name: Refuse a draft
-        id: draft-refusal
-        if: github.event.pull_request.draft
-        run: |
-          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
-          exit 1
-
       - name: Checkout PR branch
+        if: ${{ !github.event.pull_request.draft }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0
 
       - name: Run architectural lint
+        if: ${{ !github.event.pull_request.draft }}
         id: lint
         shell: bash
         run: |
@@ -334,7 +327,6 @@ jobs:
       # `lint` step's exit code alone.
       - name: Post architectural lint summary as PR comment
         if: ${{ !github.event.pull_request.draft && always() }}
-        # advisory-ok: OMN-16235 the comment reports the lint result; a fork token cannot post it
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         env:
@@ -418,6 +410,16 @@ jobs:
   # same-file poller job failed, this whole job went `skipped`, which GitHub
   # branch protection treats as passing. See OMN-14668 for the precedent fix.)
   # ============================================================================
+
+      # OMN-26815: a draft stops here, with the steps above skipped. Last, not
+      # first: the advisory job gate keys the step above by its position.
+      - name: Refuse a draft
+        id: draft-refusal
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::This pull request is a draft. Mark it ready for review to run the tests."
+          exit 1
+
   pr-arch-review-gate:
     name: PR Arch Review Gate
     runs-on: ubuntu-latest

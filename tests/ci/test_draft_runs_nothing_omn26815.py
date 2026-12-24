@@ -16,8 +16,8 @@ workflow or job without it fails here.
   condition is true there.
 * A job that produces a required context may not be skipped: GitHub counts a
   skipped required check as passed, and the required-check skip guard refuses a
-  job-level condition on it. It runs on a draft and its first step fails at
-  once::
+  job-level condition on it. It runs on a draft and fails at once, before any
+  other step runs; a step listed ahead of the refusal skips drafts::
 
       - name: Refuse a draft
         id: draft-refusal
@@ -133,6 +133,18 @@ class Job:
         return _text_of(self.fields, "name") or self.job_id
 
 
+def _refusal_index(steps: list[yaml.Node]) -> int | None:
+    """Where the draft refusal sits, when every step ahead of it skips a draft."""
+    for index, step in enumerate(steps):
+        fields = _pairs(step)
+        condition = _expression(_text_of(fields, "if"))
+        if _text_of(fields, "id") == REFUSAL_STEP_ID:
+            return index if condition == REFUSAL_STEP_IF else None
+        if DRAFT_CONDITION not in _conjuncts(condition):
+            return None
+    return None
+
+
 def _jobs(document: yaml.Node | None) -> dict[str, Job]:
     jobs: dict[str, Job] = {}
     for job_id, (key, body) in _pairs(
@@ -146,10 +158,7 @@ def _jobs(document: yaml.Node | None) -> dict[str, Job]:
             needs = (needs_node.value,) if needs_node is not None else ()
         steps_node = fields.get("steps", (None, None))[1]
         steps = steps_node.value if isinstance(steps_node, yaml.SequenceNode) else []
-        refuses = bool(steps) and (
-            _text_of(_pairs(steps[0]), "id") == REFUSAL_STEP_ID
-            and _expression(_text_of(_pairs(steps[0]), "if")) == REFUSAL_STEP_IF
-        )
+        refuses = _refusal_index(steps) is not None
         condition = _expression(_text_of(fields, "if"))
         jobs[job_id] = Job(job_id, key, body, fields, condition, needs, refuses)
     return jobs
@@ -234,7 +243,7 @@ def _after_failure_steps(job: Job) -> list[str]:
     steps_node = job.fields.get("steps", (None, None))[1]
     steps = steps_node.value if isinstance(steps_node, yaml.SequenceNode) else []
     found = []
-    for step in steps[1:]:
+    for step in steps[(_refusal_index(steps) or 0) + 1 :]:
         fields = _pairs(step)
         condition = _expression(_text_of(fields, "if"))
         if _RUNS_PAST_A_SKIP.search(condition) and (
@@ -410,6 +419,19 @@ def test_a_skipped_required_job_is_refused(tmp_path: Path) -> None:
     )
     (root / ".github/workflows/new.yml").write_text(fixed, encoding="utf-8")
     assert check(root, REQUIRED) == []
+
+
+def test_the_refusal_may_follow_only_steps_that_skip_a_draft() -> None:
+    def index_of(*conditions: str) -> int | None:
+        steps = "".join(f"- run: true\n  if: {c}\n" for c in conditions)
+        steps += "- id: draft-refusal\n  if: github.event.pull_request.draft\n"
+        node = yaml.compose(steps, Loader=yaml.SafeLoader)
+        assert isinstance(node, yaml.SequenceNode)
+        return _refusal_index(node.value)
+
+    assert index_of() == 0
+    assert index_of("${{ !github.event.pull_request.draft }}") == 1
+    assert index_of("success()") is None
 
 
 def test_a_step_that_runs_after_the_refusal_is_refused(tmp_path: Path) -> None:
