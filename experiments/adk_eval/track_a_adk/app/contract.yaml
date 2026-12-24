@@ -1,14 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 ---
-# Contract defaults of the Track A agent (OMN-28228): the address the module serves on when run
-# directly, and the A2A agent card. ADK reads the card as app/agent.json, which is rendered from
-# this file and not committed; the Dockerfile renders it, and outside a container run from the
+# Contract of the Track A agent (OMN-28228): the A2A agent card. ADK reads the card as app/agent.json, which is rendered from
+# from this file and not committed; the Dockerfile renders it, and outside a container run from the
 # track_a_adk directory:
 #   uv run python -c "import json, pathlib, yaml; pathlib.Path('app/agent.json').write_text(json.dumps(yaml.safe_load(pathlib.Path('app/contract.yaml').read_text())['agent_card'], indent=2))"
-serve:
-  host: 0.0.0.0
-  port: 8000
 agent_card:
   name: type-debt-scout-adk
   description: Prioritizes mypy findings for type-debt triage.

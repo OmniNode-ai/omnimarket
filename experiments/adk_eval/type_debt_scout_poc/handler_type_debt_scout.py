@@ -55,11 +55,7 @@ _SYSTEM_PROMPT_PATH = _PROMPTS_DIR / "system.md"
 _USER_TEMPLATE_PATH = _PROMPTS_DIR / "user_template.md"
 
 _PROVIDER_NAME = "local_openai_compatible"
-_SCOUT_DEFAULTS = yaml.safe_load(
-    (Path(__file__).resolve().parents[1] / "contract.yaml").read_text(encoding="utf-8")
-)["type_debt_scout"]
-_DEFAULT_MAX_TOKENS: int = _SCOUT_DEFAULTS["max_tokens"]
-_DEFAULT_TEMPERATURE: float = _SCOUT_DEFAULTS["temperature"]
+_CONTRACT = yaml.safe_load((_PROMPTS_DIR.parents[1] / "contract.yaml").read_bytes())
 
 
 class ModelTrackBConfig(BaseModel):
@@ -81,12 +77,12 @@ class ModelTrackBConfig(BaseModel):
         description="Model identifier passed to the provider and the LLM request.",
     )
     max_tokens: int = Field(
-        default=_DEFAULT_MAX_TOKENS,
+        default=_CONTRACT["type_debt_scout"]["max_tokens"],
         ge=256,
         description="Maximum tokens for the single completion call.",
     )
     temperature: float = Field(
-        default=_DEFAULT_TEMPERATURE,
+        default=_CONTRACT["type_debt_scout"]["temperature"],
         ge=0.0,
         description="Sampling temperature; low values keep output deterministic.",
     )

@@ -24,8 +24,6 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-import yaml
-
 from experiments.adk_eval.tools.mypy_parser import (
     ModelMypyFinding,
     parse_mypy_jsonl,
@@ -137,17 +135,14 @@ def _positive_int(value: str) -> int:
 # ModelTrackBConfig.max_tokens is constrained to ge=256; mirror that bound at
 # the argparse boundary so a CLI input error fails fast with a clear message
 # instead of raising as a Pydantic ValidationError deeper in the pipeline.
-_SCOUT_DEFAULTS = yaml.safe_load(
-    (Path(__file__).resolve().parents[1] / "contract.yaml").read_text(encoding="utf-8")
-)["type_debt_scout"]
-_MIN_MAX_TOKENS: int = _SCOUT_DEFAULTS["min_max_tokens"]
+_TOKENS = ModelTrackBConfig.model_fields["max_tokens"]
 
 
 def _max_tokens_int(value: str) -> int:
     """argparse type for --max-tokens; mirrors the model-side ge=256 bound."""
     parsed = int(value)
-    if parsed < _MIN_MAX_TOKENS:
-        msg = f"must be >= {_MIN_MAX_TOKENS} (got {parsed})"
+    if parsed < _TOKENS.metadata[0].ge:
+        msg = f"must be >= {_TOKENS.metadata[0].ge} (got {parsed})"
         raise argparse.ArgumentTypeError(msg)
     return parsed
 
@@ -168,9 +163,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="OpenAI-compatible endpoint base URL (a deployment fact; no default).",
     )
     parser.add_argument("--model-id", required=True)
-    parser.add_argument(
-        "--max-tokens", type=_max_tokens_int, default=_SCOUT_DEFAULTS["max_tokens"]
-    )
+    parser.add_argument("--max-tokens", type=_max_tokens_int, default=_TOKENS.default)
     parser.add_argument("--timeout-seconds", type=float, required=True)
     return parser.parse_args(argv)
 

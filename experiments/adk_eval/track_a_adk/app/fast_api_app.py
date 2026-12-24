@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import os
-from pathlib import Path
 
 import google.auth
 from fastapi import FastAPI
@@ -63,14 +62,3 @@ def collect_feedback(feedback: Feedback) -> dict[str, str]:
     """
     logger.log_struct(feedback.model_dump(), severity="INFO")
     return {"status": "success"}
-
-
-# Main execution
-if __name__ == "__main__":
-    import uvicorn
-    import yaml
-
-    serve = yaml.safe_load(
-        (Path(__file__).resolve().parent / "contract.yaml").read_text(encoding="utf-8")
-    )["serve"]
-    uvicorn.run(app, host=serve["host"], port=serve["port"])
