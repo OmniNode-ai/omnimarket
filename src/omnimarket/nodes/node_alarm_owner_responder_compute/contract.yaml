@@ -53,6 +53,15 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.alarm-owner-responder-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_host_drift_owner_dispatch_effect/handlers/handler_host_drift_owner_dispatch.py
+
+# No publisher names the command topic yet (OMN-28118). AC5 (the dev-runtime request on the dev broker) needs that
+# caller; the host drift dispatch node (the declared caller above) runs this handler in one process and does not publish
+# the command.
+caller_owed:
+  ticket: OMN-24200
+  criterion: AC5
 
 # OMN-24200 -- explicit SINK declaration (contract topic graph closure). No node contract
 # subscribes to the result event: the node starts nothing and writes nothing, so its caller

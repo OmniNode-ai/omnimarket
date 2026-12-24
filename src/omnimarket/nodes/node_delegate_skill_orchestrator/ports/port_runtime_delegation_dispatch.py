@@ -32,6 +32,7 @@ from omnimarket.adapters.codex.runtime_client import (
     ModelDispatchBusTerminalResult,
 )
 from omnimarket.events.delegation import ModelDelegationRequest
+from omnimarket.handlers import task_context
 from omnimarket.handlers.execution_budget_overlay import largest_execution_budget
 from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
@@ -199,6 +200,16 @@ class RuntimeDelegationDispatchPort:
             raise ValueError("execution_timeout_seconds must be positive")
         if terminal_delivery_margin_seconds < 1:
             raise ValueError("terminal_delivery_margin_seconds must be positive")
+        # OMN-26620 AC202: the runtime gets the files chosen for the task. It chooses the
+        # model itself, so it is not given earlier answers, which may go only to the
+        # developer's own models or back to the provider that gave them (AC201).
+        along = task_context.given()
+        if along.earlier:
+            raise ValueError(
+                f"{task_context.STAYS}: the runtime behind this dispatch port chooses "
+                "the model, so the answers before this task are not sent to it"
+            )
+        prompt = task_context.with_context(prompt, along)
         # OMN-26220: a pin the routing overlay declares as a kind: harness backend goes
         # to the harness handler on its own topic, never down the generic inference path.
         harness = self._harness_dispatch()

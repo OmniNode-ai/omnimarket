@@ -43,7 +43,8 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol, cast
+from threading import Lock
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import yaml
@@ -85,6 +86,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
+    NO_TICKET,
     AlreadyMet,
     LaneQueueError,
     ModelLaneQueueBounds,
@@ -136,12 +138,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met imp
     ModelAlreadyMetResult,
     ModelAlreadyMetSettings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria import (
     ModelOwedCriteriaRequest,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 VERBS = (
@@ -251,6 +259,112 @@ def ended_appender(
     time, or an analysis line that ended on its first TERMINAL."""
     return _status_appender(
         config, environ, now, ended_status_row, "queue-ended", "ended"
+    )
+
+
+def read_queue_limits(
+    overlay_id: str,
+    environ: Mapping[str, str],
+    store: ProtocolOverlayStore | None = None,
+) -> ModelLaneQueueLimits:
+    """The settings store's limits, with no default: an absent, bad or unanswering record is a named refusal."""
+    return load_store_setting(overlay_id, ModelLaneQueueLimits, environ, store=store)
+
+
+def with_store_limits(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    store: ProtocolOverlayStore | None = None,
+) -> dict[str, Any]:
+    """``config`` with the operating limits of a pass that places, read from the settings store into its bounds."""
+    limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
+    return {**config, "bounds": {**config["bounds"], **limits.model_dump()}}
+
+
+#: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
+_APPEND_CHARS = 60000
+
+
+class LedgerRowBatch:
+    """The STATUS rows of the lines a pass closes, appended together once its placements are done.
+
+    One append takes about 20 s. Written one at a time, as each line was closed, they held back every start: on
+    2026-12-24 11 refusal rows took 254 s and that pass placed nothing (OMN-19998).
+    """
+
+    def __init__(
+        self,
+        config: Mapping[str, Any],
+        environ: Mapping[str, str],
+        now: Callable[[], datetime],
+    ) -> None:
+        self._write = ledger_appender(config, environ)
+        self._now = now
+        self._rows: list[str] = []
+        self._lock = Lock()
+
+    def _hook(
+        self, row_of: Callable[[str, str, str, datetime], str]
+    ) -> Callable[[str, str, str], None]:
+        def keep(lane: str, ticket: str, detail: str) -> None:
+            row = row_of(lane, ticket, detail, self._now())
+            with self._lock:
+                self._rows.append(row)
+
+        return keep
+
+    def refused(self) -> Callable[[str, str, str], None]:
+        """Keep one STATUS row for a line that ended refused."""
+        return self._hook(refusal_status_row)
+
+    def ended(self) -> Callable[[str, str, str], None]:
+        """Keep one STATUS row (``state=queue-ended``) for a line whose lane ended with no re-send."""
+        return self._hook(ended_status_row)
+
+    def extend(self, rows: Sequence[str]) -> None:
+        with self._lock:
+            self._rows.extend(rows)
+
+    def drain(self) -> tuple[str, ...]:
+        """The rows kept so far, which this batch then no longer holds."""
+        with self._lock:
+            rows, self._rows = tuple(self._rows), []
+        return rows
+
+    def _append(self, rows: Sequence[str]) -> str:
+        text = "\n".join(rows)
+        return self._write(text, str(uuid5(NAMESPACE_URL, f"onex:lane-queue:{text}")))
+
+    def flush(self) -> None:
+        """Append every kept row. The ledger refuses a whole request for one bad row, so a refused batch is sent row by
+        row; a row the ledger cannot take is named on stderr and never undoes the settled line."""
+        chunks: list[list[str]] = []
+        size = 0
+        for row in self.drain():
+            if not chunks or size + len(row) + 50 > _APPEND_CHARS:
+                chunks.append([])
+                size = 0
+            chunks[-1].append(row)
+            size += len(row) + 50
+        for chunk in chunks:
+            refused = self._append(chunk)
+            if refused.startswith("append refused") and len(chunk) > 1:
+                for row in chunk:
+                    if alone := self._append([row]):
+                        sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {alone}\n")
+            elif refused:
+                for row in chunk:
+                    sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {refused}\n")
+
+
+def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
+    """The tickets the running remote lanes hold, by their CLAIM rows."""
+    return frozenset(
+        ticket
+        for claim in lanes.open_claims
+        if claim.lane in lanes.running
+        for ticket in (part.strip() for part in claim.ticket.split(","))
+        if ticket not in ("", NO_TICKET)
     )
 
 
@@ -1302,6 +1416,7 @@ def load_text(
         open_changes=watcher_open_changes_reader(env),
         **_load_settings(queue),
         base_file=base_file_reader(*at_base),
+        public_repos=config["public_repos"],
     )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
@@ -1426,12 +1541,60 @@ def _file_text(path: str) -> str:
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
 
 
+def _place(
+    args: argparse.Namespace,
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    plan: ModelLaneQueuePlan,
+    batch: LedgerRowBatch,
+    limits_store: ProtocolOverlayStore | None,
+) -> str:
+    """The launch step: place the plan's lines and keep the rows of the ones it closes in ``batch``."""
+    bounds = ModelLaneQueueBounds.model_validate(
+        with_store_limits(config, env, limits_store)["bounds"]
+    )
+    settings = placement_settings(queue)
+    secrets = store_secrets(config, settings) if plan.take else {}
+    place = runner_placer(config, settings, {**env, **secrets})
+    start_by = start_until(
+        plan.placer,
+        now=now(),
+        execution_seconds=int(
+            schedule_execution_timeout(
+                timedelta(seconds=int(config["interval_seconds"]))
+            ).total_seconds()
+        ),
+        activity_seconds=int(config["activity_timeout_seconds"]),
+        place_seconds=int(config["place_timeout_seconds"]),
+    )
+    launched = launch_tick(
+        plan,
+        queue,
+        place,
+        bounds,
+        start_by=start_by,
+        now=now,
+        on_refused=batch.refused(),
+        already_met=already_met_reader(config, env, now, args.registry_root)
+        if plan.take
+        else None,
+    )
+    if launched.shortfall:
+        sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
+    for left in launched.p0_unplaced:
+        sys.stderr.write(f"lane-queue P0-UNPLACED {left.lane}: {left.reason}\n")
+    return launched.model_dump_json()
+
+
 def _answer(
     args: argparse.Namespace,
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
     env: Mapping[str, str],
     now: Callable[[], datetime],
+    limits_store: ProtocolOverlayStore | None = None,
 ) -> str:
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
     if args.verb == "queue-plan":
@@ -1439,6 +1602,11 @@ def _answer(
         if not placer:
             raise LaneQueueInputError(f"placer: {ENV_STEP_KEY} names no run")
         settings = placement_settings(queue)
+        # Read before a line is leased: a pass that cannot read the limit leases nothing.
+        bounds = ModelLaneQueueBounds.model_validate(
+            with_store_limits(config, env, limits_store)["bounds"]
+        )
+        batch = LedgerRowBatch(config, env, now)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
             queue_owed_criteria(config, queue, env, now)
@@ -1454,7 +1622,7 @@ def _answer(
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
-        return plan_tick(
+        plan = plan_tick(
             queue,
             placer=placer,
             room=max(0, settings.max_running_lanes - len(lanes.running)),
@@ -1462,48 +1630,26 @@ def _answer(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             why=lanes.why,
             notes=lanes.notes,
-            on_queue_ended=ended_appender(config, env, now),
+            on_queue_ended=batch.ended(),
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
-            on_refused=refusal_appender(config, env, now),
+            on_refused=batch.refused(),
+            busy_tickets=running_tickets(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
-        ).model_dump_json()
+        )
+        # The launch step appends the plan's rows after its placements, so none of them holds back a start.
+        return plan.model_copy(update={"status_rows": batch.drain()}).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
-        settings = placement_settings(queue)
-        secrets = store_secrets(config, settings) if plan.take else {}
-        place = runner_placer(config, settings, {**env, **secrets})
-        start_by = start_until(
-            plan.placer,
-            now=now(),
-            execution_seconds=int(
-                schedule_execution_timeout(
-                    timedelta(seconds=int(config["interval_seconds"]))
-                ).total_seconds()
-            ),
-            activity_seconds=int(config["activity_timeout_seconds"]),
-            place_seconds=int(config["place_timeout_seconds"]),
-        )
-        launched = launch_tick(
-            plan,
-            queue,
-            place,
-            bounds,
-            start_by=start_by,
-            now=now,
-            on_refused=refusal_appender(config, env, now),
-            already_met=already_met_reader(config, env, now, args.registry_root)
-            if plan.take
-            else None,
-        )
-        if launched.shortfall:
-            sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
-        for left in launched.p0_unplaced:
-            sys.stderr.write(f"lane-queue P0-UNPLACED {left.lane}: {left.reason}\n")
-        return launched.model_dump_json()
+        batch = LedgerRowBatch(config, env, now)
+        batch.extend(plan.status_rows)
+        try:
+            return _place(args, config, queue, env, now, plan, batch, limits_store)
+        finally:
+            batch.flush()
     if args.verb == "queue-load":
         loaded_answer, refused = load_text(
             config, queue, env, now, _file_text(args.file), held=args.held
@@ -1555,6 +1701,7 @@ def run_verb(
     *,
     store: ProtocolFloorStateStore | None = None,
     environ: Mapping[str, str] | None = None,
+    limits_store: ProtocolOverlayStore | None = None,
 ) -> int:
     config = load_queue_config(args.registry_root)
 
@@ -1577,6 +1724,7 @@ def run_verb(
             queue,
             process_environment() if environ is None else environ,
             now,
+            limits_store,
         )
     except LoadRefusedError as exc:
         sys.stdout.write(exc.answer + "\n")

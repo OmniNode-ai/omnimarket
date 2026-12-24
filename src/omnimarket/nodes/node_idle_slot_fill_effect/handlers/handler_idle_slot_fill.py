@@ -132,6 +132,10 @@ from omnimarket.models.model_backlog_item import (
     backlog_item_refusal,
 )
 from omnimarket.models.model_engine_ladder import ModelEngineLadder
+from omnimarket.models.model_priority_rules import (
+    ModelRedCheckReading,
+    ModelRedCheckRules,
+)
 from omnimarket.models.stop_gate import (
     REPOSITORY_SCOPE_KIND,
     EnumStopExemptionKind,
@@ -149,6 +153,10 @@ from omnimarket.nodes.node_idle_slot_fill_effect.models import (
     ModelIdleTurnGuardResult,
     ModelLabFillRequest,
     ModelLabFillResult,
+)
+from omnimarket.nodes.node_lab_placement_compute.handlers import (
+    load_priority_rules,
+    read_red_checks,
 )
 from omnimarket.nodes.node_lane_model_policy_compute.handlers.handler_lane_model_policy import (
     load_policy,
@@ -307,6 +315,50 @@ def lane_name(kind: str, name: str, now: str) -> str:
             + digest
         )
     return head + body + tail
+
+
+_RED_CHECK_KIND = "m4-board-red"
+
+
+def _red_checks_of(
+    reading: ModelRedCheckReading | None,
+    declared: ModelRedCheckRules | None,
+    item: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """The red declared checks an item's fact, title or brief names (OMN-26624)."""
+    if reading is None or declared is None or reading.unreadable is not None:
+        return ()
+    red = {c.upper() for c in reading.red}
+    named = declared.named_in(
+        *(str(item.get(key) or "") for key in ("fact", "title", "brief"))
+    )
+    return tuple(c for c in named if c.upper() in red)
+
+
+def _with_red_checks(
+    reading: ModelRedCheckReading | None,
+    declared: ModelRedCheckRules | None,
+    items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """``items`` with the red-check ones first (OMN-26624), stably; a red check no item names gets its own item."""
+    if reading is None or declared is None or reading.unreadable is not None:
+        return items
+    covered = {c for i in items for c in _red_checks_of(reading, declared, i)}
+    own = [
+        {
+            "kind": _RED_CHECK_KIND,
+            "key": f"red-check:{check}",
+            "repo": "",
+            "name": f"red-check-{check.lower()}",
+            "fact": f"delegation check {check} reads red ({reading.read_from}) and no other item names it",
+            "brief": f"Find why delegation check {check} reads red and repair it.",
+        }
+        for red in reading.red
+        if (check := declared.declared(red)) is not None and check not in covered
+    ]
+    return sorted(
+        [*own, *items], key=lambda i: not _red_checks_of(reading, declared, i)
+    )
 
 
 def _priority(kind: str, repo: str) -> str:
@@ -984,6 +1036,9 @@ class HandlerIdleSlotFill:
         )
         if request.priority is not None:
             items = order_by_class(request.priority, items)
+        reading = request.red_check_reading
+        declared = load_priority_rules().red_checks
+        items = _with_red_checks(reading, declared, items)
         for item in items:
             # OMN-21475 (T-S3, SM-00): an item that is not a backlog item, a prose engine above all, is
             # counted and skipped; the fill never picks an engine for it.
@@ -1268,7 +1323,9 @@ class HandlerIdleSlotFill:
                     "model": model,
                     "effort": EFFORT,
                     "repo": item["repo"],
-                    "priority_class": _priority(item["kind"], item["repo"]),
+                    "priority_class": declared.class_
+                    if declared and _red_checks_of(reading, declared, item)
+                    else _priority(item["kind"], item["repo"]),
                     "item_ticket": str(item.get("ticket") or ""),
                     "risk_class": item.get("risk_class"),
                     "ticket": ticket,
@@ -1276,6 +1333,23 @@ class HandlerIdleSlotFill:
                     **({"host": pin} if pin else {}),
                 }
             )
+        sent_keys = {send["key"] for send in sends}
+        covered = {
+            check
+            for item in items
+            if item["key"] in sent_keys or item["key"] in request.dispatched
+            for check in _red_checks_of(reading, declared, item)
+        }
+        unplaced: tuple[str, ...] = ()
+        report: str | None = None
+        if reading is not None and declared is not None:
+            if reading.unreadable is not None:
+                report = (
+                    f"RED-CHECK-UNREADABLE: no check result could be read ({reading.unreadable}); "
+                    "the checks are not read as green and the order is unchanged"
+                )
+            else:
+                unplaced = tuple(c for c in reading.red if c not in covered)
         return ModelIdleSlotFillResult(
             claude,
             codex_only,
@@ -1286,6 +1360,8 @@ class HandlerIdleSlotFill:
             dropped,
             backlog_mismatched,
             stop_observed,
+            unplaced,
+            report,
         )
 
 
@@ -2503,8 +2579,10 @@ class HandlerLabFill:
             now=(_stamp(request.now) or datetime.min).replace(tzinfo=UTC),
             environ=os.environ,
         )
+        red_checks = read_red_checks(load_priority_rules(), request.red_check_readers)
         decision = HandlerIdleSlotFill().handle(
             ModelIdleSlotFillRequest(
+                red_check_reading=red_checks,
                 now=request.now,
                 hosts=list(
                     (request.request.get("lab_headroom") or {}).get("hosts") or []
@@ -2595,6 +2673,7 @@ class HandlerLabFill:
                 )
                 decision = HandlerIdleSlotFill().handle(
                     ModelIdleSlotFillRequest(
+                        red_check_reading=red_checks,
                         now=request.now,
                         hosts=list(
                             (request.request.get("lab_headroom") or {}).get("hosts")
@@ -2626,6 +2705,17 @@ class HandlerLabFill:
                         ticket_held_unread=held_unread,
                     )
                 )
+        if decision.red_check_report:
+            found.append(("note", "lab-fill-red-check", decision.red_check_report, ""))
+        if decision.red_check_unplaced:
+            found.append(
+                (
+                    "missing",
+                    "lab-fill-red-check",
+                    f"red delegation check(s) with no lane: {', '.join(decision.red_check_unplaced)}",
+                    "free a lab slot or give the m4-board-red class a standing ticket",
+                )
+            )
         if decision.dropped:
             drops = decision.dropped
             detail = "; ".join(f"{d['key']} {d['why']}" for d in drops[:6])

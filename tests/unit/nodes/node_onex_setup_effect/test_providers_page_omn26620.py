@@ -26,10 +26,11 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from omnimarket.nodes.node_onex_setup_effect.cli_usage import _tests as read_tests
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -306,12 +307,13 @@ async def test_last_test_updates(tmp_path: Path) -> None:
         assert "Last check" not in screen_text(the_app)
 
 
-@patch("omnimarket.nodes.node_onex_setup_effect.cli_tui.datetime", wraps=datetime)
-async def test_details_as_the_picture(page_clock: Mock) -> None:
+async def test_details_as_the_picture(monkeypatch: pytest.MonkeyPatch) -> None:
     """The mockup: titled by the provider, its facts, then its models; no
     keys line of its own, and one hint line for the page."""
     # The picture's usage sample records the OpenRouter test on December 4.
+    page_clock = Mock(wraps=datetime)
     page_clock.now.return_value = datetime(2026, 12, 4, 12)
+    monkeypatch.setattr(cli_tui, "datetime", page_clock)
     the_app = app()
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)

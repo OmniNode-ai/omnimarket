@@ -903,6 +903,7 @@ node_handwritten_event_payload_check_effect = "omnimarket.nodes.node_handwritten
 node_harness_invocation_check_effect = "omnimarket.nodes.node_harness_invocation_check_effect"
 node_harness_usage_receipt_compute = "omnimarket.nodes.node_harness_usage_receipt_compute"
 node_heavy_work_guard_compute = "omnimarket.nodes.node_heavy_work_guard_compute"
+node_hermes_turn_capture_effect = "omnimarket.nodes.node_hermes_turn_capture_effect"
 node_hook_chain_probe_effect = "omnimarket.nodes.node_hook_chain_probe_effect"
 node_hook_chain_probe_trigger_effect = "omnimarket.nodes.node_hook_chain_probe_trigger_effect"
 node_hook_chain_probe_verdict_effect = "omnimarket.nodes.node_hook_chain_probe_verdict_effect"
@@ -1649,6 +1650,7 @@ node_session_stall_alarm_effect = "omnimarket.nodes.node_session_stall_alarm_eff
 node_settings_store_acl_apply_effect = "omnimarket.nodes.node_settings_store_acl_apply_effect"
 node_settings_store_provision_effect = "omnimarket.nodes.node_settings_store_provision_effect"
 node_shadow_review_effect = "omnimarket.nodes.node_shadow_review_effect"
+node_shape_ratchet_effect = "omnimarket.nodes.node_shape_ratchet_effect"
 node_shared_blocker_escalation_compute = "omnimarket.nodes.node_shared_blocker_escalation_compute"
 node_shim_scanner = "omnimarket.nodes.node_shim_scanner"
 node_sibling_pin_hook_revs_compute = "omnimarket.nodes.node_sibling_pin_hook_revs_compute"
@@ -2088,6 +2090,8 @@ code_entity_repository = "omnimarket.plugins.plugin_code_entity_repository:Plugi
 # Registers ProtocolBusRecordReader over the runtime's own event bus, for a node that reads the bus by position
 # (node_gateway_batch_pull_effect). Its HTTP mount does not start without it.
 bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"
+# Registers ProtocolMcpRegistryReader, which the /mcp mount (node_mcp_server_effect) declares as a dependency.
+mcp_registry_reader = "omnimarket.nodes.node_mcp_server_effect.plugin:PluginMcpToolReader"
 
 # The runtime-bus forwarder omnibase_core's RuntimeLocal calls after a run on a runtime-local in-memory bus
 # (OMN-24003). Exactly one provider may register: two would let install order pick.
@@ -2456,9 +2460,9 @@ force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.y
 # the pin means replacing those parts too: delete the old ones, then run
 # `split -b 720000 -d <asset> <asset>.part-` in that directory. A test names the
 # pin and the parts that disagree.
-version = "v1.1.20"
-sha256 = "60ba6b3850c8e4f53aa35c778d1f94ca60298a3942e17d49a87d66410f7a7635"
-asset = "omnidash-bundle-v1.1.20.tar.gz"
+version = "v1.1.21"
+sha256 = "4cc7ddef7878543f09572541ee132ead34b8f551c446066b31dbf761ed77a15e"
+asset = "omnidash-bundle-v1.1.21.tar.gz"
 repository = "OmniNode-ai/omnidash"
 
 [tool.hatch.build]

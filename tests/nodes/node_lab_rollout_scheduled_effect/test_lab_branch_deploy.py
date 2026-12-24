@@ -66,6 +66,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_branch_deplo
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_tick import (
     BRANCH_PIN_FILE,
     ROLL_LOCK_FILE,
+    SCHEDULED_MARK_FILE,
     StoreSettingsReader,
 )
 
@@ -357,6 +358,7 @@ def test_run_refuses_a_hold_beyond_the_bound(tmp_path: Path) -> None:
 
 def test_run_holds_the_roll_lock(tmp_path: Path) -> None:
     lab = FakeLab()
+    (tmp_path / SCHEDULED_MARK_FILE).touch()
     code, result = run(
         "deploy",
         environ=_store(),

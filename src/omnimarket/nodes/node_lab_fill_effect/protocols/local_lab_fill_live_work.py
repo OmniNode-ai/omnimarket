@@ -41,7 +41,8 @@ SOURCE_TICKETS = "goal-tickets"
 _TICKET = re.compile(r"OMN-[0-9]+")
 _OPEN_STATUS_TYPES = ("started", "unstarted")
 _TEXT_CAP = 300
-_SNAPSHOT_STATE = "linear-snapshot-state.json"
+# The dated snapshot node_linear_snapshot_effect writes; its state file and text view sit in the same directory.
+_SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
 
 class LiveWorkSourceError(LabFillPortError):
@@ -208,11 +209,11 @@ def read_red_prs(
 
 
 def _newest_snapshot(path: Path, bound_s: int) -> Path:
-    """A declared directory holds dated snapshots (``linear-snapshot-<date>.json``): the newest by modification time."""
+    """A declared directory holds dated snapshots (``linear-<date>.json``): the newest by modification time."""
     if not path.is_dir():
         return path
     files = sorted(
-        (f for f in path.glob("linear-snapshot-*.json") if f.name != _SNAPSHOT_STATE),
+        (f for f in path.glob("linear-*.json") if _SNAPSHOT_NAME.fullmatch(f.name)),
         key=lambda f: f.stat().st_mtime,
     )
     if not files:

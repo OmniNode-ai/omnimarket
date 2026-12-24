@@ -292,6 +292,10 @@ class LinearIssue:
         return self.state in CLOSED_STATES
 
 
+class TicketDoneUnconfirmedError(RuntimeError):
+    """The write node could not confirm a Done it wrote; the message carries its finding codes."""
+
+
 @dataclass
 class BusTicketCall:
     """Sends each Linear request to node_linear_ticket_write_effect over the event bus and returns its result.
@@ -329,7 +333,10 @@ class BusTicketCall:
             ) from None
         body = cast(dict[str, object], terminal.payload)
         if terminal.failed or body.get("outcome") != "completed":
-            raise RuntimeError(
+            codes = cast(list[object], body.get("finding_codes") or [])
+            unconfirmed = any(str(c).startswith("done_unconfirmed") for c in codes)
+            error = TicketDoneUnconfirmedError if unconfirmed else RuntimeError
+            raise error(
                 f"{NODE_ID} {payload.get('operation')} failed: {body.get('reason')} "
                 f"{body.get('finding_codes')}"
             )
@@ -663,13 +670,19 @@ class LiveSprintCloserSources:
             if decision.action is EnumCloserAction.SET_DONE:
                 # The state changes first. A refused change raises here; a change that does not read back as Done
                 # leaves no comment, so no comment ever says Done for a ticket that is not.
-                self.linear.set_done(ticket_id)
-                read_back = self.linear.read_issue(ticket_id).state
-                if read_back == "Done":
-                    state_set = "Done"
+                try:
+                    self.linear.set_done(ticket_id)
+                except TicketDoneUnconfirmedError as exc:
+                    # The write node read the ticket back itself and says which restore happened.
+                    unread_back = f"set Done did not read back as Done: {exc}"
                 else:
+                    read_back = self.linear.read_issue(ticket_id).state
+                    if read_back == "Done":
+                        state_set = "Done"
+                    else:
+                        unread_back = f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}"
+                if unread_back:
                     comment = None
-                    unread_back = f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}"
                     logger.warning("%s: %s", ticket_id, unread_back)
             if comment:
                 self.linear.comment(ticket_id, comment)
@@ -722,7 +735,6 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             kafka_bootstrap=bootstrap,
             root=workspace_root(os.environ),
             window_s=window_s,
-            group_prefix="node_sprint_closer_effect.integration_rows",
         )
 
     overlay = load_scope_overlay()
