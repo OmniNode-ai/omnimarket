@@ -153,17 +153,36 @@ def _nodes(paths: Sequence[str]) -> set[str]:
     return {m.group("node") for p in paths if (m := _NODE_PATH.match(p))}
 
 
+def _merge_authored() -> set[str] | None:
+    """Staged paths that differ from the branch being merged in; ``None`` outside a merge."""
+    probe = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    names = _git("diff", "--cached", "--name-only", "--no-renames", "-z", "MERGE_HEAD")
+    return set(names.split("\0"))
+
+
 def _staged_nodes(paths: Sequence[str]) -> set[str]:
-    """Limit a hook batch to staged paths, including deletions pre-commit omits."""
+    """Limit a hook batch to staged paths, including deletions pre-commit omits.
+
+    A merge commit stages every change of the merged branch against ``HEAD``. A path
+    identical to ``MERGE_HEAD`` was not authored here and is not judged.
+    """
     fields = _git("diff", "--cached", "--name-status", "--no-renames", "-z").split("\0")
     if fields.pop():
         raise ValueError("incomplete staged diff")
     batch = set(paths)
+    authored = _merge_authored()
     return _nodes(
         [
             path
             for status, path in zip(fields[::2], fields[1::2], strict=True)
-            if status == "D" or not batch or path in batch
+            if (status == "D" or not batch or path in batch)
+            and (authored is None or path in authored)
         ]
     )
 
