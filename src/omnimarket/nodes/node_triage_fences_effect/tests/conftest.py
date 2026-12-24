@@ -12,5 +12,11 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _no_host_settings_store(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_host_settings_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Drop the declared store and move the two roots its bootstrap file is searched under, as ``tests/conftest.py`` does."""
     monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
+    empty = tmp_path_factory.mktemp("no-host-settings")
+    for variable in ("HOME", "OMNI_HOME"):
+        monkeypatch.setenv(variable, str(empty))
