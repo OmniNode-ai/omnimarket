@@ -38,6 +38,7 @@ JOB_NAME = "Bus Model Seam Gate (OMN-23995)"
 GUARD_TESTS = (
     "tests/unit/nodes/node_bus_model_seam_check_effect",
     "tests/test_golden_chain_bus_model_seam_check_effect.py",
+    "tests/ci/test_omn23995_bus_model_seam_hook_reach.py",
 )
 MODULE = "omnimarket.nodes.node_bus_model_seam_check_effect"
 STRICT_MODELS = (

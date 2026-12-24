@@ -12,13 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
-from datetime import datetime
 from pathlib import Path
 
 import pytest
-from omnibase_infra.event_bus.models.model_event_headers import ModelEventHeaders
-from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
 
 from omnimarket.enums.enum_agent_message_operation import EnumAgentMessageOperation
 from omnimarket.enums.enum_agent_message_refusal import EnumAgentMessageRefusal
@@ -55,32 +51,9 @@ class _Broker:
         assert topic == TOPIC
         self.records.append(json.dumps(payload).encode())
 
-    async def subscribe(
-        self,
-        topic: str,
-        *,
-        on_message: Callable[[ModelEventMessage], Awaitable[None]],
-        group_id: str,
-        auto_offset_reset: str,
-    ) -> Callable[[], Awaitable[None]]:
-        for value in self.records:
-            await on_message(
-                ModelEventMessage(
-                    topic=topic,
-                    key=None,
-                    value=value,
-                    headers=ModelEventHeaders(
-                        source="test",
-                        event_type="agent.message",
-                        timestamp=datetime.fromisoformat("2026-11-23T13:30:01+00:00"),
-                    ),
-                )
-            )
-
-        async def stop() -> None:
-            return None
-
-        return stop
+    async def read_to_end(self, topic: str) -> list[bytes]:
+        assert topic == TOPIC
+        return list(self.records)
 
 
 def test_a_sent_message_is_read_back_typed(tmp_path: Path) -> None:
@@ -90,8 +63,6 @@ def test_a_sent_message_is_read_back_typed(tmp_path: Path) -> None:
             publish_adapter=broker, spool_dir=tmp_path / "spool"
         ),
         bus=broker,
-        read_window_seconds=0.05,
-        quiet_gap_seconds=0.02,
     )
     sent = asyncio.run(
         node.handle(

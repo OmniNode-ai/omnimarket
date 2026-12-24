@@ -160,6 +160,11 @@ host holds no signing key for the sender and legacy messages are switched off) c
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
 
+A read takes the topic from its oldest record to the end offsets it had when the read began, with no
+consumer group. `no messages` means that whole span was read. A read that does not get there, or that
+cannot see the topic, prints `broker_refused` with `read_failed` and `the read did not finish`, and
+exits 3; read again.
+
 ## Agent Hub relay (pilot, OMN-26583)
 
 `onex agent-message relay-agent-hub` joins one channel of an Agent Hub room on the same host to the
