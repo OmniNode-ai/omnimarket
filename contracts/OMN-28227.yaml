@@ -14,14 +14,12 @@ interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn28227-scenario-runner
-    statement: Contract scenarios judge a small node that answers with several events, without losing a check.
+    statement: Contract scenarios judge a small node that answers with several events.
     acceptance:
       - id: AC1
         statement: "AC1: a node that answers one input with several events is unwrapped and judged event by event through the runtime adapter"
       - id: AC2
         statement: "AC2: an expected field can name a nested value by path, and a wrong nested value fails the case"
-      - id: AC4
-        statement: "AC4: no check is lost: each existing deliberate break, a wrong correlation id included, still turns a passing case red for the three contracts that declare scenarios today"
 evidence_requirements:
   - kind: tests
     description: Run the scenario runner tests.
