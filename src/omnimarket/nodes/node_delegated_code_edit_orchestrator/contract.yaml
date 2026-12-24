@@ -76,7 +76,7 @@ descriptor:
 outputs:
   status:
     type: str
-    enum: [accepted, checks_failed, no_progress, no_change, budget_exhausted, delegate_failed, infra_error]
+    enum: [accepted, checks_failed, no_progress, no_change, budget_exhausted, delegate_failed, infra_error, cut_off]
   turns:
     type: int
   delegate_run_ids:
@@ -93,6 +93,8 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.delegated-code-edit-completed.v1
     - onex.evt.omnimarket.delegated-code-edit-failed.v1
+    - onex.evt.omnimarket.code-job-planned.v1
+    - onex.evt.omnimarket.code-job-ended.v1
 input_subscriptions:
   - topic: "onex.cmd.omnimarket.delegated-code-edit-requested.v1"
     operation: "run_delegated_code_edit"
@@ -102,6 +104,8 @@ externally_produced_topics:
 externally_consumed_topics:
   - onex.evt.omnimarket.delegated-code-edit-completed.v1
   - onex.evt.omnimarket.delegated-code-edit-failed.v1
+  - onex.evt.omnimarket.code-job-planned.v1
+  - onex.evt.omnimarket.code-job-ended.v1
 broker_acl_grants:
   - principal: "${ONEX_ACL_CODE_EDIT_PRINCIPAL}"
     grants:
@@ -111,6 +115,20 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegated-code-edit-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegated-code-edit-failed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegated-code-edit-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-planned.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-planned.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: DESCRIBE}
+# OMN-28279: one event before a code job's first model call, one when it ends.
+# Where those two events are published. The values live in the settings store, none
+# in this contract; without a record neither is published and the receipt says so.
+overlay:
+  node: node_delegated_code_edit_orchestrator_events
+  model: omnimarket.handlers.code_job_event_publisher.CodeJobEventSettings
+  settings:
+    bus_lane: {type: str, unit: lane name, meaning: the declared bus lane to publish on}
+    kafka_bootstrap: {type: str, unit: host and port, meaning: the broker to publish to instead of a lane}
+    publish_timeout_s: {type: float, unit: seconds, meaning: the longest one publish may take}
 terminal_event: "onex.evt.omnimarket.delegated-code-edit-completed.v1"
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.delegated-code-edit-requested.v1"

@@ -99,8 +99,8 @@ _INFRASTRUCTURE_SOURCES = frozenset(
         EnumCodeScoreSource.CONTEXT,
     }
 )
-#: Loop results that are a turn off the pin or two failed delegate runs (rule 2).
-_LOOP_NOT_RUN = frozenset({"infra_error", "delegate_failed"})
+#: Loop results that are a turn off the pin, two failed delegate runs or a call cut off by time (rule 2).
+_LOOP_NOT_RUN = frozenset({"infra_error", "delegate_failed", "cut_off"})
 
 
 class CodeEvalConfigurationError(ValueError):
