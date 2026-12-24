@@ -45,6 +45,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import KeyScreen
+from tests.unit.nodes.node_onex_setup_effect import tui_parts
 from tests.unit.nodes.node_onex_setup_effect.test_config_providers_table import (
     _box_text,
     _config,
@@ -53,6 +54,9 @@ from tests.unit.nodes.node_onex_setup_effect.test_config_providers_table import 
     _runner,
     _settle,
 )
+
+#: A name replaced in cli_tui is replaced in every file of the onex TUI (OMN-26620 AC203).
+monkeypatch = tui_parts.monkeypatch
 
 _GO_CHAT = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 _OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"

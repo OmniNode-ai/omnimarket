@@ -14,6 +14,10 @@ K7  the text is written to disk before it runs
 K8  with no task waiting, adding a model no longer ends on the Models page
 K9  it runs under an open window, or never once that window is closed
 K10 it stops a test that runs on the page, or a command that runs, or never runs after
+K11 typed before onex has read the setup, it is sent, refused and lost
+K12 a task refused although a model is set up is kept, and so sent again without end
+K13 the same before the setup is read: what an earlier session saved, or no word of it
+K14 a follow-up that was kept is sent as a new task: it says nothing without the answer
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from pathlib import Path
 import pytest
 from textual.pilot import Pilot
 
+from omnimarket.handlers.task_context import Exchange, TaskContext
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.model_local_server import ModelFoundServer
 from omnimarket.nodes.node_model_setup_effect.handlers import local_server_search
@@ -33,6 +38,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiSelection,
     ModelTuiStatus,
     OnexTui,
+    StatusStore,
 )
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
@@ -52,6 +58,10 @@ pytestmark = pytest.mark.unit
 __all__ = ["offline", "pytestmark"]
 
 SIZE = (120, 34)
+#: What ``onex delegate`` says with no model set up (recorded 2026-12-24).
+REFUSED = (
+    "No model answered: no model is set up. Add one with: onex models add <provider>."
+)
 TASK, SECOND = "explain app.py", "add a test for parse"
 SERVER = ModelFoundServer(
     name="Ollama", base_url="http://127.0.0.1:11434", models=("house-model:8b",)
@@ -76,6 +86,11 @@ class _Machine(Backend):
         self.status_reads = 0
         #: While set, a model test and ``onex doctor`` wait for it.
         self.held: asyncio.Event | None = None
+        #: While set, the read of the setup waits for it.
+        self.unread: asyncio.Event | None = None
+        self.refuses = False
+        #: What went along with each task that was sent.
+        self.along: list[object] = []
 
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
@@ -98,6 +113,9 @@ class _Machine(Backend):
             await self.held.wait()
         if argv[:1] == ("delegate",):
             self.calls.append(argv)
+            self.along.append(stdin)
+            if self.refuses or not self.entries:
+                return 1, "", REFUSED
             result = {"response": "It parses the file.", "model_name": "house-model:8b"}
             return 0, json.dumps({"status": "success", "result": result}), ""
         return await super().capture(argv, stdin)
@@ -110,6 +128,8 @@ class _Machine(Backend):
 
 def _app(machine: _Machine) -> OnexTui:
     async def status() -> ModelTuiStatus:
+        if machine.unread is not None:
+            await machine.unread.wait()
         ready = sum(entry.status == "ready" for entry in machine.entries)
         machine.status_reads += 1
         return ModelTuiStatus(
@@ -352,3 +372,91 @@ async def test_ac191_with_no_task_waiting_an_added_model_shows_on_models() -> No
         await _add_the_servers_model(pilot)
         assert await until(pilot, lambda: _page(the_app) == "ModelPickScreen")
     assert machine.sent == []
+
+
+async def test_ac191_a_task_typed_before_the_setup_is_read_is_kept_too() -> None:
+    """K11: in the first second after onex opens. The setup decides once it is read."""
+    machine = _Machine()
+    machine.unread = asyncio.Event()
+    the_app = _app(machine)
+    async with the_app.run_test(size=SIZE) as pilot:
+        await _type(pilot, TASK)
+        assert await until(pilot, lambda: bool(machine.sent))
+        await settle(pilot, 12)
+        assert the_app._active_task is not None
+        machine.unread.set()
+        assert await until(pilot, lambda: _page(the_app) == "ProvidersScreen")
+        assert await until(pilot, lambda: "Ollama" in screen_text(the_app))
+        assert "kept your task" in " ".join(screen_text(the_app).split())
+        assert machine.sent == [TASK]
+        await _add_the_servers_model(pilot)
+        assert await until(pilot, lambda: "It parses the file." in screen_text(the_app))
+        await _status_read(pilot, machine)
+    assert machine.sent == [TASK, TASK]
+
+
+@pytest.mark.parametrize("before", [False, True], ids=["none", "with a model"])
+async def test_ac191_a_task_refused_before_the_setup_is_read_is_sent_once(
+    before: bool,
+) -> None:
+    """K13: its model has no key, so sending it again cannot help."""
+    if before:  # an earlier session
+        StatusStore.save(ModelTuiStatus(models=1, runnable_models=1, ready_models=1))
+    machine = _Machine()
+    _model_from_another_terminal(machine)
+    machine.refuses, machine.unread = True, asyncio.Event()
+    the_app = _app(machine)
+    async with the_app.run_test(size=SIZE) as pilot:
+        await _type(pilot, TASK)
+        assert await until(pilot, lambda: bool(machine.sent))
+        await settle(pilot, 24)
+        machine.unread.set()
+        assert await until(pilot, lambda: "did not run" in screen_text(the_app))
+        await _status_read(pilot, machine)
+        assert _page(the_app) != "ProvidersScreen"
+    assert machine.sent == [TASK]
+
+
+async def test_ac191_a_task_refused_with_a_model_set_up_is_sent_once() -> None:
+    """K12: the failure is shown, and the task is not kept."""
+    machine = _Machine()
+    _model_from_another_terminal(machine)
+    machine.refuses = True
+    the_app = _app(machine)
+    async with the_app.run_test(size=SIZE) as pilot:
+        await settle(pilot, 12)
+        await _type(pilot, TASK)
+        assert await until(pilot, lambda: "did not run" in screen_text(the_app))
+        await _status_read(pilot, machine)
+        assert _page(the_app) != "ProvidersScreen"
+    assert machine.sent == [TASK]
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["read", "not yet read"])
+async def test_ac201_a_follow_up_that_waits_for_a_model_stays_one(read: bool) -> None:
+    """K14: the only model was removed in another terminal, and onex has read that, or not."""
+    machine = _Machine()
+    _model_from_another_terminal(machine)
+    if not read:
+        machine.unread = asyncio.Event()
+    the_app = _app(machine)
+    async with the_app.run_test(size=SIZE) as pilot:
+        await settle(pilot, 12)
+        await _type(pilot, TASK)
+        assert await until(pilot, lambda: "It parses the file." in screen_text(the_app))
+        machine.entries.clear()
+        if read:
+            await _status_read(pilot, machine)
+        await _type(pilot, f"+ {SECOND}")
+        if machine.unread is not None:
+            machine.unread.set()
+        assert await until(pilot, lambda: _page(the_app) == "ProvidersScreen")
+        before = len(machine.sent)
+        _model_from_another_terminal(machine)
+        await _status_read(pilot, machine)
+        assert await until(pilot, lambda: len(machine.sent) > before)
+        assert await until(pilot, lambda: the_app._active_task is None)
+    assert machine.sent[-1] == SECOND
+    along = machine.along[-1]
+    assert isinstance(along, TaskContext)
+    assert along.earlier == (Exchange(TASK, "It parses the file."),)
