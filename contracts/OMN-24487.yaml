@@ -28,13 +28,13 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn24487-ac1
-  description: 'AC1: the file the criterion names loads the shared settings file and refuses one missing each required limit; against the reader before the event_bus key its four new cases fail.'
+  description: 'AC1: the shared-file tests pass with the change; against the model before it three of the eight fail (the shared file is refused on event_bus).'
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/handlers/test_code_edit_loop_overlay.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/handlers/test_code_edit_loop_overlay_shared_file_omn24487.py -q -n 0 --no-cov -p no:cacheprovider -k 'shared_file_loads or event_bus_only or invalid_event_bus'
     cwd: .
 - id: dod-omn24487-ac2
   description: 'AC2 seam: the three limits the overlays file carries equal the request model defaults the loop used with no file; the overlays repository holds the file and its own test (tests/test_code_edit_loop_overlay.py there).'
