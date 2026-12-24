@@ -6021,7 +6021,7 @@
       ],
       "foreign_keys": [],
       "grants": [
-        "SELECT, INSERT TO omninode_runtime"
+        "SELECT, INSERT, UPDATE TO omninode_runtime"
       ],
       "indexes": [
         "idx_dod_verify_criterion_verdicts_ticket_time"
