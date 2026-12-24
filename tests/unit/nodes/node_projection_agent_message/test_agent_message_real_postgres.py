@@ -14,7 +14,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import asyncpg
@@ -85,7 +85,7 @@ async def _migrated() -> AsyncIterator[tuple[AgentMessageRowWriter, Any]]:
             )
         )
         writer = AgentMessageRowWriter()
-        writer._db = _ConnectionDb(connection)  # type: ignore[assignment]
+        writer._db = cast(Any, _ConnectionDb(connection))
         yield writer, connection
     finally:
         await connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
