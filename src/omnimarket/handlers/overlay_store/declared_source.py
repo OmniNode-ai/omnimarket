@@ -4,9 +4,14 @@
 
 The runtime auto-wires a node's handler from its ``contract.yaml`` and passes it only the bus, so a handler cannot
 receive the store as an argument there. The source is declared in two places, read in this order: the process's
-bootstrap inputs (``ONEX_SETTINGS_STORE_KIND`` and the inputs of its kind), then the bootstrap file the store provision
-node's overlay declares (``bootstrap_file``). A process that declares neither has no store, and the caller keeps the
-overlay file in force (bootstrap mode). A declared source that cannot be read or built raises: it is never skipped.
+bootstrap inputs (``ONEX_SETTINGS_STORE_KIND`` and the inputs of its kind), then the bootstrap file the process names in
+``ONEX_BOOTSTRAP_FILE`` or, when it names none, the one the store provision node's overlay declares (``bootstrap_file``).
+A process that declares neither has no store, and the caller keeps the overlay file in force (bootstrap mode). A declared
+source that cannot be read or built raises: it is never skipped.
+
+The store's secrets come from the process environment first and, when the bootstrap declares ``ONEX_INFISICAL_KIND=infisical``,
+from Infisical with the host identity the process carries (OMN-26906), so a host declares its store once, in its bootstrap
+file and its identity, and no process environment has to hold the password.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from omnimarket.adapters.host_identity_secrets import host_identity_fetcher
 from omnimarket.handlers.node_overlay_reader import find_node_overlay
 from omnimarket.handlers.overlay_store.bootstrap_file import parse_bootstrap_file
 from omnimarket.handlers.overlay_store.store_backend_registry import (
@@ -25,7 +31,6 @@ from omnimarket.handlers.overlay_store.store_backend_registry import (
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
-    environ_secrets,
 )
 
 if TYPE_CHECKING:
@@ -34,19 +39,25 @@ if TYPE_CHECKING:
 
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
+BOOTSTRAP_FILE_ENV = "ONEX_BOOTSTRAP_FILE"
 
 
 def _declared_bootstrap_inputs(environ: Mapping[str, str]) -> dict[str, str]:
-    """The bindings of the bootstrap file the provision overlay declares, or none when it declares no file."""
-    overlay = find_node_overlay(PROVISION_NODE, environ)
-    if overlay is None:
-        return {}
-    document = yaml.safe_load(overlay.read_text(encoding="utf-8"))
-    declared = (
-        document.get(PROVISION_BOOTSTRAP_KEY) if isinstance(document, dict) else None
-    )
-    if not isinstance(declared, str) or not declared.strip():
-        return {}
+    """The bindings of the bootstrap file the process names, else the provision overlay declares; none when neither does."""
+    declared = environ.get(BOOTSTRAP_FILE_ENV, "").strip()
+    if not declared:
+        overlay = find_node_overlay(PROVISION_NODE, environ)
+        if overlay is None:
+            return {}
+        document = yaml.safe_load(overlay.read_text(encoding="utf-8"))
+        named = (
+            document.get(PROVISION_BOOTSTRAP_KEY)
+            if isinstance(document, dict)
+            else None
+        )
+        if not isinstance(named, str) or not named.strip():
+            return {}
+        declared = named
     return parse_bootstrap_file(Path(declared).expanduser().read_text(encoding="utf-8"))
 
 
@@ -69,7 +80,7 @@ def resolve_declared_overlay_store(
     return build_overlay_store(
         inputs,
         backends=backends,
-        fetch_secrets=environ_secrets(environ),
+        fetch_secrets=host_identity_fetcher(inputs),
     )
 
 

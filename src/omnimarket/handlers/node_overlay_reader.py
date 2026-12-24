@@ -244,6 +244,9 @@ def _declared_store(
     from omnimarket.handlers.overlay_store.declared_source import (
         resolve_declared_overlay_store,
     )
+    from omnimarket.handlers.overlay_store.store_backend_registry import (
+        StoreWiringRefusedError,
+    )
 
     try:
         if files:
@@ -252,6 +255,12 @@ def _declared_store(
     except OSError:
         raise
     except (
+        StoreWiringRefusedError
+    ) as exc:  # its message names inputs and secrets only, never a value
+        raise NodeOverlayError(
+            f"{overlay_id}: the declared settings store could not be built: {exc}"
+        ) from None
+    except (
         Exception
     ) as exc:  # any wiring failure is one fact: the declared store did not answer
         raise NodeOverlayStoreUnansweredError(
@@ -259,6 +268,20 @@ def _declared_store(
             f"({type(exc).__name__})",
             overlay_id=overlay_id,
         ) from None
+
+
+_WARNED_NO_RECORD: set[str] = set()
+
+
+def _warn_store_has_no_record(overlay_id: str) -> None:
+    """One line on stderr, once per process and overlay: the store is declared, holds no record, and the file is read."""
+    if overlay_id in _WARNED_NO_RECORD:
+        return
+    _WARNED_NO_RECORD.add(overlay_id)
+    sys.stderr.write(
+        f"{overlay_id}: the declared settings store holds no record of it; reading the overlay file instead "
+        f"(seed the store with `onex settings seed --overlay {overlay_id}`)\n"
+    )
 
 
 def _document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object | None:
@@ -364,6 +387,8 @@ def load_structured_overlay[ModelT: BaseModel](
                 f"{source} is unreadable ({type(exc).__name__})"
             ) from None
     else:
+        if store is not None:
+            _warn_store_has_no_record(overlay_id)
         pinned = env.get(file_env, "").strip() if file_env else ""
         path = (
             Path(pinned)
