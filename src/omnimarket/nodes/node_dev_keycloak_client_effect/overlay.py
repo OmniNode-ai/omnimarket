@@ -3,14 +3,13 @@
 """The dev keycloak client overlay (OMN-24237): every deployment fact the node needs, found by reference.
 
 No defaults for deployment facts: a lane, a realm, a host or a key the overlay leaves out is refused, not filled. The
-bootstrap admin credential is read from the host env file by name only and the client secret from the secret store by
-folder and key name only; no value is held here.
+bootstrap admin password and the client secret are read from the secret store by folder and key name only; no value is
+held here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -43,13 +42,13 @@ class ModelKeycloakOverlay(BaseModel):
 
 
 class ModelBootstrapOverlay(BaseModel):
-    """The Keycloak bootstrap admin credential, read from the host env file by name only."""
+    """The Keycloak bootstrap admin login: the user name, and where the secret store holds its password."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    env_file: Path
-    username_name: str
-    password_name: str
+    username: str = Field(min_length=1)
+    secret_folder: str
+    secret_key: str
     admin_client_id: str
 
 
