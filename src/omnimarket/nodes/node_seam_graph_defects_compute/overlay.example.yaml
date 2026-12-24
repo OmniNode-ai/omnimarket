@@ -35,3 +35,10 @@ replay_node_markers:
   - 'snapshot'
 shared_topic_min_consumers: 3
 catalog_file_node_threshold: 10
+node_name_pattern: '\bnode_[a-z0-9_]+\b'
+handler_scan_dir: 'handlers'
+handler_method_name: 'handle'
+overlay_module_file: 'overlay.py'
+overlay_example_glob: '*overlay*.example.yaml'
+overlay_example_file: 'overlay.example.yaml'
+detail_first_n: 3

@@ -64,6 +64,11 @@ handler_routing:
         module: "omnimarket.nodes.node_seam_graph_defects_compute.handlers.handler_seam_graph_defects"
       topic: "onex.cmd.omnimarket.seam-graph-defects-requested.v1"
 terminal_event: "onex.evt.omnimarket.seam-graph-defects-completed.v1"
+# No publisher, schedule or unit sends the scan command yet; the ticket's integrated
+# criterion (the scan run in the dev runtime) adds the caller.
+caller_owed:
+  ticket: OMN-24505
+  criterion: AC5
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.seam-graph-defects-requested.v1"
   terminal_events:

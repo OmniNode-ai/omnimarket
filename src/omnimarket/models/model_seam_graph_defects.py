@@ -66,6 +66,19 @@ class ModelSeamGraphRule(BaseModel):
     shared_topic_min_consumers: int = Field(ge=2)
     # a file naming more distinct nodes than this is a catalog, never a caller
     catalog_file_node_threshold: int = Field(ge=1)
+    # regex whose whole match is a node name a referencing file carries
+    node_name_pattern: str
+    # node-relative directory scanned for sync-IO handlers
+    handler_scan_dir: str
+    # the handler method whose synchronous body is scanned
+    handler_method_name: str
+    # node-relative files that mark a node as needing an overlay
+    overlay_module_file: str
+    overlay_example_glob: str
+    # node-relative example overlay whose keys a deployed row must carry
+    overlay_example_file: str
+    # how many ids or hits one defect's detail line lists
+    detail_first_n: int = Field(ge=1)
 
 
 class ModelSeamGraphRequest(BaseModel):

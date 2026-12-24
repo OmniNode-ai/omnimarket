@@ -79,9 +79,6 @@ _EXTERNAL_PRODUCED_SHAPES: tuple[EnumContractTopicShape, ...] = (
 )
 _COMMAND_SHAPES: tuple[EnumContractTopicShape, ...] = (EnumContractTopicShape.COMMAND,)
 
-# Node-name tokens a referencing file can carry.
-_NODE_TOKEN_RE = re.compile(r"\bnode_[a-z0-9_]+\b")
-
 
 class _LoadedContract(NamedTuple):
     """One contract file plus where its node lives on disk."""
@@ -271,10 +268,10 @@ def _collect_overlay_facts(
     ``(needs_overlay, overlay_row_present, overlay_required_keys,
     overlay_row_keys)``.
     """
-    needs_overlay = (node_dir / "overlay.py").is_file() or any(
-        node_dir.glob("*overlay*.example.yaml")
+    needs_overlay = (node_dir / rule.overlay_module_file).is_file() or any(
+        node_dir.glob(rule.overlay_example_glob)
     )
-    overlay_required_keys = _yaml_top_level_keys(node_dir / "overlay.example.yaml")
+    overlay_required_keys = _yaml_top_level_keys(node_dir / rule.overlay_example_file)
     row_path = overlay_root / rule.overlay_row_glob.format(node=dirname)
     overlay_row_present = row_path.is_file()
     overlay_row_keys = _yaml_top_level_keys(row_path)
@@ -293,7 +290,7 @@ def _collect_sync_io_hits(
     not a sync-IO suspect. Files that fail to parse are skipped.
     """
     hits: set[str] = set()
-    for path in _python_files_under(node_dir / "handlers", rule):
+    for path in _python_files_under(node_dir / rule.handler_scan_dir, rule):
         source = _read_python_source(path)
         if source is None:
             continue
@@ -303,7 +300,10 @@ def _collect_sync_io_hits(
             continue
         relpath = path.relative_to(root).as_posix()
         for item in ast.walk(tree):
-            if not isinstance(item, ast.FunctionDef) or item.name != "handle":
+            if (
+                not isinstance(item, ast.FunctionDef)
+                or item.name != rule.handler_method_name
+            ):
                 continue
             segment = ast.get_source_segment(source, item)
             if segment is None:
@@ -338,6 +338,7 @@ def _collect_file_references(
     root: Path,
     repo: str,
     rule: ModelSeamGraphRule,
+    node_names: re.Pattern[str],
     known: dict[str, tuple[str, str]],
     referenced: dict[str, set[str]],
 ) -> None:
@@ -351,7 +352,7 @@ def _collect_file_references(
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
-    tokens = set(_NODE_TOKEN_RE.findall(text)) & known.keys()
+    tokens = {match.group(0) for match in node_names.finditer(text)} & known.keys()
     if len(tokens) > rule.catalog_file_node_threshold:
         return
     file_relpath = path.relative_to(root).as_posix()
@@ -372,6 +373,7 @@ def _collect_references(
     One walking pass per caller scan dir, shared by every node.
     """
     excluded = set(rule.excluded_dir_names)
+    node_names = _compile_markers((rule.node_name_pattern,), "node_name")[0]
     referenced: dict[str, set[str]] = {name: set() for name in known}
     for repo_rule in rule.repos:
         root = roots[repo_rule.name]
@@ -386,7 +388,13 @@ def _collect_references(
                     if path.suffix not in rule.scanned_extensions:
                         continue
                     _collect_file_references(
-                        path, root, repo_rule.name, rule, known, referenced
+                        path,
+                        root,
+                        repo_rule.name,
+                        rule,
+                        node_names,
+                        known,
+                        referenced,
                     )
     return {name: tuple(sorted(refs)) for name, refs in referenced.items()}
 

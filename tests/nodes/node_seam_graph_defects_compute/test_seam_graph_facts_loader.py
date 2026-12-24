@@ -117,6 +117,13 @@ def _make_rule(
         replay_node_markers=("replay",),
         shared_topic_min_consumers=2,
         catalog_file_node_threshold=4,
+        node_name_pattern=r"\bnode_[a-z0-9_]+\b",
+        handler_scan_dir="handlers",
+        handler_method_name="handle",
+        overlay_module_file="overlay.py",
+        overlay_example_glob="*overlay*.example.yaml",
+        overlay_example_file="overlay.example.yaml",
+        detail_first_n=3,
     )
 
 
@@ -387,6 +394,52 @@ def test_failing_control_sync_io(tree: dict[str, str]) -> None:
     facts = load_seam_graph_facts(_request(tree))
 
     assert _node(facts, "node_sub").sync_io_hits == ()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "node_name", "fact", "expected"),
+    [
+        ({"handler_scan_dir": "nowhere"}, "node_sub", "sync_io_hits", ()),
+        ({"handler_method_name": "run"}, "node_sub", "sync_io_hits", ()),
+        ({"node_name_pattern": r"\bsvc_[a-z]+\b"}, "node_pub", "referenced_by", ()),
+        (
+            {"overlay_example_file": "none.yaml"},
+            "node_sub",
+            "overlay_required_keys",
+            (),
+        ),
+        (
+            {"overlay_module_file": "none.py", "overlay_example_glob": "none*.yaml"},
+            "node_sub",
+            "needs_overlay",
+            False,
+        ),
+    ],
+)
+def test_overlay_values_drive_the_loader(
+    tree: dict[str, str],
+    overrides: dict[str, str],
+    node_name: str,
+    fact: str,
+    expected: object,
+) -> None:
+    default = _node(load_seam_graph_facts(_request(tree)), node_name)
+    changed = _node(
+        load_seam_graph_facts(
+            _request(tree, _make_rule().model_copy(update=overrides))
+        ),
+        node_name,
+    )
+
+    assert getattr(default, fact) != expected
+    assert getattr(changed, fact) == expected
+
+
+def test_overlay_invalid_node_name_pattern_refused(tree: dict[str, str]) -> None:
+    rule = _make_rule().model_copy(update={"node_name_pattern": "("})
+
+    with pytest.raises(ValueError, match="node_name marker"):
+        load_seam_graph_facts(_request(tree, rule))
 
 
 def test_error_chain_unreadable_contract_listed(tree: dict[str, str]) -> None:

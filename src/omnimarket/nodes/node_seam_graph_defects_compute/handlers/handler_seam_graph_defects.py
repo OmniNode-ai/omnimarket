@@ -38,14 +38,14 @@ def _is_command(topic: str, command_pattern: re.Pattern[str]) -> bool:
     return command_pattern.fullmatch(topic) is not None
 
 
-def _first_ids(sorted_ids: list[str]) -> str:
-    """Render the first three entries of an already sorted id list."""
-    return ", ".join(sorted_ids[:3])
+def _first_ids(sorted_ids: list[str], limit: int) -> str:
+    """Render the first ``limit`` entries of an already sorted id list."""
+    return ", ".join(sorted_ids[:limit])
 
 
-def _first_hits(hits: tuple[str, ...]) -> str:
-    """Render the first three hit entries joined as one detail line."""
-    return "; ".join(hits[:3])
+def _first_hits(hits: tuple[str, ...], limit: int) -> str:
+    """Render the first ``limit`` hit entries joined as one detail line."""
+    return "; ".join(hits[:limit])
 
 
 def derive_seam_defects(
@@ -109,7 +109,7 @@ def derive_seam_defects(
                 subject=topic,
                 repo=nodes_by_id[subscriber_ids[0]].repo,
                 detail=f"subscribed by {len(subscriber_ids)}: "
-                f"{_first_ids(subscriber_ids)}",
+                f"{_first_ids(subscriber_ids, rule.detail_first_n)}",
             )
         )
 
@@ -126,7 +126,7 @@ def derive_seam_defects(
                 subject=topic,
                 repo=nodes_by_id[publisher_ids[0]].repo,
                 detail=f"published by {len(publisher_ids)}: "
-                f"{_first_ids(publisher_ids)}",
+                f"{_first_ids(publisher_ids, rule.detail_first_n)}",
             )
         )
 
@@ -211,7 +211,7 @@ def derive_seam_defects(
                     defect_class=EnumSeamDefectClass.SYNC_IO_HANDLER,
                     subject=node.name,
                     repo=node.repo,
-                    detail=_first_hits(node.sync_io_hits),
+                    detail=_first_hits(node.sync_io_hits, rule.detail_first_n),
                 )
             )
         if node.ledger_reader_hits:
@@ -220,7 +220,7 @@ def derive_seam_defects(
                     defect_class=EnumSeamDefectClass.FILE_LEDGER_READER,
                     subject=node.name,
                     repo=node.repo,
-                    detail=_first_hits(node.ledger_reader_hits),
+                    detail=_first_hits(node.ledger_reader_hits, rule.detail_first_n),
                 )
             )
 
