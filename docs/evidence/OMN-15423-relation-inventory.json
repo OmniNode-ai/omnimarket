@@ -3076,7 +3076,6 @@
       "partitioning": [],
       "producer": "node_projection_agent_message",
       "readers": [
-        "node_concord_bridge_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
@@ -5338,6 +5337,7 @@
         "node_cloud_run_local_record_effect",
         "node_database_sweep",
         "node_delegate_skill_orchestrator",
+        "node_delegation_backend_results_effect",
         "node_delegation_check_probe_effect",
         "node_delegation_completion_rate_compute",
         "node_delegation_completion_rate_effect",
@@ -9320,10 +9320,10 @@
         "node_claude_code_hook_adapter_effect",
         "node_claude_token_pool_effect",
         "node_commitment_check_scheduled_effect",
-        "node_concord_bridge_effect",
         "node_convergence_orchestrator",
         "node_daily_line_scheduled_effect",
         "node_delegate_skill_orchestrator",
+        "node_delegation_backend_results_effect",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
         "node_delegation_completion_rate_effect",
