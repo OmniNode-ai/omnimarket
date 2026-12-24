@@ -37,6 +37,14 @@ from omnimarket.nodes.node_lab_alarm.adapters.handoff_adapters import (
     InMemoryOpenPrs,
     route_gateway_read,
 )
+from omnimarket.nodes.node_lab_alarm.adapters.house_route_adapters import (
+    CommandHouseRouteRowReader,
+    HttpServedModelReader,
+    InMemoryHouseRouteRowReader,
+    InMemoryRouteLadderReader,
+    InMemoryServedModelReader,
+    StoreRouteLadderReader,
+)
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
     InMemoryDevImageSource,
     InMemoryGrowthStreaks,
@@ -105,6 +113,12 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_handoff_refusal_unanswered import (
     load_topics as handoff_refusal_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_house_route_drift import (
+    HandlerHouseRouteDrift,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_house_route_drift import (
+    events_for as house_route_drift_events_for,
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_hygiene_last_run_stale import (
     HandlerHygieneLastRunStale,
@@ -191,6 +205,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_handoff_refusal_unan
     EnumHandoffRefusalOutcome,
     ModelHandoffRefusalCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_house_route_drift import (
+    EnumHouseRouteDriftOutcome,
+    ModelHouseRouteDriftCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_hygiene_last_run_stale import (
     EnumHygieneLastRunStaleOutcome,
     ModelHygieneLastRunStaleCommand,
@@ -232,6 +250,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
     ModelFailedJobsSettings,
     ModelHandoffRefusalUnansweredSettings,
+    ModelHouseRouteDriftSettings,
     ModelHygieneLastRunStaleSettings,
     ModelIdleRunnerSettings,
     ModelK3sDatastoreSettings,
@@ -245,12 +264,15 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolContainerRestartReader,
     ProtocolDevImageSource,
     ProtocolGrowthStreakStore,
+    ProtocolHouseRouteRowReader,
     ProtocolHygieneLastRunSource,
     ProtocolJobReader,
     ProtocolK3sDatastoreReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
+    ProtocolRouteLadderReader,
     ProtocolRunnerReader,
+    ProtocolServedModelReader,
     RunRecordUnwritableError,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
@@ -274,6 +296,7 @@ __all__ = [
     "run_container_restarts",
     "run_failed_jobs",
     "run_handoff_refusal_unanswered",
+    "run_house_route_drift",
     "run_hygiene_last_run_stale",
     "run_idle_runner_waiting_job",
     "run_lab_pass_receipt",
@@ -648,6 +671,48 @@ def build_k3s_datastore_reader(
     return _K3S_DATASTORE_READERS[overlay.bus.backend](settings)
 
 
+def _inmemory_house_route_sources(
+    settings: ModelHouseRouteDriftSettings,
+) -> tuple[
+    ProtocolHouseRouteRowReader, ProtocolRouteLadderReader, ProtocolServedModelReader
+]:
+    return (
+        InMemoryHouseRouteRowReader(),
+        InMemoryRouteLadderReader(),
+        InMemoryServedModelReader(),
+    )
+
+
+def _runtime_house_route_sources(
+    settings: ModelHouseRouteDriftSettings,
+) -> tuple[
+    ProtocolHouseRouteRowReader, ProtocolRouteLadderReader, ProtocolServedModelReader
+]:
+    return (
+        CommandHouseRouteRowReader(
+            settings.rows_command, timeout_seconds=settings.timeout_seconds
+        ),
+        StoreRouteLadderReader(),
+        HttpServedModelReader(),
+    )
+
+
+_HOUSE_ROUTE_SOURCES: dict[
+    str,
+    Callable[
+        [ModelHouseRouteDriftSettings],
+        tuple[
+            ProtocolHouseRouteRowReader,
+            ProtocolRouteLadderReader,
+            ProtocolServedModelReader,
+        ],
+    ],
+] = {
+    "inmemory": _inmemory_house_route_sources,
+    "runtime": _runtime_house_route_sources,
+}
+
+
 def _inmemory_idle_runner_ports(
     settings: ModelIdleRunnerSettings,
     lane: str,
@@ -1001,6 +1066,63 @@ def run_handoff_refusal_unanswered(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _HANDOFF_REFUSAL_EXIT[EnumHandoffRefusalOutcome.ALARM]
     return _HANDOFF_REFUSAL_EXIT[result.outcome]
+
+
+_HOUSE_ROUTE_DRIFT_EXIT: dict[EnumHouseRouteDriftOutcome, int] = {
+    EnumHouseRouteDriftOutcome.OK: 0,
+    EnumHouseRouteDriftOutcome.ALARM: 2,
+    EnumHouseRouteDriftOutcome.INDETERMINATE: 3,
+}
+
+
+def run_house_route_drift(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerHouseRouteDrift | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One house-route-drift tick."""
+    settings = overlay.house_route_drift
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED house_route_drift: the overlay has no house_route_drift block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        rows, ladder, served = _HOUSE_ROUTE_SOURCES[overlay.bus.backend](settings)
+        handler = HandlerHouseRouteDrift(
+            rows=rows,
+            ladder=ladder,
+            served=served,
+            delivery=_delivery_for(overlay),
+            probe_timeout_seconds=settings.probe_timeout_seconds,
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelHouseRouteDriftCommand(
+            correlation_id=f"lab-alarm-house-route-drift-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    # The topics are the node contract's own block, which the failed-jobs loader reads whole.
+    for topic, body in house_route_drift_events_for(result, failed_jobs_load_topics()):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"HOUSE-ROUTE-DRIFT outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"EVIDENCE {result.evidence}\n")
+    for reading in result.readings:
+        out(f"ROUTE {reading}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _HOUSE_ROUTE_DRIFT_EXIT[EnumHouseRouteDriftOutcome.ALARM]
+    return _HOUSE_ROUTE_DRIFT_EXIT[result.outcome]
 
 
 _IDLE_RUNNER_EXIT: dict[EnumIdleRunnerOutcome, int] = {
@@ -1420,6 +1542,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "k3s-datastore-probe",
     "handoff-refusal-unanswered",
     "handoff-refusal-unanswered-probe",
+    "house-route-drift",
+    "house-route-drift-probe",
     "idle-runner-waiting-job",
     "idle-runner-waiting-job-probe",
     "dev-image-stale",
@@ -1484,6 +1608,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("house-route-drift", "house-route-drift-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("idle-runner-waiting-job", "idle-runner-waiting-job-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -1527,6 +1655,8 @@ def run_condition_verb(
         return run_k3s_datastore(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":
         return run_handoff_refusal_unanswered(verb, overlay=overlay)
+    if base == "house-route-drift":
+        return run_house_route_drift(verb, overlay=overlay)
     if base == "idle-runner-waiting-job":
         return run_idle_runner_waiting_job(verb, overlay=overlay)
     if base == "loaded-code-sha":
