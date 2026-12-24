@@ -48,11 +48,6 @@ handler_routing:
         name: HandlerSilentFailureAlarm
         module: omnimarket.nodes.node_silent_failure_alarm_effect.handlers.handler_silent_failure_alarm
 terminal_event: onex.evt.omnimarket.silent-failure-alarm-completed.v1
-env_dependencies:
-  ONEX_INSTALL_FAILURES_FILE:
-    required: false
-    default: ""
-    description: "Path of the install failure record; empty reads omni/landing/install-failures.jsonl under the state home."
 # Bounds (RULING 2026-12-21T12:03:22Z, OMN-28228): a key the configuration document does not name is this
 # default; the host's configuration document overrides one key at a time. Zero turns a results measure off.
 option_defaults:

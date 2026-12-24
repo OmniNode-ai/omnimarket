@@ -50,6 +50,7 @@ def test_agent_card_advertises_local_a2a_url_on_loopback() -> None:
     local loopback URL on the same port the FastAPI app binds (8000).
     """
     contract_path = Path(__file__).resolve().parents[2] / "app" / "contract.yaml"
-    card = yaml.safe_load(contract_path.read_text(encoding="utf-8"))["agent_card"]
-    assert card["name"] == "type-debt-scout-adk"
-    assert card["url"].startswith("http://127.0.0.1:8000/")
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    assert contract["agent_card"]["name"] == "type-debt-scout-adk"
+    address = contract["agent_card_address"]
+    assert (address["host"], address["port"]) == ("127.0.0.1", 8000)
