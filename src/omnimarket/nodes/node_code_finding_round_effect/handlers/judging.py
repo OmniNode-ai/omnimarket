@@ -69,7 +69,9 @@ def judge_prompt(brief: str, candidate: ModelCandidate, code: str) -> str:
         "Decide whether these lines hold a real problem, judged only from them. A script's "
         "claim is often wrong or harmless. finding is true when the lines hold a real problem, "
         "the script's or a different one you see; sentence, breaks and evidence are then about "
-        "that real problem, never about why the script was wrong.\n"
+        "that real problem, never about why the script was wrong. A dated exemption whose "
+        "date has passed is a real problem. severity is will_break only when the lines show "
+        "something failing; a copy that is guarded or harmless today is untidy.\n"
         'Reply: {"finding": true or false, "sentence": "one plain sentence saying what is '
         'wrong", "breaks": "what breaks and for whom", "severity": "loses_data_or_answers" '
         'or "will_break" or "untidy", "evidence": [{"path": "...", "line": 0, "quote": '
@@ -85,7 +87,10 @@ def reader_prompt(
     return (
         f"Claim: {sentence}\nSaid to break: {breaks}\nCited lines:\n{cited}\n\n{code}\n\n"
         "Try to prove the claim wrong: a default, a handler, an alias, a later line or a "
-        "second definition may make it false, or the lines may not show what it says.\n"
+        "second definition may make it false, or the lines may not show what it says. You "
+        "see only parts of each file: a claim that something is missing does not stand unless "
+        "the whole file is shown, and a validator that drops or converts fields defeats a "
+        "claim that they are rejected.\n"
         'Reply: {"stands": true or false, "reason": "one sentence"}. '
         "stands is false unless the lines shown really support the claim."
     )

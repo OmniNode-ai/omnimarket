@@ -305,3 +305,10 @@ def test_the_installed_units_run_this_node_without_new_privileges(
     assert "NoNewPrivileges=yes" in service
     assert str(tmp_path) in service
     assert "OnCalendar=hourly" in units["onex-code-findings.timer"]
+
+
+def test_both_readers_are_told_what_they_cannot_see(lab: Lab) -> None:
+    lab.round()
+    judge, reader = lab.prompts
+    assert "Today is 2026-12-23." in judge  # or no dated exemption can lapse
+    assert "parts of each file" in reader  # an absence is not proved by a part

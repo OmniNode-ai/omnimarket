@@ -460,7 +460,11 @@ class HandlerCodeFindingRound:
                 settings,
                 settings.judge,
                 JUDGE_SYSTEM,
-                judge_prompt(settings.brief, claim, code),
+                judge_prompt(
+                    f"{settings.brief}\nToday is {self._ports.now():%Y-%m-%d}.",
+                    claim,
+                    code,
+                ),
                 request.correlation_id,
                 key,
             )
