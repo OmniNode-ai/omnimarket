@@ -30,16 +30,13 @@ delivers:
 - AC2
 dod_evidence:
 - id: dod-omn26625-census-count
-  description: The census over this tree passes against the lowered ratchet, with state ok and the omnimarket count equal to its ratchet row (76, below the 79 on dev before this batch). The same check runs the three moved test files.
+  description: The census over this tree passes against the lowered ratchet, with state ok and the omnimarket count equal to its ratchet row (76, below the 79 on dev before this batch). The same check runs the three moved test files. This is the hosted reading of AC4; the lab-host reading is the PR's Lab line.
   source: manual
+  # Second-lane acceptance: AC1 proposed by lane=q-sprint-omn-26625, accepted by
+  # lane=q-pr-omnimarket-8788-b2cf913b at 2026-12-24T19:36:52Z.
   binds_ac:
   - AC1
-  ac_bindings:
-  - label: AC1
-    criterion_hash: 5796e01f6b0d95ea24e79a1b0409d1dea73e0ad8162e9fa5935d9187b3b36039
-    proposed_by: lane=q-sprint-omn-26625
-    accepted_by: lane=q-pr-omnimarket-8788-b2cf913b
-    accepted_at: '2026-12-24T19:36:52Z'
+  - AC4
   checks:
   - check_type: command
     check_value: ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file | grep -q 'CENSUS omnimarket counted state=ok files=76 ' && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
@@ -47,14 +44,10 @@ dod_evidence:
 - id: dod-omn26625-ratchet-only-lowers
   description: Against the ratchet at this pull request's merge base, no count row and no per-file row is raised or added, the omnimarket count row is lower, and the census passes on this tree. A census run alone compares the tree only with its own ratchet, so it passes with a raised row.
   source: manual
+  # Second-lane acceptance: AC2 proposed by lane=q-pr-omnimarket-8788-b2cf913b,
+  # accepted by landing-L70201 at 2026-12-24T21:20:06Z.
   binds_ac:
   - AC2
-  ac_bindings:
-  - label: AC2
-    criterion_hash: 5f43a16a6d0c80661483d2ad380cd1f1759df7c44fe318c647e30e051f87eb3f
-    proposed_by: lane=q-pr-omnimarket-8788-b2cf913b
-    accepted_by: landing-L70201
-    accepted_at: '2026-12-24T21:20:06Z'
   checks:
   - check_type: command
     check_value: >-
@@ -67,6 +60,19 @@ dod_evidence:
       assert not bad, bad;
       assert h["ratchet"]["omnimarket"] < b["ratchet"]["omnimarket"]'
       && ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file
+      && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26625-moved-tests-green
+  description: This pull request changes at most 25 files under tests/, the omnimarket ratchet row reads 76, and the three moved test files pass on the in-memory reader and bus rows.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: command
+    check_value: >-
+      grep -qE '^  omnimarket: 76$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml
+      && test "$(git diff --name-only 3231b9d600651e0705aacb1028a853b8fb63d3dc HEAD -- tests | wc -l)" -le 25
+      && uv run pytest tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26625-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the census node module is packaged and the ratchet file is present. This binds no criterion by itself.'
