@@ -682,7 +682,6 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             kafka_bootstrap=bootstrap,
             root=workspace_root(os.environ),
             window_s=window_s,
-            group_prefix="node_sprint_closer_effect.integration_rows",
         )
 
     overlay = load_scope_overlay()

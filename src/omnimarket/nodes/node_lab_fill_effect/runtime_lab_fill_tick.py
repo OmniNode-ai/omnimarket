@@ -301,7 +301,6 @@ def _integration_publications(
             kafka_bootstrap=declared.kafka_bootstrap,
             root=workspace_root(environ),
             window_s=declared.read_window_s,
-            group_prefix="node_lab_fill_effect.integration_rows",
             source=snapshot_source,
         )
     except Exception as exc:  # a broker that cannot be reached is the source's refusal, never an empty read

@@ -101,7 +101,7 @@ env_dependencies:
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S:
     required: false
     default: "5"
-    description: "Seconds one read of the projection topic listens from the earliest retained offset."
+    description: "Seconds one read of the projection topic to its end may take."
   ONEX_SPRINT_CLOSER_BATCH_WIDTH:
     required: false
     default: "4"
