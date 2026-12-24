@@ -36,6 +36,7 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.protocol_lab_fill_effect im
 )
 from omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick import (
     PASS_SECONDS_ENV,
+    _only_pass,
     load_lab_fill_overlay,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lab_fill_temporal import (
@@ -63,7 +64,7 @@ from .test_lab_fill_integration_rows_store_omn27693 import (
     FakeOverlayStore,
     recorded_sources,
 )
-from .test_runtime_lab_fill_tick import write_unit
+from .test_runtime_lab_fill_tick import run, write_snapshot, write_unit
 
 pytestmark = pytest.mark.unit
 
@@ -153,12 +154,12 @@ def test_the_subprocess_reader_passes_the_ticket_and_the_term(tmp_path: Path) ->
     python.chmod(0o755)
     seen: list[list[str]] = []
 
-    def run(argv: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+    def answer(argv: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     reader = SubprocessLedgerRowsReader(
-        {"ONEX_LEDGER_READER_PYTHON": str(python)}, run=run
+        {"ONEX_LEDGER_READER_PYTHON": str(python)}, run=answer
     )
     reader.rows(reader="lab-fill-ports", window_hours=24, ticket="OMN-9", term="x")
     reader.rows(reader="lab-fill-ports", window_hours=24)
@@ -368,3 +369,20 @@ def test_the_schedule_tells_the_step_the_bound_that_ends_it() -> None:
     )
     assert plan.step_env[PASS_SECONDS_ENV] == str(plan.activity_timeout_seconds)
     assert plan.step_env["ONEX_LEDGER_READER_PYTHON"] == "/venv/python"
+
+
+def test_a_second_pass_on_the_host_launches_nothing_while_the_first_runs(
+    tmp_path: Path,
+) -> None:
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    with _only_pass(tmp_path) as alone:
+        assert alone
+        code, out, err, runner = run(env, tmp_path)
+        assert code == 69
+        assert out == ""
+        assert runner.calls == []
+        assert "reason=pass-running" in err
+    code, _, _, runner = run(env, tmp_path)
+    assert code == 0
+    assert runner.calls
