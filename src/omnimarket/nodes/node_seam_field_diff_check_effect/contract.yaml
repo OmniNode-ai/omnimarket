@@ -48,6 +48,10 @@ descriptor:
   - effects
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.seam-field-diff-check-requested.v1
+  # OMN-26490: nothing schedules the check; CI and the pre-commit hook run its module.
+  on_demand:
+    command: python -m omnimarket.nodes.node_seam_field_diff_check_effect.runtime_seam_field_diff_check --base-ref origin/dev
+    owner: OmniNode Platform Team
 # OMN-28118: the CI step and the pre-commit hook run the module; the node subscribes to no topic.
 lab_proof_surface:
   runs_by: command
