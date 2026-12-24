@@ -168,6 +168,7 @@ class ModelRunUnmet(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
+    label: str = ""
     reason: str
 
 

@@ -136,7 +136,8 @@ def test_golden_chain_no_group_grew_completes_and_keeps_the_sample() -> None:
 
 
 def test_a_high_but_flat_lag_is_not_an_alarm() -> None:
-    handler, *_ = _handler(_flat(90_000), _flat(90_000))
+    # High, but under the example overlay's lag bar; over the bar is test_lab_alarm_lag_ceiling_omn26609.py.
+    handler, *_ = _handler(_flat(4_000), _flat(4_000))
     result, _ = _chain(handler)
     assert result.outcome is EnumBrokerLagOutcome.OK
 
@@ -324,7 +325,9 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "stale_indeterminate",
                 "container_restarts",
                 "failed_jobs",
+                "k3s_datastore",
                 "idle_runner_waiting_job",
+                "handoff_refusal_unanswered",
                 "hygiene_last_run_stale",
                 "verdict_record",
                 "condition_schedules",

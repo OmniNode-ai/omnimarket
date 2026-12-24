@@ -21,6 +21,11 @@ connection.
 A child that stays unconfigured for longer than ``worker.unconfigured_alarm_after_s`` raises one alarm row
 (``HandlerTemporalUnconfiguredWorker``), and one recovery row once a child has stayed up for
 ``worker.unconfigured_served_after_s``. The age is read at each exit 78, so the row lands within one retry of the bound.
+
+A child holds the code of the minute it started. The revision of the checkout is recorded at start and read again every
+``worker.revision_poll_s``; when it has moved in a file a served worker module imports
+(``HandlerTemporalWorkerRevision``), the children are ended and this process exits ``EXIT_REVISION_ADVANCED``, so the
+restart policy starts them on the new code. A running activity is not waited for.
 """
 
 from __future__ import annotations
@@ -34,7 +39,8 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -44,8 +50,14 @@ import yaml
 from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_unconfigured_worker import (
     HandlerTemporalUnconfiguredWorker,
 )
+from omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_worker_revision import (
+    HandlerTemporalWorkerRevision,
+)
 from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_unconfigured_worker import (
     ModelTemporalUnconfiguredWorkerRequest,
+)
+from omnimarket.nodes.node_temporal_health_alarm_effect.models.model_temporal_worker_revision import (
+    ModelTemporalWorkerRevisionRequest,
 )
 from omnimarket.nodes.node_temporal_health_alarm_effect.runtime_temporal_health_alarm import (
     ledger_appender,
@@ -57,6 +69,8 @@ EXIT_UNKNOWN_QUEUE = 64
 """The exit when a requested queue is not declared (sysexits EX_USAGE); no child has started."""
 EXIT_UNCONFIGURED = 78
 """A worker's exit when its setting is not declared on this host (sysexits EX_CONFIG, as the lab fill tick uses it)."""
+EXIT_REVISION_ADVANCED = 75
+"""The exit when the served code moved, so the restart policy loads it (sysexits EX_TEMPFAIL)."""
 
 
 class UnknownQueueError(ValueError):
@@ -105,6 +119,8 @@ def worker_settings() -> dict[str, Any]:
         "unconfigured_retry_s",
         "unconfigured_alarm_after_s",
         "unconfigured_served_after_s",
+        "revision_poll_s",
+        "revision_git_timeout_s",
     ):
         if not str(settings.get(key, "")).strip():
             raise ValueError(f"the worker block of {CONTRACT.name} lacks {key}")
@@ -244,6 +260,62 @@ def _report(report: Reporter | None, module: str, serving: bool) -> bool:
         return False
 
 
+def _say(line: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(line) + "\n")
+    sys.stdout.flush()
+
+
+@dataclass(frozen=True)
+class RevisionWatch:
+    """The start record of the served checkout and how often to read it again."""
+
+    handler: HandlerTemporalWorkerRevision
+    request: ModelTemporalWorkerRevisionRequest
+    poll_s: float
+
+    @property
+    def loaded_files(self) -> frozenset[str]:
+        return self.request.loaded_files
+
+    def changed(self) -> list[str]:
+        """The imported files that moved since the start; an unreadable checkout names none."""
+        if not self.request.loaded_revision:
+            return []
+        result = self.handler.handle(self.request)
+        if result.error:
+            _say({"revision_unread": result.error})
+        return list(result.changed_files)
+
+
+def revision_watch(
+    handler: HandlerTemporalWorkerRevision,
+    project: Path,
+    modules: Sequence[str],
+    *,
+    poll_s: float,
+    git_timeout_s: float,
+) -> RevisionWatch:
+    """Record the revision the checkout serves and the files the modules import, before a child starts."""
+    request = ModelTemporalWorkerRevisionRequest(
+        project=project, modules=tuple(modules), git_timeout_s=git_timeout_s
+    )
+    start = handler.handle(request)
+    if start.error:
+        _say({"revision_unread": start.error})
+    else:
+        _say({"revision": start.revision, "watched_files": len(start.loaded_files)})
+    return RevisionWatch(
+        handler,
+        request.model_copy(
+            update={
+                "loaded_revision": start.revision,
+                "loaded_files": start.loaded_files,
+            }
+        ),
+        poll_s,
+    )
+
+
 def supervise(
     commands: list[list[str]],
     environ: dict[str, str],
@@ -253,13 +325,15 @@ def supervise(
     grace: float = 15.0,
     served_after_s: float = 120.0,
     report: Reporter | None = None,
+    watch: RevisionWatch | None = None,
 ) -> int:
     """Run every command as a child until any one ends; end the rest and return that one's code (never 0).
 
     A worker is never meant to end, so a clean exit is a failure too: ``Restart=on-failure`` then starts the unit again.
     A child that ends with ``EXIT_UNCONFIGURED`` is named, left out and started again after ``unconfigured_retry_s``; the
     others keep running. With no child left running the unit ends with that code. A SIGTERM (the unit's stop) ends every
-    child and returns 0.
+    child and returns 0. With a ``watch``, a served file that moved ends every child and returns
+    ``EXIT_REVISION_ADVANCED``.
     """
     running = {
         index: subprocess.Popen(command, env=environ)
@@ -268,6 +342,7 @@ def supervise(
     retry_at: dict[int, float] = {}
     served_due = {index: time.monotonic() + served_after_s for index in running}
     stopped: list[bool] = []
+    read_due = time.monotonic() + (watch.poll_s if watch else 0.0)
 
     def on_term(_signum: int, _frame: object) -> None:
         stopped.append(True)
@@ -305,6 +380,12 @@ def supervise(
                     served_due[index] = time.monotonic() + unconfigured_retry_s
             if not running:
                 return EXIT_UNCONFIGURED
+            if watch is not None and time.monotonic() >= read_due:
+                changed = watch.changed()
+                if changed:
+                    _say({"revision_advanced": True, "changed": changed})
+                    return EXIT_REVISION_ADVANCED
+                read_due = time.monotonic() + watch.poll_s
             for index, due in list(retry_at.items()):
                 if time.monotonic() >= due:
                     del retry_at[index]
@@ -413,9 +494,18 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps({"start": commands, "skipped": skipped, **subset}) + "\n"
     )
     sys.stdout.flush()
+    revisions = HandlerTemporalWorkerRevision()
+    watch = revision_watch(
+        revisions,
+        project,
+        served,
+        poll_s=float(settings["revision_poll_s"]),
+        git_timeout_s=float(settings["revision_git_timeout_s"]),
+    )
     return supervise(
         commands,
         environ,
+        watch=watch,
         unconfigured_retry_s=float(settings["unconfigured_retry_s"]),
         served_after_s=float(settings["unconfigured_served_after_s"]),
         report=unconfigured_reporter(

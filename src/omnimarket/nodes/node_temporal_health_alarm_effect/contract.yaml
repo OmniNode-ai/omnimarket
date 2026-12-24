@@ -50,6 +50,10 @@ secondary_handlers:
     handler:
       name: HandlerTemporalUnconfiguredWorker
       module: omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_unconfigured_worker
+  worker_revision:
+    handler:
+      name: HandlerTemporalWorkerRevision
+      module: omnimarket.nodes.node_temporal_health_alarm_effect.handlers.handler_temporal_worker_revision
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -139,6 +143,10 @@ worker:
   # one recovery row (handler_temporal_unconfigured_worker).
   unconfigured_alarm_after_s: 3600
   unconfigured_served_after_s: 120
+  # The checkout's revision is read this often. When it moved in a file a served worker module imports, the unit ends and
+  # its restart policy starts every queue on the new code (handler_temporal_worker_revision).
+  revision_poll_s: 30
+  revision_git_timeout_s: 60
   also_serves:
     - name: merged-change-runner-read
       task_queue: onex-merged-change-runner-read
