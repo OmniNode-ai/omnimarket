@@ -83,6 +83,9 @@ dod_evidence:
     binds_ac: ["AC2", "AC3"]
     execution_scope: "hosted_and_local"
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work/test_shared_admission_limits_omn28225.py tests/unit/lab_work/test_environment_drift_omn28225.py -q --no-cov -p no:randomly"
+        cwd: "."
       - check_type: "command"
         check_value: "grep -F 'read_environment_tools(registry_root, environment_layout())' src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_host_capacity_advertise_effect.py"
         cwd: "."

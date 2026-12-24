@@ -43,7 +43,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     LocalShellLabWorkExecutor,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 #: The host table the bus tests place against: the hosts they run, all available.
 HOST_TABLE = tuple(
