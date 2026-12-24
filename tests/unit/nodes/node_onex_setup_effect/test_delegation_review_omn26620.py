@@ -253,10 +253,13 @@ def test_today_counts_only_returns_to_claude(tmp_path):
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): "today" starts at the
     # person's local midnight, and a task that failed and did not go back to
     # Claude is counted as failed: the third number.
+    # Amended 2026-12-23 (OMN-26620 AC188): the fourth number is how many of the
+    # handoffs no model was asked; none here.
     assert _today(tmp_path / "events.db", datetime(2026, 12, 4, tzinfo=UTC)) == (
         3,
         1,
         1,
+        0,
     )
 
 
@@ -376,7 +379,8 @@ def test_legacy_handoff_with_no_caller_matches_today(tmp_path):
     assert _recent(path)[0].returned_to_claude
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
     # local midnight (here UTC) and the count has a third number, the failures.
-    assert _today(path, datetime(2026, 12, 4, tzinfo=UTC)) == (0, 1, 0)
+    # Amended 2026-12-23 (OMN-26620 AC188): and a fourth, the never-sent ones.
+    assert _today(path, datetime(2026, 12, 4, tzinfo=UTC)) == (0, 1, 0, 0)
 
 
 def test_named_model_removal_preserves_failed_sibling(tmp_path, monkeypatch):

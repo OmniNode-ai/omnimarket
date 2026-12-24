@@ -378,6 +378,7 @@ def test_golden_the_rotation_tick_names_its_unit_as_who_when_its_sync_clears_a_m
     login.write_text(fake_token("acct-a") + "\n", encoding="utf-8")
     login.chmod(0o600)
     HandlerClaudeTokenRotation(
+        login_board=None,
         pool=pool,
         token_file=FileTokenFile(login),
         marks_source=Source(),

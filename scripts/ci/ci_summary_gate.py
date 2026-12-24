@@ -1913,15 +1913,20 @@ def evaluate_external_sweep(
     An unavailable check-runs fetch is unobserved, never an empty success.
     """
 
+    loaded, check_modes, mode_refusals = load_resolved_registry(REGISTRY_FILE)
+    notes = json.loads(REGISTRY_FILE.read_bytes()).get("mode_notes", {})
     if event is not None and event != "pull_request":
         # The poller fetches the head's workflow-run index for pull_request
         # only, so a merge_group sweep would judge every queue-commit row with
-        # unresolved provenance. An unknown event stays strict.
-        return (
-            EXIT_SUCCESS,
-            "External default-deny sweep: not applicable to this event.",
-        )
-    loaded, check_modes, mode_refusals = load_resolved_registry(REGISTRY_FILE)
+        # unresolved provenance. An unknown event stays strict. OMN-27674: a
+        # declared check's admitted red is still named here.
+        named = [
+            f"  {notes[n]}: {n}"
+            for n, s in dedup_latest_check_runs(check_runs or []).items()
+            if s.conclusion in check_modes.get(n, ()) and n in notes
+        ]
+        head = "External default-deny sweep: not applicable to this event."
+        return EXIT_SUCCESS, "\n".join([head, *named])
     sweep_exclusions = loaded if sweep_exclusions is None else sweep_exclusions
     findings = validate_sweep_exclusions(sweep_exclusions)
     active, expired = active_sweep_exclusions(sweep_exclusions, now=now)
@@ -1954,7 +1959,9 @@ def evaluate_external_sweep(
         elif state.conclusion in SWEEP_GOOD_CONCLUSIONS:
             continue
         elif state.conclusion in check_modes.get(name, ()):
-            excluded.append(f"{name} ({state.conclusion}, declared advisory)")
+            excluded.append(
+                f"{name} ({state.conclusion}, {notes.get(name, 'declared advisory')})"
+            )
         elif (
             tpl := unexpanded_template_replacement(state, every_latest, workflow_runs)
         ) == "replaced":
@@ -1971,28 +1978,19 @@ def evaluate_external_sweep(
     lines = [
         f"  external default-deny sweep: {len(swept)} unregistered context(s) judged"
     ]
-    if failures:
-        lines.append(
-            "  external sweep failures (red, and named by NOTHING else): "
-            + ", ".join(failures)
-        )
-    if excluded:
-        lines.append("  external sweep exclusions applied: " + ", ".join(excluded))
-    if expired:
-        lines.append(
-            "  external sweep exclusions EXPIRED (no longer excluding): "
-            + ", ".join(expired)
-        )
-    if provisional:
-        lines.append(
+    for label, names in (
+        ("  external sweep failures (red, and named by NOTHING else): ", failures),
+        ("  external sweep exclusions applied: ", excluded),
+        ("  external sweep exclusions EXPIRED (no longer excluding): ", expired),
+        (
             "  external sweep rows awaiting an automatic replacement "
-            "(PENDING, re-polled): " + ", ".join(provisional)
-        )
-    if running:
-        lines.append(
-            "  external sweep rows still running (PENDING, re-polled): "
-            + ", ".join(running)
-        )
+            "(PENDING, re-polled): ",
+            provisional,
+        ),
+        ("  external sweep rows still running (PENDING, re-polled): ", running),
+    ):
+        if names:
+            lines.append(label + ", ".join(names))
     if findings:
         lines.append(
             "  external sweep exclusion registry REFUSED: " + "; ".join(findings)

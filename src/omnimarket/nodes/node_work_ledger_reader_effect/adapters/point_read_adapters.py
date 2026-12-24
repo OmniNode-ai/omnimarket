@@ -148,7 +148,20 @@ def answer_from_json(
         parity=str(parity.get("status"))
         if isinstance(parity, Mapping) and parity.get("status")
         else None,
+        unreceipted_days=_unreceipted_days(parity),
         next_cursor=cursor if isinstance(cursor, str) and cursor else None,
+    )
+
+
+def _unreceipted_days(parity: object) -> tuple[str, ...]:
+    """The days the parity answer lists with no receipt row behind them."""
+    days = parity.get("days") if isinstance(parity, Mapping) else None
+    if not isinstance(days, list):
+        return ()
+    return tuple(
+        str(day.get("day"))
+        for day in days
+        if isinstance(day, Mapping) and not day.get("receipt_row_id")
     )
 
 

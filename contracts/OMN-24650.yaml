@@ -1,0 +1,62 @@
+schema_version: 1.0.0
+ticket_id: OMN-24650
+title: queue-load names the target repository's commit-stage ratchets in a code line's stored brief
+summary: At queue-load a code line with a declared fix-site or creates path gains, in its stored brief, each commit-stage shrink-only or count ratchet of the target repository's base branch whose files pattern covers the path, by hook id with the comment the config carries. A pure handler selects; no check is copied or changed. A config that cannot be read adds a line saying so and refuses nothing.
+delivers:
+- AC5
+- AC7
+is_seam_ticket: false
+interface_change: false
+requirements:
+- id: req-omn24650-repo-checks-at-load
+  statement: queue-load writes into the stored brief of a code line, before any lane starts, the commit-stage ratchets that cover its declared site.
+  acceptance:
+  - id: AC5
+    statement: "AC5: queue-load writes into the stored brief of a code line, before any lane starts, each commit hook of the target repository that is shrink-only or a count ratchet and whose files pattern covers the line's declared fix-site or creates path, by hook id with the comment the config carries for it, read at the base branch -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py, where a line with a src/ site has a brief naming overlay-root-read-ratchet and a line whose site the pattern does not cover does not name it, red at the merge base"
+- id: req-omn24650-rounds-per-hook
+  statement: The landing compute node counts hook-preflight retry rounds for each failing hook.
+  acceptance:
+  - id: AC7
+    statement: "AC7: the landing compute node counts hook-preflight retry rounds for each failing hook, so a hook that first fails in the last round is not answered as spent, under a fixed run total of twice the hook limit -- falsifier: uv run pytest tests/nodes/node_codex_landing_compute/test_hook_rounds_per_hook.py -q --no-cov, red at the merge base"
+evidence_requirements:
+- kind: tests
+  description: The queue-load test over a throwaway clone that holds this repository's own pre-commit config.
+  command: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn24650-ac5-queue-load
+  description: A line with a src/ site has a stored brief naming overlay-root-read-ratchet with its config comment and a line with a docs/ site does not. Fails at the merge base, where queue-load appends nothing.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-deploy-import
+  description: 'Hosted deploy check, runnable on the hosted runner with no lab route, broker or database. The queue fill runtime imports from the installed package and carries the repository-checks step; at the merge base it does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'uv run --locked python -c "from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill as f; assert callable(f._with_repo_checks)"'
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn24650-integration-proof
+  description: On a lab host, at the pushed sha, the queue-load test file passes. It drives the queue-load verb over a clone holding this repository's own pre-commit config. It binds no acceptance criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24650 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_load_repo_checks.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24650-hook-rounds-per-hook
+  description: The landing compute node counts retry rounds for each failing hook under a fixed run total of twice the hook limit, so a hook that first fails in the last round is not answered as spent. Fails at the merge base, where the node takes no round counts. The lane runner does not call it yet; that is AC8.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_codex_landing_compute/test_hook_rounds_per_hook.py -q --no-cov --refuse-skips
+    cwd: ${OMNI_HOME}/omnimarket

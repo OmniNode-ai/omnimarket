@@ -203,7 +203,7 @@ def test_unreadable_reference_source_keeps_all_details(
     assert cited.exists()
 
 
-def test_reader_change_after_archival_prevents_removal(
+def test_a_reader_grew_after_archival_and_its_new_citation_keeps_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "ledger-detail"
@@ -220,9 +220,8 @@ def test_reader_change_after_archival_prevents_removal(
     monkeypatch.setattr(mod, "_has_marker", sync_marker)
     entry = _entry(root, action="archive", reference_paths=[str(reader)])
     res = _only(_run([entry], archive_root=archive, synced_marker="test.synced"))
-    assert res.status == "error"
-    assert "reference readers changed" in res.error
-    assert res.files_removed == 0
+    assert (res.status, res.error) == ("ok", "")
+    assert (res.units_referenced, res.files_removed) == (1, 0)
     assert cited.read_bytes() == b"own output"
 
 

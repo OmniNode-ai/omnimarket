@@ -93,6 +93,14 @@ overlay:
   node: node_work_ledger_file_census_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
 
+# No runtime consumes a topic of this node: it runs from the host timer above and from its own command.
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The daily ledger-file census timer on a lab host runs the node's own tick; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one census run over the branch's ratchet file"
+    host_classes: [lab]
+
 metadata:
   ticket: OMN-22917
   transport_type: inmemory

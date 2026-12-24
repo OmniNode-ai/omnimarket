@@ -87,6 +87,7 @@ class EnumLandingSuspension(StrEnum):
     DRAFT = "draft"
     DO_NOT_LAND = "do_not_land"
     OWNED = "owned"
+    BASE_UNREAD = "base_unread"
 
 
 class EnumLandingGateReason(StrEnum):
@@ -189,6 +190,7 @@ CAUSE_EXCLUDED_SUSPENSIONS: frozenset[EnumLandingSuspension] = frozenset(
         EnumLandingSuspension.HOLD,
         EnumLandingSuspension.DRAFT,
         EnumLandingSuspension.DO_NOT_LAND,
+        EnumLandingSuspension.BASE_UNREAD,
     }
 )
 

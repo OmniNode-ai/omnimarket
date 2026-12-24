@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_repo_commit_checks_compute
+version: 1.0.0
+description: "Select, from the text of a repository's pre-commit config, the commit-stage hooks that are shrink-only or count ratchets and whose files pattern covers the given paths, each with the comment the config carries (OMN-24650). Reads no file and runs no check; the lane queue's load step reads the config at the base branch and calls it."
+pack: pr_lifecycle
+node_role: compute
+display_name: Repo Commit Checks Compute
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_repo_commit_checks_compute: omnimarket.nodes.node_repo_commit_checks_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- compute
+- repo-commit-checks-compute

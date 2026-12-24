@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27883"
+title: "A test run on a lab host never reaches the host's installed unit libraries"
+summary: >-
+  This change delivers AC12 only. The shared plugin environment of node_remote_lane_effect is started before it is
+  reused; one whose interpreter does not start is rebuilt under its lock, and a tree link that does not start is relinked.
+delivers: ["AC12"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27883-shared-venv-start"
+    statement: >-
+      A ready mark is not proof that a shared plugin environment can run.
+    acceptance:
+      - id: "AC12"
+        statement: "AC12: a shared plugin environment whose ready mark stands while its interpreter does not start is rebuilt and never handed to a lane -- falsifier: uv run pytest tests/nodes/node_remote_lane_effect/test_shared_venv_interpreter_start.py -q, failing at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27883-ac12-interpreter-start
+    description: >-
+      A ready shared venv whose interpreter does not start is rebuilt, a failed or non-starting build is never marked
+      ready, and the host script does the same. These cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC12"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_shared_venv_interpreter_start.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: dod-omn27883-deploy-probe
+    description: >-
+      Deploy probe: the shared venv payload at the checked-out commit starts the interpreter, which the merge base does not.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_remote_lane_effect/handlers/plugin_shared_venv.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _interpreter_starts" > /dev/null'
+        cwd: "."
+  - id: dod-omn27883-integration-proof
+    description: >-
+      On a lab host, at the pushed sha, the interpreter-start cases pass. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27883 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_remote_lane_effect/test_shared_venv_interpreter_start.py -q --no-cov -p no:randomly"
+        cwd: "."

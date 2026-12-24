@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28239
+title: "The two lab agents keep one checked list of seam and debt findings"
+summary: "node_code_finding_round_effect runs the existing sweeps on one repository, has the agent's model and a second reader read each claim, keeps one list and publishes what was added and closed, within declared limits. Only a deterministic reading or a hand check lists an entry; two model readings make a lead kept apart; a stopped agent raises the lab alarm."
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-checked-finding-list
+    statement: Only a claim a deterministic reading or a hand check proves is listed, once, within the declared limits and never to a cloud model from a private repository.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a claim enters the list only on a deterministic reading or a hand check; a claim two model readings and a quote check support is a lead kept apart; neither is recorded twice, and each closes when its check no longer raises it -- falsifier: tests/test_node_code_finding_round_effect.py fails at the merge base, where there is no node"
+      - id: AC2
+        statement: "AC2: a private repository is never sent to a model that is not a lab one, a round keeps its quiet hours and daily count, and repeated failures stop the agent, which sends the lab alarm and sends it again until the bus takes it -- falsifier: tests/test_node_code_finding_round_effect.py fails when the privacy refusal or the halt is removed"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host at the pushed sha the node cases pass through the lab work unit -- falsifier: onex lab-work run --bus-lane dev --kind test -- uv run pytest tests/test_node_code_finding_round_effect.py -q --no-cov exits non-zero on the lab host"
+evidence_requirements:
+  - kind: tests
+    description: The node cases pass at the pushed head.
+    command: uv run pytest tests/test_node_code_finding_round_effect.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28239-round-cases
+    description: "AC1, AC2 and AC3 (AC3 also runs on a lab host in the item below): the listing, closing, refusal, privacy, limit and halt cases."
+    source: manual
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_node_code_finding_round_effect.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28239-integration-proof
+    description: "AC3: on a lab host, at the pushed sha, the node cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28239 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_node_code_finding_round_effect.py -q --no-cov
+        cwd: .

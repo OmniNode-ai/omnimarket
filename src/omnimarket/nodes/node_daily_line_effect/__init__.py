@@ -10,5 +10,8 @@ from omnimarket.nodes.node_daily_line_effect.handlers.handler_daily_line_run imp
     HandlerDailyLineRun,
     build_runner,
 )
+from omnimarket.nodes.node_daily_line_effect.handlers.schedule import (
+    load_schedule,
+)
 
-__all__ = ["HandlerDailyLineRun", "build_runner"]
+__all__ = ["HandlerDailyLineRun", "build_runner", "load_schedule"]

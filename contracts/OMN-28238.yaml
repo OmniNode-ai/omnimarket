@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-28238
+title: "Hermes and Jarvis wake on a message addressed to them and answer it on their own, within declared limits"
+summary: "A message sent to an agent on the agent message topic waited until a person started a turn. A waker now starts one turn per message and sends the answer back, inside declared limits."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-agent-wake
+    statement: A message addressed to an agent starts one turn and one answer, inside declared limits.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a message from an allowed sender addressed to the agent starts exactly one turn and one answer, and the same message is never answered twice across restarts -- falsifier: tests/cli/test_agent_wake.py fails at the merge base, where there is no waker"
+      - id: AC2
+        statement: "AC2: the waker keeps to its declared limits (turns an hour, one turn at a time, exchanges in one thread, an answer never wakes) and stops after the declared number of consecutive failures with one alarm -- falsifier: a flood case starts more turns than the limit, or a second alarm is sent"
+      - id: AC3
+        statement: "AC3: integrated: on each running agent host a message sent through Concord is answered in Concord with no person starting a turn -- falsifier: the message is sent to the running waker and no answer on its thread reaches Concord, read from the running Concord store"
+evidence_requirements:
+  - kind: tests
+    description: The waker cases pass at the pushed head.
+    command: uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28238-agent-wake
+    description: "AC1 and AC2: the waker against a fake topic and a fake turn, and the turn socket and chat turns against real local sockets. The cases fail at the merge base, where the waker does not exist. AC3 is not proven by this item."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28238-concord-answer-chain
+    description: >-
+      AC3 in the repository: a message said in a fake Concord store is answered there with no further step, through the
+      real relay, waker, turn socket adapter and the turn unit's own command line, for a command turn and for a chat
+      turn. It fails at the merge base, where there is no waker. It does not read the running agent hosts or the running
+      Concord store; that reading is the Lab line of the pull request.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_wake_concord_chain.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: "dod-omn28238-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the waker's test files run through the lab work unit, real local sockets
+      included. It binds no acceptance criterion; the Lab line carries the live reading on the two agent hosts.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28238 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/cli/test_agent_wake.py tests/cli/test_agent_wake_concord_chain.py -q --no-cov -p no:randomly"
+        cwd: "."

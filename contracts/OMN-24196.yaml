@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24196
 title: A scheduled host hygiene orchestrator runs each lab machine's due clean-ups
 summary: 'Two omnimarket nodes: node_host_hygiene_decision_compute (pure: per host and per cleanup, due or not, from the host''s newest disk reading, a used-fraction threshold, a minimum interval and an unread-reading policy) and node_host_hygiene_orchestrator (holds the newest disk reading per host; on a runtime tick gated by its overlay''s run interval it decides, sends one lab work unit per due cleanup to its host, and publishes one run event with every decision and each unit''s typed result plus one schedule run event). Every threshold, host, repository, commit, lane and command word is in the node overlay.'
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -52,6 +53,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_contract_seams.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24196-ac3-other-side-shapes
+  description: 'AC3: a renamed retention flag, a changed schedule reducer input model, and a renamed lab-work receipt topic or published model each fail a seam test'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_contract_seams.py -q --no-cov -n 0 -p no:randomly -k "hygiene_entry_point or receipt_routes or reducer_consumes_the_model"
     cwd: .
 - id: dod-omn24196-ac4
   description: 'hosted proxy for AC4: the node suites pass here; the running-runtime reading of a scheduled run dispatching to h053 is posted as a pull request comment naming the head.'

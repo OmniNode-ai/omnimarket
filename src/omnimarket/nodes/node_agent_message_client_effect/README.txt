@@ -160,6 +160,11 @@ host holds no signing key for the sender and legacy messages are switched off) c
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
 
+A read takes the topic from its oldest record to the end offsets it had when the read began, with no
+consumer group. `no messages` means that whole span was read. A read that does not get there, or that
+cannot see the topic, prints `broker_refused` with `read_failed` and `the read did not finish`, and
+exits 3; read again.
+
 ## Agent Hub relay (pilot, OMN-26583)
 
 `onex agent-message relay-agent-hub` joins one channel of an Agent Hub room on the same host to the
@@ -180,6 +185,23 @@ ONEX_LANE=<registered relay sender> onex agent-message relay-agent-hub \
   `@mention` in it wakes that agent if the hub's auto-wake is on. Other senders are counted and left.
 - The first pass relays nothing: it starts at the room's latest message and at the current time.
 - Each pass prints one JSON line; the cursors live in `--state-file`. The token is never printed.
+
+## Waking an agent (OMN-28238)
+
+`python -m omnimarket.nodes.node_agent_message_client_effect.runtime_agent_wake --settings <file>` keeps one agent
+answering with no person starting a turn. It takes the topic from its end with no consumer group; a record addressed
+to the agent wakes it, and one pass over the client's own read decides what to answer. For each message from an
+allowed sender on its thread it asks the turn socket for one turn and sends the answer back as kind `answer`,
+addressed by first word to the Concord sender the relay named.
+
+The settings are the contract's `agent_wake` block with the file laid over it. The limits it keeps: at most
+`max_turns_per_hour` turns (never above 30), one at a time; a message answered once; an `answer` never starts a turn
+and a thread carries at most `max_exchanges_per_thread` answers in one window; after `max_consecutive_failures`
+failed turns or sends it sends one alarm and stops until its unit is restarted.
+
+The turn is behind a socket (`runtime_agent_turn_command`, which builds `HandlerAgentTurn`), so the waker's account
+never holds the agent's own account. A chat turn is a model call and goes through the delegation call effect. The host
+that serves a turn socket needs this package installed. The unit files are in `agent_wake_units/`.
 
 ## Verified senders
 
@@ -234,3 +256,44 @@ A later run on h053 (the one host that reaches the dev settings store) registere
 read its messages back verified through both the command line and the MCP tool, and a forged
 `--from` was refused with `sender_mismatch`. The read on h051 showed `unknown_sender`, because
 h051 cannot reach the store.
+
+## Concord relay (OMN-17427)
+
+`onex agent-message relay-concord` gives a peer on the topic (Hermes) one agent in a Concord
+workspace. It runs on the host that holds the Concord store.
+
+```text
+onex agent-message relay-concord --settings <dir>/concord-relay.yaml
+```
+
+The settings file overrides the contract's `concord_relay` block. The contract names nobody, so the
+file names at least these, plus `state_file` (or pass `--state-file`):
+
+```yaml
+concord_command: [concord]
+concord_agent_id: hermes:relay
+bus_sender: concord-relay
+bus_recipient: hermes
+thread: concord-hermes
+recipient_allowlist: [claude-code:example]
+state_file: <dir>/concord-relay-state.json
+```
+
+- Concord to topic: a message to the relay's Concord agent goes to `bus_recipient` on `thread`, as
+  `[concord from <agent> id=<id>]` and its text.
+- Topic to Concord: a message from `bus_recipient` to `bus_sender` on `thread` starts with
+  `@<agent id>`. It is posted to that agent only if the id is on `recipient_allowlist`; any other,
+  or none, is refused and counted. The post says it is from `peer_label`, that it is peer
+  information and not an operator instruction, and whether the sender verified as the read reports
+  it; every line is quoted; a text over `max_message_chars` is refused.
+- An empty `recipient_allowlist` sends nothing either way.
+- Each direction carries at most `max_messages_per_hour` (30) in any hour, counted in `state_file`.
+  A bus message over the limit is refused (`rate_limited`) and never posted later; a Concord message
+  over it stays in Concord and is sent when the hour frees a place (`held_to_bus` in the pass line).
+- Exactly once: the dedup key is the Concord message id toward the topic (bus `message_id`
+  `concord-relay:<id>`) and the bus message id toward Concord (Concord `idempotency_key`
+  `concord-relay:<id>`). The position and the keys are kept in `state_file`, mode 0600, which holds
+  ids and times and no message text. The first run replays no bus history.
+- A pass that Concord or the bus fails says `FAILED` on stderr, marks nothing unsent as sent, and is
+  retried with a growing wait; `--passes 1` exits 3. A Concord message that is not yet sent stays
+  in Concord's store.

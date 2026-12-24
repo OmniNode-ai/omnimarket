@@ -5,8 +5,12 @@
 from __future__ import annotations
 
 import stat
+from datetime import datetime
 from pathlib import Path
 
+from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_daily_receipt import (
+    ModelDailyReceiptRow,
+)
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt import (
     ModelParityReceiptRequest,
 )
@@ -43,6 +47,28 @@ SECRETS = {"ref/parity-db-password": "s3cret"}
 def dsn_source() -> InMemoryDsnSource:
     """The settings store's login document and the secret store, faked; no file holds either."""
     return InMemoryDsnSource(LOGIN, SECRETS)
+
+
+DAILY_PREFIX = "2026-10-05T00:40:00Z | STATUS | lane=work-ledger-daily-receipt | "
+
+
+class FakeDayRows:
+    """One equal row on both sides of the receipt's day; ``fail`` makes the topic unreadable (OMN-23153)."""
+
+    def __init__(self, dsn: str, fail: str = "") -> None:
+        self.dsn, self._fail = dsn, fail
+
+    async def table_rows(
+        self, start: datetime, end: datetime
+    ) -> list[ModelDailyReceiptRow]:
+        return [ModelDailyReceiptRow(row_id="a" * 64, ledger_seq=1, row_ts=start)]
+
+    async def topic_rows(
+        self, start: datetime, end: datetime
+    ) -> list[ModelDailyReceiptRow]:
+        if self._fail:
+            raise LookupError(self._fail)
+        return await self.table_rows(start, end)
 
 
 def write_world(

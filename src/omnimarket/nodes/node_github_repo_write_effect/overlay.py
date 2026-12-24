@@ -13,7 +13,10 @@ reads the source as the value itself (``text``) or as a YAML document in the ove
 ``select`` key's value is rendered as compact JSON (``json_compact``) or, for a string, used as it is (``scalar``).
 
 ``runner_group_reads`` names each (organization, runner group id) pair a runner_group_get may read: a group of another
-id, or of another organization, is never read.
+id, or of another organization, is never read. A runner_group_member_list is bounded by the same key.
+
+``runner_group_moves`` names each (organization, runner group id, runner name) a runner_group_member_add may move:
+another runner, or another group, is never touched.
 
 ``required_contexts`` names each (repository, branch, context) a required_context_apply may add to a branch's
 protection: any other repository, branch or context is refused before any GitHub call.
@@ -208,6 +211,37 @@ class ModelRunnerGroupReadOverlay(BaseModel):
         return self
 
 
+class ModelRunnerGroupMoveEntry(BaseModel):
+    """One runner a runner_group_member_add may move into one runner group."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    organization: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    group_id: int = Field(gt=0)
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+class ModelRunnerGroupMoveOverlay(BaseModel):
+    """The runner moves a runner_group_member_add may make, none in code."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entries: tuple[ModelRunnerGroupMoveEntry, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _shape(self) -> ModelRunnerGroupMoveOverlay:
+        seen: set[tuple[str, int, str]] = set()
+        for entry in self.entries:
+            key = (entry.organization.lower(), entry.group_id, entry.name)
+            if key in seen:
+                raise ValueError(
+                    "a runner group move entry is named twice: "
+                    f"{entry.organization} {entry.group_id} {entry.name}"
+                )
+            seen.add(key)
+        return self
+
+
 class ModelRunnerRemovalOverlay(BaseModel):
     """The runners a runner_list/runner_remove write may act on, none in code.
 
@@ -358,6 +392,7 @@ class ModelRepoWriteOverlay(BaseModel):
     repo_variables: ModelRepoVariablesOverlay | None = None
     runner_removals: ModelRunnerRemovalOverlay | None = None
     runner_group_reads: ModelRunnerGroupReadOverlay | None = None
+    runner_group_moves: ModelRunnerGroupMoveOverlay | None = None
     org_secret_sets: ModelOrgSecretSetsOverlay | None = None
     lab_parity: ModelLabParityOverlay | None = None
     event_bus: ModelNodeEventBus | None = None

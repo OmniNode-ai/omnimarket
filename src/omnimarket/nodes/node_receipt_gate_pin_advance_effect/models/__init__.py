@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Models for node_receipt_gate_pin_advance_effect (OMN-20134)."""
 
+from omnimarket.nodes.node_receipt_gate_pin_advance_effect.models.model_loaded_pin_policy import (
+    ModelLoadedPinPolicy,
+)
 from omnimarket.nodes.node_receipt_gate_pin_advance_effect.models.model_pin_advance_effect_config import (
     EnumPinAdvanceMode,
     ModelPinAdvanceEffectConfig,
@@ -21,6 +24,7 @@ __all__ = [
     "EnumPinAdvanceMode",
     "EnumPinPrOutcome",
     "ModelDevMergeTagEvent",
+    "ModelLoadedPinPolicy",
     "ModelPinAdvanceEffectConfig",
     "ModelPinPrResult",
     "ModelPinUnjudged",

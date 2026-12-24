@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26636
 title: Overlay loads reach the settings store every hour, a refused id does not stop the rest, and a stopped id raises an alarm naming it
 summary: The hourly overlay store loader tick raised its stale-assertion alarm only after a load that ran to the end, so a tick that loaded nothing (a clone that is not at the head of its branch, a run the overlay refuses, a broker that does not answer) named no id however long it had been since the id was asserted. The tick now judges and names every stale id on every way it can end; the assertion record, the continue-past-a-refusal load and the alarm topic are those of the loader tick already on dev.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +22,11 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: an id with no assertion for two hours always has an alarm naming it -- falsifier: uv run pytest on the alarm test that ages one id past two hours and lists alarm rows by id'
+- id: req-omn26636-unloaded-settings-alarm
+  statement: A scheduled node whose settings the runtime cannot load raises one alarm per node, overlay id and cause until they load again.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: a scheduled node whose settings the runtime cannot load (the store does not answer, or holds no record) raises one alarm naming the node, the overlay id and the cause, and no second one until the settings have loaded again -- falsifier: uv run pytest tests/test_scheduled_overlay_refusal_alarm.py -q fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: The overlay store tests pass at the pushed head, including the tick tests that stop the load three ways and read the alarm rows.
@@ -56,6 +62,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_overlay_store/test_overlay_store_load_continue.py tests/unit/nodes/node_overlay_store/test_overlay_assertion_stale.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26636-ac4
+  description: 'AC4: a store that does not answer and a store with no record each raise one alarm naming node, overlay id and cause, replays add none, and a load that succeeds closes it; seven tests failed at the merge base 984e3eaa5b'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_scheduled_overlay_refusal_alarm.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26636-load-once
   description: 'a load that went out is not sent again because a later overlay of the run failed: a bus that goes away part way leaves only the rest for the next tick, a document that is no JSON record is refused alone, and a YAML date is stored as its text; the three tests failed on origin/dev before the change'

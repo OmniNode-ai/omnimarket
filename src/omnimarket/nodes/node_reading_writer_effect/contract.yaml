@@ -91,7 +91,8 @@ externally_consumed_topics:
 schedule:
   unit_name: onex-reading-hourly
   state_directory: .onex_state/reading-writer
-  timeout_seconds: 600
+  # OMN-28047, the limit from measurement: ceil(1.5 x 598.79 s), up from 600 s. The basis is run_limit_basis below.
+  timeout_seconds: 900
   cadence:
     on_calendar: "*-*-* *:15:00"
     randomized_delay: 30s
@@ -99,6 +100,25 @@ schedule:
     description: hourly, fifteen minutes past, after the previous window's cutoff
   schedulers:
     systemd-user: installed by this node (schedule install) as a systemd user timer
+
+# Where the node runs and what proves it, read by the lab proof judge (OMN-28118): it subscribes to no topic.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "The lab CronJob reading-hourly runs the node's hourly tick; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one hourly pass read from its pod log"
+    host_classes: [lab]
+
+# OMN-28047: the measurement behind schedule.timeout_seconds.
+run_limit_basis:
+  longest_run_s: 598.79
+  finished_runs: 21
+  margin: 1.5
+  limit_cuts_runs: false
+  measured: >-
+    One lab host's user journal to 2026-12-19T06:15Z, its last run before this host timer was removed: 21 runs finished,
+    at most 598.79 s, and 41 ended on the former 600 s limit. That maximum was read under the limit that cut the others,
+    so the margin is 1.5. No run has been read under the 900 s limit.
 
 # The FRICTION row a window appends when every piece fails on one read error (handler _record_friction).
 friction:

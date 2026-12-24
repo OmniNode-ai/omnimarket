@@ -21,7 +21,7 @@ A lane does GitHub work through this command and no ``gh`` verb:
 - **PR authoring writes** (pr-create, pr-edit, pr-ready, pr-close, pr-comment,
   pr-thread-reply, pr-thread-resolve, pr-review-post, pr-label, workflow-run,
   check-run-create, commit-status-create, required-context-apply, variable-set, variable-get, runner-list, runner-remove,
-  runner-group-get, org-secret-set)
+  runner-group-get, runner-group-member-add, runner-group-member-list, org-secret-set)
   publish node_github_repo_write_effect's typed
   request. Its guards apply: quota floor, expected head, idempotency, and the claim pr-close
   needs. pr-edit, pr-ready, pr-close, pr-review-post and pr-label take the expected head from the
@@ -967,6 +967,8 @@ _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "runner_list": (),
     "runner_remove": ("runner",),
     "runner_group_get": ("runner_group",),
+    "runner_group_member_add": ("runner_group", "runner"),
+    "runner_group_member_list": ("runner_group",),
     "org_secret_set": ("org_secret",),
     "pr_review_post": ("body", "body_file"),
     "workflow_dispatch": ("workflow", "ref", "input"),
@@ -998,6 +1000,8 @@ _REPO_SCOPED_WRITES: Final[frozenset[str]] = frozenset(
         "runner_list",
         "runner_remove",
         "runner_group_get",
+        "runner_group_member_add",
+        "runner_group_member_list",
         "org_secret_set",
     }
 )
@@ -1135,7 +1139,8 @@ _OPTION_DECORATORS: Final[
         help="The runner's registered name. The pair of the repository's "
         "organization and this name must be in the write node's overlay "
         "runner_removals, and the runner must be offline and idle before it "
-        "is deleted.",
+        "is deleted. For runner-group-member-add it is the runner to move, "
+        "bounded by runner_group_moves.",
     ),
     "runner_group": click.option(
         "--group-id",
@@ -1143,7 +1148,8 @@ _OPTION_DECORATORS: Final[
         required=True,
         type=click.IntRange(min=1),
         help="The runner group's id. The pair of the repository's organization "
-        "and this id must be in the write node's overlay runner_group_reads.",
+        "and this id must be in the write node's overlay runner_group_reads "
+        "(runner_group_moves for runner-group-member-add).",
     ),
     "org_secret": click.option(
         "--secret",

@@ -381,6 +381,28 @@ class ModelColdStore(_Frozen):
         return self
 
 
+class ModelSupersededCache(_Frozen):
+    """A folder a cache layout no longer uses, which the pass lists and, once nothing mounts or holds it, removes.
+
+    ``path`` names one folder; with ``ids`` it holds ``{id}`` and names one folder per id (one per runner). ``remove`` false
+    (the default) only lists, so a new row is read before anything goes. A folder another user owns is emptied only by a
+    container of ``remover_image`` running as that owner; without it the folder is listed as not removable.
+    """
+
+    name: NonEmptyStr
+    path: HostPath
+    ids: tuple[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")], ...] = ()
+    remove: bool = False
+    remover_image: NonEmptyStr | None = None
+    remove_timeout_seconds: float = Field(default=600, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def ids_match_template(self) -> Self:
+        if ("{id}" in self.path) != bool(self.ids):
+            raise ValueError("declare ids exactly when the path holds {id}")
+        return self
+
+
 class ModelHostRetention(_Frozen):
     """All deployment facts the node needs on one host."""
 
@@ -400,6 +422,7 @@ class ModelHostRetention(_Frozen):
         True  # keep any entry a running container bind-mounts (or holds a mount inside)
     )
     cold_store: ModelColdStore | None = None
+    superseded_caches: tuple[ModelSupersededCache, ...] = ()
 
     def consent_refusals(
         self, consent_roots: Mapping[str, str], classes: Collection[str] = ()
@@ -437,9 +460,10 @@ class ModelHostRetention(_Frozen):
             and not self.runner_groups
             and not self.uv_caches
             and self.cold_store is None
+            and not self.superseded_caches
         ):
             raise ValueError(
-                "at least one of age_classes, runner_groups, uv_caches, cold_store must be non-empty"
+                "at least one of age_classes, runner_groups, uv_caches, cold_store, superseded_caches must be non-empty"
             )
         return self
 
@@ -502,6 +526,7 @@ class ModelRetentionBounds(_Frozen):
                 "runner_mount",
                 "uv_cache",
                 "pre_commit_store",
+                "superseded_cache",
             ],
             tuple[NonEmptyStr, ...],
         ],
@@ -520,6 +545,8 @@ class ModelRetentionBounds(_Frozen):
     runner_gap_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)
     # A job this young is still in the runner's own set-up and touches none of the folders. Zero: only no job at all counts.
     runner_job_setup_seconds: int = Field(default=0, ge=0)
+    # The most the sizing of one entry of a busy runner's folder may take; one not sized by then counts as over the limit.
+    runner_entry_measure_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
     # The most one removal of set-aside entries may take; no job waits for it. Unset: the row's docker timeout.
     runner_aside_remove_seconds: float | None = Field(
         default=None, gt=0, allow_inf_nan=False
@@ -553,6 +580,7 @@ class ModelHostRetentionRequest(_Frozen):
             "uv_cache",
             "pre_commit_store",
             "cold_store",
+            "superseded_cache",
         ],
         ...,
     ] = ()
@@ -571,7 +599,7 @@ class ModelRetentionItem(_Frozen):
     class_name: NonEmptyStr
     path: NonEmptyStr
     bytes: int = Field(default=0, ge=0)
-    action: Literal["remove", "evict", "uv_prune", "archive_move"]
+    action: Literal["remove", "evict", "uv_prune", "archive_move", "list"]
     reason: str = ""
     finished_by: Literal["", "ledger", "receipt_final", "receipt_dead"] = ""
     archived_to: str = ""
@@ -605,10 +633,17 @@ class ModelRetentionKept(_Frozen):
         "receipt_not_final",
         "not_archivable",
         "archive_unavailable",
+        "scan_budget",
         "pending_sync",
         "excluded",
         "verify_failed",
         "changed_during_copy",
+        "already_gone",
+        "class_held_elsewhere",
+        "still_removing",
+        "not_removable",
+        "scan_budget_spent",
+        "changed_under_pass",
     ]
 
 
@@ -664,6 +699,8 @@ class ModelHostRetentionResult(_Frozen):
     disk_before: tuple[ModelDiskReading, ...] = ()
     disk_after: tuple[ModelDiskReading, ...] = ()
     errors: tuple[str, ...] = ()
+    #: Declared folders that do not exist on the host; they fail nothing.
+    absent: tuple[str, ...] = ()
     error_details: tuple[ModelRetentionError, ...] = ()
     unreadable_process_count: int = 0
 

@@ -18,6 +18,7 @@ import yaml
 
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
+    last_runs,
     status_line,
 )
 from omnimarket.handlers.node_overlay_reader import (
@@ -36,6 +37,9 @@ from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
+    ProtocolAlarmChannel,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.adapter_host_disk_bus import (
     LaneBusHostDiskPublisher,
 )
@@ -46,7 +50,15 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     load_disk_alarm,
     raise_disk_alarms,
     remember,
+    undeclared_volume_faults,
     volume_faults,
+)
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_day import (
+    day_file,
+    load_rules,
+    note_day,
+    read_host_days,
+    run_day_verdict,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes import (
     HostDiskClassReader,
@@ -74,6 +86,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelClassScanSkip,
     ModelDeadCleanupUnit,
     ModelDiskAlarm,
+    ModelDiskAlarmDeclaration,
     ModelHostDiskReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
@@ -109,6 +122,16 @@ class Usage(NamedTuple):
     #: where the filesystem reports no file-node count (f_files 0).
     total_inodes: int | None = None
     used_inodes: int | None = None
+
+
+class _AlarmRoute(NamedTuple):
+    declared: ModelDiskAlarmDeclaration
+    appender: ProtocolReadingAppender | None
+    channel: ProtocolAlarmChannel | None
+
+
+#: Opens the alert channel for posts that may take this many seconds; None posts nothing.
+OpenChannel = Callable[[float], ProtocolAlarmChannel | None]
 
 
 def disk_usage(path: str) -> Usage:
@@ -266,11 +289,41 @@ def expand(value: str, home: Path) -> Path:
     return Path(os.path.normpath(value))
 
 
+def _mounts() -> str:
+    """The mounted filesystems as the kernel lists them; empty on a system without ``/proc``."""
+    try:
+        return Path("/proc/self/mounts").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _runs_file(reading_file: Path, user: bool) -> Path:
+    scope = "user" if user else "system"
+    return reading_file.with_name(f"{reading_file.name}.{scope}-cleanup-runs.json")
+
+
 def _same_filesystem(first: str, second: str) -> bool:
     try:
         return os.stat(first).st_dev == os.stat(second).st_dev
     except OSError:
         return False
+
+
+def _with_early(
+    alarms: tuple[ModelDiskAlarm, ...], early: tuple[ModelDiskAlarm, ...]
+) -> tuple[ModelDiskAlarm, ...]:
+    """The run's alarms, each reporting the row and post that already went out for it before the scan."""
+    sent = {alarm.key: alarm for alarm in early}
+    merged: list[ModelDiskAlarm] = []
+    for alarm in alarms:
+        first = sent.get(alarm.key)
+        if first is not None and (first.written or first.posted):
+            update: dict[str, object] = {"posted": first.posted or alarm.posted}
+            if first.written:
+                update.update(written=True, row=first.row, note=first.note)
+            alarm = alarm.model_copy(update=update)
+        merged.append(alarm)
+    return tuple(merged)
 
 
 class HandlerLabDiskWatermark:
@@ -295,6 +348,8 @@ class HandlerLabDiskWatermark:
         inode_appender: ProtocolReadingAppender | None = None,
         cleanup_units: Callable[[], Sequence[tuple[str, tuple[str, ...]]]]
         | None = None,
+        open_channel: OpenChannel = lambda _timeout: None,
+        mounts: Callable[[], str] | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -305,11 +360,26 @@ class HandlerLabDiskWatermark:
         self.environ = environ if environ is not None else os.environ
         self.inodes = inodes if inodes is not None else inode_usage
         self.inode_appender = inode_appender
-        # The dead cleanup units of this host's user manager and the system manager (OMN-26097).
-        self.cleanup_units = (
-            cleanup_units
-            if cleanup_units is not None
-            else (lambda: (*check_cleanup_units(), *check_cleanup_units(user=True)))
+        # The dead cleanup units of this host's user manager and the system manager (OMN-26097); a test names its own.
+        self.cleanup_units = cleanup_units
+        # The command line gives the real alert channel; a caller that gives none posts nothing.
+        self.open_channel = open_channel
+        self.mounts = mounts if mounts is not None else _mounts
+
+    def _dead_units(
+        self, reading_file: Path, persist: bool
+    ) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Without a run history a unit that failed every run read as alive (OMN-28174)."""
+        if self.cleanup_units is not None:
+            return tuple(self.cleanup_units())
+        return tuple(
+            dead
+            for user in (False, True)
+            for dead in check_cleanup_units(
+                user=user,
+                history_path=_runs_file(reading_file, user),
+                record_history=persist,
+            )
         )
 
     def handle(
@@ -370,7 +440,7 @@ class HandlerLabDiskWatermark:
             state_file=reading_file.with_name(f"{reading_file.name}.inode-alarm.json"),
             persist=not request.dry_run,
         )
-        dead_units = tuple(self.cleanup_units())
+        dead_units = self._dead_units(reading_file, not request.dry_run)
         reading = ModelLabDiskWatermarkGrowthReading(
             host_name=row.name,
             read_at=self.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -390,13 +460,22 @@ class HandlerLabDiskWatermark:
             ),
             cleanup_units_status=status_line(dead_units),
         )
+        route = self._alarm_route(row)
+        early: tuple[ModelDiskAlarm, ...] = ()
         if not request.dry_run:
             self._write(reading_file, reading)
+            # Before the class scan, so a run the start timeout ends inside it has still raised a volume past its mark
+            # (OMN-28174). With no scan declared the one alarm call below is already ahead of nothing.
+            if settings is not None:
+                early = self._mark_alarms(row, reading, reading_file, route)
+            # Before the class scan: the start timeout ends a run inside the scan, and such a run must still count in its
+            # day and judge the day before (OMN-28174).
+            self._disk_day(row, reading, reading_file, route)
         if settings is None:
             return reading.model_copy(
                 update={
                     "disk_alarms": self._disk_alarms(
-                        row, reading, None, reading_file, not request.dry_run
+                        row, reading, None, reading_file, not request.dry_run, route
                     )
                 }
             )
@@ -416,8 +495,16 @@ class HandlerLabDiskWatermark:
         return reading.model_copy(
             update={
                 "host_disk": host_disk,
-                "disk_alarms": self._disk_alarms(
-                    row, reading, host_disk, reading_file, not request.dry_run
+                "disk_alarms": _with_early(
+                    self._disk_alarms(
+                        row,
+                        reading,
+                        host_disk,
+                        reading_file,
+                        not request.dry_run,
+                        route,
+                    ),
+                    early,
                 ),
                 "scan_skipped": tuple(
                     ModelClassScanSkip(class_name=name, skipped_entries=count)
@@ -426,6 +513,16 @@ class HandlerLabDiskWatermark:
             }
         )
 
+    def _alarm_route(self, row: ModelWatermarkHost) -> _AlarmRoute:
+        """The ledger appender and the alert channel of this run's alarms and day verdict."""
+        declared = load_disk_alarm()
+        appender = self.inode_appender or build_appender(
+            declared, row.name, self.environ
+        )
+        # A run by hand has no ledger route, and it posts nothing either.
+        channel = self.open_channel(declared.post_timeout_seconds) if appender else None
+        return _AlarmRoute(declared, appender, channel)
+
     def _disk_alarms(
         self,
         row: ModelWatermarkHost,
@@ -433,9 +530,10 @@ class HandlerLabDiskWatermark:
         host_disk: ModelHostDiskRead | ModelHostDiskReadFailed | None,
         reading_file: Path,
         persist: bool,
+        route: _AlarmRoute,
     ) -> tuple[ModelDiskAlarm, ...]:
         """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
-        declared, now = load_disk_alarm(), self.now()
+        declared, now = route.declared, self.now()
         span = declared.min_span_minutes
         volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
         class_file = reading_file.with_name(f"{reading_file.name}.class-history.json")
@@ -465,6 +563,9 @@ class HandlerLabDiskWatermark:
                 )
                 for dead in reading.dead_cleanup_units
             ),
+            *undeclared_volume_faults(
+                row.name, self.mounts(), (volume.path for volume in row.volumes)
+            ),
         ]
         if persist:
             free = {volume.path: volume.free_bytes for volume in reading.volumes}
@@ -476,11 +577,83 @@ class HandlerLabDiskWatermark:
             faults,
             declared,
             now=now,
-            appender=self.inode_appender
-            or build_appender(declared, row.name, self.environ),
+            appender=route.appender,
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
+            channel=route.channel,
         )
+
+    def _mark_alarms(
+        self,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        reading_file: Path,
+        route: _AlarmRoute,
+    ) -> tuple[ModelDiskAlarm, ...]:
+        """The alarms of the volumes past their page mark, naming folders from the last completed scan (OMN-28174)."""
+        declared, now = route.declared, self.now()
+        folders = load_history(
+            reading_file.with_name(f"{reading_file.name}.class-history.json")
+        )
+        baseline = baseline_of(folders, now, declared.min_span_minutes)
+        scanned_at, sizes = folders[-1] if folders else (None, {})
+        folder = grower(
+            baseline,
+            sizes,
+            [root.name for root in row.class_roots if root.name not in sizes],
+        )
+        if scanned_at is not None:
+            folder += (
+                f" (as of the last completed scan, {scanned_at:%Y-%m-%dT%H:%M:%SZ})"
+            )
+        faults = volume_faults(
+            row.name,
+            reading.volumes,
+            None,
+            now,
+            declared.horizon_hours,
+            folder,
+        )
+        return raise_disk_alarms(
+            row.name,
+            faults,
+            declared,
+            now=now,
+            appender=route.appender,
+            state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
+            persist=True,
+            channel=route.channel,
+            judged="mark:",
+        )
+
+    def _disk_day(
+        self,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        reading_file: Path,
+        route: _AlarmRoute,
+    ) -> None:
+        """Note this reading in the host's day, and judge yesterday on the one host whose row says so (OMN-28174)."""
+        rules, now = load_rules(), self.now()
+        runs = {
+            **last_runs(_runs_file(reading_file, False)),
+            **last_runs(_runs_file(reading_file, True)),
+        }
+        dead = (unit.unit for unit in reading.dead_cleanup_units)
+        note_day(day_file(reading_file), now, reading, dead, runs, rules)
+        if row.day_verdict is not None:
+            run_day_verdict(
+                row.day_verdict,
+                route.declared.lane,
+                rules,
+                now=now,
+                read=read_host_days(row.day_verdict, row.name, reading_file, self.home),
+                state_file=reading_file.with_name(
+                    f"{reading_file.name}.day-verdicts.json"
+                ),
+                appender=route.appender,
+                channel=route.channel,
+            )
 
     def _host_disk(
         self,

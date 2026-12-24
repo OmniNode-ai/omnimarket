@@ -70,6 +70,8 @@ LOADABLE = "".join(
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
+    max_stop_answers_in_a_row=3,
+    pool_host="lab",
     shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,
@@ -225,7 +227,7 @@ def test_no_free_host_puts_every_line_back_without_spending_an_attempt() -> None
         plan, lab.queue, full, serial, start_by=lab.start_by, now=lambda: lab.now
     )
     assert result.placed == 0
-    assert calls == ["q-a"]
+    assert calls == ["q-a", "q-c", "q-d"]
     assert lab.queue.row("q-a") is not None
     assert (lab.queue.row("q-a") or {})["attempts"] == 0
     assert lab.plan("run-2").take == plan.take
@@ -551,7 +553,9 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     """uv was not on the runner's PATH: three good lines were refused for a fault no line could fix."""
     lab = _Lab()
     said = "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv"
-    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    serial = BOUNDS.model_copy(
+        update={"max_parallel": 1, "max_stop_answers_in_a_row": 2}
+    )
     plan = lab.plan("run-1")
     result = lane_queue.launch_tick(
         plan,
@@ -563,7 +567,7 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     )
     assert [p.outcome for p in result.placements] == ["release"] * 3
     assert result.placements[0].reason.startswith("PLACEMENT lane=q-a")
-    assert result.placements[1].reason == lane_queue.RUN_STOPPED
+    assert result.placements[2].reason == lane_queue.RUN_STOPPED
     assert lab.plan("run-2").take == plan.take
 
 
@@ -1480,6 +1484,32 @@ def test_site_and_ticket_continues() -> None:
     assert verdict.action == "release"
     assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
     assert "cites-pr=omnimarket#8" not in verdict.brief
+    assert verdict.pr == "omnimarket#8"
+
+
+def test_draft_site_overlap_is_cited() -> None:
+    output = (
+        "REFUSED open draft pull request omnimarket#8611 (feat: collect (a (b)) records) "
+        "already changes this brief's declared site src/x.py "
+        "and the brief names it in no cell: add continues-pr=... or cites-pr=..."
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncites-pr=omnimarket#8611"
+    again = judge(verdict.brief, verdict.pr, 3, output, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+
+
+def test_draft_site_and_ticket_continues() -> None:
+    output = (
+        "REFUSED open draft pull request omnimarket#8 (wip) already changes this brief's "
+        "declared site src/x.py and the brief names it in no cell: add continues-pr=... "
+        "or cites-pr=... "
+        "REFUSED an open draft pull request omnimarket#8 (wip) already covers this change by ticket OMN-1"
+    )
+    verdict = judge("fix a", "-", 3, output, attempts=0, max_attempts=3)
+    assert verdict.action == "release"
+    assert verdict.brief == "fix a\ncontinues-pr=omnimarket#8"
     assert verdict.pr == "omnimarket#8"
 
 

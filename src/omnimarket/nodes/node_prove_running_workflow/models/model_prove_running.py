@@ -42,6 +42,8 @@ class EnumProveRunningLineCase(StrEnum):
     ALREADY_STARTED = "already-started"
     UNRESOLVED = "merge-sha-unread"
     CHILD_FAILED = "child-failed"
+    PASS_BUDGET_SPENT = "pass-budget-spent"
+    START_CAP = "start-cap"
 
 
 class ModelProveRunningChange(_Frozen):
@@ -152,6 +154,22 @@ class ModelProveRunningEarlier(_Frozen):
     status: str = Field(min_length=1)
     result: ModelProveRunningResult | None = None
 
+    @property
+    def still_running(self) -> bool:
+        return self.status == "RUNNING"
+
+    @property
+    def read_running(self) -> bool:
+        """The earlier workflow completed with a proof: it read the change running."""
+        result = self.result
+        return (
+            self.status == "COMPLETED"
+            and result is not None
+            and result.outcome is EnumProveRunningOutcome.PROVED
+            and result.last_reading is not None
+            and result.last_reading.running
+        )
+
 
 class ModelProveRunningLinePayload(_Frozen):
     """A NOT RUNNING line whose result row the batch writes itself: it was started before, never became a start, or its
@@ -176,10 +194,28 @@ class ModelProveRunningLineWritten(_Frozen):
     result: EnumProveRunningResultKind
 
 
+class ModelProveRunningPassSummary(_Frozen):
+    """The counts of the lines of one pass that end in no row of their own, carried by the pass's one summary row."""
+
+    lines_read: int = Field(ge=0)
+    started: int = Field(ge=0)
+    #: Started by an earlier pass: proven then, ended then without a proof, or still running.
+    already_proven: int = Field(default=0, ge=0)
+    already_ended: int = Field(default=0, ge=0)
+    still_running: int = Field(default=0, ge=0)
+    start_cap: int = Field(default=0, ge=0)
+    unresolved: int = Field(default=0, ge=0)
+    budget_spent: int = Field(default=0, ge=0)
+    #: The stage the pass was in when its budget ended or a step failed, and why; blank for a pass that ran through.
+    stopped_in: str = ""
+    detail: str = ""
+
+
 class ModelProveRunningLinesPayload(_Frozen):
     """Every line of one pass whose result row the batch writes itself, in the order the rows are written."""
 
     lines: tuple[ModelProveRunningLinePayload, ...]
+    summary: ModelProveRunningPassSummary | None = None
 
 
 class ModelProveRunningLinesWritten(_Frozen):
@@ -202,7 +238,7 @@ class ModelProveRunningLineRowRequest(ModelProveRunningLinePayload):
 
 
 class ModelProveRunningStartRequest(_Frozen):
-    """The starter's input: one integration pass's readings. Every NOT RUNNING line is started; there is no cap."""
+    """The starter's input: one integration pass's readings. Every NOT RUNNING line is read; there is no cap on the read."""
 
     batch: ModelIntegrationReadingBatch
 
@@ -247,6 +283,15 @@ class ModelProveRunningBatchPlan(_Frozen):
     steps: ModelProveRunningBatchSteps
     step_timeout_seconds: int = Field(gt=0)
     step_max_attempts: int = Field(gt=0, le=20)
+    # The pass ends itself 1/pass_reserve_divisor of its execution timeout early and closes with its row step, which is
+    # bounded by these (the contract declares them; a schedule created before they existed reads the defaults).
+    pass_reserve_divisor: int = Field(default=10, ge=2)
+    write_timeout_seconds: int = Field(default=120, gt=0)
+    write_timeout_floor_seconds: int = Field(default=30, gt=0)
+    write_max_attempts: int = Field(default=2, gt=0, le=20)
+    # One row step carries at most this many characters of line payloads, so no step input passes the server's payload
+    # limit; a pass with more lines writes them in several steps.
+    write_payload_max_chars: int = Field(default=400_000, gt=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -268,23 +313,48 @@ class ModelProveRunningBatchStepInput(_Frozen):
     written_at: str = ""
 
 
+class ModelProveRunningChildSettings(_Frozen):
+    """What every child plan of a pass shares. It is answered once per pass, never once per line: a result that repeated
+    the step argv for each of 1914 lines passed the server's payload limit and failed the pass."""
+
+    steps: ModelProveRunningSteps
+    wait_seconds: int = Field(gt=0)
+    max_readings: int = Field(gt=0, le=100)
+    deadline_seconds: int = Field(gt=0)
+    step_timeout_seconds: int = Field(gt=0)
+    step_max_attempts: int = Field(gt=0, le=20)
+
+    def plan_for(
+        self, change: ModelProveRunningChange, batch_id: str
+    ) -> ModelProveRunningPlan:
+        return ModelProveRunningPlan(
+            change=change,
+            batch_id=batch_id,
+            **{name: getattr(self, name) for name in type(self).model_fields},
+        )
+
+
 class ModelProveRunningHostGroup(_Frozen):
-    """The child workflow plans for a host."""
+    """The changes of a host, each with the host as its target."""
 
     host: str
-    plans: tuple[ModelProveRunningPlan, ...]
+    changes: tuple[ModelProveRunningChange, ...]
 
 
 class ModelProveRunningHostGroups(_Frozen):
-    """Grouped child plans and reasons any ledger changes were skipped."""
+    """The changes grouped by host, the settings their child workflows share, how many the pass may start, and reasons
+    any ledger changes were skipped."""
 
     groups: tuple[ModelProveRunningHostGroup, ...]
+    child: ModelProveRunningChildSettings
+    max_child_starts: int = Field(gt=0)
     skipped: tuple[str, ...] = ()
 
 
 class ModelProveRunningBatchResult(_Frozen):
-    """Counts and outcomes from one scheduled workflow run: ``lines_read`` NOT RUNNING lines read, ``results_written``
-    result rows written (one per line), ``results`` the kind of each (proven, blocked or next-step)."""
+    """Counts and outcomes from one scheduled workflow run: ``lines_read`` NOT RUNNING lines read, ``results`` the kind
+    (proven, blocked or next-step) of each line that ended in a row of its own, ``results_written`` how many did, and
+    ``summary`` the counts of every other line (none for a pass that read no line)."""
 
     batch_id: str
     read_changes: int
@@ -295,6 +365,7 @@ class ModelProveRunningBatchResult(_Frozen):
     lines_read: int = 0
     results_written: int = 0
     results: dict[str, str] = Field(default_factory=dict)
+    summary: ModelProveRunningPassSummary | None = None
 
 
 class ModelProveRunningHostsOverlay(_Frozen):

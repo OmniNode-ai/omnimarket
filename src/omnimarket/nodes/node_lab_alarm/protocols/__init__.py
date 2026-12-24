@@ -12,12 +12,16 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
+    ModelQueuedJobsReading,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
@@ -185,6 +189,26 @@ class ProtocolDevImageSource(Protocol):
         ...
 
 
+class RunnersUnreadableError(Exception):
+    """The registered runners could not be listed: the write node did not answer or refused."""
+
+
+class QueuedJobsUnreadableError(Exception):
+    """A repository's queued jobs could not be read through the gateway."""
+
+
+class ProtocolRunnerReader(Protocol):
+    def read(self, repository: str) -> tuple[ModelRepoWriteRunner, ...]:
+        """Every runner of the repository's organization; raises RunnersUnreadableError."""
+        ...
+
+
+class ProtocolQueuedJobReader(Protocol):
+    def read(self, repository: str) -> ModelQueuedJobsReading:
+        """The queued jobs of one repository; raises QueuedJobsUnreadableError."""
+        ...
+
+
 class CanaryRunsUnreadableError(Exception):
     """The canary workflow's runs could not be read: the gateway did not answer or answered something untyped."""
 
@@ -212,6 +236,26 @@ class ProtocolLedgerNewestReader(Protocol):
 class ProtocolProjectionNewestReader(Protocol):
     def newest(self, since: datetime) -> datetime | None:
         """The newest row_ts at or after ``since``, None when there is none; raises ProjectionUnreadableError."""
+        ...
+
+
+class HandoffRowsUnreadableError(Exception):
+    """The ledger rows the handoff-refusal condition reads could not be read whole."""
+
+
+class OpenPrsUnreadableError(Exception):
+    """A repository's open pull requests could not be listed whole."""
+
+
+class ProtocolHandoffRowReader(Protocol):
+    def read(self, since: datetime) -> tuple[str, ...]:
+        """The first line of every MSG, ACK and CLAIM row since ``since``; raises HandoffRowsUnreadableError."""
+        ...
+
+
+class ProtocolOpenPrReader(Protocol):
+    def open_numbers(self, repository: str) -> frozenset[int]:
+        """The open pull request numbers of ``owner/name``; raises OpenPrsUnreadableError."""
         ...
 
 
@@ -246,6 +290,28 @@ class JobsUnreadableError(Exception):
 class ProtocolJobReader(Protocol):
     def read(self, namespace: str, timeout: float) -> str:
         """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
+        ...
+
+    def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
+        """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
+        ...
+
+
+class K3sDatastoreUnreadableError(Exception):
+    """The server's journal or database size could not be read; the message names the cause."""
+
+
+class ProtocolK3sDatastoreReader(Protocol):
+    def read_compaction_journal(self, window_seconds: float, timeout: float) -> str:
+        """The compaction lines of the server's journal inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def unit_logged(self, window_seconds: float, timeout: float) -> bool:
+        """Whether the server's unit wrote anything inside the window, or raise K3sDatastoreUnreadableError."""
+        ...
+
+    def read_database_bytes(self, timeout: float) -> int:
+        """The size of the database file, or raise K3sDatastoreUnreadableError."""
         ...
 
 
@@ -327,15 +393,18 @@ __all__ = [
     "EffectsGroupReadError",
     "GroupNeverCommittedError",
     "GroupUnreadableError",
+    "HandoffRowsUnreadableError",
     "HeartbeatUnreadableError",
     "HygieneSourceUnreadableError",
     "JobsUnreadableError",
+    "K3sDatastoreUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
     "ListenerUnresolvableError",
     "ManifestUnreachableError",
     "ManifestUnreadableError",
+    "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -348,28 +417,35 @@ __all__ = [
     "ProtocolEffectsGroupReader",
     "ProtocolGroupLagReader",
     "ProtocolGrowthStreakStore",
+    "ProtocolHandoffRowReader",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
     "ProtocolHygieneLastRunSource",
     "ProtocolJobReader",
+    "ProtocolK3sDatastoreReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",
     "ProtocolListenerProbe",
     "ProtocolManifestCache",
     "ProtocolManifestSource",
+    "ProtocolOpenPrReader",
     "ProtocolProjectionNewestReader",
+    "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
+    "ProtocolRunnerReader",
     "ProtocolSampleStore",
     "ProtocolUnitStateSource",
+    "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",
+    "RunnersUnreadableError",
     "ShaUnresolvedError",
     "UnitStateUnreadableError",
 ]

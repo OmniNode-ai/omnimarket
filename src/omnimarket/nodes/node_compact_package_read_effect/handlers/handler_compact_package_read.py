@@ -13,7 +13,10 @@ refusal, the size policy and the topic; this module only reads.
 A record is a boundary only when it is a ``system`` entry whose ``subtype`` is
 ``compact_boundary``: the literal quoted inside a tool result is not one.
 PostCompact can fire before the harness has flushed the boundary and the
-replacement records, so ``package_when_flushed`` polls briefly.
+replacement records, so ``package_when_flushed`` polls briefly. The
+``precompact`` mode instead reads the whole transcript once, without a tail
+bound or polling: the newest boundary and every record after it, or every
+record from the first when there is none.
 
 Where it is loaded from
 -----------------------
@@ -59,6 +62,25 @@ def _tail_lines(transcript: Path, tail_bytes: int) -> list[str]:
         return []
 
 
+def _is_compact_boundary(record: str) -> bool:
+    """Whether ``record`` is a real ``compact_boundary`` entry.
+
+    Cheap pre-filter first: a boundary record names its subtype literally.
+    A quoted mention inside another record is not a boundary.
+    """
+    if '"compact_boundary"' not in record:
+        return False
+    try:
+        entry = json.loads(record)
+    except json.JSONDecodeError:
+        return False
+    return (
+        isinstance(entry, dict)
+        and entry.get("type") == "system"
+        and entry.get("subtype") == "compact_boundary"
+    )
+
+
 def compact_package(
     transcript: Path, *, tail_bytes: int = TRANSCRIPT_TAIL_BYTES
 ) -> str:
@@ -70,20 +92,35 @@ def compact_package(
     """
     lines = _tail_lines(transcript, tail_bytes)
     for index in range(len(lines) - 1, -1, -1):
-        # Cheap pre-filter: a boundary line names its subtype literally.
-        if '"compact_boundary"' not in lines[index]:
-            continue
-        try:
-            entry = json.loads(lines[index])
-        except json.JSONDecodeError:
-            continue
-        if (
-            isinstance(entry, dict)
-            and entry.get("type") == "system"
-            and entry.get("subtype") == "compact_boundary"
-        ):
+        if _is_compact_boundary(lines[index]):
             return "\n".join(lines[index:]) + "\n"
     return ""
+
+
+def precompact_package(transcript: Path) -> str:
+    """The newest ``compact_boundary`` record and every record after it.
+
+    The whole transcript is read as bytes, decoded as UTF-8 with replacement,
+    and split on the newline character only, so each record is kept verbatim, each ending
+    in a newline. When the transcript holds no boundary, every record from
+    the first is returned. Returns ``""`` for an empty, absent or unreadable
+    path.
+    """
+    try:
+        text = transcript.read_bytes().decode("utf-8", errors="replace")
+    except (OSError, ValueError):
+        return ""
+    if not text:
+        return ""
+    records = text.split("\n")
+    if records[-1] == "":
+        records.pop()
+    start = 0
+    for index in range(len(records) - 1, -1, -1):
+        if _is_compact_boundary(records[index]):
+            start = index
+            break
+    return "\n".join(records[start:]) + "\n"
 
 
 def package_when_flushed(
@@ -114,6 +151,23 @@ def compact_items(hook_input: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"content_kind": "compact", "content": package}] if package else []
 
 
+def precompact_items(hook_input: dict[str, Any]) -> list[dict[str, Any]]:
+    """The capture's content items for a PreCompact hook input.
+
+    One ``precompact`` item holding the window, or none when the input names
+    no transcript or the transcript is empty or unreadable. Prints nothing
+    and never raises for a bad path.
+    """
+    try:
+        path = hook_input.get("transcript_path") or hook_input.get("transcriptPath")
+        if not isinstance(path, str) or not path:
+            return []
+        package = precompact_package(Path(path))
+    except (OSError, ValueError):
+        return []
+    return [{"content_kind": "precompact", "content": package}] if package else []
+
+
 class HandlerCompactPackageRead:
     """The node's handler: one transcript in, the newest compaction out."""
 
@@ -124,6 +178,25 @@ class HandlerCompactPackageRead:
             ModelCompactPackageReadResult,
         )
 
+        if request.mode == "precompact":
+            package = precompact_package(Path(request.transcript_path))
+            if not package:
+                return ModelCompactPackageReadResult(
+                    found=False,
+                    package="",
+                    detail="the transcript is empty or unreadable",
+                )
+            first_record = package.split("\n", 1)[0]
+            origin = (
+                "newest boundary"
+                if _is_compact_boundary(first_record)
+                else "first record"
+            )
+            return ModelCompactPackageReadResult(
+                found=True,
+                package=package,
+                detail=f"{package.count('\n')} record(s) from the {origin}",
+            )
         package = package_when_flushed(
             Path(request.transcript_path),
             tail_bytes=request.tail_bytes,
@@ -139,7 +212,7 @@ class HandlerCompactPackageRead:
         return ModelCompactPackageReadResult(
             found=True,
             package=package,
-            detail=f"{package.count(chr(10))} record(s) from the newest boundary",
+            detail=f"{package.count('\n')} record(s) from the newest boundary",
         )
 
 
@@ -151,4 +224,6 @@ __all__ = [
     "compact_items",
     "compact_package",
     "package_when_flushed",
+    "precompact_items",
+    "precompact_package",
 ]
