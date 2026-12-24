@@ -41,6 +41,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_validator_verdict_reducer/test_validator_verdict_ratchet.py -q --no-cov
+- id: dod-omn23078-ac2-per-repository
+  description: Each repository holds its own baseline and refuses its own growth, and a changed overlay direction does not move a held baseline.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_validator_verdict_reducer/test_validator_verdict_ratchet.py -q --no-cov -k "each_repository_holds or changed_overlay_direction"
 - id: dod-omn23078-integration-proof
   description: The lab run of the node tests at the pushed head, with the failing controls, is recorded in the pull request body; the local Done gate re-runs the tests on a lab host at the pushed head.
   source: manual
