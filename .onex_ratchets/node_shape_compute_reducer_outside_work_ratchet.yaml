@@ -1,0 +1,3885 @@
+# Shrink-only list of the breaks of one node shape rule that existed when the check was installed (OMN-27106).
+# One entry per break: the file, the rule id and the name the check reports. Entries are counted.
+# A break not listed here fails. A listed break that is gone fails until its entry is removed. The list may
+# not hold an entry the merge base's copy does not. write-lists only ever removes entries from this file.
+---
+schema_version: 1
+hook: node-shape-compute-reducer-outside-work
+entries:
+  - path: src/omnimarket/handlers/handler_wire_consumer_pin.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/handlers/handler_wire_consumer_pin.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/handlers/handler_wire_consumer_pin.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_advisory_red_alarm_compute/models/contract_config.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/__main__.py
+    rule: direct_bus
+    text: EventBusInmemory(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/handlers/handler_aislop_sweep.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/handlers/handler_aislop_sweep.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/handlers/handler_aislop_sweep.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/handlers/handler_aislop_sweep.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/handlers/handler_aislop_sweep.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_aislop_sweep/handlers/handler_aislop_sweep.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: py_file.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: py_file.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: py_file.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: py_file.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py
+    rule: file_read
+    text: py_file.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_ask_done_check_schedule_compute/handlers/handler_ask_done_check_schedule.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_audit_trail_compact_schedule_compute/handlers/handler_audit_trail_compact_schedule.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: filesystem_write
+    text: open(...)
+  - path: src/omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py
+    rule: filesystem_write
+    text: os.makedirs(...)
+  - path: src/omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py
+    rule: file_read
+    text: baseline_path.read_text(...)
+  - path: src/omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py
+    rule: filesystem_write
+    text: report_path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py
+    rule: filesystem_write
+    text: report_path.write_text(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py
+    rule: filesystem_write
+    text: output_path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py
+    rule: filesystem_write
+    text: output_path.write_text(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_db_row_counts.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_db_row_counts.py
+    rule: import_database
+    text: import of asyncpg
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_git_branches.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_git_branches.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_git_branches.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_git_branches.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_github_prs.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_github_prs.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_github_prs.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_kafka_topics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_kafka_topics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_kafka_topics.py
+    rule: import_network
+    text: import of httpx
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_linear_tickets.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_linear_tickets.py
+    rule: import_network
+    text: import of httpx
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
+    rule: import_network
+    text: import of httpx
+  - path: 
+      src/omnimarket/nodes/node_broker_acl_overlay_render_compute/handlers/handler_broker_acl_overlay_render.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_build_loop/handlers/handler_build_loop.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_build_loop/handlers/handler_build_loop.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_build_loop/handlers/handler_build_loop.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_build_loop/handlers/handler_build_loop.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_bus_audit_compute/handlers/handler_bus_audit_compute.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_bus_audit_compute/handlers/handler_bus_audit_compute.py
+    rule: file_read
+    text: registry_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_canary_monitoring_gate_compute/handlers/threshold_config_loader.py
+    rule: file_read
+    text: _THRESHOLDS_FILE.read_text(...)
+  - path: src/omnimarket/nodes/node_canary_score_reducer/handlers/handler_canary_score_reducer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_capsule_effectiveness_feedback_reducer/handlers/handler_capsule_effectiveness_feedback.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: file_read
+    text: marker_path.read_text(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: artifact_path.write_text(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: command_path.write_text(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: dispatch_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: execution_path.write_text(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: marker_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: marker_path.write_text(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: mkdir(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: result_path.write_text(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: filesystem_write
+    text: run_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: node_purity_env-access
+    text: 'Forbidden call: os.environ.pop()'
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: node_purity_env-access
+    text: 'Forbidden call: os.environ.update()'
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_ci_watch/handlers/handler_ci_watch.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_claim_index_compute/handlers/handler_claim_index.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_claim_resolver/handlers/handler_claim_resolver.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_claim_resolver/handlers/handler_claim_resolver.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_claude_review_budget_compute/handlers/handler_claude_review_budget.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: filesystem_write
+    text: os.makedirs(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: filesystem_write
+    text: os.remove(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: filesystem_write
+    text: os.replace(...)
+  - path: src/omnimarket/nodes/node_close_out/close_out_lease.py
+    rule: filesystem_write
+    text: os.unlink(...)
+  - path: src/omnimarket/nodes/node_close_out/handlers/handler_close_out.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_close_out/handlers/handler_close_out.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_close_out/handlers/handler_close_out.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_close_out/handlers/handler_close_out.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_codex_landing_compute/handlers/handler_codex_landing.py
+    rule: filesystem_write
+    text: os.rmdir(...)
+  - path: src/omnimarket/nodes/node_codex_landing_compute/handlers/handler_codex_landing.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_codex_landing_compute/handlers/handler_codex_landing.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_compaction_cost_compute/handlers/handler_compaction_cost.py
+    rule: file_read
+    text: _PATTERNS_FILE.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/__main__.py
+    rule: filesystem_write
+    text: baseline_path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/__main__.py
+    rule: filesystem_write
+    text: baseline_path.write_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: handler_file.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: handler_file.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: file_read
+    text: source_file.read_text(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_compliance_sweep/handlers/handler_compliance_sweep.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_limits.py
+    rule: file_read
+    text: compose_file.read_text(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_limits.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_limits.py
+    rule: file_read
+    text: policy_file.read_text(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_limits.py
+    rule: filesystem_write
+    text: shutil.copyfile(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_limits.py
+    rule: filesystem_write
+    text: target_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_limits.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_observe.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_observe.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/adapters/adapter_boot_observe.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: filesystem_write
+    text: out.write_text(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/runtime_composed_boot_check.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/sampler/sitecustomize.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_composed_boot_loop_hold_check/sampler/sitecustomize.py
+    rule: filesystem_write
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_context_recall_reading_compute/handlers/handler_context_recall_reading.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_contract_drift_compute/handlers/handler_contract_drift_compute.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_contract_drift_compute/handlers/handler_contract_drift_compute.py
+    rule: file_read
+    text: contract_path.read_bytes(...)
+  - path: 
+      src/omnimarket/nodes/node_contract_drift_compute/handlers/handler_contract_drift_compute.py
+    rule: file_read
+    text: source_path.read_text(...)
+  - path: src/omnimarket/nodes/node_contract_sweep/handlers/handler_contract_sweep.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_contract_sweep/handlers/handler_contract_sweep.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_controller_fix_plan_compute/handler.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_controller_fix_plan_compute/node.py
+    rule: filesystem_write
+    text: source.write_text(...)
+  - path: src/omnimarket/nodes/node_controller_fix_plan_compute/node.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_controller_fix_plan_compute/node.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_coverage_sweep/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_coverage_sweep/handlers/handler_coverage_sweep.py
+    rule: file_read
+    text: coverage_file.read_text(...)
+  - path: src/omnimarket/nodes/node_create_ticket/__main__.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_create_ticket/__main__.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/core_ticket_guard.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/ticket_guard_parity.py
+    rule: file_read
+    text: path.read_bytes(...)
+  - path: src/omnimarket/nodes/node_create_ticket/handlers/ticket_guard_parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
+    rule: clock
+    text: datetime.datetime.now(...)
+  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
+    rule: clock
+    text: datetime.datetime.now(...)
+  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_data_flow_sweep/collector.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_data_verification/handlers/datasource_postgres.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_data_verification/handlers/datasource_postgres.py
+    rule: import_database
+    text: import of psycopg2
+  - path: src/omnimarket/nodes/node_data_verification/handlers/datasource_postgres.py
+    rule: import_database
+    text: import of psycopg2.extras
+  - path: src/omnimarket/nodes/node_data_verification/handlers/handler_data_verification.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_data_verification/handlers/handler_data_verification.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_database_sweep/handlers/handler_database_sweep.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_database_sweep/handlers/handler_database_sweep.py
+    rule: file_read
+    text: ts_file.read_text(...)
+  - path: src/omnimarket/nodes/node_database_sweep/handlers/handler_database_sweep.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_database_sweep/handlers/handler_database_sweep.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_database_sweep/handlers/handler_database_sweep.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_acceptance_judge_request_compute/handlers/handler_delegation_acceptance_judge_request.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_delegation_answer_gate_compute/handlers/judge_selection.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_delegation_answer_gate_compute/handlers/judge_selection.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_client_verdict_compute/handlers/handler_delegation_client_verdict.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_failure_explanation_compute/handlers/handler_delegation_failure_explanation.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: src/omnimarket/nodes/node_delegation_health_compute/handlers/handler_delegation_health.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py
+    rule: filesystem_write
+    text: state_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/adapter_routing_resolved_judge.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/adapter_routing_resolved_judge.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/adapter_routing_resolved_judge.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/adapter_routing_resolved_judge.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/adapter_routing_resolved_judge.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/handler_judge_adequacy.py
+    rule: direct_adapter
+    text: RoutingResolvedJudgeInferenceAdapter(...)
+  - path: src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/handler_judge_adequacy.py
+    rule: direct_adapter
+    text: RoutingResolvedJudgeInferenceAdapter(...)
+  - path: src/omnimarket/nodes/node_delegation_quality_gate_reducer/judge/handler_judge_adequacy.py
+    rule: file_read
+    text: _RUBRIC_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_routing_feedback_reducer/handlers/handler_delegation_routing_feedback.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py
+    rule: file_read
+    text: _DEFAULT_TASK_CLASS_CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py
+    rule: file_read
+    text: config_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_routing_reducer/handlers/handler_delegation_routing.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_delegation_routing_reducer/tenant_key_selection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_delegation_synthetic_probe_compute/handlers/handler_delegation_synthetic_probe.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: filesystem_write
+    text: evidence_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: filesystem_write
+    text: report_path.write_text(...)
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: import_database
+    text: import of asyncpg
+  - path: src/omnimarket/nodes/node_demo_drift_detector/handlers/handler_demo_drift_detector.py
+    rule: import_network
+    text: import of httpx
+  - path: 
+      src/omnimarket/nodes/node_deployment_evidence_reducer/handlers/handler_deployment_evidence_reducer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dev_deploy_reading_compute/adapters/adapter_real_dev_deploy.py
+    rule: import_network
+    text: import of urllib.request
+  - path: 
+      src/omnimarket/nodes/node_dev_deploy_reading_compute/handlers/handler_dev_deploy_join_j10.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_dev_deploy_reading_compute/handlers/handler_dev_deploy_join_j10.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/__main__.py
+    rule: file_read
+    text: args.pyproject.read_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/__main__.py
+    rule: filesystem_write
+    text: args.pyproject.write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/__main__.py
+    rule: filesystem_write
+    text: args.pyproject.write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/runtime_dev_tag_pin_train.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/runtime_dev_tag_pin_train.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/runtime_dev_tag_pin_train.py
+    rule: filesystem_write
+    text: args.body_out.write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/runtime_dev_tag_pin_train.py
+    rule: filesystem_write
+    text: args.plan_out.write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/runtime_dev_tag_pin_train.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/runtime_dev_tag_pin_train.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: filesystem_write
+    text: body_file.write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: filesystem_write
+    text: shutil.copy2(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dev_tag_pin_mover_compute/train_sources.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/dispatch_queue_lifecycle_ledger.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/dispatch_queue_lifecycle_ledger.py
+    rule: filesystem_write
+    text: out_path.parent.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/dispatch_queue_lifecycle_ledger.py
+    rule: filesystem_write
+    text: out_path.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/handler_dispatch_queue_drainer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/handler_dispatch_queue_drainer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/handler_dispatch_queue_drainer.py
+    rule: env_read
+    text: os.environ[...]
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/handler_dispatch_queue_drainer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/handler_dispatch_queue_drainer.py
+    rule: filesystem_write
+    text: artifact_dir.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/handlers/handler_dispatch_queue_drainer.py
+    rule: filesystem_write
+    text: out_path.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_dispatch_queue_drainer/models/model_dispatch_queue_drainer_result.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/dispatch_record_writer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/dispatch_record_writer.py
+    rule: filesystem_write
+    text: dispatches_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/dispatch_record_writer.py
+    rule: filesystem_write
+    text: out_path.write_text(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: clock
+    text: datetime.date.today(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: clock
+    text: datetime.datetime.now(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: file_read
+    text: task_file.read_text(...)
+  - path: src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py
+    rule: file_read
+    text: task_file.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_by_pr_dry_run.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_by_pr_dry_run.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_contract_index.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_contract_index.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_pr_sources.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_pr_sources.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_pr_sources.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_pr_sources.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_pr_sources.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/handlers/closer_pr_sources.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/runtime_dod_closeout_sweep.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_closeout_sweep_compute/runtime_dod_closeout_sweep.py
+    rule: filesystem_write
+    text: args.rows_file.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_evidence_binds_check_compute/adapters/readers.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_evidence_binds_check_compute/adapters/readers.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_evidence_binds_check_compute/adapters/readers.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_evidence_binds_check_compute/adapters/readers.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: filesystem_write
+    text: path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: filesystem_write
+    text: path.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/__main__.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: file_read
+    text: cache_file.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: filesystem_write
+    text: cache_file.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/dod_evidence_local_source.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_verify.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: file_read
+    text: project.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: file_read
+    text: workflow.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: file_read
+    text: workflow.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: base_home.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: chmod(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: dod.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: head_home.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: mirror.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: path.chmod(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: path.chmod(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: result_path.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: shutil.rmtree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: shutil.rmtree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_runtime_sha_verify.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_runtime_sha_verify.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/handler_runtime_sha_verify.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/handlers/release_index_source.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_dod_verify/services/contract_subject.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/contract_subject.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/services/covered_verdicts.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/covered_verdicts.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/dispatch_budget.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/dispatch_budget.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/dispatch_budget.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: file_read
+    text: manifest.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: bin_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: entry.unlink(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: env_path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shim.chmod(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shim.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shutil.copytree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shutil.rmtree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shutil.rmtree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shutil.rmtree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: shutil.rmtree(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: stage.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: filesystem_write
+    text: stage.mkdir(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: node_purity_env-access
+    text: 'Forbidden call: os.environ.setdefault()'
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: subprocess_execution
+    text: subprocess.Popen(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_home.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/gate_phase_trace.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
+    rule: filesystem_write
+    text: script.chmod(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
+    rule: filesystem_write
+    text: script.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
+    rule: subprocess_execution
+    text: os.execv(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/local_gh_reads.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_difference_cli.py
+    rule: file_read
+    text: args.rows_file.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_difference_cli.py
+    rule: file_read
+    text: args.tickets_file.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_difference_cli.py
+    rule: filesystem_write
+    text: args.record_to.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_difference_cli.py
+    rule: filesystem_write
+    text: args.table_to.write_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_verdict_difference.py
+    rule: file_read
+    text: check_run_path.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_verdict_difference.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_verdict_difference.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/occ_verdict_difference.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/rebind_criteria_cli.py
+    rule: file_read
+    text: args.contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/rebind_criteria_cli.py
+    rule: file_read
+    text: args.description_file.read_text(...)
+  - path: src/omnimarket/nodes/node_dod_verify/services/rebind_criteria_cli.py
+    rule: filesystem_write
+    text: args.contract_path.write_text(...)
+  - path: src/omnimarket/nodes/node_duplication_sweep/handlers/handler_duplication_sweep.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_duplication_sweep/handlers/handler_duplication_sweep.py
+    rule: file_read
+    text: boundaries_yaml.read_text(...)
+  - path: src/omnimarket/nodes/node_duplication_sweep/handlers/handler_duplication_sweep.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_duplication_sweep/handlers/handler_duplication_sweep.py
+    rule: file_read
+    text: py_file.read_text(...)
+  - path: src/omnimarket/nodes/node_duplication_sweep/handlers/handler_duplication_sweep.py
+    rule: file_read
+    text: topics_py.read_text(...)
+  - path: src/omnimarket/nodes/node_duplication_sweep/handlers/handler_duplication_sweep.py
+    rule: file_read
+    text: ts_file.read_text(...)
+  - path: src/omnimarket/nodes/node_env_parity_compute/handlers/handler_env_parity_compute.py
+    rule: file_read
+    text: self._contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: 
+      src/omnimarket/nodes/node_environment_health_scanner/handlers/handler_environment_health_scanner.py
+    rule: subprocess_execution
+    text: subprocess.check_output(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_containers.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_containers.py
+    rule: subprocess_execution
+    text: subprocess.check_output(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_emit_daemon.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_emit_daemon.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_hooks.py
+    rule: file_read
+    text: summary_path.read_text(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_hooks.py
+    rule: file_read
+    text: violations_path.read_text(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_kafka.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_kafka.py
+    rule: subprocess_execution
+    text: subprocess.check_output(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_kafka.py
+    rule: subprocess_execution
+    text: subprocess.check_output(...)
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_model_endpoints.py
+    rule: import_network
+    text: import of httpx
+  - path: src/omnimarket/nodes/node_environment_health_scanner/handlers/prober_projections.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_event_chain_generator_compute/handlers/handler_scenario_test_generator.py
+    rule: file_read
+    text: _VALIDATION_CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_evidence_dashboard_reducer/handlers/handler_evidence_dashboard_reducer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_feature_dashboard_compute/handlers/handler_feature_dashboard_compute.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_feature_dashboard_compute/handlers/handler_feature_dashboard_compute.py
+    rule: file_read
+    text: override.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_feature_dashboard_compute/handlers/handler_feature_dashboard_compute.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_feature_dashboard_compute/handlers/handler_feature_dashboard_compute.py
+    rule: file_read
+    text: pyproject.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_feature_dashboard_compute/handlers/handler_feature_dashboard_compute.py
+    rule: file_read
+    text: resource.read_text(...)
+  - path: src/omnimarket/nodes/node_fixer_dispatcher/handlers/handler_fixer_dispatcher.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: 
+      src/omnimarket/nodes/node_floor_fill_owner_count_compute/handlers/handler_floor_fill_owner_count.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_gap_compute/handlers/handler_gap_compute.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_gap_compute/handlers/handler_gap_compute.py
+    rule: file_read
+    text: report_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_git_mirror_sync_schedule_compute/handlers/handler_git_mirror_sync_schedule.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_goal_run_stop_compute/handlers/handler_goal_run_stop.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_golden_chain_generator/handlers/handler_golden_chain_generator.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_golden_chain_sweep/census_collector.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_golden_chain_sweep/census_collector.py
+    rule: file_read
+    text: _FIXTURES_PATH.read_text(...)
+  - path: src/omnimarket/nodes/node_golden_chain_sweep/census_collector.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_golden_chain_sweep/census_collector.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_golden_chain_sweep/reachability.py
+    rule: file_read
+    text: cpath.read_text(...)
+  - path: src/omnimarket/nodes/node_golden_chain_sweep/registry.py
+    rule: file_read
+    text: registry_path.read_text(...)
+  - path: src/omnimarket/nodes/node_green_controller_read_compute/node.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_heavy_work_guard_compute/handlers/heavy_work_decision.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_heavy_work_guard_compute/handlers/heavy_work_decision.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_hook_lane_trace_compute/runtime_hook_lane_trace.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_host_capability_compute/handlers/handler_host_capability.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_host_job_claim_compute/adapters/installed_units_files.py
+    rule: file_read
+    text: entry.read_text(...)
+  - path: src/omnimarket/nodes/node_host_job_claim_compute/runtime_host_job_claim_tick.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_host_job_claim_compute/runtime_host_job_claim_tick.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_host_job_claim_compute/runtime_host_job_claim_tick.py
+    rule: filesystem_write
+    text: held.write_text(...)
+  - path: src/omnimarket/nodes/node_host_job_claim_compute/runtime_host_job_claim_tick.py
+    rule: filesystem_write
+    text: path.parent.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_host_local_config_drift_compute/runtime_host_local_config_drift.py
+    rule: file_read
+    text: CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_host_table_copies_drift_compute/adapters/copy_source.py
+    rule: env_read
+    text: environ.get(...)
+  - path: src/omnimarket/nodes/node_host_table_copies_drift_compute/adapters/copy_source.py
+    rule: file_read
+    text: where.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift.py
+    rule: env_read
+    text: environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift_tick.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift_tick.py
+    rule: filesystem_write
+    text: directory.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift_tick.py
+    rule: filesystem_write
+    text: os.replace(...)
+  - path: 
+      src/omnimarket/nodes/node_host_table_copies_drift_compute/runtime_host_table_copies_drift_tick.py
+    rule: filesystem_write
+    text: partial.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_hourly_tick_decision_compute/handlers/handler_hourly_tick_scheduled_fire.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_insights_to_plan_compute/handlers/handler_insights_to_plan_compute.py
+    rule: file_read
+    text: html_path.read_text(...)
+  - path: src/omnimarket/nodes/node_integration_test_runner/container/container_inmemory.py
+    rule: direct_bus
+    text: EventBusInmemory(...)
+  - path: src/omnimarket/nodes/node_integration_test_runner/container/container_inmemory.py
+    rule: direct_bus
+    text: EventBusInmemory(...)
+  - path: src/omnimarket/nodes/node_integration_test_runner/di_profiles.py
+    rule: direct_bus
+    text: EventBusKafka(...)
+  - path: src/omnimarket/nodes/node_integration_test_runner/di_profiles.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_integration_test_runner/pytest_runner.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_integration_test_runner/pytest_runner.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_intelligence_reducer/handlers/handler_pattern_lifecycle.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_intelligence_reducer/handlers/handler_process.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_intelligence_reducer/handlers/handler_process.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_intelligence_reducer/models/model_reducer_intent.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_intelligence_reducer/models/model_reducer_metadata.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_kafka_topic_emit_probe/handlers/handler_kafka_probe.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_kafka_topic_emit_probe/handlers/handler_kafka_probe.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: src/omnimarket/nodes/node_lab_dev_build_decision_compute/runtime_lab_dev_build_decide.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_lab_fill_plan_compute/handlers/handler_lab_fill_headroom_plan.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_lab_fill_plan_compute/handlers/handler_lab_fill_scheduled_fire.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_lab_fill_plan_compute/handlers/helpers_machinery_policy.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_lab_job_check_schedule_compute/handlers/handler_lab_job_check_schedule.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_admission.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_lane_priority.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_placement.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_plugin_parity.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_pool_place.py
+    rule: env_read
+    text: environ.get(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/runtime_lab_judge.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_lab_placement_compute/runtime_lab_judge.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_lab_proof_judge_compute/overlay.py
+    rule: file_read
+    text: example.read_text(...)
+  - path: src/omnimarket/nodes/node_lab_proof_judge_compute/runtime_lab_proof_judge.py
+    rule: file_read
+    text: files.read_text(...)
+  - path: src/omnimarket/nodes/node_lab_proof_judge_compute/runtime_lab_proof_judge.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_lab_proof_judge_compute/runtime_lab_proof_judge.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_lab_proof_judge_compute/runtime_lab_proof_judge.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_lab_proof_record_compute/runtime_lab_proof_record_cli.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/adapters/policy.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/adapters/readers.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/adapters/readers.py
+    rule: file_read
+    text: f.read_text(...)
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/adapters/readers.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/adapters/readers.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/adapters/readers.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_landing_proof_gate_compute/runtime_landing_proof_gate.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_lane_gh_read_scan_compute/handlers/handler_gh_read_scan.py
+    rule: file_read
+    text: CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_lane_work_event_classify_compute/handlers/handler_lane_work_event_classify.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_lane_work_worker_brief_compute/handlers/handler_lane_work_worker_brief.py
+    rule: file_read
+    text: _BOOTSTRAP_OVERLAY.read_text(...)
+  - path: src/omnimarket/nodes/node_launch_validity_compute/overlay.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_lease_receipt_reducer/handlers/handler_lease_receipt_reducer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ledger_hash_compute/handlers/handler_ledger_hash.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_ledger_hash_compute/handlers/handler_ledger_hash.py
+    rule: file_read
+    text: journal.read_bytes(...)
+  - path: src/omnimarket/nodes/node_ledger_state_reducer/handlers/handler_ledger_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_linear_triage/demotion_guard_cli.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_linear_triage/demotion_guard_cli.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_linear_triage/demotion_guard_cli.py
+    rule: filesystem_write
+    text: args.report_json.write_text(...)
+  - path: src/omnimarket/nodes/node_linear_triage/guard_cli.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_linear_triage/guard_cli.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_linear_triage/guard_cli.py
+    rule: filesystem_write
+    text: args.report_json.write_text(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_git_automation_demotion_guard.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_git_automation_demotion_guard.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_git_automation_guard.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_git_automation_guard.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_linear_triage/handlers/handler_linear_triage.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_linear_triage/services/done_write_receipt_gate.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_linear_triage/services/done_write_receipt_gate.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_linear_triage/services/local_github_pr_reads.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_linear_triage/services/local_github_pr_reads.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_linear_triage/services/local_github_pr_reads.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: 
+      src/omnimarket/nodes/node_llm_delegation_projection/handlers/handler_llm_delegation_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_llm_delegation_projection/handlers/handler_llm_delegation_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_llm_delegation_routing_compute/handlers/handler_delegation_routing.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_llm_eval_harness/handlers/handler_llm_eval_harness.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_llm_eval_harness/handlers/handler_llm_eval_harness.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_llm_eval_harness/handlers/handler_llm_eval_harness.py
+    rule: filesystem_write
+    text: path.write_text(...)
+  - path: src/omnimarket/nodes/node_llm_eval_harness/handlers/handler_llm_eval_harness.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_llm_eval_harness/handlers/handler_llm_eval_harness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_local_review/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_local_review/handlers/handler_local_review.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_local_review/handlers/handler_local_review.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_local_review/handlers/handler_local_review.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_log_projection/handlers/handler_log_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_log_projection/handlers/handler_log_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_machine_grant_role_compute/handlers/handler_machine_grant_role.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/__main__.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/__main__.py
+    rule: file_read
+    text: history_path.read_text(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: direct_bus
+    text: AIOKafkaConsumer(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: direct_bus
+    text: AIOKafkaProducer(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: file_read
+    text: history_path.read_text(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/consumer.py
+    rule: node_purity_net-client
+    text: 'Forbidden import: from aiokafka'
+  - path: src/omnimarket/nodes/node_merge_sweep_compute/container/container_inmemory.py
+    rule: direct_bus
+    text: EventBusInmemory(...)
+  - path: 
+      src/omnimarket/nodes/node_merge_sweep_plan_compute/handlers/handler_merge_sweep_scheduled_fire.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_state_reducer/handlers/handler_sweep_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_state_reducer/handlers/handler_sweep_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_merge_sweep_state_reducer/handlers/handler_sweep_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_metering_summary_refresh_compute/handlers/handler_metering_summary_refresh_schedule.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: filesystem_write
+    text: log_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py
+    rule: import_network
+    text: import of httpx
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: env_read
+    text: os.environ[...]
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: filesystem_write
+    text: evidence_dir.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py
+    rule: filesystem_write
+    text: plan_path.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: import_database
+    text: import of asyncpg
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: import_database
+    text: import of asyncpg
+  - path: 
+      src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py
+    rule: import_network
+    text: import of httpx
+  - path: src/omnimarket/nodes/node_omniclaude_pin_bump_compute/__main__.py
+    rule: file_read
+    text: args.ci_yml.read_text(...)
+  - path: src/omnimarket/nodes/node_omniclaude_pin_bump_compute/__main__.py
+    rule: filesystem_write
+    text: args.ci_yml.write_text(...)
+  - path: src/omnimarket/nodes/node_omnigate_projection/reducers/reducer_omnigate_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_omnigate_projection/reducers/reducer_omnigate_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_omnigate_receipt_generator/handlers/handler_receipt_generator.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_on_vs_off_experiment_compute/handlers/handler_on_vs_off_experiment.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overlay_drift_compute/adapters/file_source.py
+    rule: env_read
+    text: environ.get(...)
+  - path: src/omnimarket/nodes/node_overlay_drift_compute/adapters/file_source.py
+    rule: file_read
+    text: where.read_text(...)
+  - path: src/omnimarket/nodes/node_overlay_drift_compute/runtime_overlay_drift_compute.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overlay_drift_compute/runtime_overlay_drift_compute.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overlay_drift_compute/runtime_overlay_drift_compute.py
+    rule: env_read
+    text: environ.get(...)
+  - path: src/omnimarket/nodes/node_overlay_merge_order_compute/runtime_overlay_merge_order_check.py
+    rule: env_read
+    text: environ.get(...)
+  - path: src/omnimarket/nodes/node_overseer_benchmarker/handlers/handler_overseer_benchmarker.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overseer_benchmarker/handlers/handler_overseer_benchmarker.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_overseer_benchmarker/handlers/handler_overseer_benchmarker.py
+    rule: filesystem_write
+    text: ledger.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier_consumer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier_consumer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_overseer_verifier/handlers/handler_overseer_verifier_consumer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_persona_builder_compute/handlers/handler_persona_classify.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_plan_audit_compute/handlers/handler_plan_audit_compute.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_plan_to_tickets/__main__.py
+    rule: file_read
+    text: plan_path.read_text(...)
+  - path: src/omnimarket/nodes/node_plan_to_tickets/handlers/handler_plan_to_tickets.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: file_read
+    text: latest_file.read_text(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: file_read
+    text: rf.read_text(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: file_read
+    text: summary_file.read_text(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/dimension_checks.py
+    rule: import_network
+    text: import of aiohttp
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_platform_readiness/handlers/handler_platform_readiness.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_duplicate_guard_compute/handlers/handler_pr_duplicate_guard.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_pr_health_monitor/handlers/handler_pr_health_monitor.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/adapters/merged_tree_check.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/adapters/merged_tree_check.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/adapters/merged_tree_check.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/handlers/handler_landing_join_j8.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/handlers/handler_landing_join_j8.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_landing_decision_compute/handlers/handler_landing_join_j8_live.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: file_read
+    text: floor.read_text(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: filesystem_write
+    text: control.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: filesystem_write
+    text: state_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: filesystem_write
+    text: temporary.write_text(...)
+  - path: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    rule: filesystem_write
+    text: temporary.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_landing_escalation_plan_compute/handlers/handler_landing_blocked_head.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_landing_escalation_plan_compute/handlers/handler_landing_blocked_head.py
+    rule: filesystem_write
+    text: result_path.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_landing_queue_plan_compute/handlers/handler_pr_landing_queue_plan.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_lifecycle_inventory_compute/handlers/handler_pr_lifecycle_inventory.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_lifecycle_inventory_compute/handlers/handler_pr_lifecycle_inventory.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: 
+      src/omnimarket/nodes/node_pr_lifecycle_inventory_compute/handlers/handler_pr_lifecycle_inventory.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_pr_lifecycle_state_reducer/handlers/handler_pr_lifecycle_state_reducer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/handlers/handler_pr_polish.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/handlers/handler_pr_polish.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/handlers/handler_pr_polish.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: artifact_path.write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: command_path.write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: dispatch_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: execution_path.write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: mkdir(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: payloads_path.write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: result_path.write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: run_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: node_purity_env-access
+    text: 'Forbidden call: os.environ.pop()'
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: node_purity_env-access
+    text: 'Forbidden call: os.environ.update()'
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_pr_polish/workflow_runner.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/check_socket.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/checktargets_production.py
+    rule: import_network
+    text: import of socket
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/checktargets_production.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/checktargets_production.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/checktargets_production.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/checktargets_production.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/checktargets_production.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/handler_process_watchdog.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/handlers/handler_process_watchdog.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/targets/http_check_target.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_process_watchdog/targets/rpk_check_target.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_process_watchdog/targets/rpk_check_target.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_process_watchdog/targets/socket_connect_check_target.py
+    rule: import_network
+    text: import of socket
+  - path: 
+      src/omnimarket/nodes/node_projection_agent_actions/handlers/handler_agent_actions_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_agent_actions/handlers/handler_projection_agent_actions.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_agent_actions/handlers/handler_projection_agent_actions.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_agent_message/projector_agent_message.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_agent_message/writer_agent_message.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_agent_message/writer_agent_message.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_alert_channel_liveness/handlers/handler_alert_channel_liveness_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_alert_channel_liveness/handlers/handler_alert_channel_liveness_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_automation_liveness/handlers/handler_automation_liveness_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_automation_liveness/handlers/handler_automation_liveness_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_automation_liveness/ports/liveness_store.py
+    rule: direct_adapter
+    text: SqliteDatabaseAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_automation_liveness/ports/liveness_store.py
+    rule: import_database
+    text: import of sqlite3
+  - path: src/omnimarket/nodes/node_projection_baselines/handlers/handler_baselines.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_baselines/handlers/handler_projection_baselines.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_baselines_quality/handlers/handler_projection_baselines_quality.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_baselines_roi/handlers/handler_projection_baselines_roi.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_board_probe_results/contract_topics.py
+    rule: file_read
+    text: CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_board_probe_results/handlers/handler_board_probe_results_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_board_probe_results/handlers/handler_board_probe_results_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_capsule_store/handlers/handler_capsule_store_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_capsule_store/handlers/handler_capsule_store_projection.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_ci_attempt_outcome/handlers/handler_ci_attempt_outcome_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_claude_hook_events/handlers/handler_claude_hook_events_writer.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_claude_hook_events/handlers/handler_claude_hook_events_writer.py
+    rule: clock
+    text: time.monotonic(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_claude_hook_events/handlers/handler_claude_hook_events_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_compaction_receipts/handlers/handler_compaction_receipts_writer.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: 
+      src/omnimarket/nodes/node_projection_consumer_flow/handlers/handler_consumer_flow_runner.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_context_audit/handlers/handler_context_audit_writer.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: 
+      src/omnimarket/nodes/node_projection_context_roi/handlers/handler_projection_context_roi.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_cost_by_repo/handlers/handler_cost_by_repo.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_cost_by_repo/handlers/handler_projection_cost_by_repo.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_cost_by_repo/handlers/handler_projection_cost_by_repo.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_cost_by_repo/handlers/row_cost_by_repo.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_cost_summary/handlers/handler_projection_cost_summary.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_cost_token_usage/handlers/handler_projection_cost_token_usage.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_cost_token_usage/handlers/handler_projection_cost_token_usage.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_budget_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_budget_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_budget_state.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_projection_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_projection_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_projection_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_projection_delegation.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation/handlers/handler_projection_delegation.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_delegation_budget_readings/handlers/handler_delegation_budget_readings_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_delegation_capability_map/handlers/handler_delegation_capability_map_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: filesystem_write
+    text: write_text(...)
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: import_network
+    text: import of urllib.request
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_grid_run.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: src/omnimarket/nodes/node_projection_delegation_capability_map/lab_run.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_delegation_disposition/handlers/handler_delegation_disposition_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_delegation_eval/handlers/handler_delegation_eval_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_delegation_inference_response/handlers/handler_projection_delegation_inference_response.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_dod_verdict/handlers/handler_dod_verdict_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_dod_verdict/handlers/handler_dod_verdict_runner.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_done_items/handlers/handler_done_items_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_done_items/handlers/handler_done_items_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_done_items/ports/done_items_store.py
+    rule: import_database
+    text: import of sqlite3
+  - path: src/omnimarket/nodes/node_projection_eval_results/handlers/handler_eval_results_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_eval_results/handlers/handler_eval_results_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_eval_results/models/model_eval_projection_io.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_event_chain/handlers/handler_projection_event_chain.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_event_chain/handlers/handler_projection_event_chain.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_experiment_result/handlers/handler_experiment_result_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_floor_integration/handlers/handler_floor_integration_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_floor_integration/handlers/handler_floor_integration_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_floor_integration/ports/floor_integration_store.py
+    rule: import_database
+    text: import of sqlite3
+  - path: src/omnimarket/nodes/node_projection_goal_trace/handlers/handler_goal_trace_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_hook_ledger/handlers/handler_hook_ledger_projection.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_host_disk/handlers/handler_host_disk_writer.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_host_disk/handlers/handler_host_disk_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_infra_routing_decisions/handlers/handler_infra_routing_decisions_writer.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_infra_routing_decisions/handlers/handler_infra_routing_decisions_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_instruction_eval/handlers/handler_instruction_eval.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_intent_classification/handlers/handler_intent_classification.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_intent_classification/handlers/handler_projection_intent_classification.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_lab_container_memory/handlers/handler_container_memory_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_lab_container_memory/handlers/handler_container_memory_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_lab_job/handlers/handler_lab_job_writer.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_lab_job/handlers/handler_lab_job_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_lab_lane_health/contract_topics.py
+    rule: file_read
+    text: CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_lab_lane_health/handlers/handler_lab_lane_health_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_lab_lane_health/handlers/handler_lab_lane_health_runner.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_lab_lane_health/handlers/handler_lab_lane_health_runner.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_lab_proof_receipts/handlers/handler_lab_proof_receipts_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_lane_work/contract_topics.py
+    rule: file_read
+    text: CONTRACT_PATH.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_lane_work/handlers/handler_projection_lane_work.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_lane_work/handlers/handler_projection_lane_work.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_lane_work/handlers/handler_projection_lane_work.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_live_events/handlers/handler_projection_live_events.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_live_events/handlers/handler_projection_live_events.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: direct_bus
+    text: AIOKafkaConsumer(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_llm_cost/backfill_llm_call_metrics.py
+    rule: node_purity_net-client
+    text: 'Forbidden import: from aiokafka'
+  - path: src/omnimarket/nodes/node_projection_llm_cost/handlers/compute_cost_rates.py
+    rule: file_read
+    text: pricing_manifest_path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/handlers/handler_llm_cost.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/handlers/handler_projection_llm_cost.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_llm_cost/handlers/handler_projection_llm_cost.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_llm_routing/handlers/handler_projection_llm_routing.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_local_environment/handlers/handler_projection_local_environment.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_local_identity/handlers/handler_local_identity_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_local_identity/handlers/handler_local_identity_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_mcp_tools/handlers/handler_projection_mcp_tools.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_metering_summary_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_metering_summary_writer.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_metering_summary_writer.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_metering_summary_writer.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_metering_summary_writer.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_metering_summary/handlers/handler_metering_summary_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_metering_summary/newest_baseline.py
+    rule: direct_adapter
+    text: SqliteDatabaseAdapter(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_overlay_store/handlers/handler_overlay_store_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_overlay_store/handlers/handler_overlay_store_projection.py
+    rule: env_read
+    text: environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_overlay_store/handlers/handler_overlay_store_projection.py
+    rule: env_read
+    text: environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_overlay_store/handlers/handler_overlay_store_projection.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_overnight/handlers/handler_projection_overnight.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_overnight/handlers/handler_projection_overnight.py
+    rule: direct_adapter
+    text: InmemoryDatabaseAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_overnight/handlers/handler_projection_overnight.py
+    rule: direct_adapter
+    text: InmemoryDatabaseAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_overnight/handlers/handler_projection_overnight.py
+    rule: direct_adapter
+    text: InmemoryDatabaseAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_overnight/handlers/handler_projection_overnight.py
+    rule: direct_adapter
+    text: InmemoryDatabaseAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_pattern_learning/handlers/handler_pattern_learning.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_pattern_learning/handlers/handler_projection_pattern_learning.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_pr_landing/handlers/handler_pr_landing_writer.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_pr_landing/handlers/handler_pr_landing_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_pr_state/parity.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_pr_state/parity.py
+    rule: file_read
+    text: args.projection_json.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_pr_state/parity.py
+    rule: file_read
+    text: args.state_file.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_pr_state/parity.py
+    rule: import_database
+    text: import of asyncpg
+  - path: 
+      src/omnimarket/nodes/node_projection_prod_promotion_gate/handlers/handler_prod_promotion_gate_writer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_prod_promotion_gate/handlers/handler_prod_promotion_gate_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_provider_quota/handlers/handler_provider_quota_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_receipt_gate/handlers/handler_receipt_gate.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_receipt_gate/reducers/reducer_receipt_gate.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_receipt_gate/reducers/reducer_receipt_gate.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_receipt_gate_pin_friction/handlers/handler_pin_friction_reducer.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_registration/handlers/handler_heartbeat_emitter.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_registration/handlers/handler_heartbeat_emitter.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_registration/handlers/handler_projection_registration.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_registration/handlers/handler_projection_registration.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_registration/handlers/handler_projection_registration.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_registration/handlers/handler_projection_registration.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_required_contexts/handlers/handler_required_contexts_writer.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_required_contexts/handlers/handler_required_contexts_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_routing_decision/handlers/handler_projection_routing_decision.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_routing_decision/handlers/handler_routing_decision.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_routing_feedback/handlers/handler_routing_feedback_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_run_trace/handlers/handler_run_trace_store.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_run_trace/handlers/handler_run_trace_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_runner_fleet/handlers/fleet_state_file.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_runner_fleet/handlers/fleet_state_file.py
+    rule: filesystem_write
+    text: os.replace(...)
+  - path: src/omnimarket/nodes/node_projection_runner_fleet/handlers/fleet_state_file.py
+    rule: filesystem_write
+    text: path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_projection_runner_fleet/handlers/fleet_state_file.py
+    rule: filesystem_write
+    text: temporary.unlink(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_runner_fleet/handlers/handler_fleet_liveness_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_runtime_error_fingerprints/handlers/handler_runtime_error_fingerprint_runner.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_sandbox_decisions/handlers/handler_projection_sandbox_decisions.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_savings/handlers/handler_projection_savings.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_savings/handlers/handler_projection_savings.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_savings/handlers/handler_projection_savings.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_session_content/handlers/handler_session_content.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_session_outcome/handlers/handler_projection_session_outcome.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_session_outcome/handlers/handler_session_outcome.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_session_replay/handlers/handler_projection_session_replay.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_session_replay/handlers/handler_projection_session_replay.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_skill_executions/handlers/handler_skill_executions.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_skill_executions/handlers/row_skill_executions.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_skill_lifecycle/handlers/handler_skill_lifecycle_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_swarm/handlers/handler_projection_swarm.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_tenant_credentials/handlers/handler_tenant_credentials_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_tenant_credentials/handlers/handler_tenant_credentials_store.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_tenant_credentials/handlers/handler_tenant_credentials_store.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/local_catalog_fold.py
+    rule: direct_adapter
+    text: SqliteDatabaseAdapter(...)
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/local_catalog_fold.py
+    rule: import_database
+    text: import of sqlite3
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/stores.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/stores.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_projection_tenant_credentials/stores.py
+    rule: import_database
+    text: import of sqlite3
+  - path: 
+      src/omnimarket/nodes/node_projection_topic_activity/handlers/handler_topic_activity_writer.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_traces/handlers/handler_projection_traces.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_traces/handlers/handler_projection_traces.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_usage_by_model_day/handlers/handler_usage_by_model_day_store.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_usage_by_model_day/handlers/handler_usage_by_model_day_writer.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_voice_sessions/handlers/handler_projection_voice_sessions.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_voice_sessions/handlers/handler_projection_voice_sessions.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_voice_sessions/handlers/handler_projection_voice_sessions.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_events/handlers/handler_projection_work_events.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_events/handlers/handler_projection_work_events.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/contract_topics.py
+    rule: file_read
+    text: CONTRACT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_projection.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_projection.py
+    rule: import_database
+    text: import of asyncpg
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_write_guard.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_write_guard.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_history_files.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_history_import.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_history_import.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_history_import.py
+    rule: import_database
+    text: import of asyncpg
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_unjudged_reading.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_unjudged_reading.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/handlers/work_ledger_verb_adjudication.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity.py
+    rule: import_database
+    text: import of asyncpg
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_unsequenced.py
+    rule: env_read
+    text: os.environ[...]
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_unsequenced.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_unsequenced.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_unsequenced.py
+    rule: import_database
+    text: import of asyncpg
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_unsequenced.py
+    rule: import_database
+    text: import of asyncpg
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_verbs.py
+    rule: filesystem_write
+    text: detail_dir.mkdir(...)
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_verbs.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_projection_work_ledger/parity_verbs.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_projection_worktree_reconcile/handlers/handler_worktree_reconcile_writer.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_prompt_cost_estimate_compute/handlers/contract_config.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_prompt_cost_estimate_compute/handlers/handler_prompt_cost_estimate.py
+    rule: file_read
+    text: ROUTING_TIERS_PACKAGED_DEFAULT_PATH.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_prompt_cost_estimate_compute/handlers/handler_prompt_cost_estimate.py
+    rule: file_read
+    text: path.read_bytes(...)
+  - path: src/omnimarket/nodes/node_public_boundary_check_compute/adapters/readers.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_public_boundary_check_compute/adapters/readers.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: file_read
+    text: path.read_bytes(...)
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: file_read
+    text: working.read_bytes(...)
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_pytest_full_suite_host_guard/adapters/host_table_reader.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_compute.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_compute.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_compute.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_compute.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_compute.py
+    rule: clock
+    text: time.perf_counter(...)
+  - path: src/omnimarket/nodes/node_question_guard_compute/overlay.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_release_queue_wait_compute/handlers/handler_release_queue_wait.py
+    rule: file_read
+    text: CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_renderer_capability_projection/handlers/handler_renderer_capability_projection.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_required_contexts_read_compute/handlers/source_required_contexts_projection.py
+    rule: direct_adapter
+    text: AsyncpgAdapter(...)
+  - path: src/omnimarket/nodes/node_retrieval_eval_compute/handlers/handler_retrieval_eval.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_review_defect_catalog_compute/handlers/handler_review_defect_catalog.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_review_defect_catalog_compute/handlers/handler_review_defect_catalog.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_review_defect_catalog_compute/handlers/handler_review_defect_catalog.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_review_quota_reducer/handlers/handler_review_quota_reducer.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_review_quota_reducer/handlers/handler_review_quota_reducer.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_routing_complexity_compute/handlers/code_size.py
+    rule: file_read
+    text: _RUBRIC.read_text(...)
+  - path: src/omnimarket/nodes/node_routing_policy_engine/models/model_responder_chain.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_facts_compute/runtime_rsd_arm_facts.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_facts_compute/runtime_rsd_arm_facts.py
+    rule: filesystem_write
+    text: args.pr_facts_out.write_text(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_facts_compute/runtime_rsd_arm_facts.py
+    rule: filesystem_write
+    text: args.reopens_out.write_text(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/adapters/history_cache.py
+    rule: filesystem_write
+    text: path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
+    rule: filesystem_write
+    text: held.write_text(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
+    rule: filesystem_write
+    text: path.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
+    rule: import_network
+    text: import of socket
+  - path: 
+      src/omnimarket/nodes/node_runner_pool_canary_compute/handlers/handler_runner_pool_canary.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: src/omnimarket/nodes/node_running_read_due_compute/runtime_running_read_due.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_runtime_resources_render_compute/runtime_render.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_runtime_sweep/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_runtime_sweep/__main__.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_runtime_sweep/__main__.py
+    rule: file_read
+    text: contract.read_text(...)
+  - path: src/omnimarket/nodes/node_runtime_sweep/__main__.py
+    rule: node_purity_file-io
+    text: 'Forbidden call: Path.open()'
+  - path: src/omnimarket/nodes/node_runtime_sweep/broker_probe.py
+    rule: node_purity_net-client
+    text: 'Forbidden import: from confluent_kafka.admin'
+  - path: src/omnimarket/nodes/node_runtime_sweep/collection.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_runtime_sweep/handlers/handler_runtime_sweep.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_runtime_sweep/handlers/handler_runtime_sweep.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/checkpoint.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/checkpoint.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/checkpoint.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/checkpoint.py
+    rule: filesystem_write
+    text: directory.mkdir(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/checkpoint.py
+    rule: filesystem_write
+    text: tmp.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_session_checkpoint_compute/handlers/handler_session_checkpoint.py
+    rule: file_read
+    text: self._fs.read_text(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/hook.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_session_checkpoint_compute/handlers/hook.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py
+    rule: file_read
+    text: registry.read_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py
+    rule: filesystem_write
+    text: folder.mkdir(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py
+    rule: filesystem_write
+    text: receipt_path.unlink(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/receipt.py
+    rule: clock
+    text: time.time(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/receipt.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/receipt.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/session_files.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/session_files.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/session_files.py
+    rule: filesystem_write
+    text: files.write_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/session_files.py
+    rule: filesystem_write
+    text: files.write_text(...)
+  - path: src/omnimarket/nodes/node_session_front_door_compute/handlers/session_files.py
+    rule: filesystem_write
+    text: folder.mkdir(...)
+  - path: src/omnimarket/nodes/node_session_phase_reducer/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/adapter_friction_reader.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/adapter_friction_reader.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/adapter_friction_reader.py
+    rule: file_read
+    text: open(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/handler_session_post_mortem.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/handler_session_post_mortem.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/handler_session_post_mortem.py
+    rule: filesystem_write
+    text: open(...)
+  - path: src/omnimarket/nodes/node_session_post_mortem/handlers/handler_session_post_mortem.py
+    rule: filesystem_write
+    text: os.makedirs(...)
+  - path: src/omnimarket/nodes/node_session_resume_compute/handlers/handler_session_resume.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_shim_scanner/handlers/handler_shim_scanner.py
+    rule: clock
+    text: datetime.date.today(...)
+  - path: src/omnimarket/nodes/node_shim_scanner/handlers/handler_shim_scanner.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_shim_scanner/handlers/handler_shim_scanner.py
+    rule: file_read
+    text: file_path.read_text(...)
+  - path: src/omnimarket/nodes/node_sibling_pin_hook_revs_compute/runtime_sibling_pin_hook_revs.py
+    rule: file_read
+    text: args.pyproject.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_skill_functional_audit_compute/handlers/handler_skill_functional_audit_compute.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_skill_functional_audit_compute/handlers/handler_skill_functional_audit_compute.py
+    rule: file_read
+    text: handler_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_skill_functional_audit_compute/handlers/handler_skill_functional_audit_compute.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_skill_functional_audit_compute/handlers/handler_skill_functional_audit_compute.py
+    rule: file_read
+    text: skill_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_stall_responder_compute/handlers/handler_stall_responder_scheduled_fire.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_standup_draft_check_compute/runtime_standup_draft_check.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_standup_retrospective_compute/overlay.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_stop_only_on_withdrawal_compute/handlers/handler_stop_only_on_withdrawal.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_swarm_registry_compute/handlers/handler_swarm_registry.py
+    rule: file_read
+    text: path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_swarm_subtask_state_reducer/handlers/handler_swarm_subtask_state.py
+    rule: file_read
+    text: _CONTRACT_PATH.read_text(...)
+  - path: src/omnimarket/nodes/node_task_execution_orchestrator/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_team_identity_compute/handlers/handler_team_identity.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_test_generator/handlers/handler_test_generator.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_test_generator/handlers/handler_test_generator.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/adjacency_file.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_durations_file.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_file_diff_git.py
+    rule: git_invocation
+    text: subprocess.run(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_file_diff_git.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_recorded_set_file.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_recorded_set_file.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_text_file.py
+    rule: file_read
+    text: target.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: file_read
+    text: _SOURCE.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: file_read
+    text: _SOURCE.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: file_read
+    text: _SOURCE.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: file_read
+    text: read_bytes(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: filesystem_write
+    text: mkdir(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: filesystem_write
+    text: stub.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: filesystem_write
+    text: stub.parent.mkdir(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: filesystem_write
+    text: stub.write_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/adapters/source_tree_snapshot.py
+    rule: filesystem_write
+    text: stub.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_file_level_closure.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_test_selection_selector_compute/handlers/handler_test_path_resolution.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/runtime_selection_record.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/runtime_selection_record.py
+    rule: file_read
+    text: source.read_text(...)
+  - path: src/omnimarket/nodes/node_test_selection_selector_compute/runtime_selection_record.py
+    rule: filesystem_write
+    text: args.out.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_throughput_goal_check_compute/handlers/handler_goal_check_scheduled_fire.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_throughput_tick_decision_compute/handlers/handler_throughput_tick_scheduled_fire.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_ticket_contract_merge_compute/runtime_ticket_contract_merge.py
+    rule: file_read
+    text: args.base.read_text(...)
+  - path: src/omnimarket/nodes/node_ticket_contract_merge_compute/runtime_ticket_contract_merge.py
+    rule: file_read
+    text: args.current.read_text(...)
+  - path: src/omnimarket/nodes/node_ticket_contract_merge_compute/runtime_ticket_contract_merge.py
+    rule: file_read
+    text: args.incoming.read_text(...)
+  - path: src/omnimarket/nodes/node_ticket_contract_merge_compute/runtime_ticket_contract_merge.py
+    rule: filesystem_write
+    text: args.current.write_text(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/__main__.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/__main__.py
+    rule: file_read
+    text: contract_path.read_text(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: filesystem_write
+    text: os.makedirs(...)
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: src/omnimarket/nodes/node_ticket_pipeline/handlers/handler_ticket_pipeline.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_ticket_research_enrichment_compute/handlers/handler_ticket_research_enrichment.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: 
+      src/omnimarket/nodes/node_ticket_research_enrichment_compute/handlers/handler_ticket_research_enrichment.py
+    rule: filesystem_write
+    text: context_dir.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_ticket_research_enrichment_compute/handlers/handler_ticket_research_enrichment.py
+    rule: filesystem_write
+    text: context_file.write_text(...)
+  - path: src/omnimarket/nodes/node_ticket_work/handlers/handler_ticket_work.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_ticket_work/handlers/handler_ticket_work.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ticket_work/handlers/handler_ticket_work.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_ticket_work/handlers/handler_ticket_work.py
+    rule: env_read
+    text: os.environ.get(...)
+  - path: src/omnimarket/nodes/node_topic_required_absent_compute/overlay.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_undeclared_read_check_compute/runtime_undeclared_read_check.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_undeclared_read_check_compute/runtime_undeclared_read_check.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_validator_verdict_reducer/overlay.py
+    rule: file_read
+    text: EXAMPLE.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: subprocess_execution
+    text: import of subprocess
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_verification_receipt_generator/handlers/handler_verification_receipt.py
+    rule: subprocess_execution
+    text: subprocess.run(...)
+  - path: 
+      src/omnimarket/nodes/node_version_skew_detector/container/container_version_skew_detector.py
+    rule: direct_bus
+    text: EventBusInmemory(...)
+  - path: src/omnimarket/nodes/node_version_skew_detector/handlers/handler_version_skew_detector.py
+    rule: clock
+    text: datetime.now(...)
+  - path: src/omnimarket/nodes/node_version_skew_detector/handlers/handler_version_skew_detector.py
+    rule: file_read
+    text: open(...)
+  - path: 
+      src/omnimarket/nodes/node_volume_config_drift_sweep/handlers/handler_volume_config_drift_sweep.py
+    rule: file_read
+    text: path.read_bytes(...)
+  - path: 
+      src/omnimarket/nodes/node_volume_config_drift_sweep/handlers/handler_volume_config_drift_sweep.py
+    rule: file_read
+    text: sidecar_path.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_work_ledger_seam_counter_compute/handlers/handler_seam_counter.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: src/omnimarket/nodes/node_work_progress_compute/overlay.py
+    rule: file_read
+    text: read_text(...)
+  - path: src/omnimarket/nodes/node_work_progress_compute/overlay.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_work_state_panel_reducer/handlers/handler_work_state_panel_reducer.py
+    rule: clock
+    text: datetime.now(...)
+  - path: 
+      src/omnimarket/nodes/node_work_state_panel_reducer/handlers/handler_work_state_panel_reducer.py
+    rule: file_read
+    text: _CONTRACT.read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_work_state_projection_compute/handlers/work_state_source_budget.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_work_state_projection_compute/handlers/work_state_source_budget.py
+    rule: filesystem_write
+    text: self._dir.mkdir(...)
+  - path: 
+      src/omnimarket/nodes/node_work_state_projection_compute/handlers/work_state_source_budget.py
+    rule: filesystem_write
+    text: tmp.write_text(...)
+  - path: 
+      src/omnimarket/nodes/node_worker_spawn_preflight_compute/handlers/handler_worker_spawn_preflight.py
+    rule: file_read
+    text: read_text(...)
+  - path: 
+      src/omnimarket/nodes/node_worker_spawn_preflight_compute/handlers/handler_worker_spawn_preflight.py
+    rule: file_read
+    text: read_text(...)

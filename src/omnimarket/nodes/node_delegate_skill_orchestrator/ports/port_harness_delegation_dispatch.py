@@ -105,6 +105,14 @@ def _history_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     }
 
 
+def _cause(attempt: ModelHarnessAttemptRecord) -> str:
+    """The attempt's ``exit_cause``, with the closed token of each login leg that failed (OMN-22350)."""
+    if not attempt.login_reasons:
+        return attempt.exit_cause
+    tokens = ", ".join(reason.value for reason in attempt.login_reasons)
+    return f"{attempt.exit_cause} ({tokens})"
+
+
 def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
     """One attempt in the terminal's attempt shape; ``failure_class`` is its typed ``exit_cause``."""
     failed = attempt.exit_cause != "completed"
@@ -115,7 +123,7 @@ def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
         "quality_gate_passed": attempt.accepted,
         "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
         "failure_class": attempt.exit_cause if failed else None,
-        "error_message": attempt.exit_cause if failed else "",
+        "error_message": _cause(attempt) if failed else "",
     }
 
 
@@ -141,7 +149,7 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         # error sanitizer blanks it and the cause is lost (OMN-26219). A call that ran
         # states the typed status, per-attempt cause and refusals; the detail rides only
         # when no attempt ran (an admission refusal, whose detail is the handler's own).
-        causes = ", ".join(f"{a.tier}: {a.exit_cause}" for a in result.attempts)
+        causes = ", ".join(f"{a.tier}: {_cause(a)}" for a in result.attempts)
         answer["error_message"] = "; ".join(
             part
             for part in (

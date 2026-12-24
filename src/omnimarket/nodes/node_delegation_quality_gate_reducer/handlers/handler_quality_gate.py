@@ -141,7 +141,6 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifact_blocks import (
     _JSON_FENCE_LANG_TAGS,
-    _MARKDOWN_FENCE_RE,
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
@@ -149,6 +148,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
     _extract_fenced_code_blocks_with_lang,
+    _fenced_code_blocks,
     _is_json_edit_artifact,
     _is_search_replace_artifact,
     _python_tree_is_code_artifact,
@@ -1218,13 +1218,12 @@ def _check_final_artifact_only(content: str) -> str | None:
     two blocks, one short label line (OMN-21258: ``**Usage:**`` above a usage
     example) is a caption and is allowed; anything longer is prose.
     """
-    fences = list(_MARKDOWN_FENCE_RE.finditer(content))
+    fences = _fenced_code_blocks(content)
     if not fences:
         return None
-    outside = [content[: fences[0].start()], content[fences[-1].end() :]]
+    outside = [content[: fences[0][0]], content[fences[-1][1] :]]
     gaps = [
-        content[before.end() : after.start()]
-        for before, after in itertools.pairwise(fences)
+        content[before[1] : after[0]] for before, after in itertools.pairwise(fences)
     ]
     outside.extend(gap for gap in gaps if not _is_caption(gap))
     if any(text.strip() for text in outside):
