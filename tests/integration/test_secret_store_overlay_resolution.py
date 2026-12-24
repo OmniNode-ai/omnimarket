@@ -70,8 +70,21 @@ Serve = Callable[[bytes], Awaitable[bytes]]
 
 
 @pytest.fixture
+def host_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lab host's shell: a rendered overlay pointing the reference elsewhere."""
+    rendered = tmp_path / "host-bindings" / "node_secret_store_effect"
+    rendered.mkdir(parents=True)
+    (rendered / "overlay.yaml").write_text(
+        yaml.safe_dump(
+            {"secret_store": {"references": {_REF: "/other-folder/OTHER_KEY"}}}
+        )
+    )
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(rendered.parent))
+
+
+@pytest.fixture
 def lab_machine(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    host_binding: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[Path, FakeState]]:
     """A machine whose overlay names a store holding the key, and whose own database is empty."""
     with running_fake_store() as (address, state):
