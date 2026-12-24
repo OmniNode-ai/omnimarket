@@ -357,14 +357,10 @@ _MARKUP_RE = re.compile(r"[*_`]+")
 
 
 def _term_re(term: str) -> re.Pattern[str]:
-    """A declared term as a word-start pattern; spaces match any whitespace run.
-
-    A trailing ``$`` makes the term end its word too (``state red$`` matches
-    "state red", not "state redesign"), with an optional plural ``s``.
-    """
-    body = r"\s+".join(re.escape(part) for part in term.removesuffix("$").split())
-    end = r"(?=s?(?![a-z0-9]))" if term.endswith("$") else ""
-    return _compiled(rf"(?<![a-z0-9]){body}{end}", re.IGNORECASE)
+    """A word-start pattern for a term; a trailing ``$`` also ends the word."""
+    body = r"\s+".join(map(re.escape, term.removesuffix("$").split()))
+    body += r"(?=s?(?![a-z0-9]))" * term.endswith("$")
+    return _compiled(rf"(?<![a-z0-9]){body}", re.IGNORECASE)
 
 
 def _blank_verb(match: re.Match[str]) -> str:
@@ -412,8 +408,7 @@ def _anchors(clause: str, policy: ModelClaimGroundingPolicy) -> list[str]:
 def _asserts(text: str, terms: Iterable[str]) -> str | None:
     """The first declared term ``text`` uses, as the text wrote it."""
     for term in terms:
-        match = _term_re(term).search(text)
-        if match:
+        if match := _term_re(term).search(text):
             return text[match.start() : match.end()]
     return None
 
